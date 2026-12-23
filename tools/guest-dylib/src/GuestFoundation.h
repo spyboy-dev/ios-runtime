@@ -1231,6 +1231,835 @@ enum {
 - (NSString *)publicID;
 - (NSString *)systemID;
 @end
+// Host Foundation class. NSFileWrapper is a regular file,
+// a directory of child wrappers keyed by filename, or a
+// symbolic link. Plain init is an empty directory. Adding
+// a child uniquifies its key ("note.txt", "note 2.txt")
+// and answers the key used; adding to a non-directory or
+// creating a cycle raises NSInvalidArgumentException on
+// the host. fileAttributes carries the stored attributes
+// plus NSFileType and, for regular files, NSFileSize.
+// Writing honors the atomic and name-updating options
+// inside the app sandbox; reading a missing URL answers
+// nil with an NSCocoaErrorDomain 260 error. The
+// serialized representation round-trips the whole tree
+// with names and attributes; foreign data answers nil.
+typedef NSUInteger NSFileWrapperReadingOptions;
+enum {
+    NSFileWrapperReadingImmediate = 1 << 0,
+    NSFileWrapperReadingWithoutMapping = 1 << 1,
+};
+typedef NSUInteger NSFileWrapperWritingOptions;
+enum {
+    NSFileWrapperWritingAtomic = 1 << 0,
+    NSFileWrapperWritingWithNameUpdating = 1 << 1,
+};
+@interface NSFileWrapper : NSObject
+- (id)initRegularFileWithContents:(NSData *)contents;
+- (id)initDirectoryWithFileWrappers:(NSDictionary *)children;
+- (id)initSymbolicLinkWithDestination:(NSString *)destination;
+- (id)initSymbolicLinkWithDestinationURL:(id)destinationURL;
+- (id)initWithURL:(id)url
+    options:(NSFileWrapperReadingOptions)options
+    error:(NSError **)error;
+- (id)initWithPath:(NSString *)path;
+- (id)initWithSerializedRepresentation:(NSData *)data;
+- (BOOL)isRegularFile;
+- (BOOL)isDirectory;
+- (BOOL)isSymbolicLink;
+- (NSString *)preferredFilename;
+- (void)setPreferredFilename:(NSString *)name;
+- (NSString *)filename;
+- (void)setFilename:(NSString *)name;
+- (NSDictionary *)fileAttributes;
+- (void)setFileAttributes:(NSDictionary *)attributes;
+- (NSData *)regularFileContents;
+- (NSDictionary *)fileWrappers;
+- (NSString *)symbolicLinkDestination;
+- (id)symbolicLinkDestinationURL;
+- (NSString *)addFileWrapper:(NSFileWrapper *)child;
+- (NSString *)addRegularFileWithContents:(NSData *)contents
+    preferredFilename:(NSString *)name;
+- (NSString *)addSymbolicLinkWithDestination:(NSString *)destination
+    preferredFilename:(NSString *)name;
+- (NSString *)addSymbolicLinkWithDestinationURL:(id)destinationURL
+    preferredFilename:(NSString *)name;
+- (NSString *)addFileWithPath:(NSString *)path;
+- (void)removeFileWrapper:(NSFileWrapper *)child;
+- (NSString *)keyForFileWrapper:(NSFileWrapper *)child;
+- (BOOL)writeToURL:(id)url
+    options:(NSFileWrapperWritingOptions)options
+    originalContentsURL:(id)originalContentsURL
+    error:(NSError **)error;
+- (BOOL)readFromURL:(id)url
+    options:(NSFileWrapperReadingOptions)options
+    error:(NSError **)error;
+- (BOOL)matchesContentsOfURL:(id)url;
+- (BOOL)writeToFile:(NSString *)path
+    atomically:(BOOL)atomic
+    updateFilenames:(BOOL)updateFilenames;
+- (BOOL)needsToBeUpdatedFromPath:(NSString *)path;
+- (BOOL)updateFromPath:(NSString *)path;
+- (NSData *)serializedRepresentation;
+@end
+// Host Foundation classes. NSStream is the abstract
+// base of NSInputStream and NSOutputStream over data,
+// sandbox files, memory, a caller buffer, a bound pair
+// and a host connection. A stream starts not open; open
+// creates and truncates a non-append file output once
+// and errors (status error, NSCocoaErrorDomain) on a
+// missing input file. Reads and writes on an unopened,
+// closed or errored stream answer -1 with streamError
+// set; end of input answers 0 and moves the status to
+// at-end. Buffer and bound writes answer short counts
+// at capacity. NSStreamDataWrittenToMemoryStreamKey
+// answers the memory copy; NSStreamFileCurrentOffsetKey
+// reads the file offset and seeks file and data input.
+// Delegate stream:handleEvent: events queue only for a
+// stream scheduled in a run loop. Nil or wrong-type
+// initializer arguments raise
+// NSInvalidArgumentException on the host; a non-file URL
+// answers nil.
+typedef NSUInteger NSStreamStatus;
+enum {
+    NSStreamStatusNotOpen = 0,
+    NSStreamStatusOpening = 1,
+    NSStreamStatusOpen = 2,
+    NSStreamStatusReading = 3,
+    NSStreamStatusWriting = 4,
+    NSStreamStatusAtEnd = 5,
+    NSStreamStatusClosed = 6,
+    NSStreamStatusError = 7,
+};
+typedef NSUInteger NSStreamEvent;
+enum {
+    NSStreamEventNone = 0,
+    NSStreamEventOpenCompleted = 1 << 0,
+    NSStreamEventHasBytesAvailable = 1 << 1,
+    NSStreamEventHasSpaceAvailable = 1 << 2,
+    NSStreamEventErrorOccurred = 1 << 3,
+    NSStreamEventEndEncountered = 1 << 4,
+};
+#define NSStreamDataWrittenToMemoryStreamKey \
+    @"NSStreamDataWrittenToMemoryStreamKey"
+#define NSStreamFileCurrentOffsetKey \
+    @"NSStreamFileCurrentOffsetKey"
+#define NSStreamNetworkServiceType @"NSStreamNetworkServiceType"
+@class NSStream;
+@protocol NSStreamDelegate
+- (void)stream:(NSStream *)stream
+    handleEvent:(NSStreamEvent)event;
+@end
+@interface NSStream : NSObject
++ (void)getStreamsToHostWithName:(NSString *)hostName
+    port:(NSInteger)port
+    inputStream:(NSStream **)inputStream
+    outputStream:(NSStream **)outputStream;
++ (void)getBoundStreamsWithBufferSize:(NSUInteger)bufferSize
+    inputStream:(NSStream **)inputStream
+    outputStream:(NSStream **)outputStream;
+- (void)open;
+- (void)close;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(id)runLoop forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(id)runLoop forMode:(NSString *)mode;
+- (id)propertyForKey:(NSString *)key;
+- (BOOL)setProperty:(id)property forKey:(NSString *)key;
+- (NSStreamStatus)streamStatus;
+- (NSError *)streamError;
+@end
+@interface NSInputStream : NSStream
++ (id)inputStreamWithData:(NSData *)data;
++ (id)inputStreamWithFileAtPath:(NSString *)path;
++ (id)inputStreamWithURL:(id)url;
+- (id)initWithData:(NSData *)data;
+- (id)initWithFileAtPath:(NSString *)path;
+- (id)initWithURL:(id)url;
+- (NSInteger)read:(unsigned char *)buffer
+    maxLength:(NSUInteger)length;
+- (BOOL)getBuffer:(unsigned char **)buffer
+    length:(NSUInteger *)length;
+- (BOOL)hasBytesAvailable;
+@end
+@interface NSOutputStream : NSStream
++ (id)outputStreamToMemory;
++ (id)outputStreamToFileAtPath:(NSString *)path
+    append:(BOOL)shouldAppend;
++ (id)outputStreamToURL:(id)url append:(BOOL)shouldAppend;
++ (id)outputStreamWithURL:(id)url append:(BOOL)shouldAppend;
++ (id)outputStreamToBuffer:(unsigned char *)buffer
+    capacity:(NSUInteger)capacity;
+- (id)initToMemory;
+- (id)initToFileAtPath:(NSString *)path
+    append:(BOOL)shouldAppend;
+- (id)initToURL:(id)url append:(BOOL)shouldAppend;
+- (id)initWithURL:(id)url append:(BOOL)shouldAppend;
+- (id)initToBuffer:(unsigned char *)buffer
+    capacity:(NSUInteger)capacity;
+- (NSInteger)write:(const unsigned char *)buffer
+    maxLength:(NSUInteger)length;
+- (BOOL)hasSpaceAvailable;
+@end
+// Host Foundation classes. NSHTTPCookie is created from
+// a properties dictionary (name, value and domain or an
+// origin URL required; a leading-dot domain matches
+// subdomains, otherwise the cookie is host-only) or
+// parsed from a Set-Cookie response header, where a
+// Domain attribute must domain-match the origin, Max-Age
+// wins over Expires, and Secure, HttpOnly, SameSite,
+// Comment, Port and Discard are kept. NSHTTPCookieStorage
+// replaces and deletes by name/domain/path identity, an
+// expired cookie deletes and is never stored, the accept
+// policy (always, never, only-from-main-document) gates
+// storing, cookiesForURL: matches domain, slash-boundary
+// path, secure scheme, port and expiry longest-path
+// first, and the shared and group-container storages
+// persist non-session cookies in the sandbox. Nil or
+// wrong-type arguments raise NSInvalidArgumentException
+// on the host.
+typedef NSUInteger NSHTTPCookieAcceptPolicy;
+enum {
+    NSHTTPCookieAcceptPolicyAlways = 0,
+    NSHTTPCookieAcceptPolicyNever = 1,
+    NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain = 2,
+};
+#define NSHTTPCookieName @"NSHTTPCookieName"
+#define NSHTTPCookieValue @"NSHTTPCookieValue"
+#define NSHTTPCookieDomain @"NSHTTPCookieDomain"
+#define NSHTTPCookiePath @"NSHTTPCookiePath"
+#define NSHTTPCookieExpires @"NSHTTPCookieExpires"
+#define NSHTTPCookieSecure @"NSHTTPCookieSecure"
+#define NSHTTPCookieHTTPOnly @"NSHTTPCookieHTTPOnly"
+#define NSHTTPCookieSameSitePolicy @"NSHTTPCookieSameSitePolicy"
+#define NSHTTPCookieComment @"NSHTTPCookieComment"
+#define NSHTTPCookieCommentURL @"NSHTTPCookieCommentURL"
+#define NSHTTPCookiePort @"NSHTTPCookiePort"
+#define NSHTTPCookieVersion @"NSHTTPCookieVersion"
+#define NSHTTPCookieOriginURL @"NSHTTPCookieOriginURL"
+#define NSHTTPCookieManagerCookiesChangedNotification \
+    @"NSHTTPCookieManagerCookiesChangedNotification"
+@class NSDate;
+@class NSURL;
+@interface NSHTTPCookie : NSObject
++ (id)cookieWithProperties:(NSDictionary *)properties;
++ (NSArray *)cookiesWithResponseHeaderFields:(NSDictionary *)fields
+    forURL:(NSURL *)url;
++ (NSDictionary *)requestHeaderFieldsWithCookies:(NSArray *)cookies;
+- (id)initWithProperties:(NSDictionary *)properties;
+- (NSDictionary *)properties;
+- (NSString *)name;
+- (NSString *)value;
+- (NSString *)domain;
+- (NSString *)path;
+- (NSDate *)expiresDate;
+- (BOOL)isSecure;
+- (BOOL)secure;
+- (BOOL)isHTTPOnly;
+- (BOOL)HTTPOnly;
+- (BOOL)isSessionOnly;
+- (BOOL)sessionOnly;
+- (NSString *)sameSitePolicy;
+- (NSUInteger)version;
+- (NSString *)comment;
+- (NSURL *)commentURL;
+- (NSArray *)portList;
+@end
+@interface NSHTTPCookieStorage : NSObject
++ (id)sharedHTTPCookieStorage;
++ (id)sharedCookieStorageForGroupContainerIdentifier:(NSString *)identifier;
+- (NSArray *)cookies;
+- (NSArray *)cookiesForURL:(NSURL *)url;
+- (void)setCookie:(NSHTTPCookie *)cookie;
+- (void)setCookies:(NSArray *)cookies forURL:(NSURL *)url
+    mainDocumentURL:(NSURL *)mainDocumentURL;
+- (void)deleteCookie:(NSHTTPCookie *)cookie;
+- (void)removeCookiesSinceDate:(NSDate *)date;
+- (NSHTTPCookieAcceptPolicy)cookieAcceptPolicy;
+- (void)setCookieAcceptPolicy:(NSHTTPCookieAcceptPolicy)policy;
+- (NSArray *)sortedCookiesUsingDescriptors:(NSArray *)descriptors;
+- (void)getCookiesForTask:(id)task
+    completionHandler:(void (^)(NSArray *cookies))handler;
+- (void)storeCookies:(NSArray *)cookies forTask:(id)task;
+@end
+// NSHost resolves sandbox-safe only: the current host
+// (localhost / iphone on 127.0.0.1 and ::1), IP literals
+// (inet_aton forms included, IPv6 zones dropped) and the
+// local hosts table. An unknown name or an invalid
+// address answers nil; a valid address with no local
+// name answers a host with no names. Names are
+// lowercased, addresses canonical. The host cache is on
+// by default, so lookups by any name or address of a
+// host answer the same object until flushHostCache or
+// setHostCacheEnabled:NO. Nil or wrong-type arguments
+// raise NSInvalidArgumentException on the host, except
+// isEqualToHost:nil, which answers NO.
+@interface NSHost : NSObject
++ (NSHost *)currentHost;
++ (NSHost *)hostWithName:(NSString *)name;
++ (NSHost *)hostWithAddress:(NSString *)address;
++ (void)flushHostCache;
++ (BOOL)isHostCacheEnabled;
++ (void)setHostCacheEnabled:(BOOL)enabled;
+- (NSString *)name;
+- (NSArray *)names;
+- (NSString *)address;
+- (NSArray *)addresses;
+- (NSString *)localizedName;
+- (BOOL)isEqualToHost:(NSHost *)host;
+@end
+// NSNetService and NSNetServiceBrowser are local-registry
+// only: publish registers the service in the runtime,
+// browse and resolve read that registry, and no mDNS
+// traffic leaves the sandbox. A published service
+// resolves to iphone.local. on both loopbacks with
+// Darwin sockaddr address data. The empty domain is
+// local., the empty name is the computer name, type and
+// domain normalize lowercase with a trailing dot.
+// Delegate events arrive only while scheduled in a run
+// loop with a delegate that implements them. Error
+// dictionaries key NSNetServicesErrorCode (collision
+// -72002, not found -72003, activity in progress -72004)
+// and NSNetServicesErrorDomain (10). Nil, wrong-type or
+// invalid domain, type, name or port arguments raise
+// NSInvalidArgumentException; malformed TXT data answers
+// nil from dictionaryFromTXTRecordData: and NO from
+// setTXTRecordData:. getInputStream:outputStream: answers
+// NO: no listener sits behind the local registry.
+@class NSNetService;
+@class NSNetServiceBrowser;
+@class NSRunLoop;
+@protocol NSNetServiceDelegate
+@optional
+- (void)netServiceWillPublish:(NSNetService *)sender;
+- (void)netServiceDidPublish:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didNotPublish:(NSDictionary *)errorDict;
+- (void)netServiceWillResolve:(NSNetService *)sender;
+- (void)netServiceDidResolveAddress:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didNotResolve:(NSDictionary *)errorDict;
+- (void)netServiceDidStop:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender
+    didUpdateTXTRecordData:(NSData *)data;
+@end
+@protocol NSNetServiceBrowserDelegate
+@optional
+- (void)netServiceBrowserWillSearch:
+    (NSNetServiceBrowser *)browser;
+- (void)netServiceBrowserDidStopSearch:
+    (NSNetServiceBrowser *)browser;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didNotSearch:(NSDictionary *)errorDict;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didFindDomain:(NSString *)domainString
+    moreComing:(BOOL)moreDomainsComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didRemoveDomain:(NSString *)domainString
+    moreComing:(BOOL)moreDomainsComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didFindService:(NSNetService *)service
+    moreComing:(BOOL)moreServicesComing;
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+    didRemoveService:(NSNetService *)service
+    moreComing:(BOOL)moreServicesComing;
+@end
+enum {
+    NSNetServiceNoAutoRename = 1,
+    NSNetServiceListenForConnections = 2
+};
+@interface NSNetService : NSObject
++ (NSData *)dataFromTXTRecordDictionary:
+    (NSDictionary *)txtDictionary;
++ (NSDictionary *)dictionaryFromTXTRecordData:
+    (NSData *)txtData;
+- (instancetype)initWithDomain:(NSString *)domain
+    type:(NSString *)type name:(NSString *)name;
+- (instancetype)initWithDomain:(NSString *)domain
+    type:(NSString *)type name:(NSString *)name
+    port:(NSInteger)port;
+- (NSString *)domain;
+- (NSString *)type;
+- (NSString *)name;
+- (NSInteger)port;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)publish;
+- (void)publishWithOptions:(NSUInteger)options;
+- (void)resolveWithTimeout:(double)timeout;
+- (void)stop;
+- (void)startMonitoring;
+- (void)stopMonitoring;
+- (BOOL)setTXTRecordData:(NSData *)recordData;
+- (NSData *)TXTRecordData;
+- (NSString *)hostName;
+- (NSArray *)addresses;
+- (BOOL)getInputStream:(id *)inputStream
+    outputStream:(id *)outputStream;
+@end
+@interface NSNetServiceBrowser : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)includesPeerToPeer;
+- (void)setIncludesPeerToPeer:(BOOL)includesPeerToPeer;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)searchForServicesOfType:(NSString *)type
+    inDomain:(NSString *)domain;
+- (void)searchForBrowsableDomains;
+- (void)searchForRegistrationDomains;
+- (void)stop;
+@end
+// NSUbiquitousKeyValueStore is local sandbox persistence
+// only: iCloud sync needs an Apple account and Apple
+// servers, neither exists here, and none is faked. Values
+// persist in the app sandbox on this device and never
+// leave it. Quotas match iCloud: at most 1024 keys, keys
+// at most 64 UTF-8 bytes, each value and the whole store
+// at most 1 MB; a quota-breaking write stores nothing,
+// keeps any old value, and posts the change notification
+// with reason QuotaViolationChange. The first synchronize
+// posts it with reason InitialSyncChange and every key;
+// ServerChange and AccountChange never fire locally.
+// Stored values are immutable deep copies and getters
+// hand back copies. A nil value removes the key; a nil
+// or wrong-type key or value raises
+// NSInvalidArgumentException. Coercion mirrors
+// NSUserDefaults: stringForKey: answers a number's string
+// form, bool/longLong/double parse strings, and the
+// array/dictionary/data getters answer only their exact
+// type, else nil.
+#define NSUbiquitousKeyValueStoreDidChangeExternallyNotification \
+    @"NSUbiquitousKeyValueStoreDidChangeExternallyNotification"
+#define NSUbiquitousKeyValueStoreChangeReasonKey \
+    @"NSUbiquitousKeyValueStoreChangeReasonKey"
+#define NSUbiquitousKeyValueStoreChangedKeysKey \
+    @"NSUbiquitousKeyValueStoreChangedKeysKey"
+enum {
+    NSUbiquitousKeyValueStoreServerChange = 0,
+    NSUbiquitousKeyValueStoreInitialSyncChange = 1,
+    NSUbiquitousKeyValueStoreQuotaViolationChange = 2,
+    NSUbiquitousKeyValueStoreAccountChange = 3
+};
+@interface NSUbiquitousKeyValueStore : NSObject
++ (NSUbiquitousKeyValueStore *)defaultStore;
+- (id)objectForKey:(NSString *)key;
+- (void)setObject:(id)value forKey:(NSString *)key;
+- (void)removeObjectForKey:(NSString *)key;
+- (NSString *)stringForKey:(NSString *)key;
+- (NSArray *)arrayForKey:(NSString *)key;
+- (NSDictionary *)dictionaryForKey:(NSString *)key;
+- (NSData *)dataForKey:(NSString *)key;
+- (BOOL)boolForKey:(NSString *)key;
+- (long long)longLongForKey:(NSString *)key;
+- (double)doubleForKey:(NSString *)key;
+- (void)setString:(NSString *)value forKey:(NSString *)key;
+- (void)setArray:(NSArray *)value forKey:(NSString *)key;
+- (void)setDictionary:(NSDictionary *)value
+    forKey:(NSString *)key;
+- (void)setData:(NSData *)value forKey:(NSString *)key;
+- (void)setBool:(BOOL)value forKey:(NSString *)key;
+- (void)setLongLong:(long long)value forKey:(NSString *)key;
+- (void)setDouble:(double)value forKey:(NSString *)key;
+- (NSDictionary *)dictionaryRepresentation;
+- (BOOL)synchronize;
+@end
+// NSFileCoordinator is single guest process only: no
+// second process holds files and no file-provider daemon
+// arbitrates, and none is faked. Access is granted at
+// once and the accessor runs with the item URL: the
+// resolved target for ResolvesSymbolicLink, a snapshot
+// copy under tmp for ForUploading, the URL itself
+// otherwise. The guest does the actual read, write, move,
+// or delete inside the accessor. Registered presenters in
+// this process hear presentedItemDidChange after a
+// coordinated write (never the coordinator's own
+// presenter) and presentedItemDidMoveToURL: after
+// itemAtURL:didMoveToURL:; every registered presenter
+// hears it, with no per-URL matching. Cross-process
+// relinquish/accommodate arbitration does not exist here.
+// cancel fails the next coordination with
+// NSUserCancelledError (3072) and no accessor call; the
+// coordinator then works again. Nil or wrong-type URLs,
+// intents, queues, presenters, and accessor blocks raise
+// NSInvalidArgumentException.
+// prepareForReadingItemsAtURLs:... is not implemented.
+enum {
+    NSFileCoordinatorReadingWithoutChanges = 1,
+    NSFileCoordinatorReadingResolvesSymbolicLink = 2,
+    NSFileCoordinatorReadingImmediatelyAvailableMetadataOnly = 4,
+    NSFileCoordinatorReadingForUploading = 8
+};
+enum {
+    NSFileCoordinatorWritingForDeleting = 1,
+    NSFileCoordinatorWritingForMoving = 2,
+    NSFileCoordinatorWritingForMerging = 4,
+    NSFileCoordinatorWritingForReplacing = 8,
+    NSFileCoordinatorWritingContentIndependentMetadataOnly = 16
+};
+@class NSURL;
+@class NSOperationQueue;
+@class NSSet;
+@protocol NSFilePresenter
+- (NSURL *)presentedItemURL;
+- (NSOperationQueue *)presentedItemOperationQueue;
+@optional
+- (void)presentedItemDidChange;
+- (void)presentedItemDidMoveToURL:(NSURL *)newURL;
+- (void)presentedItemDidChangeUbiquityAttributes:
+    (NSSet *)attributes;
+@end
+@interface NSFileAccessIntent : NSObject
++ (NSFileAccessIntent *)readingIntentWithURL:(NSURL *)url
+                                     options:(NSUInteger)options;
++ (NSFileAccessIntent *)writingIntentWithURL:(NSURL *)url
+                                     options:(NSUInteger)options;
+- (NSURL *)URL;
+- (NSUInteger)options;
+@end
+@interface NSFileCoordinator : NSObject
++ (void)addFilePresenter:(id)presenter;
++ (void)removeFilePresenter:(id)presenter;
++ (NSArray *)filePresenters;
+- (instancetype)initWithFilePresenter:(id)presenter;
+- (NSString *)purposeIdentifier;
+- (void)setPurposeIdentifier:(NSString *)identifier;
+- (void)cancel;
+- (void)coordinateReadingItemAtURL:(NSURL *)url
+                           options:(NSUInteger)options
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL))reader;
+- (void)coordinateWritingItemAtURL:(NSURL *)url
+                           options:(NSUInteger)options
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL))writer;
+- (void)coordinateReadingItemAtURL:(NSURL *)readingURL
+                           options:(NSUInteger)readingOptions
+                  writingItemAtURL:(NSURL *)writingURL
+                           options:(NSUInteger)writingOptions
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newReadingURL,
+                                             NSURL *newWritingURL))readerWriter;
+- (void)coordinateWritingItemAtURL:(NSURL *)url1
+                           options:(NSUInteger)options1
+                  writingItemAtURL:(NSURL *)url2
+                           options:(NSUInteger)options2
+                             error:(id *)error
+                        byAccessor:(void (^)(NSURL *newURL1,
+                                             NSURL *newURL2))writer;
+- (void)coordinateAccessWithIntents:(NSArray *)intents
+                              queue:(NSOperationQueue *)queue
+                         byAccessor:(void (^)(id error))accessor;
+- (void)itemAtURL:(NSURL *)url willMoveToURL:(NSURL *)newURL;
+- (void)itemAtURL:(NSURL *)url didMoveToURL:(NSURL *)newURL;
+- (void)itemAtURL:(NSURL *)url
+    didChangeUbiquityAttributes:(NSSet *)attributes;
+@end
+// NSItemProvider is single guest process only: there is
+// no cross-process drag, drop, share sheet, or pasteboard
+// daemon here and none is faked. Representations
+// registered in this process load in this process:
+// object, data, and file representations for real, with
+// UTI conformance (plain-text loads as text or data,
+// never the reverse), file copies under tmp for
+// loadFileRepresentation, and the original URL with
+// openInPlace YES for open-in-place file
+// representations. Block load handlers (registerItem,
+// registerData, registerFile) are listed and answer
+// hasItem, but loading one answers
+// NSItemProviderErrorDomain item-unavailable (-1000):
+// the handler receives a completion block this bridge
+// cannot mint. loadPreviewImage answers the same error;
+// no preview image exists here. Nil or wrong-type items,
+// type identifiers, classes, visibilities, and blocks
+// raise NSInvalidArgumentException.
+enum {
+    NSItemProviderRepresentationVisibilityAll = 0,
+    NSItemProviderRepresentationVisibilityTeam = 1,
+    NSItemProviderRepresentationVisibilityGroup = 2,
+    NSItemProviderRepresentationVisibilityOwnProcess = 3
+};
+enum {
+    NSItemProviderFileOptionOpenInPlace = 1
+};
+@class NSURL;
+@class NSProgress;
+@protocol NSItemProviderReading
++ (NSArray *)readableTypeIdentifiersForItemProvider;
++ (id)objectWithItemProviderData:(NSData *)data
+                  typeIdentifier:(NSString *)typeIdentifier
+                           error:(id *)error;
+@end
+@protocol NSItemProviderWriting
++ (NSArray *)writableTypeIdentifiersForItemProvider;
+- (NSProgress *)loadDataWithTypeIdentifier:(NSString *)typeIdentifier
+    forItemProviderCompletionHandler:
+        (void (^)(NSData *data, id error))completionHandler;
+@end
+@interface NSItemProvider : NSObject
++ (NSString *)errorDomain;
++ (NSItemProvider *)itemProviderWithItem:(id)item
+                          typeIdentifier:(NSString *)typeIdentifier;
+- (instancetype)initWithItem:(id)item
+              typeIdentifier:(NSString *)typeIdentifier;
+- (instancetype)initWithObject:(id)object;
+- (instancetype)initWithContentsOfURL:(NSURL *)url;
+- (void)registerObject:(id)object
+            visibility:(NSInteger)visibility;
+- (void)registerItemForTypeIdentifier:(NSString *)typeIdentifier
+                          loadHandler:(id)loadHandler;
+- (void)registerDataRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        visibility:(NSInteger)visibility
+        loadHandler:(id)loadHandler;
+- (void)registerFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        fileOptions:(NSUInteger)fileOptions
+        visibility:(NSInteger)visibility
+        loadHandler:(id)loadHandler;
+- (NSArray *)registeredTypeIdentifiers;
+- (NSArray *)registeredTypeIdentifiersWithFileOptions:
+    (NSUInteger)fileOptions;
+- (BOOL)hasItemConformingToTypeIdentifier:
+    (NSString *)typeIdentifier;
+- (BOOL)hasRepresentationConformingToTypeIdentifier:
+    (NSString *)typeIdentifier
+    fileOptions:(NSUInteger)fileOptions;
+- (BOOL)canLoadObjectOfClass:(Class)aClass;
+- (NSProgress *)loadItemForTypeIdentifier:
+            (NSString *)typeIdentifier
+        options:(NSDictionary *)options
+        completionHandler:
+            (void (^)(id item, id error))completionHandler;
+- (NSProgress *)loadObjectOfClass:(Class)aClass
+        completionHandler:
+            (void (^)(id object, id error))completionHandler;
+- (NSProgress *)loadDataRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSData *data, id error))completionHandler;
+- (NSProgress *)loadFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSURL *url, BOOL openInPlace,
+                       id error))completionHandler;
+- (NSProgress *)loadInPlaceFileRepresentationForTypeIdentifier:
+            (NSString *)typeIdentifier
+        completionHandler:
+            (void (^)(NSURL *url, BOOL openInPlace,
+                       id error))completionHandler;
+- (NSProgress *)loadPreviewImageWithOptions:
+            (NSDictionary *)options
+        completionHandler:
+            (void (^)(id image, id error))completionHandler;
+- (NSString *)suggestedName;
+- (void)setSuggestedName:(NSString *)suggestedName;
+- (id)previewImageHandler;
+- (void)setPreviewImageHandler:(id)previewImageHandler;
+@end
+// NSFilePromiseProvider: an NSItemProvider subclass whose
+// one promised file type is listed and answers hasItem.
+// Fulfilling the promise needs the delegate's
+// writePromiseToURL:completionHandler:, whose completion
+// block this bridge cannot mint, so loading the promised
+// type answers NSItemProviderErrorDomain
+// item-unavailable (-1000) and no file is faked; there is
+// no cross-process drag, drop, or file-provider daemon
+// here. Representations registered normally on the
+// provider still load in this process. Nil or empty file
+// type, nil delegate, and wrong-type userInfo raise
+// NSInvalidArgumentException.
+@class NSOperationQueue;
+@protocol NSFilePromiseProviderDelegate
+- (NSString *)filePromiseProvider:(id)filePromiseProvider
+                  fileNameForType:(NSString *)fileType;
+- (void)filePromiseProvider:(id)filePromiseProvider
+          writePromiseToURL:(NSURL *)url
+          completionHandler:(void (^)(id error))completionHandler;
+@optional
+- (NSOperationQueue *)operationQueueForFilePromiseProvider:
+    (id)filePromiseProvider;
+@end
+@interface NSFilePromiseProvider : NSItemProvider
+- (instancetype)initWithFileType:(NSString *)fileType
+                        delegate:(id)delegate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+- (NSString *)fileType;
+@end
+// NSFileProviderManager / NSFileProviderDomain: the
+// domain registry lives in this guest process only.
+// There is no file-provider daemon, extension host, or
+// Files app here and none is faked: add, remove, and
+// list are real registry operations, documentStorageURL
+// is a real per-domain directory under
+// /tmp/fileprovider, and signaling an enumerator
+// answers NSFileProviderErrorDomain
+// server-unreachable (-1003) instead of fake success.
+// Removing an unregistered domain answers noSuchItem
+// (-1000). Nil or empty identifier or displayName, a
+// nil or wrong-type domain, and nil completion blocks
+// raise NSInvalidArgumentException.
+@interface NSFileProviderDomain : NSObject
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       displayName:(NSString *)displayName;
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       displayName:(NSString *)displayName
+    pathRelativeToDocumentStorage:(NSString *)path;
+- (NSString *)identifier;
+- (NSString *)displayName;
+- (NSString *)pathRelativeToDocumentStorage;
+@end
+@interface NSFileProviderManager : NSObject
++ (instancetype)defaultManager;
++ (instancetype)managerForDomain:(NSFileProviderDomain *)domain;
++ (void)addDomain:(NSFileProviderDomain *)domain
+    completionHandler:(void (^)(id error))completionHandler;
++ (void)removeDomain:(NSFileProviderDomain *)domain
+    completionHandler:(void (^)(id error))completionHandler;
++ (void)getDomainsWithCompletionHandler:
+    (void (^)(NSArray *domains, id error))completionHandler;
+- (NSFileProviderDomain *)domain;
+- (NSURL *)documentStorageURL;
+- (void)signalEnumeratorForContainerItemIdentifier:
+        (NSString *)containerItemIdentifier
+    completionHandler:(void (^)(id error))completionHandler;
+@end
+// NSFileProviderService: a named service handle in this
+// guest process only. There is no file-provider daemon
+// or extension host here to vend an NSXPCConnection and
+// none is faked: asking for the connection answers a
+// nil connection plus NSFileProviderErrorDomain
+// server-unreachable (-1003). Nil or empty name and a
+// nil completion block raise
+// NSInvalidArgumentException.
+@interface NSFileProviderService : NSObject
+- (instancetype)initWithName:(NSString *)name;
+- (NSString *)name;
+- (void)getFileProviderConnectionWithCompletionHandler:
+    (void (^)(id connection, id error))completionHandler;
+@end
+// NSMetadataItem: one file URL in this guest process
+// only. Attributes are read from the real file at
+// access time (path, name, size, dates, content type
+// from the extension). There is no Spotlight index or
+// metadata daemon here and none is faked: indexed
+// attributes (authors, keywords, EXIF) and unknown
+// keys answer nil, and nil or non-file URLs and nil
+// or wrong-type attribute arguments raise
+// NSInvalidArgumentException.
+#define kMDItemPath @"kMDItemPath"
+#define kMDItemFSName @"kMDItemFSName"
+#define kMDItemDisplayName @"kMDItemDisplayName"
+#define kMDItemFSSize @"kMDItemFSSize"
+#define kMDItemFSCreationDate @"kMDItemFSCreationDate"
+#define kMDItemFSContentChangeDate \
+    @"kMDItemFSContentChangeDate"
+#define kMDItemContentCreationDate \
+    @"kMDItemContentCreationDate"
+#define kMDItemContentModificationDate \
+    @"kMDItemContentModificationDate"
+#define kMDItemContentType @"kMDItemContentType"
+#define kMDItemContentTypeTree @"kMDItemContentTypeTree"
+@interface NSMetadataItem : NSObject
+- (instancetype)initWithURL:(id)url;
+- (NSArray *)attributes;
+- (id)valueForAttribute:(NSString *)attribute;
+- (NSDictionary *)valuesForAttributes:(NSArray *)attributes;
+@end
+// NSMetadataQueryResultGroup and
+// NSMetadataQueryAttributeValueTuple: grouping bucket
+// and value-list row in this guest process only. There
+// is no Spotlight index or metadata daemon here and
+// none is faked, so NSMetadataQuery never vends either
+// (groupedResults/valueLists stay empty). Apple vends
+// these from a query and publishes no value
+// initializer; initWithAttribute:... below is a
+// runtime extension. Plain init answers nil
+// attribute/value, empty results/subgroups, zero
+// counts. Wrong-type results/subgroups and a negative
+// tuple count raise NSInvalidArgumentException;
+// resultAtIndex: out of bounds raises NSRangeException.
+@interface NSMetadataQueryResultGroup : NSObject
+- (instancetype)initWithAttribute:(NSString *)attribute
+                            value:(id)value
+                          results:(NSArray *)results
+                        subgroups:(NSArray *)subgroups;
+- (NSString *)attribute;
+- (id)value;
+- (NSArray *)results;
+- (NSArray *)subgroups;
+- (NSUInteger)resultCount;
+- (id)resultAtIndex:(NSUInteger)index;
+@end
+@interface NSMetadataQueryAttributeValueTuple : NSObject
+- (instancetype)initWithAttribute:(NSString *)attribute
+                            value:(id)value
+                            count:(NSUInteger)count;
+- (NSString *)attribute;
+- (id)value;
+- (NSUInteger)count;
+@end
+// NSMetadataQuery: query state in this guest process
+// only. There is no Spotlight index or metadata daemon
+// here and none is faked: starting posts the gathering
+// notifications and finishes with no results, result
+// access raises NSRangeException, and wrong-type
+// property values, a negative batching interval, and
+// nil enumerate blocks raise
+// NSInvalidArgumentException.
+@class NSPredicate;
+#define NSMetadataQueryDidStartGatheringNotification \
+    @"NSMetadataQueryDidStartGatheringNotification"
+#define NSMetadataQueryDidFinishGatheringNotification \
+    @"NSMetadataQueryDidFinishGatheringNotification"
+#define NSMetadataQueryDidUpdateNotification \
+    @"NSMetadataQueryDidUpdateNotification"
+@interface NSMetadataQuery : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSPredicate *)predicate;
+- (void)setPredicate:(NSPredicate *)predicate;
+- (NSArray *)searchScopes;
+- (void)setSearchScopes:(NSArray *)scopes;
+- (NSArray *)searchItems;
+- (void)setSearchItems:(NSArray *)items;
+- (NSArray *)sortDescriptors;
+- (void)setSortDescriptors:(NSArray *)descriptors;
+- (NSArray *)groupingAttributes;
+- (void)setGroupingAttributes:(NSArray *)attributes;
+- (NSArray *)valueListAttributes;
+- (void)setValueListAttributes:(NSArray *)attributes;
+- (id)operationQueue;
+- (void)setOperationQueue:(id)queue;
+- (double)notificationBatchingInterval;
+- (void)setNotificationBatchingInterval:(double)interval;
+- (BOOL)startQuery;
+- (void)stopQuery;
+- (BOOL)isStarted;
+- (BOOL)isGathering;
+- (BOOL)isStopped;
+- (void)disableUpdates;
+- (void)enableUpdates;
+- (NSUInteger)resultCount;
+- (NSArray *)results;
+- (NSArray *)groupedResults;
+- (NSDictionary *)valueLists;
+- (id)resultAtIndex:(NSUInteger)index;
+- (NSUInteger)indexOfResult:(id)result;
+- (id)valueOfAttribute:(NSString *)attribute
+    forResultAtIndex:(NSUInteger)index;
+- (void)enumerateResultsUsingBlock:
+    (void (^)(id result, NSUInteger index, BOOL *stop))block;
+@end
 @interface NSPointerFunctions : NSObject
 + (instancetype)pointerFunctionsWithOptions:(NSUInteger)options;
 - (NSUInteger)memoryType;
@@ -1827,6 +2656,1713 @@ typedef NSString *NSNotificationName;
 - (void)removeObserver:(id)observer
                   name:(NSNotificationName)name
                 object:(id)object;
+@end
+
+// NSNotificationQueue: queued notifications in this
+// guest process only, posted through its center (the
+// default center for defaultQueue and plain init).
+// NSPostNow posts at once after queued entries for
+// the current mode; NSPostASAP and NSPostWhenIdle
+// wait and post on the next run-loop pass, ASAP
+// before idle, honoring run-loop modes (nil modes
+// means the default mode). The two-argument enqueue
+// coalesces on name and sender. Coalescing and
+// dequeue match by name and/or sender per the mask;
+// mask 0 matches only the identical notification.
+// Nil or wrong-type notifications, unknown posting
+// styles or mask bits, and empty mode lists raise
+// NSInvalidArgumentException. No cross-process or
+// distributed notification service exists here and
+// none is faked.
+typedef NSInteger NSPostingStyle;
+enum {
+    NSPostWhenIdle = 1,
+    NSPostASAP = 2,
+    NSPostNow = 3,
+};
+typedef NSUInteger NSNotificationCoalescing;
+enum {
+    NSNotificationNoCoalescing = 0,
+    NSNotificationCoalescingOnName = 1,
+    NSNotificationCoalescingOnSender = 2,
+};
+@interface NSNotificationQueue : NSObject
++ (NSNotificationQueue *)defaultQueue;
+- (instancetype)initWithNotificationCenter:
+    (NSNotificationCenter *)notificationCenter;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle
+               coalesceMask:(NSNotificationCoalescing)coalesceMask
+                   forModes:(NSArray *)modes;
+- (void)dequeueNotificationsMatching:
+    (NSNotification *)notification
+    coalesceMask:(NSNotificationCoalescing)coalesceMask;
+@end
+
+// NSExtensionItem: one extension item in this guest
+// process only. Attributed title/content text,
+// attachments and userInfo are real values held here;
+// nil clears a property. Wrong types (plain string
+// title, non-NSItemProvider attachments, non-dictionary
+// userInfo, non-NSCoder coder) raise
+// NSInvalidArgumentException. There is no extension
+// host or share-sheet service here and none is faked,
+// so items are only constructed in-process and never
+// delivered to a host.
+@class NSAttributedString;
+@class NSItemProvider;
+@class NSCoder;
+@interface NSExtensionItem : NSObject
++ (BOOL)supportsSecureCoding;
+- (instancetype)initWithCoder:(NSCoder *)coder;
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (NSAttributedString *)attributedTitle;
+- (void)setAttributedTitle:(NSAttributedString *)title;
+- (NSAttributedString *)attributedContentText;
+- (void)setAttributedContentText:
+    (NSAttributedString *)contentText;
+- (NSArray *)attachments;
+- (void)setAttachments:(NSArray *)attachments;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+@end
+
+// NSBackgroundActivityScheduler: identifier and
+// scheduling values are real values held in this guest
+// process only. There is no background-activity daemon
+// here and none is faked, so scheduleWithBlock: records
+// the block in-process and it is never invoked (no
+// daemon ever grants the activity); shouldDefer is YES
+// while a block is pending. Invalidate drops the
+// pending block. Invalid identifier, interval,
+// tolerance, qualityOfService or a nil block raise
+// NSInvalidArgumentException.
+typedef NSInteger NSBackgroundActivityResult;
+enum {
+    NSBackgroundActivityResultFinished = 0,
+    NSBackgroundActivityResultDeferred = 1
+};
+typedef void (^NSBackgroundActivityCompletionHandler)(
+    NSBackgroundActivityResult result);
+@interface NSBackgroundActivityScheduler : NSObject
+- (instancetype)initWithIdentifier:(NSString *)identifier;
+- (NSString *)identifier;
+- (BOOL)repeats;
+- (void)setRepeats:(BOOL)repeats;
+- (double)interval;
+- (void)setInterval:(double)interval;
+- (double)tolerance;
+- (void)setTolerance:(double)tolerance;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (BOOL)shouldDefer;
+- (void)scheduleWithBlock:
+    (void (^)(NSBackgroundActivityCompletionHandler
+        completionHandler))block;
+- (void)invalidate;
+@end
+
+// NSAttributedStringMarkdownSourcePosition: one-based
+// line/column span held as real values. rangeInString:
+// walks the given string (UTF-16 offsets) and answers
+// the span, or {NSNotFound, 0} outside it. No markdown
+// parser service here, none faked. Negative
+// coordinates, end before start, and a nil or
+// non-string argument raise NSInvalidArgumentException.
+@interface NSAttributedStringMarkdownSourcePosition : NSObject
+- (instancetype)initWithStartLine:(int)startLine
+    startColumn:(int)startColumn
+    endLine:(int)endLine endColumn:(int)endColumn;
+- (int)startLine;
+- (int)startColumn;
+- (int)endLine;
+- (int)endColumn;
+- (NSRange)rangeInString:(NSString *)string;
+@end
+
+// NSDecimalNumberHandler: rounding mode, scale and
+// raise-on-error flags held as real values;
+// NSDecimalNumber arithmetic rounds through them.
+// Plain init and defaultDecimalNumberHandler hold
+// plain rounding, NSDecimalNoScale, raise on
+// overflow, underflow and divide by zero, not
+// exactness. Unknown rounding mode or calculation
+// error raises NSInvalidArgumentException.
+// exceptionDuringOperation: answers the left
+// operand when the matching raise flag is off.
+typedef NSUInteger NSRoundingMode;
+enum {
+    NSRoundPlain = 0,
+    NSRoundDown = 1,
+    NSRoundUp = 2,
+    NSRoundBankers = 3
+};
+#define NSDecimalNoScale ((short)32767)
+typedef NSUInteger NSCalculationError;
+enum {
+    NSCalculationNoError = 0,
+    NSCalculationLossOfPrecision = 1,
+    NSCalculationOverflow = 2,
+    NSCalculationUnderflow = 3,
+    NSCalculationDivideByZero = 4
+};
+@class NSDecimalNumber;
+@interface NSDecimalNumberHandler : NSObject
++ (NSDecimalNumberHandler *)defaultDecimalNumberHandler;
++ (NSDecimalNumberHandler *)
+    decimalNumberHandlerWithRoundingMode:(NSRoundingMode)roundingMode
+    scale:(short)scale
+    raiseOnExactness:(BOOL)exactness
+    raiseOnOverflow:(BOOL)overflow
+    raiseOnUnderflow:(BOOL)underflow
+    raiseOnDivideByZero:(BOOL)divideByZero;
+- (instancetype)initWithRoundingMode:(NSRoundingMode)roundingMode
+    scale:(short)scale
+    raiseOnExactness:(BOOL)exactness
+    raiseOnOverflow:(BOOL)overflow
+    raiseOnUnderflow:(BOOL)underflow
+    raiseOnDivideByZero:(BOOL)divideByZero;
+- (NSRoundingMode)roundingMode;
+- (short)scale;
+- (NSDecimalNumber *)exceptionDuringOperation:(SEL)operation
+    error:(NSCalculationError)error
+    leftOperand:(NSDecimalNumber *)leftOperand
+    rightOperand:(NSDecimalNumber *)rightOperand;
+@end
+
+// NSException: name, reason and userInfo held as real
+// values in-process. raise and raise:format: raise
+// the named exception on the host (bridge vararg and
+// va_list expansion included); no guest @try
+// unwinding is faked, so an uncaught raise ends the
+// guest call. No guest call stack is captured at
+// creation, so callStackReturnAddresses and
+// callStackSymbols answer empty arrays rather than
+// fabricated frames. Nil or empty or non-string
+// name, non-string reason, and non-dictionary
+// userInfo raise NSInvalidArgumentException. Plain
+// init holds an empty name and nil reason/userInfo.
+typedef NSString *NSExceptionName;
+@interface NSException : NSObject
++ (NSException *)exceptionWithName:(NSExceptionName)name
+    reason:(NSString *)reason
+    userInfo:(NSDictionary *)userInfo;
++ (void)raise:(NSExceptionName)name
+    format:(NSString *)format, ...;
++ (void)raise:(NSExceptionName)name
+    format:(NSString *)format
+    arguments:(__builtin_va_list)arguments;
+- (instancetype)initWithName:(NSExceptionName)name
+    reason:(NSString *)reason
+    userInfo:(NSDictionary *)userInfo;
+- (NSExceptionName)name;
+- (NSString *)reason;
+- (NSDictionary *)userInfo;
+- (void)raise;
+- (NSArray *)callStackReturnAddresses;
+- (NSArray *)callStackSymbols;
+@end
+
+// NSAssertionHandler: +currentHandler is the handler
+// held in the current thread's threadDictionary under
+// NSAssertionHandlerKey (@"NSAssertionHandler"),
+// created and stored there on first use; a custom
+// handler installed under that key is returned as-is.
+// handleFailure... raises
+// NSInternalInconsistencyException on the host with a
+// composed reason (method or function, file, line and
+// the bridge-expanded description format); no guest
+// @try unwinding is faked, so an uncaught failure ends
+// the guest call. Empty method or function, nil or
+// non-string file, negative line, and nil or
+// non-string description raise
+// NSInvalidArgumentException.
+@interface NSThread : NSObject
++ (NSThread *)currentThread;
+- (NSMutableDictionary *)threadDictionary;
+@end
+
+@interface NSAssertionHandler : NSObject
++ (NSAssertionHandler *)currentHandler;
+- (void)handleFailureInMethod:(SEL)selector
+    object:(id)object
+    file:(NSString *)fileName
+    lineNumber:(NSInteger)line
+    description:(NSString *)format, ...;
+- (void)handleFailureInFunction:(NSString *)functionName
+    file:(NSString *)fileName
+    lineNumber:(NSInteger)line
+    description:(NSString *)format, ...;
+@end
+
+// NSProcessInfo: +processInfo is the singleton for this
+// guest process; a plain init is a distinct instance
+// sharing the same process state. processName answers
+// the setProcessName: value once set, else the basename
+// of argv[0]; arguments and environment are fresh copies
+// of the installed process values on every call.
+// processIdentifier is the host pid, hostName and
+// physicalMemory and systemUptime read the host kernel
+// (/proc) with fallbacks, processorCount is the host
+// parallelism, userName comes from the installed
+// environment (USER/LOGNAME, else "mobile"). The guest
+// OS version is held at 18.0.0 and operatingSystem is
+// NSMACHOperatingSystem (5); this is neither a Mac
+// Catalyst app nor an iOS app on a Mac. thermalState is
+// nominal (0) and low power mode is off: no host sensor
+// reaches this layer, so those are standing answers, not
+// sampled readings. beginActivity... holds a live token
+// until endActivity: ends it exactly once; ending a nil,
+// non-token, or already-ended token raises
+// NSInvalidArgumentException, as do a nil, empty, or
+// non-string process name or reason, a nil block, and a
+// missing or negative-component version struct.
+typedef struct {
+    NSInteger majorVersion;
+    NSInteger minorVersion;
+    NSInteger patchVersion;
+} NSOperatingSystemVersion;
+typedef NSUInteger NSActivityOptions;
+typedef NSInteger NSProcessInfoThermalState;
+@interface NSProcessInfo : NSObject
++ (NSProcessInfo *)processInfo;
+- (NSArray *)arguments;
+- (NSDictionary *)environment;
+- (int)processIdentifier;
+- (NSString *)processName;
+- (void)setProcessName:(NSString *)processName;
+- (NSString *)hostName;
+- (NSString *)operatingSystemVersionString;
+- (NSOperatingSystemVersion)operatingSystemVersion;
+- (BOOL)isOperatingSystemAtLeastVersion:
+    (NSOperatingSystemVersion)version;
+- (NSUInteger)operatingSystem;
+- (NSString *)operatingSystemName;
+- (BOOL)isMacCatalystApp;
+- (BOOL)isiOSAppOnMac;
+- (double)systemUptime;
+- (NSString *)globallyUniqueString;
+- (NSString *)userName;
+- (NSString *)fullUserName;
+- (NSProcessInfoThermalState)thermalState;
+- (BOOL)isLowPowerModeEnabled;
+- (NSUInteger)physicalMemory;
+- (NSUInteger)processorCount;
+- (NSUInteger)activeProcessorCount;
+- (id)beginActivityWithOptions:(NSActivityOptions)options
+    reason:(NSString *)reason;
+- (void)endActivity:(id)activity;
+- (void)performActivityWithOptions:(NSActivityOptions)options
+    reason:(NSString *)reason
+    usingBlock:(void (^)(void))block;
+- (void)performExpiringActivityWithReason:(NSString *)reason
+    usingBlock:(void (^)(BOOL expired))block;
+- (void)disableSuddenTermination;
+- (void)enableSuddenTermination;
+- (void)disableAutomaticTermination:(NSString *)reason;
+- (void)enableAutomaticTermination:(NSString *)reason;
+- (BOOL)automaticTerminationSupportEnabled;
+- (void)setAutomaticTerminationSupportEnabled:(BOOL)enabled;
+@end
+
+// NSURLResponse: URL, MIME type, expected length and
+// text encoding held as real values in-process.
+// suggestedFilename derives from Content-Disposition,
+// else the URL's last path component percent-decoded
+// with a MIME extension appended when it has none,
+// else "Unknown". A non-NSURL URL, empty or non-string
+// MIME type or text encoding, and an expected length
+// below NSURLResponseUnknownLength raise
+// NSInvalidArgumentException. Plain init holds nil
+// URL/MIME/encoding and the unknown length.
+#define NSURLResponseUnknownLength ((NSInteger)-1)
+@interface NSURLResponse : NSObject
+- (id)initWithURL:(NSURL *)url
+         MIMEType:(NSString *)mimeType
+expectedContentLength:(NSInteger)length
+ textEncodingName:(NSString *)name;
+- (NSURL *)URL;
+- (NSString *)MIMEType;
+- (NSInteger)expectedContentLength;
+- (NSString *)textEncodingName;
+- (NSString *)suggestedFilename;
+@end
+
+// NSHTTPURLResponse: status code and header fields
+// held as real values in-process. MIMEType,
+// textEncodingName and expectedContentLength derive
+// from the Content-Type (with charset) and
+// Content-Length headers; a bad or missing length is
+// NSURLResponseUnknownLength. Header lookup is
+// case-insensitive with nil when absent, and
+// allHeaderFields is a fresh dictionary each call.
+// A non-NSURL URL, non-string HTTP version,
+// non-dictionary headerFields, or non-string header
+// name or value raises NSInvalidArgumentException.
+@interface NSHTTPURLResponse : NSURLResponse
++ (NSString *)localizedStringForStatusCode:(NSInteger)statusCode;
+- (id)initWithURL:(NSURL *)url
+       statusCode:(NSInteger)statusCode
+      HTTPVersion:(NSString *)httpVersion
+     headerFields:(NSDictionary *)headerFields;
+- (NSInteger)statusCode;
+- (NSDictionary *)allHeaderFields;
+- (NSString *)valueForHTTPHeaderField:(NSString *)field;
+@end
+
+// NSCachedURLResponse: response, data, userInfo and
+// storagePolicy held as real values in-process. A
+// non-NSURLResponse response, non-NSData data,
+// non-dictionary userInfo, or a storagePolicy outside
+// 0-2 raises NSInvalidArgumentException. The
+// two-argument init holds nil userInfo with policy
+// Allowed; plain init holds nil response, data and
+// userInfo with policy Allowed.
+typedef NSUInteger NSURLCacheStoragePolicy;
+enum {
+    NSURLCacheStorageAllowed = 0,
+    NSURLCacheStorageAllowedInMemoryOnly = 1,
+    NSURLCacheStorageNotAllowed = 2
+};
+@interface NSCachedURLResponse : NSObject
+- (id)initWithResponse:(NSURLResponse *)response
+                  data:(NSData *)data;
+- (id)initWithResponse:(NSURLResponse *)response
+                  data:(NSData *)data
+              userInfo:(NSDictionary *)userInfo
+         storagePolicy:(NSURLCacheStoragePolicy)storagePolicy;
+- (NSURLResponse *)response;
+- (NSData *)data;
+- (NSDictionary *)userInfo;
+- (NSURLCacheStoragePolicy)storagePolicy;
+@end
+
+// NSURLCache: capacities, disk path and cached
+// responses held as real values in-process keyed
+// by request URL. A negative capacity, a
+// non-string disk path, a non-NSURL directory URL,
+// a nil or non-NSURLRequest request, or a nil or
+// non-NSCachedURLResponse cached response raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil disk path and directory URL are held as
+// none. Plain init holds the default capacities
+// and no entries.
+@class NSURLRequest;
+@interface NSURLCache : NSObject
++ (NSURLCache *)sharedURLCache;
++ (void)setSharedURLCache:(NSURLCache *)cache;
+- (id)initWithMemoryCapacity:(NSUInteger)memoryCapacity
+                diskCapacity:(NSUInteger)diskCapacity
+                    diskPath:(NSString *)path;
+- (id)initWithMemoryCapacity:(NSUInteger)memoryCapacity
+                diskCapacity:(NSUInteger)diskCapacity
+                directoryURL:(NSURL *)url;
+- (NSUInteger)memoryCapacity;
+- (void)setMemoryCapacity:(NSUInteger)memoryCapacity;
+- (NSUInteger)diskCapacity;
+- (void)setDiskCapacity:(NSUInteger)diskCapacity;
+- (NSUInteger)currentMemoryUsage;
+- (NSUInteger)currentDiskUsage;
+- (NSCachedURLResponse *)cachedResponseForRequest:
+    (NSURLRequest *)request;
+- (void)storeCachedResponse:(NSCachedURLResponse *)cachedResponse
+                 forRequest:(NSURLRequest *)request;
+- (void)removeCachedResponseForRequest:
+    (NSURLRequest *)request;
+- (void)removeAllCachedResponses;
+@end
+
+// NSURLSessionConfiguration: identifier, flags,
+// timeouts, connection limit, headers, storages,
+// policies, service and multipath types, TLS
+// bounds, shared container, proxy dictionary and
+// protocol classes held as real values in-process.
+// A nil or non-string background identifier, a
+// negative or NaN timeout, a negative connection
+// limit, an out-of-range policy, service,
+// multipath or TLS value, a non-dictionary
+// headers or proxy value, a non-string header
+// name or shared container, a wrong-type storage,
+// or a non-array protocol classes value raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil headers, storages, shared container, proxy
+// dictionary and protocol classes are held as
+// none or empty. Plain init holds the default
+// configuration.
+@class NSHTTPCookieStorage;
+@class NSURLCache;
+@class NSURLCredentialStorage;
+typedef NSUInteger NSURLRequestCachePolicy;
+enum {
+    NSURLRequestUseProtocolCachePolicy = 0,
+    NSURLRequestReloadIgnoringLocalCacheData = 1,
+    NSURLRequestReturnCacheDataElseLoad = 2,
+    NSURLRequestReturnCacheDataDontLoad = 3,
+    NSURLRequestReloadIgnoringLocalAndRemoteCacheData = 4,
+    NSURLRequestReloadRevalidatingCacheData = 5
+};
+typedef NSUInteger NSURLRequestNetworkServiceType;
+enum {
+    NSURLNetworkServiceTypeDefault = 0,
+    NSURLNetworkServiceTypeVoIP = 1,
+    NSURLNetworkServiceTypeVideo = 2,
+    NSURLNetworkServiceTypeBackground = 3,
+    NSURLNetworkServiceTypeVoice = 4,
+    NSURLNetworkServiceTypeResponsiveData = 5,
+    NSURLNetworkServiceTypeAVStreaming = 6,
+    NSURLNetworkServiceTypeResponsiveAV = 7,
+    NSURLNetworkServiceTypeCallSignaling = 8
+};
+typedef NSInteger NSURLSessionMultipathServiceType;
+enum {
+    NSURLSessionMultipathServiceTypeNone = 0,
+    NSURLSessionMultipathServiceTypeHandover = 1,
+    NSURLSessionMultipathServiceTypeInteractive = 2,
+    NSURLSessionMultipathServiceTypeAggregate = 3
+};
+typedef unsigned short tls_protocol_version_t;
+enum {
+    tls_protocol_version_TLSv10 = 769,
+    tls_protocol_version_TLSv11 = 770,
+    tls_protocol_version_TLSv12 = 771,
+    tls_protocol_version_TLSv13 = 772
+};
+@interface NSURLSessionConfiguration : NSObject
++ (NSURLSessionConfiguration *)defaultSessionConfiguration;
++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
++ (NSURLSessionConfiguration *)
+    backgroundSessionConfigurationWithIdentifier:
+        (NSString *)identifier;
+- (NSString *)identifier;
+- (BOOL)allowsCellularAccess;
+- (void)setAllowsCellularAccess:(BOOL)allows;
+- (BOOL)waitsForConnectivity;
+- (void)setWaitsForConnectivity:(BOOL)waits;
+- (double)timeoutIntervalForRequest;
+- (void)setTimeoutIntervalForRequest:(double)timeout;
+- (double)timeoutIntervalForResource;
+- (void)setTimeoutIntervalForResource:(double)timeout;
+- (NSInteger)HTTPMaximumConnectionsPerHost;
+- (void)setHTTPMaximumConnectionsPerHost:(NSInteger)maximum;
+- (NSDictionary *)HTTPAdditionalHeaders;
+- (void)setHTTPAdditionalHeaders:(NSDictionary *)headers;
+- (NSHTTPCookieStorage *)HTTPCookieStorage;
+- (void)setHTTPCookieStorage:(NSHTTPCookieStorage *)storage;
+- (NSURLCache *)URLCache;
+- (void)setURLCache:(NSURLCache *)cache;
+- (NSURLCredentialStorage *)URLCredentialStorage;
+- (void)setURLCredentialStorage:
+    (NSURLCredentialStorage *)storage;
+- (NSHTTPCookieAcceptPolicy)HTTPCookieAcceptPolicy;
+- (void)setHTTPCookieAcceptPolicy:
+    (NSHTTPCookieAcceptPolicy)policy;
+- (NSURLRequestCachePolicy)requestCachePolicy;
+- (void)setRequestCachePolicy:
+    (NSURLRequestCachePolicy)policy;
+- (NSURLRequestNetworkServiceType)networkServiceType;
+- (void)setNetworkServiceType:
+    (NSURLRequestNetworkServiceType)type;
+- (BOOL)sessionSendsLaunchEvents;
+- (void)setSessionSendsLaunchEvents:(BOOL)sends;
+- (BOOL)discretionary;
+- (void)setDiscretionary:(BOOL)discretionary;
+- (NSURLSessionMultipathServiceType)multipathServiceType;
+- (void)setMultipathServiceType:
+    (NSURLSessionMultipathServiceType)type;
+- (tls_protocol_version_t)TLSMinimumSupportedProtocolVersion;
+- (void)setTLSMinimumSupportedProtocolVersion:
+    (tls_protocol_version_t)version;
+- (tls_protocol_version_t)TLSMaximumSupportedProtocolVersion;
+- (void)setTLSMaximumSupportedProtocolVersion:
+    (tls_protocol_version_t)version;
+- (BOOL)HTTPShouldSetCookies;
+- (void)setHTTPShouldSetCookies:(BOOL)should;
+- (NSString *)sharedContainerIdentifier;
+- (void)setSharedContainerIdentifier:(NSString *)identifier;
+- (NSDictionary *)connectionProxyDictionary;
+- (void)setConnectionProxyDictionary:
+    (NSDictionary *)dictionary;
+- (NSArray *)protocolClasses;
+- (void)setProtocolClasses:(NSArray *)classes;
+- (BOOL)shouldUseExtendedBackgroundIdleMode;
+- (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
+@end
+
+// NSBundleResourceRequest: tags, bundle,
+// loading priority, accessing state and
+// progress held as real values in-process.
+// Plain init holds no tags, no bundle,
+// priority 0.5 and not accessing; tags init
+// deduplicates by name; bundle init holds
+// the real bundle, with the main bundle
+// when none held. There is no on-demand
+// pack download in-process, so begin and
+// conditionally-begin only move accessing
+// state and answer completion at once, and
+// end clears it. A nil or non-NSSet tags
+// argument, a non-string or empty tag, a
+// non-NSBundle bundle, or a non-finite or
+// out-of-range loading priority raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay.
+// Equality and hash are by identity; there
+// is no copy.
+@class NSSet;
+@class NSBundle;
+@class NSProgress;
+@interface NSBundleResourceRequest : NSObject
+- (id)initWithTags:(NSSet *)tags;
+- (id)initWithTags:(NSSet *)tags
+    bundle:(NSBundle *)bundle;
+- (NSSet *)tags;
+- (double)loadingPriority;
+- (void)setLoadingPriority:(double)priority;
+- (void)beginAccessingResourcesWithCompletionHandler:
+    (void (^)(NSError *error))handler;
+- (void)conditionallyBeginAccessingResourcesWithCompletionHandler:
+    (void (^)(BOOL resourcesAvailable))handler;
+- (void)endAccessingResources;
+- (NSProgress *)progress;
+- (NSBundle *)bundle;
+@end
+
+// NSFileVersion: URL, resolved, discardable
+// and removed state held as real values
+// in-process. Plain init holds no item,
+// unresolved, not discardable and not
+// removed; the current version holds the
+// real item URL, resolved, with the
+// localized name from its path. There is
+// no version store in-process, so other
+// and conflict versions list empty,
+// nonlocal versions answer empty,
+// persistent identifiers are never minted
+// and answer nil, and saving computer,
+// modification date and persistent
+// identifier are nil with no conflict.
+// Replace copies the held item contents
+// for real and remove marks removed
+// idempotently. A nil, non-URL or
+// non-file URL, a nil persistent
+// identifier, replace options other than
+// 0 or 1, or a non-BOOL resolved or
+// discardable raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay.
+// Equality and hash are by identity;
+// there is no copy.
+@class NSURL;
+@class NSDate;
+@interface NSFileVersion : NSObject
++ (NSArray *)otherVersionsOfItemAtURL:(NSURL *)url;
++ (NSArray *)unresolvedConflictVersionsOfItemAtURL:
+    (NSURL *)url;
++ (NSFileVersion *)currentVersionOfItemAtURL:
+    (NSURL *)url;
++ (NSFileVersion *)versionOfItemAtURL:(NSURL *)url
+    forPersistentIdentifier:(id)identifier;
++ (BOOL)removeOtherVersionsOfItemAtURL:(NSURL *)url
+    error:(NSError **)error;
+- (NSURL *)URL;
+- (NSString *)localizedName;
+- (NSString *)localizedNameOfSavingComputer;
+- (NSDate *)modificationDate;
+- (id)persistentIdentifier;
+- (BOOL)isResolved;
+- (void)setResolved:(BOOL)resolved;
+- (BOOL)isConflict;
+- (BOOL)isDiscardable;
+- (void)setDiscardable:(BOOL)discardable;
+- (BOOL)replaceItemAtURL:(NSURL *)url
+    options:(NSUInteger)options
+    error:(NSError **)error;
+- (BOOL)removeAndReturnError:(NSError **)error;
+@end
+
+// NSPort: validity, delegate and scheduled
+// run-loop modes held as real values
+// in-process. Plain init and the port factory
+// hold a valid port with no delegate and no
+// scheduled modes; scheduling is deduplicated
+// and removing clears the run-loop entry;
+// invalidate is idempotent. There is no port
+// transport in-process, so sendBeforeDate
+// delivers nothing, fires no delegate callback
+// and answers NO, and reserved space is zero.
+// A nil or non-NSRunLoop run loop, a nil,
+// non-string or empty mode, a nil or
+// non-NSDate date, non-array components, a
+// non-NSPort sender, or a negative reserved
+// length raises NSInvalidArgumentException;
+// nothing is coerced or stored and old values
+// stay. Equality and hash are by identity;
+// there is no copy.
+@class NSRunLoop;
+@class NSDate;
+@protocol NSPortDelegate
+@end
+@interface NSPort : NSObject
++ (NSPort *)port;
+- (BOOL)isValid;
+- (void)invalidate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (BOOL)sendBeforeDate:(NSDate *)limitDate
+    msgid:(NSUInteger)msgID
+    components:(NSArray *)components
+    from:(NSPort *)receivePort
+    reserved:(NSUInteger)headerSpaceReserved;
+- (NSUInteger)reservedSpaceLength;
+@end
+
+// NSMachPort: mach port name, validity,
+// delegate and scheduled run-loop modes
+// held as real values in-process. Plain
+// init holds valid with no mach name;
+// initWithMachPort and the factories hold
+// the real mach_port_t name, name 0 holds
+// invalid, deallocate options 0 to 3. No
+// kernel port is minted or looked up and
+// there is no port transport in-process,
+// so sendBeforeDate delivers nothing and
+// reserved space is zero. Invalidate is
+// idempotent and keeps the name. A
+// negative or over-mach_port_t name, a
+// non-integer name, or options outside
+// 0 to 3 raises NSInvalidArgumentException;
+// nothing is coerced or stored and old
+// values stay. Equality and hash are by
+// identity; there is no copy.
+@interface NSMachPort : NSPort
++ (NSMachPort *)portWithMachPort:(unsigned int)machPort;
++ (NSMachPort *)portWithMachPort:(unsigned int)machPort
+    options:(NSUInteger)options;
+- (id)initWithMachPort:(unsigned int)machPort;
+- (id)initWithMachPort:(unsigned int)machPort
+    options:(NSUInteger)options;
+- (unsigned int)machPort;
+@end
+
+// NSMessagePort: validity, delegate and
+// scheduled run-loop modes held as real
+// values in-process. Plain init and the
+// port factory hold a valid port with no
+// delegate and no scheduled modes;
+// scheduling is deduplicated, removing
+// clears the entry, and invalidate is
+// idempotent. There is no port transport
+// in-process, so sendBeforeDate delivers
+// nothing, fires no delegate callback and
+// answers NO, and reserved space is zero.
+// A nil or non-NSRunLoop run loop, a nil,
+// non-string or empty mode, a nil or
+// non-NSDate date, non-array components, a
+// non-NSPort sender, or a negative reserved
+// length raises NSInvalidArgumentException;
+// nothing is coerced or stored and old
+// values stay. machPort and the name-server
+// selectors are not NSMessagePort selectors.
+// Equality and hash are by identity; there
+// is no copy.
+@interface NSMessagePort : NSPort
++ (NSMessagePort *)port;
+@end
+
+// NSPortNameServer: abstract base for the
+// port name servers. Registered names are
+// held as real values in-process: a
+// registered name answers its port, a
+// duplicate name is refused with the old
+// port staying, removing an absent name
+// answers NO, and names lists the held
+// names. There is no name-server service
+// or remote host in-process, so a non-nil
+// host lookup answers nil. A nil,
+// non-string or empty name, a non-string
+// host, or a nil or non-NSPort port raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and the registry
+// stays. Equality and hash are by
+// identity; there is no copy.
+@interface NSPortNameServer : NSObject
++ (NSPortNameServer *)systemDefaultPortNameServer;
+- (NSPort *)portForName:(NSString *)name;
+- (NSPort *)portForName:(NSString *)name
+    host:(NSString *)host;
+- (BOOL)registerPort:(NSPort *)port
+    name:(NSString *)name;
+- (BOOL)removePortForName:(NSString *)name;
+- (NSArray *)names;
+@end
+
+// NSMachBootstrapServer: one shared
+// registry in-process; sharedInstance
+// always answers the same server and
+// registered names are held as real
+// values. There is no bootstrap service
+// or remote host in-process, so a non-nil
+// host lookup answers nil.
+// systemDefaultPortNameServer is an
+// NSPortNameServer selector, not a
+// bootstrap-server selector, and the port
+// selectors do not leak onto the name
+// server. Invalid names, hosts and ports
+// raise NSInvalidArgumentException with
+// the registry staying. Equality and hash
+// are by identity; there is no copy.
+@interface NSMachBootstrapServer : NSPortNameServer
++ (NSMachBootstrapServer *)sharedInstance;
+@end
+
+// NSMessagePortNameServer: one shared
+// registry in-process, and the system
+// default name server in-process because
+// no other name service exists here. Its
+// registry is its own, apart from the
+// bootstrap server. Registered names are
+// held as real values; a non-nil host
+// lookup answers nil with no name service
+// or remote host in-process. Invalid
+// names, hosts and ports (including a
+// name-server port) raise
+// NSInvalidArgumentException with the
+// registry staying. The port selectors
+// do not leak onto the name server.
+// Equality and hash are by identity;
+// there is no copy.
+@interface NSMessagePortNameServer : NSPortNameServer
++ (NSMessagePortNameServer *)sharedInstance;
+@end
+
+// NSDistributedLock: path, held state and
+// lock date held as real values in-process
+// with contention by path across lock
+// objects in this process; no lock
+// directory is created on disk and no
+// other process is arbitrated with. Plain
+// init holds no path and no lock, and
+// lock operations with no path held
+// raise. initWithPath: and lockWithPath:
+// hold the validated non-empty path
+// unlocked. tryLock holds the lock and
+// its date only when no lock object at
+// the same path holds it, answering false
+// otherwise; unlock releases this object
+// hold and breakLock breaks every hold at
+// the path. lockDate answers the held
+// date at the path or nil when unlocked.
+// Nil, non-string or empty paths raise
+// NSInvalidArgumentException with old
+// values staying. Lock selectors do not
+// leak onto ports and port selectors do
+// not leak onto the lock. Equality and
+// hash are by identity; there is no copy.
+@interface NSDistributedLock : NSObject
++ (NSDistributedLock *)lockWithPath:(NSString *)path;
+- (id)initWithPath:(NSString *)path;
+- (BOOL)tryLock;
+- (void)unlock;
+- (void)breakLock;
+- (NSDate *)lockDate;
+@end
+
+// NSPortCoder: receive port, send port,
+// components and encoded port objects held
+// as real values in-process. Plain init
+// holds no ports and no components;
+// initWithReceivePort:sendPort:components:
+// and the factory hold the validated ports
+// and a copy of the components.
+// encodePortObject: holds the port in
+// order and decodePortObject answers held
+// ports back FIFO, nil when none. isBycopy
+// and isByref answer false, connection
+// answers nil with no NSConnection created,
+// and dispatch clears the components and
+// encoded ports with no port message sent
+// or received in-process. A non-NSPort
+// port, non-array components, or a
+// component neither NSData nor NSPort
+// raises NSInvalidArgumentException with
+// old values staying. Coder selectors do
+// not leak onto ports and port selectors
+// do not leak onto the coder. Equality and
+// hash are by identity; there is no copy.
+@class NSConnection;
+@interface NSPortCoder : NSObject
++ (NSPortCoder *)portCoderWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort
+    components:(NSArray *)components;
+- (id)initWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort
+    components:(NSArray *)components;
+- (NSConnection *)connection;
+- (void)encodePortObject:(NSPort *)port;
+- (NSPort *)decodePortObject;
+- (BOOL)isBycopy;
+- (BOOL)isByref;
+- (void)dispatch;
+@end
+
+// NSDistantObject: target or local object
+// and proxy protocol held as real values
+// in-process. Plain init and initWithCoder:
+// hold no target; initWithTarget:connection:,
+// initWithLocal:connection: and the proxy
+// factories hold the validated object.
+// setProtocolForProxy: holds or clears the
+// protocol. connectionForProxy answers nil
+// with no NSConnection created and no
+// message forwarded anywhere. A nil target,
+// a non-nil connection, or a non-object
+// value raises NSInvalidArgumentException
+// with old values staying. Proxy selectors
+// do not leak onto other objects and their
+// selectors do not leak onto the proxy.
+// Equality and hash are by identity; there
+// is no copy.
+@interface NSDistantObject : NSObject
++ (NSDistantObject *)proxyWithTarget:(id)target
+    connection:(NSConnection *)connection;
++ (NSDistantObject *)proxyWithLocal:(id)local
+    connection:(NSConnection *)connection;
+- (id)initWithTarget:(id)target
+    connection:(NSConnection *)connection;
+- (id)initWithLocal:(id)local
+    connection:(NSConnection *)connection;
+- (id)initWithCoder:(NSCoder *)coder;
+- (void)setProtocolForProxy:(void *)protocol;
+- (NSConnection *)connectionForProxy;
+@end
+
+// NSConnection: receive and send ports,
+// root object, delegate, request modes
+// and timeouts held as real values
+// in-process. Plain init holds no ports,
+// no root object and no delegate, with
+// the default request mode and zero
+// timeouts, and is valid.
+// initWithReceivePort:sendPort: and the
+// factory hold the validated ports.
+// setRootObject: and setDelegate: hold
+// or clear, addRequestMode: and
+// removeRequestMode: hold modes without
+// duplicates, and setRequestTimeout: and
+// setReplyTimeout: hold finite
+// non-negative seconds. invalidate makes
+// isValid false and re-init restores
+// validity. No port message is sent or
+// received and no distant object is
+// vended. A non-NSPort port, a non-object
+// root or delegate, a bad timeout, or a
+// bad request mode raises
+// NSInvalidArgumentException with old
+// values staying. Connection selectors
+// do not leak onto ports and port
+// selectors do not leak onto the
+// connection. Equality and hash are by
+// identity; there is no copy.
+@interface NSConnection : NSObject
++ (NSConnection *)connectionWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort;
+- (id)initWithReceivePort:(NSPort *)receivePort
+    sendPort:(NSPort *)sendPort;
+- (NSPort *)receivePort;
+- (NSPort *)sendPort;
+- (id)rootObject;
+- (void)setRootObject:(id)rootObject;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSArray *)requestModes;
+- (void)addRequestMode:(NSString *)mode;
+- (void)removeRequestMode:(NSString *)mode;
+- (double)requestTimeout;
+- (void)setRequestTimeout:(double)timeout;
+- (double)replyTimeout;
+- (void)setReplyTimeout:(double)timeout;
+- (BOOL)isValid;
+- (void)invalidate;
+@end
+
+// NSProtocolChecker: target and protocol
+// held as real values in-process. Plain
+// init holds no target and no protocol.
+// initWithTarget:protocol: and the factory
+// hold the validated target and protocol,
+// answered back by target and protocol.
+// No message is checked against the
+// protocol or forwarded to the target.
+// A nil or non-object target or protocol
+// raises NSInvalidArgumentException with
+// old values staying. Checker selectors
+// do not leak onto other objects and
+// their selectors do not leak onto the
+// checker. Equality and hash are by
+// identity; there is no copy.
+@interface NSProtocolChecker : NSObject
++ (NSProtocolChecker *)protocolCheckerWithTarget:(id)target
+    protocol:(void *)protocol;
+- (id)initWithTarget:(id)target
+    protocol:(void *)protocol;
+- (id)target;
+- (void *)protocol;
+@end
+
+// NSDistantObjectRequest: reply exception
+// held as a real value in-process. Plain
+// init holds no reply exception and has
+// not replied; connection, conversation
+// and invocation answer nil with no
+// connection or invocation created.
+// replyWithException: holds a nil or
+// object exception and marks the request
+// replied, with no reply sent anywhere.
+// A non-object exception raises
+// NSInvalidArgumentException with old
+// values staying. Request selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the request.
+// Equality and hash are by identity;
+// there is no copy.
+@interface NSDistantObjectRequest : NSObject
+- (id)connection;
+- (id)conversation;
+- (id)invocation;
+- (void)replyWithException:(NSException *)exception;
+@end
+
+// NSAttributedStringMarkdownParsingOptions:
+// flags, failure policy, interpreted syntax
+// and language code held as real values
+// in-process; no markdown is parsed
+// anywhere. Plain init holds Apple
+// defaults: extended attributes and
+// source-position attributes off, failure
+// policy 0, interpreted syntax 0, no
+// language code. Setters hold validated
+// flags, policy, syntax and an NSString-
+// or-nil language code. Out-of-range
+// policy or syntax, a non-boolean flag,
+// or a non-string or empty language code
+// raises NSInvalidArgumentException with
+// old values staying. Re-init restores
+// defaults. Option selectors do not leak
+// onto other objects and their selectors
+// do not leak onto the options. Equality
+// and hash are by identity; no copy.
+@interface NSAttributedStringMarkdownParsingOptions : NSObject
+- (BOOL)allowsExtendedAttributes;
+- (void)setAllowsExtendedAttributes:(BOOL)flag;
+- (BOOL)appliesSourcePositionAttributes;
+- (void)setAppliesSourcePositionAttributes:(BOOL)flag;
+- (NSInteger)failurePolicy;
+- (void)setFailurePolicy:(NSInteger)policy;
+- (NSInteger)interpretedSyntax;
+- (void)setInterpretedSyntax:(NSInteger)syntax;
+- (NSString *)languageCode;
+- (void)setLanguageCode:(NSString *)code;
+@end
+
+// NSClassDescription: described class and
+// registered description/class pair held
+// as real values in-process; no scripting
+// suite is loaded and no class is
+// introspected anywhere. Plain init holds
+// no described class and no registration.
+// initWithFor: and initWithForClass: hold
+// the validated described class.
+// attributeKeys, toOneRelationshipKeys
+// and toManyRelationshipKeys answer real
+// empty arrays. inverseForRelationshipKey:
+// answers nil for a valid key, as no
+// inverse is held. register:for: holds
+// the validated pair;
+// invalidateClassDescriptionCache clears
+// the held registration. Nil or non-object
+// class or description, or a non-string
+// or empty key, raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears described
+// and registration. Description selectors
+// do not leak onto other objects and their
+// selectors do not leak onto the
+// description. Equality and hash are by
+// identity; no copy.
+@interface NSClassDescription : NSObject
+- (id)initWithFor:(id)describedClass;
+- (id)initWithForClass:(id)describedClass;
+- (NSArray *)attributeKeys;
+- (NSArray *)toOneRelationshipKeys;
+- (NSArray *)toManyRelationshipKeys;
+- (NSString *)inverseForRelationshipKey:(NSString *)key;
+- (void)register:(NSClassDescription *)description for:(id)describedClass;
+- (void)invalidateClassDescriptionCache;
+@end
+
+// NSSocketPort: protocol family, socket
+// type, protocol, socket descriptor and
+// address bytes held as real values
+// in-process; no socket is created, bound,
+// connected or closed. Plain init and the
+// port factory hold valid TCP-shaped
+// defaults with no descriptor and no
+// address. initWithTCPPort: and
+// initRemoteWithTCPPort:host: hold the
+// sockaddr_in bytes for the validated
+// uint16 port, the remote form needing a
+// non-empty host. The family, socket-type
+// and protocol inits hold the validated
+// values with address bytes copied or nil
+// holding none, and the socket form holds
+// the descriptor as a value only. Invalid
+// family, type, protocol, address, host,
+// port or descriptor values raise
+// NSInvalidArgumentException with nothing
+// coerced or stored and old values
+// staying. Socket selectors do not leak
+// onto other ports, and machPort and the
+// name-server selectors do not leak onto
+// the socket port. Equality and hash are
+// by identity; there is no copy.
+@interface NSSocketPort : NSPort
++ (NSSocketPort *)port;
+- (id)initWithTCPPort:(unsigned short)port;
+- (id)initRemoteWithTCPPort:(unsigned short)port
+    host:(NSString *)host;
+- (id)initWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    address:(NSData *)address;
+- (id)initRemoteWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    address:(NSData *)address;
+- (id)initWithProtocolFamily:(int)family
+    socketType:(int)type
+    protocol:(int)protocol
+    socket:(int)socket;
+- (int)protocolFamily;
+- (int)socketType;
+- (int)protocol;
+- (int)socket;
+- (NSData *)address;
+@end
+
+// NSSocketPortNameServer: one shared
+// registry in-process, its own apart from
+// the bootstrap and message servers.
+// Registered names are held as real
+// values; a non-nil host lookup answers
+// nil with no socket name service or
+// remote host in-process. The name-server
+// port number is validated as uint16 then
+// ignored, as Apple documents, and
+// defaultNameServerPortNumber is held as
+// a real uint16 value. Invalid names,
+// hosts, ports (including a name-server
+// port) and out-of-range port numbers
+// raise NSInvalidArgumentException with
+// the registry staying.
+// systemDefaultPortNameServer is not a
+// socket selector, socket selectors do
+// not leak onto the other name servers,
+// and the port selectors do not leak onto
+// the name server. Equality and hash are
+// by identity; there is no copy.
+@interface NSSocketPortNameServer : NSPortNameServer
++ (NSSocketPortNameServer *)sharedInstance;
+- (NSPort *)portForName:(NSString *)name
+    host:(NSString *)host
+    nameServerPortNumber:(unsigned short)portNumber;
+- (BOOL)registerPort:(NSPort *)port
+    name:(NSString *)name
+    nameServerPortNumber:(unsigned short)portNumber;
+- (unsigned short)defaultNameServerPortNumber;
+- (void)setDefaultNameServerPortNumber:
+    (unsigned short)portNumber;
+@end
+
+// NSURLDownload: request, delegate, resume
+// data, destination, allow-overwrite,
+// deletes-file-upon-failure and cancel state
+// held as real values in-process, with no
+// download and no delegate callbacks. Plain
+// init holds no request, resume data or
+// destination and deletes file upon failure;
+// resume init holds data and path with no
+// request. No encoding MIME type can resume
+// decoded in-process. A nil or
+// non-NSURLRequest request, nil or non-NSData
+// resume data, or a nil, non-string or empty
+// path raises NSInvalidArgumentException;
+// nothing is coerced or stored and old values
+// stay. Equality and hash are by identity;
+// there is no copy.
+@class NSURLRequest;
+@protocol NSURLDownloadDelegate
+@end
+@interface NSURLDownload : NSObject
++ (BOOL)canResumeDownloadDecodedWithEncodingMIMEType:
+        (NSString *)MIMEType;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate;
+- (id)initWithResumeData:(NSData *)resumeData
+    delegate:(id)delegate
+    path:(NSString *)path;
+- (NSURLRequest *)request;
+- (NSData *)resumeData;
+- (void)setDestination:(NSString *)path
+    allowOverwrite:(BOOL)allowOverwrite;
+- (BOOL)deletesFileUponFailure;
+- (void)setDeletesFileUponFailure:(BOOL)deletes;
+- (void)cancel;
+@end
+
+// NSURLConnection: request, delegate,
+// delegate queue, start/cancel state and
+// scheduled run-loop modes held as real
+// values in-process, with no loading and no
+// delegate callbacks. Plain init holds no
+// request and is not started; initWithRequest
+// starts unless startImmediately is false;
+// the factory starts. canHandleRequest is by
+// http or https scheme, current request is
+// the original request, and synchronous send
+// loads nothing and returns no data. A nil
+// or non-NSURLRequest request, a nil or
+// non-NSOperationQueue queue, a nil run loop,
+// or a nil or non-string mode raises
+// NSInvalidArgumentException; nothing is
+// coerced or stored and old values stay. Nil
+// delegate queue is held as none. Equality
+// and hash are by identity; there is no copy.
+@class NSURLRequest;
+@class NSRunLoop;
+@class NSOperationQueue;
+@protocol NSURLConnectionDelegate
+@end
+@interface NSURLConnection : NSObject
++ (BOOL)canHandleRequest:(NSURLRequest *)request;
++ (NSURLConnection *)connectionWithRequest:
+        (NSURLRequest *)request
+    delegate:(id)delegate;
++ (NSData *)sendSynchronousRequest:
+        (NSURLRequest *)request
+    returningResponse:(NSURLResponse **)response
+    error:(NSError **)error;
++ (void)sendAsynchronousRequest:
+        (NSURLRequest *)request
+    queue:(NSOperationQueue *)queue
+    completionHandler:(id)handler;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate;
+- (id)initWithRequest:(NSURLRequest *)request
+    delegate:(id)delegate
+    startImmediately:(BOOL)startImmediately;
+- (NSURLRequest *)originalRequest;
+- (NSURLRequest *)currentRequest;
+- (void)start;
+- (void)cancel;
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)unscheduleFromRunLoop:(NSRunLoop *)runLoop
+    forMode:(NSString *)mode;
+- (void)setDelegateQueue:(NSOperationQueue *)queue;
+@end
+
+// NSURLProtocol: request, cached response,
+// client and task held as real values
+// in-process. Plain init holds none. The base
+// class claims no request or task, canonical
+// request is the request itself, cache
+// equivalence is by held URL, registered guest
+// subclasses are recorded by address, and
+// properties are real per request and key. A
+// nil or non-NSURLRequest request, a nil or
+// non-NSURLSessionTask task, a nil or
+// non-string key, a nil property value, or a
+// non-NSCachedURLResponse cached response
+// raises NSInvalidArgumentException; nothing
+// is coerced or stored and old values stay.
+// Nil cached response is held as none.
+// Equality and hash are by identity; there is
+// no copy.
+@class NSURLRequest;
+@class NSCachedURLResponse;
+@class NSURLSessionTask;
+@protocol NSURLProtocolClient
+@end
+@interface NSURLProtocol : NSObject
++ (BOOL)canInitWithRequest:(NSURLRequest *)request;
++ (NSURLRequest *)canonicalRequestForRequest:
+    (NSURLRequest *)request;
++ (BOOL)requestIsCacheEquivalent:
+        (NSURLRequest *)aRequest
+    toRequest:(NSURLRequest *)bRequest;
++ (BOOL)registerClass:(Class)protocolClass;
++ (void)unregisterClass:(Class)protocolClass;
++ (id)propertyForKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (void)setProperty:(id)value forKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (void)removePropertyForKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (BOOL)canInitWithTask:(NSURLSessionTask *)task;
+- (id)initWithRequest:(NSURLRequest *)request
+    cachedResponse:(NSCachedURLResponse *)cachedResponse
+    client:(id)client;
+- (id)initWithTask:(NSURLSessionTask *)task
+    cachedResponse:(NSCachedURLResponse *)cachedResponse
+    client:(id)client;
+- (NSURLRequest *)request;
+- (NSCachedURLResponse *)cachedResponse;
+- (id)client;
+- (NSURLSessionTask *)task;
+- (void)startLoading;
+- (void)stopLoading;
+@end
+
+// NSURLSession: configuration, delegate,
+// delegate queue, session description and the
+// task list held as real values in-process,
+// tasks recorded as the factories make them.
+// Plain init and a nil configuration hold the
+// default configuration, the same object each
+// call. A non-string session description, a
+// nil or non-NSURL URL, a nil or
+// non-NSURLRequest request, nil or non-NSData
+// resume or upload data, a nil or non-NSURL
+// file URL, a non-string stream host, a stream
+// port outside 0-65535, non-array-of-strings
+// protocols, or a non-NSURLSessionConfiguration
+// configuration raises
+// NSInvalidArgumentException; nothing is
+// coerced and no task is recorded. Nil session
+// description is held as none. Equality and
+// hash are by identity; there is no copy.
+@class NSURL;
+@class NSURLRequest;
+@class NSURLSessionTask;
+@class NSURLSessionDataTask;
+@class NSURLSessionDownloadTask;
+@class NSURLSessionUploadTask;
+@class NSURLSessionStreamTask;
+@class NSURLSessionWebSocketTask;
+@interface NSURLSession : NSObject
++ (NSURLSession *)sharedSession;
++ (NSURLSession *)sessionWithConfiguration:
+    (NSURLSessionConfiguration *)configuration;
++ (NSURLSession *)sessionWithConfiguration:
+        (NSURLSessionConfiguration *)configuration
+    delegate:(id)delegate delegateQueue:(id)queue;
+- (NSURLSessionConfiguration *)configuration;
+- (id)delegate;
+- (id)delegateQueue;
+- (NSString *)sessionDescription;
+- (void)setSessionDescription:(NSString *)description;
+- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url;
+- (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDataTask *)dataTaskWithRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionDataTask *)dataTaskWithRequest:
+        (NSURLRequest *)request
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:
+    (NSURL *)url;
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:
+        (NSURL *)url
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionDownloadTask *)downloadTaskWithRequest:
+        (NSURLRequest *)request
+    completionHandler:(id)completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:
+    (NSData *)resumeData;
+- (NSURLSessionDownloadTask *)downloadTaskWithResumeData:
+        (NSData *)resumeData
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromData:(NSData *)bodyData;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromData:(NSData *)bodyData
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromFile:(NSURL *)fileURL;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:
+        (NSURLRequest *)request
+    fromFile:(NSURL *)fileURL
+    completionHandler:(id)completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithStreamedRequest:
+    (NSURLRequest *)request;
+- (NSURLSessionStreamTask *)streamTaskWithHostName:
+        (NSString *)hostname
+    port:(NSInteger)port;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:
+    (NSURL *)url;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:
+        (NSURL *)url
+    protocols:(NSArray *)protocols;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:
+    (NSURLRequest *)request;
+- (void)getTasksWithCompletionHandler:(id)completionHandler;
+- (void)getAllTasksWithCompletionHandler:(id)completionHandler;
+- (void)finishTasksAndInvalidate;
+- (void)invalidateAndCancel;
+- (void)resetWithCompletionHandler:(id)completionHandler;
+- (void)flushWithCompletionHandler:(id)completionHandler;
+@end
+
+// NSURLSessionTask: identifier, request,
+// response, error, state, byte counts,
+// description, priority, earliest begin date,
+// progress and delegate held as real values
+// in-process, recorded by the session. A
+// non-string task description, a priority
+// outside 0.0-1.0 or NaN, a non-NSDate begin
+// date, a negative maximum message size, a
+// close code outside 1000-4999, a non-NSData
+// close reason, or a nil or
+// non-NSURLSessionWebSocketMessage message
+// raises NSInvalidArgumentException; nothing
+// is coerced. Nil description, begin date and
+// close reason are held as none. Plain init
+// is suspended with no request, response or
+// error, zero counts, unknown expected counts
+// and priority 0.5. Equality and hash are by
+// identity; there is no copy.
+@class NSURLSessionWebSocketMessage;
+typedef NSInteger NSURLSessionTaskState;
+enum {
+    NSURLSessionTaskStateRunning = 0,
+    NSURLSessionTaskStateSuspended = 1,
+    NSURLSessionTaskStateCanceling = 2,
+    NSURLSessionTaskStateCompleted = 3
+};
+@interface NSURLSessionTask : NSObject
+- (NSUInteger)taskIdentifier;
+- (NSURLRequest *)originalRequest;
+- (NSURLRequest *)currentRequest;
+- (NSURLResponse *)response;
+- (NSError *)error;
+- (NSURLSessionTaskState)state;
+- (long long)countOfBytesSent;
+- (long long)countOfBytesReceived;
+- (long long)countOfBytesExpectedToSend;
+- (long long)countOfBytesExpectedToReceive;
+- (NSString *)taskDescription;
+- (void)setTaskDescription:(NSString *)description;
+- (float)priority;
+- (void)setPriority:(float)priority;
+- (NSDate *)earliestBeginDate;
+- (void)setEarliestBeginDate:(NSDate *)date;
+- (NSProgress *)progress;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)resume;
+- (void)suspend;
+- (void)cancel;
+@end
+@interface NSURLSessionDataTask : NSURLSessionTask
+@end
+@interface NSURLSessionDownloadTask : NSURLSessionTask
+- (void)cancelByProducingResumeData:(id)completionHandler;
+@end
+@interface NSURLSessionUploadTask : NSURLSessionDataTask
+@end
+@interface NSURLSessionStreamTask : NSURLSessionTask
+- (void)captureStreams;
+- (void)startSecureConnection;
+- (void)stopSecureConnection;
+- (void)closeRead;
+- (void)closeWrite;
+- (void)readDataOfMinLength:(NSUInteger)minLength
+                  maxLength:(NSUInteger)maxLength
+                    timeout:(double)timeout
+          completionHandler:(id)completionHandler;
+- (void)writeData:(NSData *)data
+          timeout:(double)timeout
+completionHandler:(id)completionHandler;
+@end
+@interface NSURLSessionWebSocketTask : NSURLSessionTask
+- (NSInteger)maximumMessageSize;
+- (void)setMaximumMessageSize:(NSInteger)size;
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message
+  completionHandler:(id)completionHandler;
+- (void)receiveMessageWithCompletionHandler:(id)handler;
+- (void)cancelWithCloseCode:(NSInteger)code
+                     reason:(NSData *)reason;
+- (NSInteger)closeCode;
+- (NSData *)closeReason;
+@end
+
+// NSURLSessionTaskTransactionMetrics: request,
+// response, protocol name, phase dates, fetch
+// type, connection flags and byte counts held
+// as real values in-process, recorded by the
+// session for one transaction. There is no
+// public initializer or setter taking values,
+// so no argument is accepted or coerced; plain
+// init holds no request or response, no
+// protocol name, no phase dates, fetch type 0,
+// all flags false and zero byte counts. Phase
+// dates are fresh objects each call over the
+// held values.
+typedef NSInteger NSURLSessionTaskMetricsResourceFetchType;
+enum {
+    NSURLSessionTaskMetricsResourceFetchTypeUnknown = 0,
+    NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad = 1,
+    NSURLSessionTaskMetricsResourceFetchTypeServerPush = 2,
+    NSURLSessionTaskMetricsResourceFetchTypeLocalCache = 3
+};
+@interface NSURLSessionTaskTransactionMetrics : NSObject
+- (NSURLRequest *)request;
+- (NSURLResponse *)response;
+- (NSString *)networkProtocolName;
+- (NSDate *)fetchStartDate;
+- (NSDate *)domainLookupStartDate;
+- (NSDate *)domainLookupEndDate;
+- (NSDate *)connectStartDate;
+- (NSDate *)connectEndDate;
+- (NSDate *)secureConnectionStartDate;
+- (NSDate *)secureConnectionEndDate;
+- (NSDate *)requestStartDate;
+- (NSDate *)requestEndDate;
+- (NSDate *)responseStartDate;
+- (NSDate *)responseEndDate;
+- (NSURLSessionTaskMetricsResourceFetchType)resourceFetchType;
+- (BOOL)isProxyConnection;
+- (BOOL)isReusedConnection;
+- (BOOL)isMultipath;
+- (BOOL)isCellular;
+- (BOOL)isExpensive;
+- (BOOL)isConstrained;
+- (long long)requestHeaderBytesSent;
+- (long long)requestBodyBytesSent;
+- (long long)requestBodyBytesBeforeEncoding;
+- (long long)responseHeaderBytesReceived;
+- (long long)responseBodyBytesReceived;
+- (long long)responseBodyBytesAfterDecoding;
+@end
+
+// NSURLSessionTaskMetrics: task interval,
+// redirect count and transaction metrics held
+// as real values in-process, recorded by the
+// session when a task finishes. There is no
+// public initializer or setter taking values,
+// so no argument is accepted or coerced; plain
+// init holds a zero interval, zero redirects
+// and no transactions. The interval and the
+// transaction array are fresh objects each
+// call over the held values.
+@interface NSURLSessionTaskMetrics : NSObject
+- (NSDateInterval *)taskInterval;
+- (NSUInteger)redirectCount;
+- (NSArray *)transactionMetrics;
+@end
+
+// NSURLSessionWebSocketMessage: type and payload
+// held as real values in-process, data kind 0
+// holding NSData and string kind 1 holding the
+// string, the other payload nil. Nil or
+// non-NSData data and nil or non-string string
+// raise NSInvalidArgumentException; nothing is
+// coerced. Plain init is a data message with no
+// payload.
+typedef NSInteger NSURLSessionWebSocketMessageType;
+enum {
+    NSURLSessionWebSocketMessageTypeData = 0,
+    NSURLSessionWebSocketMessageTypeString = 1
+};
+@interface NSURLSessionWebSocketMessage : NSObject
+- (id)initWithData:(NSData *)data;
+- (id)initWithString:(NSString *)string;
+- (NSURLSessionWebSocketMessageType)type;
+- (NSData *)data;
+- (NSString *)string;
+@end
+
+// NSURLCredential: user, password and persistence
+// held as real values in-process. A nil password is
+// no password; an empty password is a password. A
+// nil or non-string user, a non-string password, or
+// persistence outside 0-3 raises
+// NSInvalidArgumentException. The identity form
+// holds certificates in a fresh array each call;
+// there is no SecIdentity or SecTrust model, so
+// identity is nil and the trust form is the plain
+// default. Plain init holds an empty user, no
+// password and persistence None. The password never
+// appears in description.
+typedef NSUInteger NSURLCredentialPersistence;
+enum {
+    NSURLCredentialPersistenceNone = 0,
+    NSURLCredentialPersistenceForSession = 1,
+    NSURLCredentialPersistencePermanent = 2,
+    NSURLCredentialPersistenceSynchronizable = 3
+};
+@interface NSURLCredential : NSObject
++ (NSURLCredential *)credentialWithUser:(NSString *)user
+                               password:(NSString *)password
+                            persistence:(NSURLCredentialPersistence)persistence;
++ (NSURLCredential *)credentialWithIdentity:(id)identity
+                               certificates:(NSArray *)certificates
+                                persistence:(NSURLCredentialPersistence)persistence;
++ (NSURLCredential *)credentialForTrust:(id)trust;
+- (id)initWithUser:(NSString *)user
+          password:(NSString *)password
+       persistence:(NSURLCredentialPersistence)persistence;
+- (id)initWithIdentity:(id)identity
+          certificates:(NSArray *)certificates
+           persistence:(NSURLCredentialPersistence)persistence;
+- (id)initWithTrust:(id)trust;
+- (NSString *)user;
+- (NSString *)password;
+- (BOOL)hasPassword;
+- (NSURLCredentialPersistence)persistence;
+- (NSArray *)certificates;
+- (id)identity;
+@end
+
+// NSURLProtectionSpace: host, port, protocol or
+// proxy type, realm and authenticationMethod held
+// as real values in-process. A nil or non-string
+// host, protocol, proxy type or authentication
+// method, a non-string realm, or a port outside
+// 0-65535 raises NSInvalidArgumentException; a nil
+// realm is no realm. The proxy form holds protocol
+// nil with proxyType set and isProxy YES.
+// receivesCredentialSecurely only for https, direct
+// or proxy. No SecTrust model: serverTrust is nil
+// and distinguishedNames a fresh empty array. Plain
+// init holds empty host, protocol and method, port
+// 0. Authentication method and proxy type constants
+// are the usual string values.
+#define NSURLAuthenticationMethodDefault \
+    @"NSURLAuthenticationMethodDefault"
+#define NSURLAuthenticationMethodHTTPBasic \
+    @"NSURLAuthenticationMethodHTTPBasic"
+#define NSURLAuthenticationMethodHTTPDigest \
+    @"NSURLAuthenticationMethodHTTPDigest"
+#define NSURLAuthenticationMethodHTMLForm \
+    @"NSURLAuthenticationMethodHTMLForm"
+#define NSURLAuthenticationMethodNegotiate \
+    @"NSURLAuthenticationMethodNegotiate"
+#define NSURLAuthenticationMethodNTLM \
+    @"NSURLAuthenticationMethodNTLM"
+#define NSURLAuthenticationMethodClientCertificate \
+    @"NSURLAuthenticationMethodClientCertificate"
+#define NSURLAuthenticationMethodServerTrust \
+    @"NSURLAuthenticationMethodServerTrust"
+#define NSURLProtectionSpaceHTTP @"http"
+#define NSURLProtectionSpaceHTTPS @"https"
+#define NSURLProtectionSpaceFTP @"ftp"
+#define NSURLProtectionSpaceHTTPProxy @"http"
+#define NSURLProtectionSpaceHTTPSProxy @"https"
+#define NSURLProtectionSpaceFTPProxy @"ftp"
+#define NSURLProtectionSpaceSOCKSProxy @"socks"
+@interface NSURLProtectionSpace : NSObject
+- (id)initWithHost:(NSString *)host
+              port:(NSInteger)port
+          protocol:(NSString *)protocol
+             realm:(NSString *)realm
+authenticationMethod:(NSString *)authenticationMethod;
+- (id)initWithProxyHost:(NSString *)host
+                   port:(NSInteger)port
+                   type:(NSString *)type
+                  realm:(NSString *)realm
+   authenticationMethod:(NSString *)authenticationMethod;
+- (NSString *)host;
+- (NSInteger)port;
+- (NSString *)protocol;
+- (NSString *)realm;
+- (NSString *)authenticationMethod;
+- (BOOL)isProxy;
+- (NSString *)proxyType;
+- (BOOL)receivesCredentialSecurely;
+- (id)serverTrust;
+- (NSArray *)distinguishedNames;
+@end
+
+// NSURLAuthenticationChallenge: protectionSpace,
+// proposedCredential, previousFailureCount,
+// failureResponse and error held as real values
+// in-process. A nil or non-NSURLProtectionSpace
+// space, a non-NSURLCredential proposed credential,
+// a negative failure count, a non-NSURLResponse
+// failure response or a non-NSError error raises
+// NSInvalidArgumentException; nothing is coerced.
+// Nil proposed credential, failure response and
+// error are held as none. The sender argument is
+// not retained; sender answers a fresh sender
+// object. Plain init holds no space, credential,
+// response or error and zero failures.
+@class NSURLAuthenticationChallenge;
+@protocol NSURLAuthenticationChallengeSender
+- (void)useCredential:(NSURLCredential *)credential
+    forAuthenticationChallenge:
+        (NSURLAuthenticationChallenge *)challenge;
+- (void)continueWithoutCredentialForAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)cancelAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)performDefaultHandlingForAuthenticationChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+- (void)rejectProtectionSpaceAndContinueWithChallenge:
+    (NSURLAuthenticationChallenge *)challenge;
+@end
+@interface NSURLAuthenticationChallenge : NSObject
+- (id)initWithProtectionSpace:
+        (NSURLProtectionSpace *)space
+          proposedCredential:
+        (NSURLCredential *)proposedCredential
+        previousFailureCount:(NSInteger)previousFailureCount
+             failureResponse:(NSURLResponse *)failureResponse
+                       error:(NSError *)error
+                      sender:(id)sender;
+- (NSURLProtectionSpace *)protectionSpace;
+- (NSURLCredential *)proposedCredential;
+- (NSInteger)previousFailureCount;
+- (NSURLResponse *)failureResponse;
+- (NSError *)error;
+- (id)sender;
+@end
+
+// NSURLCredentialStorage: credentials and defaults
+// held as real values in-process keyed by
+// protection space equality and credential user.
+// A nil or non-NSURLProtectionSpace space, a nil
+// or non-NSURLCredential credential, or
+// non-dictionary remove options raises
+// NSInvalidArgumentException; nothing is coerced.
+// A nil default credential clears the default.
+// Plain init is empty storage.
+@interface NSURLCredentialStorage : NSObject
++ (NSURLCredentialStorage *)sharedCredentialStorage;
+- (NSDictionary *)credentialsForProtectionSpace:
+    (NSURLProtectionSpace *)space;
+- (void)setCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (void)removeCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (void)removeCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space
+                 options:(NSDictionary *)options;
+- (NSURLCredential *)defaultCredentialForProtectionSpace:
+    (NSURLProtectionSpace *)space;
+- (void)setDefaultCredential:(NSURLCredential *)credential
+    forProtectionSpace:(NSURLProtectionSpace *)space;
+- (NSDictionary *)allCredentials;
 @end
 
 @interface NSError : NSObject {

@@ -1070,17 +1070,51 @@ impl Default for UserActivityState {
     }
 }
 
+/// One registered representation on an NSItemProvider.
+/// Block representations (registerItem / registerData /
+/// registerFile load handlers) are listed and answer
+/// hasItem, but loading one answers an
+/// NSItemProviderErrorDomain error: the load handler
+/// receives a completion block this bridge cannot mint,
+/// and none is faked. Object, data, and file
+/// representations load for real, in this process only:
+/// there is no cross-process drag, drop, or pasteboard
+/// daemon here and none is faked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderItem {
     Object(ObjectId),
     Block(u64),
+    /// NSFilePromiseProvider representation: listed and
+    /// answers hasItem, but loading needs the delegate's
+    /// writePromiseToURL:completionHandler:, whose
+    /// completion block this bridge cannot mint, so loads
+    /// answer item-unavailable and none is faked.
+    Promise,
     Data(Vec<u8>),
+    File { url: ObjectId, path: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderRep {
+    pub type_id: String,
+    pub item: ProviderItem,
+    /// NSItemProviderRepresentationVisibility raw value.
+    pub visibility: i64,
+    /// NSItemProviderFileOptions raw value (1 = openInPlace).
+    pub file_options: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ItemProviderState {
-    pub items: Vec<(String, ProviderItem)>,
+    pub items: Vec<ProviderRep>,
     pub suggested_name: Option<String>,
+    pub preview_handler: u64,
+    /// NSFilePromiseProvider subclass state.
+    pub promise: bool,
+    pub promise_file_type: Option<String>,
+    pub promise_delegate: Option<ObjectId>,
+    pub promise_delegate_addr: u64,
+    pub promise_user_info: Option<ObjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1091,6 +1125,8 @@ pub enum StreamKind {
     OutputFile { path: PathBuf, append: bool },
     OutputBuffer { addr: u64, capacity: usize, written: usize },
     Host { host: String, port: i64, input: bool },
+    BoundInput { data: Vec<u8>, offset: usize, closed: bool },
+    BoundOutput { peer: ObjectId, capacity: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1107,7 +1143,9 @@ pub struct StreamState {
 impl StreamState {
     pub fn class_name(&self) -> &'static str {
         match &self.kind {
-            StreamKind::InputData { .. } | StreamKind::InputFile { .. } => "NSInputStream",
+            StreamKind::InputData { .. }
+            | StreamKind::InputFile { .. }
+            | StreamKind::BoundInput { .. } => "NSInputStream",
             StreamKind::Host { input, .. } => {
                 if *input {
                     "NSInputStream"
@@ -1123,6 +1161,10 @@ impl StreamState {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HttpCookieState {
     pub properties: Vec<(String, ObjectId)>,
+    /// True when no Domain attribute was given (or the
+    /// properties domain had no leading dot): the cookie
+    /// goes only to the exact host, never subdomains.
+    pub host_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1130,6 +1172,11 @@ pub struct HttpCookieStorageState {
     pub cookies: Vec<ObjectId>,
     pub accept_policy: i64,
     pub created: Vec<(ObjectId, f64)>,
+    /// Some(id) for the shared and group-container
+    /// storages: non-session cookies persist under
+    /// Library/Cookies in the sandbox and reload on
+    /// creation. A plain alloc/init storage is ephemeral.
+    pub persistent_id: Option<String>,
 }
 
 impl Default for HttpCookieStorageState {
@@ -1138,9 +1185,88 @@ impl Default for HttpCookieStorageState {
             cookies: Vec::new(),
             accept_policy: 0,
             created: Vec::new(),
+            persistent_id: None,
         }
     }
 }
+
+/// NSHost resolved state. Names are lowercased (host names
+/// are case-insensitive), addresses are canonical IP text.
+/// Either list can be empty: an address-only host has no
+/// name, and `name`/`address` answer the first entry or
+/// nil when the list is empty.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HostState {
+    pub names: Vec<String>,
+    pub addresses: Vec<String>,
+    pub localized_name: Option<String>,
+}
+
+/// NSNetService state. Bonjour stays inside the sandbox:
+/// publishing registers the service in the runtime's local
+/// registry, browsing and resolving read that registry, and
+/// no mDNS packet is ever sent. Domain and type are
+/// normalized lowercase with a trailing dot; an empty
+/// domain is "local." and an empty name is the guest
+/// computer name. Host name and sockaddr addresses exist
+/// only while published or resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetServiceState {
+    pub domain: String,
+    pub service_type: String,
+    pub name: String,
+    pub port: i64,
+    pub delegate: Option<ObjectId>,
+    pub delegate_addr: u64,
+    pub scheduled_modes: Vec<String>,
+    pub txt: Option<Vec<u8>>,
+    pub host_name: Option<String>,
+    pub addresses: Vec<Vec<u8>>,
+    pub published: bool,
+    pub resolved: bool,
+    pub monitoring: bool,
+}
+
+impl Default for NetServiceState {
+    fn default() -> Self {
+        Self {
+            domain: "local.".to_string(),
+            service_type: "_http._tcp.".to_string(),
+            name: "iphone".to_string(),
+            port: 0,
+            delegate: None,
+            delegate_addr: 0,
+            scheduled_modes: Vec::new(),
+            txt: None,
+            host_name: None,
+            addresses: Vec::new(),
+            published: false,
+            resolved: false,
+            monitoring: false,
+        }
+    }
+}
+
+/// What an NSNetServiceBrowser is searching for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NetSearch {
+    Services {
+        service_type: String,
+        domain: String,
+    },
+    Domains,
+}
+
+/// NSNetServiceBrowser state: one search at a time.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NetServiceBrowserState {
+    pub delegate: Option<ObjectId>,
+    pub delegate_addr: u64,
+    pub scheduled_modes: Vec<String>,
+    pub includes_peer_to_peer: bool,
+    pub search: Option<NetSearch>,
+}
+
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlCacheState {
@@ -1163,8 +1289,8 @@ impl Default for UrlCacheState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CachedUrlResponseState {
-    pub response: ObjectId,
-    pub data: ObjectId,
+    pub response: Option<ObjectId>,
+    pub data: Option<ObjectId>,
     pub user_info: Option<ObjectId>,
     pub storage_policy: i64,
 }
@@ -1196,7 +1322,7 @@ pub struct UrlProtectionSpaceState {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UrlAuthenticationChallengeState {
-    pub protection_space: ObjectId,
+    pub protection_space: Option<ObjectId>,
     pub credential: Option<ObjectId>,
     pub proposed_credential: Option<ObjectId>,
     pub previous_failures: i64,
@@ -1508,6 +1634,50 @@ pub struct XmlParserState {
     pub source_url: Option<String>,
 }
 
+
+/// NSFileWrapper state: a regular file, a directory of
+/// child wrappers keyed by filename, or a symbolic link.
+/// kind: 1 regular file, 2 directory, 3 symbolic link.
+/// Attributes keep only the plist-shaped values file
+/// attributes carry (string, number, bool, date, data) so
+/// the serialized representation round-trips them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileWrapperAttr {
+    Str(String),
+    Int(i64),
+    UInt(u64),
+    Double(f64),
+    Bool(bool),
+    Date(f64),
+    Data(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileWrapperState {
+    pub kind: i64,
+    pub contents: Vec<u8>,
+    pub children: Vec<(String, ObjectId)>,
+    pub symlink_dest: Option<String>,
+    pub filename: Option<String>,
+    pub preferred_filename: Option<String>,
+    pub attributes: Vec<(String, FileWrapperAttr)>,
+}
+
+impl Default for FileWrapperState {
+    fn default() -> Self {
+        // Plain init is an empty directory wrapper.
+        Self {
+            kind: 2,
+            contents: Vec::new(),
+            children: Vec::new(),
+            symlink_dest: None,
+            filename: None,
+            preferred_filename: None,
+            attributes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ScannerState {
     pub string: String,
@@ -1612,6 +1782,39 @@ pub struct PendingXmlEvent {
     pub system_id: Option<String>,
 }
 
+/// One NSStream delegate event waiting for the bridge:
+/// stream:handleEvent: with an NSStreamEvent mask value
+/// (1 open completed, 2 bytes available, 4 space
+/// available, 8 error occurred, 16 end encountered).
+/// Queued only for streams scheduled in a run loop with a
+/// delegate, matching Apple delivery.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingStreamEvent {
+    pub stream: ObjectId,
+    pub delegate: ObjectId,
+    pub event: i64,
+}
+
+/// One argument of a pending NSNetService delegate event.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NetArg {
+    Object(ObjectId),
+    Int(i64),
+}
+
+/// One NSNetService/NSNetServiceBrowser delegate event
+/// waiting for the bridge. Queued only for a service or
+/// browser scheduled in a run loop with a delegate,
+/// matching Apple delivery; the bridge additionally
+/// checks respondsToSelector: before calling.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingNetEvent {
+    pub delegate: ObjectId,
+    pub selector: String,
+    pub args: Vec<NetArg>,
+}
+
+
 /// A block invocation waiting for the bridge: the block
 /// address plus its object arguments (as foundation objects;
 /// the bridge resolves guest addresses).
@@ -1620,6 +1823,18 @@ pub struct PendingBlock {
     pub block: u64,
     pub objects: Vec<ObjectId>,
     pub ints: Vec<i64>,
+    /// When non-empty, the exact argument order, for
+    /// handlers whose integer arguments sit between object
+    /// arguments (loadFileRepresentation's openInPlace
+    /// between the URL and the error). Objects and ints
+    /// above are then ignored by the bridge.
+    pub ordered: Vec<PendingBlockArg>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingBlockArg {
+    Object(ObjectId),
+    Int(i64),
 }
 
 // ---------------------------------------------------------------------------
@@ -2000,12 +2215,18 @@ fn value_classes() -> Vec<ObjCClass> {
             ("numberWithUnsignedInteger:", "@@:Q"),
         ]),
         cls("NSDecimalNumberHandler", &[
+            ("init", "@@:"),
             ("roundingMode", "Q@:"),
             ("scale", "s@:"),
             ("exceptionDuringOperation:error:leftOperand:rightOperand:", "@@:@ Q@@"),
             ("initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", "@@:Qs cccc"),
             ("decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:", "@@:Qs cccc"),
             ("defaultDecimalNumberHandler", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSArray", &[
             ("count", "Q@:"),
@@ -3005,6 +3226,68 @@ fn service_classes() -> Vec<ObjCClass> {
             ("object", "@@:"),
             ("userInfo", "@@:"),
         ]),
+        cls("NSNotificationQueue", &[
+            ("defaultQueue", "@@:"),
+            ("init", "@@:"),
+            ("initWithNotificationCenter:", "@@:@"),
+            ("enqueueNotification:postingStyle:", "v@:@q"),
+            ("enqueueNotification:postingStyle:coalesceMask:forModes:", "v@:@qQ@"),
+            ("dequeueNotificationsMatching:coalesceMask:", "v@:@Q"),
+            ("description", "@@:"),
+        ]),
+        cls("NSExtensionItem", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("encodeWithCoder:", "v@:@"),
+            ("supportsSecureCoding", "c@:"),
+            ("attributedTitle", "@@:"),
+            ("setAttributedTitle:", "v@:@"),
+            ("attributedContentText", "@@:"),
+            ("setAttributedContentText:", "v@:@"),
+            ("attachments", "@@:"),
+            ("setAttachments:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSBackgroundActivityScheduler", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:", "@@:@"),
+            ("identifier", "@@:"),
+            ("repeats", "c@:"),
+            ("setRepeats:", "v@:c"),
+            ("interval", "d@:"),
+            ("setInterval:", "v@:d"),
+            ("tolerance", "d@:"),
+            ("setTolerance:", "v@:d"),
+            ("qualityOfService", "q@:"),
+            ("setQualityOfService:", "v@:q"),
+            ("shouldDefer", "c@:"),
+            ("schedule:", "v@:@"),
+            ("scheduleWithBlock:", "v@:@"),
+            ("invalidate", "v@:"),
+            ("finished", "q@:"),
+            ("deferred", "q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSAttributedStringMarkdownSourcePosition", &[
+            ("init", "@@:"),
+            ("initWithStartLine:startColumn:endLine:endColumn:", "@@:iiii"),
+            ("startLine", "i@:"),
+            ("startColumn", "i@:"),
+            ("endLine", "i@:"),
+            ("endColumn", "i@:"),
+            ("rangeInString:", &format!("{R}@:@")),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
@@ -3396,6 +3679,10 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSProcessInfo", &[
             ("processInfo", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
             ("arguments", "@@:"),
             ("environment", "@@:"),
             ("processIdentifier", "i@:"),
@@ -3411,6 +3698,13 @@ fn service_classes() -> Vec<ObjCClass> {
             ("fullUserName", "@@:"),
             ("thermalState", "q@:"),
             ("isLowPowerModeEnabled", "c@:"),
+            ("lowPowerModeEnabled", "c@:"),
+            ("isMacCatalystApp", "c@:"),
+            ("macCatalystApp", "c@:"),
+            ("isiOSAppOnMac", "c@:"),
+            ("iOSAppOnMac", "c@:"),
+            ("operatingSystem", "Q@:"),
+            ("operatingSystemName", "@@:"),
             ("physicalMemory", "Q@:"),
             ("processorCount", "Q@:"),
             ("activeProcessorCount", "Q@:"),
@@ -3423,6 +3717,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("disableAutomaticTermination:", "v@:@"),
             ("enableAutomaticTermination:", "v@:@"),
             ("automaticTerminationSupportEnabled", "c@:"),
+            ("setAutomaticTerminationSupportEnabled:", "v@:c"),
         ]),
         cls("NSProgress", &[
             ("progressWithTotalUnitCount:", "@@:q"),
@@ -3547,13 +3842,22 @@ fn service_classes() -> Vec<ObjCClass> {
         cls("NSException", &[
             ("exceptionWithName:reason:userInfo:", "@@:@ @@"),
             ("raise:format:", "v@:@ @"),
+            ("raise:format:arguments:", "v@:@ @^v"),
+            ("init", "@@:"),
             ("initWithName:reason:userInfo:", "@@:@ @@"),
+            ("initWithCoder:", "@@:@"),
+            ("encodeWithCoder:", "v@:@"),
             ("name", "@@:"),
             ("reason", "@@:"),
             ("userInfo", "@@:"),
             ("raise", "v@:"),
             ("callStackReturnAddresses", "@@:"),
             ("callStackSymbols", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSThread", &[
             ("mainThread", "@@:"),
@@ -3614,8 +3918,12 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSAssertionHandler", &[
             ("currentHandler", "@@:"),
-            ("handleFailureInMethod:object:file:lineNumber:description:", "v@::@@@@q@"),
-            ("handleFailureInFunction:file:lineNumber:description:", "v@:@ @@q@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("handleFailureInMethod:object:file:lineNumber:description:", "v@::@@q@"),
+            ("handleFailureInFunction:file:lineNumber:description:", "v@:@@q@"),
         ]),
         cls("NSPointerFunctions", &[
             ("pointerFunctionsWithOptions:", "@@:Q"),
@@ -3635,43 +3943,133 @@ fn service_classes() -> Vec<ObjCClass> {
             ("invalidate", "v@:"),
             ("delegate", "@@:"),
             ("setDelegate:", "v@:@"),
-            ("scheduleInRunLoop:forMode:", "v@:@ @"),
-            ("removeFromRunLoop:forMode:", "v@:@ @"),
-            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@ Q@@Q"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMachPort", &[
+            ("port", "@@:"),
+            ("portWithMachPort:", "@@:I"),
+            ("portWithMachPort:options:", "@@:IQ"),
+            ("init", "@@:"),
+            ("initWithMachPort:", "@@:I"),
+            ("initWithMachPort:options:", "@@:IQ"),
             ("machPort", "I@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMessagePort", &[
-            ("portForName:", "@@:@"),
+            ("port", "@@:"),
+            ("init", "@@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSocketPort", &[
+            ("port", "@@:"),
+            ("init", "@@:"),
+            ("initWithTCPPort:", "@@:S"),
+            ("initRemoteWithTCPPort:host:", "@@:S@"),
+            ("initWithProtocolFamily:socketType:protocol:address:", "@@:iii@"),
+            ("initRemoteWithProtocolFamily:socketType:protocol:address:", "@@:iii@"),
+            ("initWithProtocolFamily:socketType:protocol:socket:", "@@:iiii"),
+            ("protocolFamily", "i@:"),
+            ("socketType", "i@:"),
+            ("protocol", "i@:"),
+            ("socket", "i@:"),
+            ("address", "@@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMachBootstrapServer", &[
             ("sharedInstance", "@@:"),
+            ("init", "@@:"),
             ("portForName:", "@@:@"),
-            ("portForName:host:", "@@:@ @"),
-            ("registerPort:name:", "c@:@ @"),
+            ("portForName:host:", "@@:@@"),
+            ("registerPort:name:", "c@:@@"),
             ("removePortForName:", "c@:@"),
             ("names", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMessagePortNameServer", &[
             ("sharedInstance", "@@:"),
             ("systemDefaultPortNameServer", "@@:"),
+            ("init", "@@:"),
             ("portForName:", "@@:@"),
-            ("portForName:host:", "@@:@ @"),
-            ("registerPort:name:", "c@:@ @"),
+            ("portForName:host:", "@@:@@"),
+            ("registerPort:name:", "c@:@@"),
             ("removePortForName:", "c@:@"),
             ("names", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSocketPortNameServer", &[
+            ("sharedInstance", "@@:"),
+            ("init", "@@:"),
+            ("portForName:", "@@:@"),
+            ("portForName:host:", "@@:@@"),
+            ("portForName:host:nameServerPortNumber:", "@@:@@S"),
+            ("registerPort:name:", "c@:@@"),
+            ("registerPort:name:nameServerPortNumber:", "c@:@@S"),
+            ("removePortForName:", "c@:@"),
+            ("names", "@@:"),
+            ("defaultNameServerPortNumber", "S@:"),
+            ("setDefaultNameServerPortNumber:", "v@:S"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSBundleResourceRequest", &[
+            ("init", "@@:"),
             ("initWithTags:", "@@:@"),
+            ("initWithTags:bundle:", "@@:@@"),
             ("tags", "@@:"),
             ("loadingPriority", "d@:"),
             ("setLoadingPriority:", "v@:d"),
             ("beginAccessingResourcesWithCompletionHandler:", "v@:@"),
+            ("beginAccessingResourcesCompletionHandler:", "v@:@"),
             ("conditionallyBeginAccessingResourcesWithCompletionHandler:", "v@:@"),
+            ("conditionallyBeginAccessingResourcesCompletionHandler:", "v@:@"),
             ("endAccessingResources", "v@:"),
             ("progress", "@@:"),
             ("bundle", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFileVersion", &[
             ("otherVersionsOfItemAtURL:", "@@:@"),
@@ -3692,12 +4090,295 @@ fn service_classes() -> Vec<ObjCClass> {
             ("setDiscardable:", "v@:c"),
             ("replaceItemAtURL:options:error:", "c@:@ Q^@"),
             ("removeAndReturnError:", "c@:^^@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSDistributedLock", &[
+            ("lockWithPath:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithPath:", "@@:@"),
+            ("tryLock", "c@:"),
+            ("unlock", "v@:"),
+            ("breakLock", "v@:"),
+            ("lockDate", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPortCoder", &[
+            ("portCoderWithReceivePort:sendPort:components:", "@@:@@@"),
+            ("init", "@@:"),
+            ("initWithReceivePort:sendPort:components:", "@@:@@@"),
+            ("connection", "@@:"),
+            ("encodePortObject:", "v@:@"),
+            ("decodePortObject", "@@:"),
+            ("isBycopy", "c@:"),
+            ("isByref", "c@:"),
+            ("dispatch", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSDistantObject", &[
+            ("proxyWithTarget:connection:", "@@:@@"),
+            ("proxyWithLocal:connection:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithTarget:connection:", "@@:@@"),
+            ("initWithLocal:connection:", "@@:@@"),
+            ("initWithCoder:", "@@:@"),
+            ("setProtocolForProxy:", "v@:@"),
+            ("connectionForProxy", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSConnection", &[
+            ("connectionWithReceivePort:sendPort:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithReceivePort:sendPort:", "@@:@@"),
+            ("receivePort", "@@:"),
+            ("sendPort", "@@:"),
+            ("rootObject", "@@:"),
+            ("setRootObject:", "v@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("requestTimeout", "d@:"),
+            ("setRequestTimeout:", "v@:d"),
+            ("replyTimeout", "d@:"),
+            ("setReplyTimeout:", "v@:d"),
+            ("addRequestMode:", "v@:@"),
+            ("removeRequestMode:", "v@:@"),
+            ("requestModes", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSProtocolChecker", &[
+            ("protocolCheckerWithTarget:protocol:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithTarget:protocol:", "@@:@@"),
+            ("target", "@@:"),
+            ("protocol", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSDistantObjectRequest", &[
+            ("init", "@@:"),
+            ("connection", "@@:"),
+            ("conversation", "@@:"),
+            ("invocation", "@@:"),
+            ("replyWithException:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls(
+            "NSAttributedStringMarkdownParsingOptions",
+            &[
+                ("init", "@@:"),
+                ("allowsExtendedAttributes", "c@:"),
+                ("setAllowsExtendedAttributes:", "v@:c"),
+                (
+                    "appliesSourcePositionAttributes",
+                    "c@:",
+                ),
+                (
+                    "setAppliesSourcePositionAttributes:",
+                    "v@:c",
+                ),
+                ("failurePolicy", "q@:"),
+                ("setFailurePolicy:", "v@:q"),
+                ("interpretedSyntax", "q@:"),
+                ("setInterpretedSyntax:", "v@:q"),
+                ("languageCode", "@@:"),
+                ("setLanguageCode:", "v@:@"),
+                ("isEqual:", "c@:@"),
+                ("hash", "Q@:"),
+                ("description", "@@:"),
+            ],
+        ),
+        cls("NSClassDescription", &[
+            ("init", "@@:"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForClass:", "@@:@"),
+            ("attributeKeys", "@@:"),
+            ("toOneRelationshipKeys", "@@:"),
+            ("toManyRelationshipKeys", "@@:"),
+            ("inverseForRelationshipKey:", "@@:@"),
+            ("register:for:", "v@:@@"),
+            ("invalidateClassDescriptionCache", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
+            ("readingIntentWithURL:options:", "@@:@ Q"),
+            ("readingIntentWith:options:", "@@:@ Q"),
             ("writingIntentWithURL:options:", "@@:@ Q"),
+            ("writingIntentWith:options:", "@@:@ Q"),
+            ("init", "@@:"),
             ("URL", "@@:"),
+            ("url", "@@:"),
             ("options", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileCoordinator", &[
+            ("addFilePresenter:", "v@:@"),
+            ("removeFilePresenter:", "v@:@"),
+            ("filePresenters", "@@:"),
+            ("init", "@@:"),
+            ("initWithFilePresenter:", "@@:@"),
+            ("purposeIdentifier", "@@:"),
+            ("setPurposeIdentifier:", "v@:@"),
+            ("cancel", "v@:"),
+            ("coordinateReadingItemAtURL:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateWritingItemAtURL:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateWritingItemAtURL:options:writingItemAtURL:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateReadingItemAt:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateWritingItemAt:options:error:byAccessor:", "v@:@ Q^@@?"),
+            ("coordinateReadingItemAt:options:writingItemAt:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateWritingItemAt:options:writingItemAt:options:error:byAccessor:", "v@:@ Q@Q^@@?"),
+            ("coordinateAccessWithIntents:queue:byAccessor:", "v@:@@@?"),
+            ("coordinateWith:queue:byAccessor:", "v@:@@@?"),
+            ("itemAtURL:willMoveToURL:", "v@:@@"),
+            ("itemAtURL:didMoveToURL:", "v@:@@"),
+            ("itemAt:willMoveTo:", "v@:@@"),
+            ("itemAt:didMoveTo:", "v@:@@"),
+            ("itemAtURL:didChangeUbiquityAttributes:", "v@:@@"),
+            ("itemAt:didChangeUbiquityAttributes:", "v@:@@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileProviderDomain", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:displayName:", "@@:@ @"),
+            ("initWithIdentifier:displayName:pathRelativeToDocumentStorage:", "@@:@ @@"),
+            ("identifier", "@@:"),
+            ("displayName", "@@:"),
+            ("pathRelativeToDocumentStorage", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileProviderManager", &[
+            ("defaultManager", "@@:"),
+            ("managerForDomain:", "@@:@"),
+            ("addDomain:completionHandler:", "v@:@@?"),
+            ("removeDomain:completionHandler:", "v@:@@?"),
+            ("getDomainsWithCompletionHandler:", "v@:@?"),
+            ("init", "@@:"),
+            ("domain", "@@:"),
+            ("documentStorageURL", "@@:"),
+            ("signalEnumeratorForContainerItemIdentifier:completionHandler:", "v@:@@?"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileProviderService", &[
+            ("init", "@@:"),
+            ("initWithName:", "@@:@"),
+            ("name", "@@:"),
+            ("getFileProviderConnectionWithCompletionHandler:", "v@:@?"),
+            ("getFileProviderConnectionCompletionHandler:", "v@:@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMetadataItem", &[
+            ("init", "@@:"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("attributes", "@@:"),
+            ("valueForAttribute:", "@@:@"),
+            ("valuesForAttributes:", "@@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMetadataQueryResultGroup", &[
+            ("init", "@@:"),
+            ("initWithAttribute:value:results:subgroups:", "@@:@ @ @ @"),
+            ("attribute", "@@:"),
+            ("value", "@@:"),
+            ("results", "@@:"),
+            ("subgroups", "@@:"),
+            ("resultCount", "Q@:"),
+            ("resultAtIndex:", "@@:Q"),
+            ("resultAt:", "@@:Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMetadataQueryAttributeValueTuple", &[
+            ("init", "@@:"),
+            ("initWithAttribute:value:count:", "@@:@ @ Q"),
+            ("attribute", "@@:"),
+            ("value", "@@:"),
+            ("count", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMetadataQuery", &[
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("predicate", "@@:"),
+            ("setPredicate:", "v@:@"),
+            ("searchScopes", "@@:"),
+            ("setSearchScopes:", "v@:@"),
+            ("searchItems", "@@:"),
+            ("setSearchItems:", "v@:@"),
+            ("sortDescriptors", "@@:"),
+            ("setSortDescriptors:", "v@:@"),
+            ("groupingAttributes", "@@:"),
+            ("setGroupingAttributes:", "v@:@"),
+            ("valueListAttributes", "@@:"),
+            ("setValueListAttributes:", "v@:@"),
+            ("operationQueue", "@@:"),
+            ("setOperationQueue:", "v@:@"),
+            ("notificationBatchingInterval", "d@:"),
+            ("setNotificationBatchingInterval:", "v@:d"),
+            ("startQuery", "c@:"),
+            ("start", "c@:"),
+            ("stopQuery", "v@:"),
+            ("stop", "v@:"),
+            ("isStarted", "c@:"),
+            ("started", "c@:"),
+            ("isGathering", "c@:"),
+            ("gathering", "c@:"),
+            ("isStopped", "c@:"),
+            ("stopped", "c@:"),
+            ("disableUpdates", "v@:"),
+            ("enableUpdates", "v@:"),
+            ("resultCount", "Q@:"),
+            ("results", "@@:"),
+            ("groupedResults", "@@:"),
+            ("valueLists", "@@:"),
+            ("resultAtIndex:", "@@:Q"),
+            ("resultAt:", "@@:Q"),
+            ("indexOfResult:", "Q@:@"),
+            ("valueOfAttribute:forResultAtIndex:", "@@:@Q"),
+            ("valueOfAttribute:forResultAt:", "@@:@Q"),
+            ("enumerateResultsUsingBlock:", "v@:@?"),
+            ("enumerateResults:", "v@:@?"),
+            ("enumerateResultsWithOptions:usingBlock:", "v@:Q@?"),
+            ("enumerateResultsOptions:using:", "v@:Q@?"),
+            ("description", "@@:"),
         ]),
         cls("NSOrthography", &[
             ("orthographyWithDominantScript:languageMap:", "@@:@ @"),
@@ -4660,6 +5341,32 @@ fn service_classes() -> Vec<ObjCClass> {
             ("objectIsForcedForKey:", "c@:@"),
             ("objectIsForcedForKey:inDomain:", "c@:@ @"),
         ]),
+        cls("NSUbiquitousKeyValueStore", &[
+            ("defaultStore", "@@:"),
+            ("default", "@@:"),
+            ("didChangeExternallyNotification", "@@:"),
+            ("init", "@@:"),
+            ("objectForKey:", "@@:@"),
+            ("setObject:forKey:", "v@:@ @"),
+            ("set:forKey:", "v@:@ @"),
+            ("removeObjectForKey:", "v@:@"),
+            ("stringForKey:", "@@:@"),
+            ("arrayForKey:", "@@:@"),
+            ("dictionaryForKey:", "@@:@"),
+            ("dataForKey:", "@@:@"),
+            ("boolForKey:", "c@:@"),
+            ("longLongForKey:", "q@:@"),
+            ("doubleForKey:", "d@:@"),
+            ("setString:forKey:", "v@:@ @"),
+            ("setArray:forKey:", "v@:@ @"),
+            ("setDictionary:forKey:", "v@:@ @"),
+            ("setData:forKey:", "v@:@ @"),
+            ("setBool:forKey:", "v@:c@"),
+            ("setLongLong:forKey:", "v@:q@"),
+            ("setDouble:forKey:", "v@:d@"),
+            ("dictionaryRepresentation", "@@:"),
+            ("synchronize", "c@:"),
+        ]),
     ]
 }
 
@@ -4710,18 +5417,25 @@ fn network_classes() -> Vec<ObjCClass> {
             ("setAssumesHTTP3Capable:", "v@:c"),
         ]),
         cls("NSURLResponse", &[
+            ("init", "@@:"),
             ("initWithURL:MIMEType:expectedContentLength:textEncodingName:", "@@:@ @q@"),
             ("URL", "@@:"),
             ("MIMEType", "@@:"),
             ("expectedContentLength", "q@:"),
             ("textEncodingName", "@@:"),
             ("suggestedFilename", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSHTTPURLResponse", &[
             ("localizedStringForStatusCode:", "@@:q"),
             ("initWithURL:statusCode:HTTPVersion:headerFields:", "@@:@ q@@"),
             ("statusCode", "q@:"),
             ("allHeaderFields", "@@:"),
+            ("valueForHTTPHeaderField:", "@@:@"),
         ]),
         cls("NSURLSession", &[
             ("sharedSession", "@@:"),
@@ -4757,6 +5471,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("invalidateAndCancel", "v@:"),
             ("resetWithCompletionHandler:", "v@:@"),
             ("flushWithCompletionHandler:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionConfiguration", &[
             ("defaultSessionConfiguration", "@@:"),
@@ -4807,6 +5525,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("setProtocolClasses:", "v@:@"),
             ("shouldUseExtendedBackgroundIdleMode", "c@:"),
             ("setShouldUseExtendedBackgroundIdleMode:", "v@:c"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTask", &[
             ("taskIdentifier", "Q@:"),
@@ -4831,6 +5555,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("resume", "v@:"),
             ("suspend", "v@:"),
             ("cancel", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionDataTask", &[]),
         cls("NSURLSessionDownloadTask", &[
@@ -4873,14 +5601,26 @@ fn network_classes() -> Vec<ObjCClass> {
             ("getCachedResponseForDataTask:completionHandler:", "v@:@ @"),
             ("storeCachedResponse:forDataTask:", "v@:@ @"),
             ("removeCachedResponseForDataTask:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSCachedURLResponse", &[
+            ("init", "@@:"),
             ("initWithResponse:data:", "@@:@ @"),
             ("initWithResponse:data:userInfo:storagePolicy:", "@@:@ @@Q"),
             ("response", "@@:"),
             ("data", "@@:"),
             ("userInfo", "@@:"),
             ("storagePolicy", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSHTTPCookie", &[
             ("cookieWithProperties:", "@@:@"),
@@ -4900,6 +5640,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("comment", "@@:"),
             ("commentURL", "@@:"),
             ("portList", "@@:"),
+            ("secure", "c@:"),
+            ("HTTPOnly", "c@:"),
+            ("sessionOnly", "c@:"),
+            ("sameSitePolicy", "@@:"),
         ]),
         cls("NSHTTPCookieStorage", &[
             ("sharedHTTPCookieStorage", "@@:"),
@@ -4912,6 +5656,62 @@ fn network_classes() -> Vec<ObjCClass> {
             ("cookieAcceptPolicy", "Q@:"),
             ("setCookieAcceptPolicy:", "v@:Q"),
             ("sortedCookiesUsingDescriptors:", "@@:@"),
+            ("sharedCookieStorageForGroupContainerIdentifier:", "@@:@"),
+            ("getCookiesForTask:completionHandler:", "v@:@ @"),
+            ("storeCookies:forTask:", "v@:@ @"),
+        ]),
+        cls("NSHost", &[
+            ("currentHost", "@@:"),
+            ("hostWithName:", "@@:@"),
+            ("hostWithAddress:", "@@:@"),
+            ("flushHostCache", "v@:"),
+            ("isHostCacheEnabled", "c@:"),
+            ("setHostCacheEnabled:", "v@:c"),
+            ("init", "@@:"),
+            ("name", "@@:"),
+            ("names", "@@:"),
+            ("address", "@@:"),
+            ("addresses", "@@:"),
+            ("localizedName", "@@:"),
+            ("isEqualToHost:", "c@:@"),
+        ]),
+        cls("NSNetService", &[
+            ("dataFromTXTRecordDictionary:", "@@:@"),
+            ("dictionaryFromTXTRecordData:", "@@:@"),
+            ("initWithDomain:type:name:", "@@:@ @@"),
+            ("initWithDomain:type:name:port:", "@@:@ @@q"),
+            ("domain", "@@:"),
+            ("type", "@@:"),
+            ("name", "@@:"),
+            ("port", "q@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@ @"),
+            ("removeFromRunLoop:forMode:", "v@:@ @"),
+            ("publish", "v@:"),
+            ("publishWithOptions:", "v@:Q"),
+            ("resolveWithTimeout:", "v@:d"),
+            ("stop", "v@:"),
+            ("startMonitoring", "v@:"),
+            ("stopMonitoring", "v@:"),
+            ("setTXTRecordData:", "c@:@"),
+            ("TXTRecordData", "@@:"),
+            ("hostName", "@@:"),
+            ("addresses", "@@:"),
+            ("getInputStream:outputStream:", "c@:^^@@^^@"),
+        ]),
+        cls("NSNetServiceBrowser", &[
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("includesPeerToPeer", "c@:"),
+            ("setIncludesPeerToPeer:", "v@:c"),
+            ("scheduleInRunLoop:forMode:", "v@:@ @"),
+            ("removeFromRunLoop:forMode:", "v@:@ @"),
+            ("searchForServicesOfType:inDomain:", "v@:@ @"),
+            ("searchForBrowsableDomains", "v@:"),
+            ("searchForRegistrationDomains", "v@:"),
+            ("stop", "v@:"),
         ]),
         cls("NSURLCredential", &[
             ("credentialWithUser:password:persistence:", "@@:@ @Q"),
@@ -4925,6 +5725,13 @@ fn network_classes() -> Vec<ObjCClass> {
             ("persistence", "Q@:"),
             ("certificates", "@@:"),
             ("identity", "^{__SecIdentity=}@:"),
+            ("init", "@@:"),
+            ("initWithTrust:", "@@:^{__SecTrust=}"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLCredentialStorage", &[
             ("sharedCredentialStorage", "@@:"),
@@ -4935,6 +5742,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("defaultCredentialForProtectionSpace:", "@@:@"),
             ("setDefaultCredential:forProtectionSpace:", "v@:@ @"),
             ("allCredentials", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLProtectionSpace", &[
             ("initWithHost:port:protocol:realm:authenticationMethod:", "@@:@ q@@@"),
@@ -4949,6 +5762,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("receivesCredentialSecurely", "c@:"),
             ("serverTrust", "^{__SecTrust=}@:"),
             ("distinguishedNames", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLAuthenticationChallenge", &[
             ("initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:", "@@:@ @q@@@"),
@@ -4958,11 +5777,23 @@ fn network_classes() -> Vec<ObjCClass> {
             ("failureResponse", "@@:"),
             ("error", "@@:"),
             ("sender", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTaskMetrics", &[
             ("taskInterval", "@@:"),
             ("redirectCount", "Q@:"),
             ("transactionMetrics", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionTaskTransactionMetrics", &[
             ("request", "@@:"),
@@ -4992,6 +5823,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("responseHeaderBytesReceived", "q@:"),
             ("responseBodyBytesReceived", "q@:"),
             ("responseBodyBytesAfterDecoding", "q@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionWebSocketMessage", &[
             ("initWithData:", "@@:@"),
@@ -4999,6 +5836,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("type", "q@:"),
             ("data", "@@:"),
             ("string", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLProtocol", &[
             ("canInitWithRequest:", "c@:@"),
@@ -5009,12 +5852,53 @@ fn network_classes() -> Vec<ObjCClass> {
             ("propertyForKey:inRequest:", "@@:@ @"),
             ("setProperty:forKey:inRequest:", "v@:@ @@"),
             ("removePropertyForKey:inRequest:", "v@:@ @"),
+            ("canInitWithTask:", "c@:@"),
             ("initWithRequest:cachedResponse:client:", "@@:@ @@"),
+            ("initWithTask:cachedResponse:client:", "@@:@ @@"),
             ("request", "@@:"),
             ("cachedResponse", "@@:"),
             ("client", "@@:"),
+            ("task", "@@:"),
             ("startLoading", "v@:"),
             ("stopLoading", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSURLConnection", &[
+            ("canHandleRequest:", "c@:@"),
+            ("connectionWithRequest:delegate:", "@@:@@"),
+            ("sendSynchronousRequest:returningResponse:error:", "@@:@^@^@"),
+            ("sendAsynchronousRequest:queue:completionHandler:", "v@:@@@"),
+            ("initWithRequest:delegate:", "@@:@@"),
+            ("initWithRequest:delegate:startImmediately:", "@@:@@c"),
+            ("originalRequest", "@@:"),
+            ("currentRequest", "@@:"),
+            ("start", "v@:"),
+            ("cancel", "v@:"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("unscheduleFromRunLoop:forMode:", "v@:@@"),
+            ("setDelegateQueue:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSURLDownload", &[
+            ("canResumeDownloadDecodedWithEncodingMIMEType:", "c@:@"),
+            ("initWithRequest:delegate:", "@@:@@"),
+            ("initWithResumeData:delegate:path:", "@@:@@@"),
+            ("request", "@@:"),
+            ("resumeData", "@@:"),
+            ("setDestination:allowOverwrite:", "v@:@c"),
+            ("deletesFileUponFailure", "c@:"),
+            ("setDeletesFileUponFailure:", "v@:c"),
+            ("cancel", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
     ]
 }
@@ -5121,6 +6005,49 @@ fn misc_classes() -> Vec<ObjCClass> {
             ("allObjects", "@@:"),
             ("pointerFunctions", "@@:"),
         ]),
+cls("NSFileWrapper", &[
+            ("init", "@@:"),
+            ("initRegularFileWithContents:", "@@:@"),
+            ("initDirectoryWithFileWrappers:", "@@:@"),
+            ("initSymbolicLinkWithDestination:", "@@:@"),
+            ("initSymbolicLinkWithDestinationURL:", "@@:@"),
+            ("initWithURL:options:error:", "@@:@ Q^@"),
+            ("initWithPath:", "@@:@"),
+            ("initWithSerializedRepresentation:", "@@:@"),
+            ("isRegularFile", "c@:"),
+            ("isDirectory", "c@:"),
+            ("isSymbolicLink", "c@:"),
+            ("regularFile", "c@:"),
+            ("directory", "c@:"),
+            ("symbolicLink", "c@:"),
+            ("preferredFilename", "@@:"),
+            ("setPreferredFilename:", "v@:@"),
+            ("filename", "@@:"),
+            ("setFilename:", "v@:@"),
+            ("fileAttributes", "@@:"),
+            ("setFileAttributes:", "v@:@"),
+            ("regularFileContents", "@@:"),
+            ("fileWrappers", "@@:"),
+            ("symbolicLinkDestination", "@@:"),
+            ("symbolicLinkDestinationURL", "@@:"),
+            ("addFileWrapper:", "@@:@"),
+            ("addRegularFileWithContents:preferredFilename:", "@@:@ @"),
+            ("addSymbolicLinkWithDestination:preferredFilename:", "@@:@ @"),
+            ("addSymbolicLinkWithDestinationURL:preferredFilename:", "@@:@ @"),
+            ("addFileWithPath:", "@@:@"),
+            ("removeFileWrapper:", "v@:@"),
+            ("keyForFileWrapper:", "@@:@"),
+            ("writeToURL:options:originalContentsURL:error:", "c@:@ Q@^@"),
+            ("readFromURL:options:error:", "c@:@ Q^@"),
+            ("matchesContentsOfURL:", "c@:@"),
+            ("writeToFile:atomically:updateFilenames:", "c@:@ cc"),
+            ("needsToBeUpdatedFromPath:", "c@:@"),
+            ("updateFromPath:", "c@:@"),
+            ("serializedRepresentation", "@@:"),
+            ("description", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+        ]),
         cls("NSXMLParser", &[
             ("init", "@@:"),
             ("initWithData:", "@@:@"),
@@ -5147,7 +6074,10 @@ fn misc_classes() -> Vec<ObjCClass> {
             ("systemID", "@@:"),
         ]),
         cls("NSStream", &[
+            ("init", "@@:"),
             ("getStreamsToHostWithName:port:inputStream:outputStream:", "v@:@ q^^@@^^@"),
+            ("getStreamsToHost:port:inputStream:outputStream:", "v@:@ q^^@@^^@"),
+            ("getBoundStreamsWithBufferSize:inputStream:outputStream:", "v@:Q^^@@^^@"),
             ("open", "v@:"),
             ("close", "v@:"),
             ("streamStatus", "Q@:"),
@@ -5174,26 +6104,54 @@ fn misc_classes() -> Vec<ObjCClass> {
             ("outputStreamToMemory", "@@:"),
             ("outputStreamToFileAtPath:append:", "@@:@ c"),
             ("outputStreamToURL:append:", "@@:@ c"),
+            ("outputStreamToBuffer:capacity:", "@@:v^Q"),
+            ("outputStreamWithURL:append:", "@@:@ c"),
             ("initToMemory", "@@:"),
             ("initToFileAtPath:append:", "@@:@ c"),
             ("initToURL:append:", "@@:@ c"),
+            ("initToBuffer:capacity:", "@@:v^Q"),
+            ("initWithURL:append:", "@@:@ c"),
             ("hasSpaceAvailable", "c@:"),
             ("write:maxLength:", "q@:v^Q"),
         ]),
         cls("NSItemProvider", &[
             ("itemProviderWithItem:typeIdentifier:", "@@:@ @"),
+            ("errorDomain", "@@:"),
+            ("init", "@@:"),
             ("initWithItem:typeIdentifier:", "@@:@ @"),
             ("initWithObject:", "@@:@"),
+            ("initWithContentsOfURL:", "@@:@"),
+            ("initWithContentsOf:", "@@:@"),
             ("registerObject:visibility:", "v@:@ q"),
             ("registerItemForTypeIdentifier:loadHandler:", "v@:@ @"),
+            ("registerDataRepresentationForTypeIdentifier:visibility:loadHandler:", "v@:@ q @"),
+            ("registerFileRepresentationForTypeIdentifier:fileOptions:visibility:loadHandler:", "v@:@ Q q @"),
             ("registeredTypeIdentifiers", "@@:"),
             ("registeredTypeIdentifiersWithFileOptions:", "@@:Q"),
+            ("registeredTypeIdentifiersFileOptions:", "@@:Q"),
             ("hasItemConformingToTypeIdentifier:", "c@:@"),
+            ("hasRepresentationConformingToTypeIdentifier:fileOptions:", "c@:@Q"),
             ("canLoadObjectOfClass:", "c@:#"),
-            ("loadItemForTypeIdentifier:options:completionHandler:", "v@:@ @@"),
-            ("loadObjectOfClass:completionHandler:", "v@:#@"),
+            ("loadItemForTypeIdentifier:options:completionHandler:", "@@:@ @@"),
+            ("loadObjectOfClass:completionHandler:", "@@:#@"),
+            ("loadDataRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadFileRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:", "@@:@ @"),
+            ("loadPreviewImageWithOptions:completionHandler:", "@@:@@"),
+            ("loadPreviewImageOptions:completionHandler:", "@@:@@"),
             ("suggestedName", "@@:"),
             ("setSuggestedName:", "v@:@"),
+            ("previewImageHandler", "@@:"),
+            ("setPreviewImageHandler:", "v@:@"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFilePromiseProvider", &[
+            ("initWithFileType:delegate:", "@@:@ @"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("fileType", "@@:"),
         ]),
         cls("NSUserActivity", &[
             ("initWithActivityType:", "@@:@"),
@@ -9160,22 +10118,76 @@ impl FoundationRuntime {
         }
     }
 
+    // --- NSDecimalNumberHandler ---
+    // Gate widening 90. Rounding mode, scale and the
+    // four raise-on-error flags are real values held
+    // in-process; NSDecimalNumber arithmetic rounds
+    // through them. No service is faked. Unknown
+    // rounding mode, scale outside the short range,
+    // and an unknown calculation error raise
+    // NSInvalidArgumentException. Plain init holds
+    // the default handler values (plain rounding,
+    // NSDecimalNoScale, raise on overflow, underflow
+    // and divide by zero, not exactness).
+    // exceptionDuringOperation: answers the left
+    // operand when the matching raise flag is off
+    // (and for no error), else raises
+    // NSDecimalNumberException.
+    fn decimal_handler_from_args(
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<NSDecimalNumberHandler, FoundationError> {
+        let mode = a_int(args, 0, selector)?;
+        if !(0..=3).contains(&mode) {
+            return Err(provider_invalid(
+                "NSDecimalNumberHandler: unknown rounding mode",
+            ));
+        }
+        let scale = a_int(args, 1, selector)?;
+        if !(-32768..=32767).contains(&scale) {
+            return Err(provider_invalid(
+                "NSDecimalNumberHandler: scale outside short range",
+            ));
+        }
+        Ok(NSDecimalNumberHandler {
+            rounding_mode: rounding_mode_from_raw(mode),
+            scale: scale as i16,
+            raise_on_exactness: a_bool(args, 2, selector)?,
+            raise_on_overflow: a_bool(args, 3, selector)?,
+            raise_on_underflow: a_bool(args, 4, selector)?,
+            raise_on_divide_by_zero: a_bool(args, 5, selector)?,
+        })
+    }
+
     fn nsdecimal_handler_send(&mut self, selector: &str, receiver: ObjectId, args: &[FoundationValue]) -> FResult {
         let handler = self.handler_of(Some(receiver));
         match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DecimalNumberHandler(
+                        NSDecimalNumberHandler::default_handler(),
+                    );
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "exceptionDuringOperation:error:leftOperand:rightOperand:" => {
                 let error = a_int(args, 1, selector)?;
-                if error == 0 {
+                let (raise, description) = match error {
+                    0 => (false, ""),
+                    1 => (handler.raise_on_exactness, "NSDecimalNumber exactness error"),
+                    2 => (handler.raise_on_overflow, "NSDecimalNumber overflow error"),
+                    3 => (handler.raise_on_underflow, "NSDecimalNumber underflow error"),
+                    4 => (handler.raise_on_divide_by_zero, "NSDecimalNumber divide by zero error"),
+                    _ => {
+                        return Err(provider_invalid(
+                            "exceptionDuringOperation: unknown calculation error",
+                        ))
+                    }
+                };
+                if !raise {
                     let left = a_obj(args, 2, selector)?;
                     return Ok(FoundationValue::Object(left));
                 }
-                let description = match error {
-                    1 => "NSDecimalNumber exactness error",
-                    2 => "NSDecimalNumber overflow error",
-                    3 => "NSDecimalNumber underflow error",
-                    4 => "NSDecimalNumber divide by zero error",
-                    _ => "NSDecimalNumber error",
-                };
                 Err(FoundationError::Cocoa {
                     domain: "NSDecimalNumberException".to_string(),
                     code: 0,
@@ -9185,21 +10197,37 @@ impl FoundationRuntime {
             "roundingMode" => Ok(FoundationValue::Int(rounding_mode_raw(handler.rounding_mode))),
             "scale" => Ok(FoundationValue::Int(handler.scale as i64)),
             "initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:" => {
-                let mode = a_int(args, 0, selector)?;
-                let scale = a_int(args, 1, selector)? as i16;
-                let new_handler = NSDecimalNumberHandler {
-                    rounding_mode: rounding_mode_from_raw(mode),
-                    scale,
-                    raise_on_exactness: a_bool(args, 2, selector)?,
-                    raise_on_overflow: a_bool(args, 3, selector)?,
-                    raise_on_underflow: a_bool(args, 4, selector)?,
-                    raise_on_divide_by_zero: a_bool(args, 5, selector)?,
-                };
+                let new_handler = Self::decimal_handler_from_args(args, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::DecimalNumberHandler(new_handler);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::DecimalNumberHandler(h)) => *h == handler,
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                (rounding_mode_raw(handler.rounding_mode).wrapping_mul(31)
+                    ^ handler.scale as i64)
+                    .wrapping_mul(31)
+                    ^ (handler.raise_on_exactness as i64)
+                    ^ ((handler.raise_on_overflow as i64) << 1)
+                    ^ ((handler.raise_on_underflow as i64) << 2)
+                    ^ ((handler.raise_on_divide_by_zero as i64) << 3),
+            )),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::DecimalNumberHandler(handler)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSDecimalNumberHandler: roundingMode={} scale={}>",
+                rounding_mode_raw(handler.rounding_mode),
+                handler.scale
+            )))),
             _ => Err(no_method("NSDecimalNumberHandler", selector)),
         }
     }
@@ -9207,14 +10235,7 @@ impl FoundationRuntime {
     fn nsdecimal_handler_class(&mut self, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:" => {
-                let handler = NSDecimalNumberHandler {
-                    rounding_mode: rounding_mode_from_raw(a_int(args, 0, selector)?),
-                    scale: a_int(args, 1, selector)? as i16,
-                    raise_on_exactness: a_bool(args, 2, selector)?,
-                    raise_on_overflow: a_bool(args, 3, selector)?,
-                    raise_on_underflow: a_bool(args, 4, selector)?,
-                    raise_on_divide_by_zero: a_bool(args, 5, selector)?,
-                };
+                let handler = Self::decimal_handler_from_args(args, selector)?;
                 Ok(FoundationValue::Object(
                     self.alloc(FoundationObject::DecimalNumberHandler(handler)),
                 ))
@@ -20926,8 +21947,8 @@ impl FoundationRuntime {
         stream: ObjectId,
         bytes: &[u8],
     ) -> Result<i64, FoundationError> {
-        let kind = match self.objects.get(&stream) {
-            Some(FoundationObject::Stream(state)) => state.kind.clone(),
+        let (kind, status) = match self.objects.get(&stream) {
+            Some(FoundationObject::Stream(state)) => (state.kind.clone(), state.status),
             _ => return Err(missing("NSOutputStream")),
         };
         match kind {
@@ -20941,15 +21962,43 @@ impl FoundationRuntime {
             }
             StreamKind::OutputFile { path, append } => {
                 use std::io::Write;
+                // Truncation happens once, at open (or on an
+                // unopened internal write, the JSON/plist
+                // to-stream path). An opened stream appends
+                // each write after the previous one.
+                let truncate = !append && status == 0;
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)
                     .create(true)
-                    .append(append)
-                    .truncate(!append)
+                    .append(!truncate)
+                    .truncate(truncate)
                     .open(&path)
                     .map_err(|e| io_error(&e))?;
                 file.write_all(bytes).map_err(|e| io_error(&e))?;
                 Ok(bytes.len() as i64)
+            }
+            StreamKind::BoundOutput { peer, capacity } => {
+                let unread = match self.objects.get(&peer) {
+                    Some(FoundationObject::Stream(state)) => match &state.kind {
+                        StreamKind::BoundInput { data, offset, .. } => {
+                            data.len().saturating_sub(*offset)
+                        }
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                let count = bytes.len().min(capacity.saturating_sub(unread));
+                if count > 0 {
+                    if let Some(FoundationObject::Stream(state)) =
+                        self.objects.get_mut(&peer)
+                    {
+                        if let StreamKind::BoundInput { data, .. } = &mut state.kind {
+                            data.extend_from_slice(&bytes[..count]);
+                        }
+                    }
+                    self.queue_stream_event(peer, 2);
+                }
+                Ok(count as i64)
             }
             StreamKind::OutputBuffer { capacity, written, .. } => {
                 let room = capacity.saturating_sub(written);
@@ -20979,12 +22028,15 @@ impl FoundationRuntime {
             _ => return Err(missing("NSInputStream")),
         };
         match kind {
-            StreamKind::InputData { data, offset } => {
-                let end = (offset + max_length).min(data.len());
+            StreamKind::InputData { data, offset }
+            | StreamKind::BoundInput { data, offset, .. } => {
+                let end = offset.saturating_add(max_length).min(data.len());
                 let chunk = data[offset..end].to_vec();
                 if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&stream) {
-                    if let StreamKind::InputData { offset: o, .. } = &mut state.kind {
-                        *o = end;
+                    match &mut state.kind {
+                        StreamKind::InputData { offset: o, .. }
+                        | StreamKind::BoundInput { offset: o, .. } => *o = end,
+                        _ => {}
                     }
                 }
                 Ok(chunk)
@@ -21083,6 +22135,34 @@ impl FoundationRuntime {
             "NSNotificationCenter" => {
                 FoundationObject::NotificationCenter(NotificationCenterState::default())
             }
+            "NSNotificationQueue" => FoundationObject::NotificationQueue {
+                center: None,
+                queued: Vec::new(),
+            },
+            "NSExtensionItem" => FoundationObject::ExtensionItem {
+                attributed_title: None,
+                attributed_content_text: None,
+                attachments: None,
+                user_info: None,
+            },
+            "NSBackgroundActivityScheduler" => {
+                FoundationObject::BackgroundActivityScheduler {
+                    identifier: None,
+                    repeats: false,
+                    interval: 0.0,
+                    tolerance: 0.0,
+                    quality_of_service: 9,
+                    pending_block: 0,
+                }
+            }
+            "NSAttributedStringMarkdownSourcePosition" => {
+                FoundationObject::MarkdownSourcePosition {
+                    start_line: 0,
+                    start_column: 0,
+                    end_line: 0,
+                    end_column: 0,
+                }
+            }
             "NSNotification" => FoundationObject::Notification {
                 name: String::new(),
                 object: None,
@@ -21128,6 +22208,10 @@ impl FoundationRuntime {
             "NSProgress" => FoundationObject::Progress(ProgressState::default()),
             "NSUserActivity" => FoundationObject::UserActivity(UserActivityState::default()),
             "NSItemProvider" => FoundationObject::ItemProvider(ItemProviderState::default()),
+            "NSFilePromiseProvider" => FoundationObject::ItemProvider(ItemProviderState {
+                promise: true,
+                ..ItemProviderState::default()
+            }),
             "NSInputStream" => FoundationObject::Stream(StreamState {
                 kind: StreamKind::InputData { data: Vec::new(), offset: 0 },
                 status: 0,
@@ -21159,10 +22243,16 @@ impl FoundationRuntime {
             "NSHTTPCookieStorage" => {
                 FoundationObject::HttpCookieStorage(HttpCookieStorageState::default())
             }
+            // A plain alloc/init NSHost is the current host.
+            "NSHost" => FoundationObject::Host(current_host_state()),
+            "NSNetService" => FoundationObject::NetService(NetServiceState::default()),
+            "NSNetServiceBrowser" => {
+                FoundationObject::NetServiceBrowser(NetServiceBrowserState::default())
+            }
             "NSURLCache" => FoundationObject::UrlCache(UrlCacheState::default()),
             "NSCachedURLResponse" => FoundationObject::CachedUrlResponse(CachedUrlResponseState {
-                response: ObjectId::default(),
-                data: ObjectId::default(),
+                response: None,
+                data: None,
                 user_info: None,
                 storage_policy: 0,
             }),
@@ -21219,6 +22309,24 @@ impl FoundationRuntime {
                 request: None,
                 cached: None,
                 client_addr: 0,
+                task: None,
+            },
+            "NSURLConnection" => FoundationObject::UrlConnection {
+                request: None,
+                delegate_addr: 0,
+                delegate_queue: None,
+                started: false,
+                cancelled: false,
+                modes: Vec::new(),
+            },
+            "NSURLDownload" => FoundationObject::UrlDownload {
+                request: None,
+                delegate_addr: 0,
+                resume_data: None,
+                destination: None,
+                allow_overwrite: false,
+                deletes_file_upon_failure: true,
+                cancelled: false,
             },
             "NSMeasurement" => FoundationObject::Measurement {
                 value: 0.0,
@@ -21246,7 +22354,11 @@ impl FoundationRuntime {
             "NSHashTable" => FoundationObject::HashTable(HashTableState::default()),
             "NSPointerArray" => FoundationObject::PointerArray(PointerArrayState::default()),
             "NSXMLParser" => FoundationObject::XmlParser(XmlParserState::default()),
+            "NSFileWrapper" => FoundationObject::FileWrapper(FileWrapperState::default()),
             "NSUserDefaults" => FoundationObject::UserDefaults { suite: String::new() },
+            "NSUbiquitousKeyValueStore" => {
+                FoundationObject::UbiquitousKeyValueStore
+            }
             "NSAutoreleasePool" => FoundationObject::AutoreleasePool { depth: 1 },
             "NSAssertionHandler" => FoundationObject::AssertionHandler,
             "NSPointerFunctions" => FoundationObject::PointerFunctions {
@@ -21278,7 +22390,8 @@ impl FoundationRuntime {
                 priority: 0.5,
                 quality_of_service: -1,
             },
-            "NSPort" | "NSMachPort" | "NSMessagePort" => FoundationObject::Port {
+            "NSPort" | "NSMachPort" | "NSMessagePort"
+            | "NSSocketPort" => FoundationObject::Port {
                 name: None,
                 host: None,
                 valid: true,
@@ -21287,16 +22400,40 @@ impl FoundationRuntime {
                 kind: match class {
                     "NSMachPort" => "NSMachPort",
                     "NSMessagePort" => "NSMessagePort",
+                    "NSSocketPort" => "NSSocketPort",
                     _ => "NSPort",
                 },
+                scheduled: Vec::new(),
+                registered: Vec::new(),
+                socket_family: if class == "NSSocketPort" { 2 } else { 0 },
+                socket_type: if class == "NSSocketPort" { 1 } else { 0 },
+                socket_protocol: 0,
+                socket_fd: -1,
+                address: None,
             },
-            "NSMachBootstrapServer" | "NSMessagePortNameServer" => FoundationObject::Port {
+            "NSMachBootstrapServer" | "NSMessagePortNameServer"
+            | "NSSocketPortNameServer" => FoundationObject::Port {
                 name: None,
                 host: None,
                 valid: true,
                 delegate_addr: 0,
                 mach_port: 0,
-                kind: "NSPortNameServer",
+                kind: match class {
+                    "NSMachBootstrapServer" => {
+                        "NSMachBootstrapServer"
+                    }
+                    "NSSocketPortNameServer" => {
+                        "NSSocketPortNameServer"
+                    }
+                    _ => "NSMessagePortNameServer",
+                },
+                scheduled: Vec::new(),
+                registered: Vec::new(),
+                socket_family: 0,
+                socket_type: 0,
+                socket_protocol: 0,
+                socket_fd: -1,
+                address: None,
             },
             "NSLinguisticTagger" => FoundationObject::LinguisticTagger {
                 schemes: Vec::new(),
@@ -21357,15 +22494,125 @@ impl FoundationRuntime {
                 priority: 0.5,
                 accessing: false,
                 progress: None,
+                bundle: None,
             },
             "NSFileVersion" => FoundationObject::FileVersion {
                 url: ObjectId::default(),
                 resolved: false,
+                discardable: false,
+                removed: false,
             },
+            "NSDistributedLock" => FoundationObject::DistributedLock {
+                path: None,
+                locked: false,
+                lock_date: None,
+            },
+            "NSPortCoder" => FoundationObject::PortCoder {
+                receive_port: None,
+                send_port: None,
+                components: Vec::new(),
+                encoded_ports: Vec::new(),
+            },
+            "NSDistantObject" => FoundationObject::DistantObject {
+                target: None,
+                local: false,
+                protocol: None,
+            },
+            "NSConnection" => FoundationObject::Connection {
+                receive_port: None,
+                send_port: None,
+                root_object: None,
+                delegate: None,
+                request_modes: vec![
+                    "NSDefaultRunLoopMode".to_string(),
+                ],
+                request_timeout: 0.0,
+                reply_timeout: 0.0,
+                valid: true,
+            },
+            "NSProtocolChecker" => {
+                FoundationObject::ProtocolChecker {
+                    target: None,
+                    protocol: None,
+                }
+            }
+            "NSDistantObjectRequest" => {
+                FoundationObject::DistantObjectRequest {
+                    reply_exception: None,
+                    replied: false,
+                }
+            }
+            "NSAttributedStringMarkdownParsingOptions" => {
+                FoundationObject::MarkdownParsingOptions {
+                    allows_extended_attributes: false,
+                    applies_source_position_attributes:
+                        false,
+                    failure_policy: 0,
+                    interpreted_syntax: 0,
+                    language_code: None,
+                    language_code_addr: 0,
+                }
+            }
+            "NSClassDescription" => {
+                FoundationObject::ClassDescription {
+                    described: None,
+                    described_addr: 0,
+                    registered: None,
+                    registered_addr: 0,
+                    registered_for: None,
+                    registered_for_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
                 options: 0,
+            },
+            "NSFileCoordinator" => FoundationObject::FileCoordinator {
+                presenter: None,
+                purpose: None,
+                cancelled: false,
+            },
+            "NSFileProviderDomain" => FoundationObject::FileProviderDomain {
+                identifier: None,
+                display_name: None,
+                path_relative: None,
+            },
+            "NSFileProviderManager" => {
+                FoundationObject::FileProviderManager { domain: None }
+            }
+            "NSFileProviderService" => {
+                FoundationObject::FileProviderService { name: None }
+            }
+            "NSMetadataItem" => FoundationObject::MetadataItem { path: None },
+            "NSMetadataQueryResultGroup" => {
+                FoundationObject::MetadataQueryResultGroup {
+                    attribute: None,
+                    value: None,
+                    results: Vec::new(),
+                    subgroups: Vec::new(),
+                }
+            }
+            "NSMetadataQueryAttributeValueTuple" => {
+                FoundationObject::MetadataQueryAttributeValueTuple {
+                    attribute: None,
+                    value: None,
+                    count: 0,
+                }
+            }
+            "NSMetadataQuery" => FoundationObject::MetadataQuery {
+                predicate: None,
+                delegate: None,
+                operation_queue: None,
+                search_scopes: None,
+                search_items: None,
+                sort_descriptors: None,
+                grouping_attributes: None,
+                value_list_attributes: None,
+                batching_interval: 1.0,
+                started: false,
+                stopped: false,
+                updates_enabled: true,
             },
             "NSCalendar" => FoundationObject::Calendar(CalendarState::default()),
             "NSDateComponents" => {
@@ -21448,6 +22695,16 @@ impl FoundationRuntime {
         match class {
             "NSNotificationCenter" => self.notification_center_send(selector, receiver, args),
             "NSNotification" => self.notification_send(selector, receiver, args),
+            "NSNotificationQueue" => {
+                self.notification_queue_send(selector, receiver, args)
+            }
+            "NSExtensionItem" => {
+                self.extension_item_send(selector, receiver, args)
+            }
+            "NSBackgroundActivityScheduler" => self
+                .background_activity_scheduler_send(selector, receiver, args),
+            "NSAttributedStringMarkdownSourcePosition" => self
+                .markdown_source_position_send(selector, receiver, args),
             "NSTimer" => self.timer_send(selector, receiver, args),
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
@@ -21462,38 +22719,18 @@ impl FoundationRuntime {
             "NSConditionLock" => self.condition_lock_send(selector, receiver, args),
             "NSException" => self.exception_send(selector, receiver, args),
             "NSThread" => self.thread_send(selector, receiver, args),
-            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSMachBootstrapServer"
-            | "NSMessagePortNameServer" => self.port_send(selector, receiver, args),
+            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSSocketPort"
+            | "NSMachBootstrapServer"
+            | "NSMessagePortNameServer" | "NSSocketPortNameServer"
+            => self.port_send(selector, receiver, args),
             "NSAutoreleasePool" => match selector {
                 "drain" | "release" => Ok(FoundationValue::Void),
                 "init" => Ok(FoundationValue::Object(receiver)),
                 _ => Err(no_method(class, selector)),
             },
-            "NSAssertionHandler" => match selector {
-                "handleFailureInMethod:object:file:lineNumber:description:" => {
-                    let description = a_opt_obj(args, 4)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?
-                        .unwrap_or_default();
-                    Err(FoundationError::Cocoa {
-                        domain: "NSInternalInconsistencyException".to_string(),
-                        code: 0,
-                        description,
-                    })
-                }
-                "handleFailureInFunction:file:lineNumber:description:" => {
-                    let description = a_opt_obj(args, 3)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?
-                        .unwrap_or_default();
-                    Err(FoundationError::Cocoa {
-                        domain: "NSInternalInconsistencyException".to_string(),
-                        code: 0,
-                        description,
-                    })
-                }
-                _ => Err(no_method(class, selector)),
-            },
+            "NSAssertionHandler" => {
+                self.assertion_handler_send(selector, receiver, args)
+            }
             "NSPointerFunctions" => self.pointer_functions_send(selector, receiver, args),
             "NSKeyedArchiver" | "NSArchiver" => self.archiver_send(selector, receiver, args),
             "NSKeyedUnarchiver" | "NSUnarchiver" => {
@@ -21509,11 +22746,12 @@ impl FoundationRuntime {
             "NSPipe" => self.pipe_send(selector, receiver, args),
             "NSProgress" => self.progress_send(selector, receiver, args),
             "NSUserActivity" => self.user_activity_send(selector, receiver, args),
-            "NSItemProvider" => self.item_provider_send(selector, receiver, args),
+            "NSItemProvider" | "NSFilePromiseProvider" => self.item_provider_send(selector, receiver, args),
             "NSStream" | "NSInputStream" | "NSOutputStream" => {
                 self.stream_send(selector, receiver, args)
             }
             "NSXMLParser" => self.xml_parser_send(selector, receiver, args),
+            "NSFileWrapper" => self.file_wrapper_send(selector, receiver, args),
             "NSMapTable" => self.map_table_send(selector, receiver, args),
             "NSHashTable" => self.hash_table_send(selector, receiver, args),
             "NSPointerArray" => self.pointer_array_send(selector, receiver, args),
@@ -21595,6 +22833,9 @@ impl FoundationRuntime {
             "NSExpression" => self.expression_send(selector, receiver, args),
             "NSSortDescriptor" => self.sort_descriptor_send(selector, receiver, args),
             "NSUserDefaults" => self.user_defaults_send(selector, receiver, args),
+            "NSUbiquitousKeyValueStore" => {
+                self.kv_store_send(selector, receiver, args)
+            }
             "NSMeasurement" => self.measurement_send(selector, receiver, args),
             "NSUnit" | "NSDimension" | "NSUnitLength" | "NSUnitMass" | "NSUnitDuration"
             | "NSUnitTemperature" | "NSUnitVolume" | "NSUnitSpeed" | "NSUnitArea" | "NSUnitAngle"
@@ -21615,7 +22856,57 @@ impl FoundationRuntime {
                 self.bundle_resource_request_send(selector, receiver, args)
             }
             "NSFileVersion" => self.file_version_send(selector, receiver, args),
+            "NSDistributedLock" => {
+                self.distributed_lock_send(selector, receiver, args)
+            }
+            "NSPortCoder" => {
+                self.port_coder_send(selector, receiver, args)
+            }
+            "NSDistantObject" => {
+                self.distant_object_send(selector, receiver, args)
+            }
+            "NSConnection" => {
+                self.connection_send(selector, receiver, args)
+            }
+            "NSProtocolChecker" => {
+                self.protocol_checker_send(
+                    selector, receiver, args)
+            }
+            "NSDistantObjectRequest" => {
+                self.distant_object_request_send(
+                    selector, receiver, args)
+            }
+            "NSAttributedStringMarkdownParsingOptions" => {
+                self.markdown_parsing_options_send(
+                    selector, receiver, args)
+            }
+            "NSClassDescription" => {
+                self.class_description_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
+            "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
+            "NSFileProviderDomain" => {
+                self.file_provider_domain_send(selector, receiver, args)
+            }
+            "NSFileProviderManager" => {
+                self.file_provider_manager_send(selector, receiver, args)
+            }
+            "NSFileProviderService" => {
+                self.file_provider_service_send(selector, receiver, args)
+            }
+            "NSMetadataItem" => {
+                self.metadata_item_send(selector, receiver, args)
+            }
+            "NSMetadataQueryResultGroup" => {
+                self.metadata_group_send(selector, receiver, args)
+            }
+            "NSMetadataQueryAttributeValueTuple" => {
+                self.metadata_tuple_send(selector, receiver, args)
+            }
+            "NSMetadataQuery" => {
+                self.metadata_query_send(selector, receiver, args)
+            }
             _ => {
                 if is_network_class(class) {
                     self.network_send(class, selector, receiver, args)
@@ -21648,6 +22939,36 @@ impl FoundationRuntime {
                     "notificationCenter",
                     FoundationObject::NotificationCenter(NotificationCenterState::default()),
                 ))),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSExtensionItem" => match selector {
+                "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSBackgroundActivityScheduler" => match selector {
+                // NSBackgroundActivityResult values.
+                "finished" => Ok(FoundationValue::Int(0)),
+                "deferred" => Ok(FoundationValue::Int(1)),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSNotificationQueue" => match selector {
+                "defaultQueue" => {
+                    let center = self.get_or_make_singleton(
+                        "notificationCenter",
+                        FoundationObject::NotificationCenter(
+                            NotificationCenterState::default(),
+                        ),
+                    );
+                    let queue = self.get_or_make_singleton(
+                        "notificationQueue",
+                        FoundationObject::NotificationQueue {
+                            center: Some(center),
+                            queued: Vec::new(),
+                        },
+                    );
+                    self.register_notification_queue(queue);
+                    Ok(FoundationValue::Object(queue))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSNotification" => match selector {
@@ -21780,37 +23101,195 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSFileVersion" => match selector {
-                "otherVersionsOfItemAtURL:" | "unresolvedConflictVersionsOfItemAtURL:" => {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
+                // Gate widening 113. No version store
+                // in-process: there are no other or
+                // conflict versions to list and no
+                // nonlocal versions to fetch, so those
+                // answer empty after validating the
+                // file URL. The current version is
+                // real: it holds the item URL itself.
+                // Persistent identifiers are never
+                // minted here, so a lookup by one
+                // answers nil. A nil, non-URL or
+                // non-file URL, or a nil persistent
+                // identifier, raises
+                // NSInvalidArgumentException.
+                "otherVersionsOfItemAtURL:"
+                | "unresolvedConflictVersionsOfItemAtURL:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Object(
+                        self.alloc(FoundationObject::Array(Vec::new())),
+                    ))
                 }
-                "currentVersionOfItemAtURL:"
-                | "versionOfItemAtURL:forPersistentIdentifier:" => Ok(FoundationValue::Null),
-                "removeOtherVersionsOfItemAtURL:error:" => Ok(FoundationValue::Bool(true)),
+                "currentVersionOfItemAtURL:" => {
+                    let url =
+                        self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::FileVersion {
+                            url,
+                            resolved: true,
+                            discardable: false,
+                            removed: false,
+                        },
+                    )))
+                }
+                "versionOfItemAtURL:forPersistentIdentifier:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    if a_opt_obj(args, 1).is_none() {
+                        return Err(provider_invalid(
+                            "NSFileVersion persistent identifier must not be nil",
+                        ));
+                    }
+                    Ok(FoundationValue::Null)
+                }
+                "removeOtherVersionsOfItemAtURL:error:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
+                    Ok(FoundationValue::Bool(true))
+                }
                 "getNonlocalVersionsOfItemAtURL:completionHandler:" => {
+                    self.coordinator_file_url(args, 0, selector)?;
                     let block = a_addr(args, 1);
-                    let versions = self.alloc(FoundationObject::Array(Vec::new()));
-                    let null = self.nsnull();
-                    self.pending_blocks.push(PendingBlock {
-                        block,
-                        objects: vec![versions, null],
-                        ints: Vec::new(),
-                    });
+                    if block != 0 {
+                        let versions =
+                            self.alloc(FoundationObject::Array(Vec::new()));
+                        let null = self.nsnull();
+                        self.pending_blocks.push(PendingBlock {
+                            ordered: Vec::new(),
+                            block,
+                            objects: vec![versions, null],
+                            ints: Vec::new(),
+                        });
+                    }
                     Ok(FoundationValue::Void)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSDistributedLock" => match selector {
+                // Gate widening 120. The factory holds
+                // the validated path as a real value;
+                // a nil, non-string or empty path
+                // raises NSInvalidArgumentException.
+                "lockWithPath:" => {
+                    let path = self.distributed_lock_path(args, 0)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::DistributedLock {
+                            path: Some(path),
+                            locked: false,
+                            lock_date: None,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSPortCoder" => match selector {
+                // Gate widening 121. The factory holds
+                // the validated ports and components
+                // as real values; bad values raise
+                // NSInvalidArgumentException.
+                "portCoderWithReceivePort:sendPort:components:" => {
+                    let (receive_port, send_port, components) =
+                        self.port_coder_parts(args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::PortCoder {
+                            receive_port,
+                            send_port,
+                            components,
+                            encoded_ports: Vec::new(),
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSDistantObject" => match selector {
+                // Gate widening 122. The factories hold
+                // the validated target or local object
+                // as a real value; a nil target or a
+                // non-nil connection raises
+                // NSInvalidArgumentException.
+                "proxyWithTarget:connection:"
+                | "proxyWithLocal:connection:" => {
+                    let (target, local) =
+                        self.distant_object_parts(
+                            selector, args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::DistantObject {
+                            target: Some(target),
+                            local,
+                            protocol: None,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSConnection" => match selector {
+                // Gate widening 123. The factory
+                // holds the validated ports as
+                // real values; a non-NSPort port
+                // raises NSInvalidArgumentException.
+                "connectionWithReceivePort:sendPort:" => {
+                    let receive_port =
+                        self.connection_port(args, 0)?;
+                    let send_port =
+                        self.connection_port(args, 1)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Connection {
+                            receive_port,
+                            send_port,
+                            root_object: None,
+                            delegate: None,
+                            request_modes: vec![
+                                "NSDefaultRunLoopMode"
+                                    .to_string(),
+                            ],
+                            request_timeout: 0.0,
+                            reply_timeout: 0.0,
+                            valid: true,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSProtocolChecker" => match selector {
+                // Gate widening 124. The factory
+                // holds the validated target and
+                // protocol as real values; a nil
+                // or non-object target or protocol
+                // raises NSInvalidArgumentException.
+                "protocolCheckerWithTarget:protocol:" => {
+                    let (target, protocol) =
+                        self.protocol_checker_parts(args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::ProtocolChecker {
+                            target: Some(target),
+                            protocol: Some(protocol),
+                        },
+                    )))
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSFileAccessIntent" => match selector {
                 "readingIntentWithURL:" => {
-                    let url = a_obj(args, 0, selector)?;
+                    let url = self.coordinator_file_url(args, 0, selector)?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
                         url,
                         writing: false,
                         options: 0,
                     })))
                 }
-                "writingIntentWithURL:options:" => {
-                    let url = a_obj(args, 0, selector)?;
-                    let options = a_int(args, 1, selector)?;
+                "readingIntentWithURL:options:" | "readingIntentWith:options:" => {
+                    let url = self.coordinator_file_url(args, 0, selector)?;
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| coordinator_invalid("intent options is not an integer"))?;
+                    Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
+                        url,
+                        writing: false,
+                        options,
+                    })))
+                }
+                "writingIntentWithURL:options:" | "writingIntentWith:options:" => {
+                    let url = self.coordinator_file_url(args, 0, selector)?;
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| coordinator_invalid("intent options is not an integer"))?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::FileAccessIntent {
                         url,
                         writing: true,
@@ -21819,6 +23298,32 @@ impl FoundationRuntime {
                 }
                 _ => Err(no_method(class, selector)),
             },
+            "NSFileCoordinator" => match selector {
+                "addFilePresenter:" => {
+                    let presenter = a_opt_obj(args, 0).ok_or_else(|| {
+                        coordinator_invalid("addFilePresenter: requires a non-nil presenter")
+                    })?;
+                    if !self.file_presenters.contains(&presenter) {
+                        self.file_presenters.push(presenter);
+                    }
+                    Ok(FoundationValue::Void)
+                }
+                "removeFilePresenter:" => {
+                    let presenter = a_opt_obj(args, 0).ok_or_else(|| {
+                        coordinator_invalid("removeFilePresenter: requires a non-nil presenter")
+                    })?;
+                    self.file_presenters.retain(|p| *p != presenter);
+                    Ok(FoundationValue::Void)
+                }
+                "filePresenters" => {
+                    let presenters = self.file_presenters.clone();
+                    Ok(FoundationValue::Object(self.nsarray(&presenters)))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSFileProviderManager" => {
+                self.file_provider_manager_class(selector, args)
+            }
             "NSRunLoop" => match selector {
                 "mainRunLoop" | "currentRunLoop" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -21850,10 +23355,7 @@ impl FoundationRuntime {
                 _ => Err(no_method(class, selector)),
             },
             "NSAssertionHandler" => match selector {
-                "currentHandler" => Ok(FoundationValue::Object(self.get_or_make_singleton(
-                    "assertionHandler",
-                    FoundationObject::AssertionHandler,
-                ))),
+                "currentHandler" => self.current_assertion_handler(),
                 _ => Err(no_method(class, selector)),
             },
             "NSPointerFunctions" => match selector {
@@ -21893,32 +23395,107 @@ impl FoundationRuntime {
             },
             "NSException" => match selector {
                 "exceptionWithName:reason:userInfo:" => {
-                    let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                    let reason = a_opt_obj(args, 1)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
-                    let user_info = a_opt_obj(args, 2);
+                    let (name, reason, user_info) =
+                        self.exception_fields(args, selector)?;
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Exception {
                         name,
                         reason,
                         user_info,
                     })))
                 }
-                "raise:format:" => {
-                    let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                    let reason = a_opt_obj(args, 1)
-                        .map(|id| self.string_of(id, selector))
-                        .transpose()?;
+                "raise:format:" | "raise:format:arguments:" => {
+                    // The bridge expands guest varargs and
+                    // va_list into raise:format: with the
+                    // formatted reason as argument 1 (plus
+                    // any values already expanded). A direct
+                    // foundation raise:format:arguments:
+                    // cannot read a va_list here, so its
+                    // format is the reason verbatim; the
+                    // named exception still raises.
+                    let name_id = a_opt_obj(args, 0).ok_or_else(|| {
+                        provider_invalid("raise:format: requires a name")
+                    })?;
+                    let name = self.string_value(name_id).ok_or_else(|| {
+                        provider_invalid("raise:format: name must be an NSString")
+                    })?;
+                    if name.is_empty() {
+                        return Err(provider_invalid(
+                            "raise:format: name must not be empty",
+                        ));
+                    }
+                    let format_id = a_opt_obj(args, 1).ok_or_else(|| {
+                        provider_invalid("raise:format: requires a format")
+                    })?;
+                    let format = self.string_value(format_id).ok_or_else(|| {
+                        provider_invalid("raise:format: format must be an NSString")
+                    })?;
+                    let reason = if selector == "raise:format:" && args.len() > 2 {
+                        self.format_string(&format, &args[2..])?
+                    } else {
+                        format
+                    };
                     Err(FoundationError::Cocoa {
                         domain: name,
                         code: 0,
-                        description: reason.unwrap_or_default(),
+                        description: reason,
                     })
                 }
                 _ => Err(no_method(class, selector)),
             },
             "NSThread" => self.thread_class(selector, args),
-            "NSPort" | "NSMachPort" | "NSMessagePort" => match selector {
+            "NSPort" | "NSMachPort" | "NSMessagePort" | "NSSocketPort" => match selector {
+                "portWithMachPort:" | "portWithMachPort:options:"
+                    if class == "NSMachPort" =>
+                {
+                    // Gate widening 114. The mach port
+                    // name is held as a real value
+                    // in-process; no kernel port is
+                    // minted or looked up, so the name
+                    // is only validated as a mach_port_t
+                    // (0..=4294967295, 0 is the null
+                    // port and holds invalid) and the
+                    // options as deallocate flags 0..=3.
+                    // Anything else raises
+                    // NSInvalidArgumentException and
+                    // nothing is coerced or stored.
+                    let mach_port = a_int(args, 0, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSMachPort mach port must be an integer",
+                        ))?;
+                    if !(0..=4294967295).contains(&mach_port) {
+                        return Err(provider_invalid(
+                            "NSMachPort mach port must fit mach_port_t",
+                        ));
+                    }
+                    if selector == "portWithMachPort:options:" {
+                        let options = a_int(args, 1, selector)
+                            .map_err(|_| provider_invalid(
+                                "NSMachPort options must be an integer",
+                            ))?;
+                        if !(0..=3).contains(&options) {
+                            return Err(provider_invalid(
+                                "NSMachPort options must be 0 to 3",
+                            ));
+                        }
+                    }
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Port {
+                            name: None,
+                            host: None,
+                            valid: mach_port != 0,
+                            delegate_addr: 0,
+                            mach_port,
+                            kind: "NSMachPort",
+                            scheduled: Vec::new(),
+                            registered: Vec::new(),
+                            socket_family: 0,
+                            socket_type: 0,
+                            socket_protocol: 0,
+                            socket_fd: -1,
+                            address: None,
+                        },
+                    )))
+                }
                 "port" => Ok(FoundationValue::Object(self.alloc(FoundationObject::Port {
                     name: None,
                     host: None,
@@ -21928,21 +23505,118 @@ impl FoundationRuntime {
                     kind: match class {
                         "NSMachPort" => "NSMachPort",
                         "NSMessagePort" => "NSMessagePort",
+                        "NSSocketPort" => "NSSocketPort",
                         _ => "NSPort",
                     },
+                    scheduled: Vec::new(),
+                    registered: Vec::new(),
+                    socket_family: if class == "NSSocketPort" { 2 } else { 0 },
+                    socket_type: if class == "NSSocketPort" { 1 } else { 0 },
+                    socket_protocol: 0,
+                    socket_fd: -1,
+                    address: None,
                 }))),
                 _ => Err(no_method(class, selector)),
             },
-            "NSMachBootstrapServer" | "NSMessagePortNameServer" => match selector {
-                "sharedInstance" | "systemDefaultPortNameServer" => {
-                    Ok(FoundationValue::Object(self.alloc(FoundationObject::Port {
-                        name: None,
-                        host: None,
-                        valid: true,
-                        delegate_addr: 0,
-                        mach_port: 0,
-                        kind: "NSPortNameServer",
-                    })))
+            "NSMachBootstrapServer" => match selector {
+                // Gate widening 116. The bootstrap
+                // server is one shared registry
+                // in-process; sharedInstance always
+                // answers the same server.
+                // systemDefaultPortNameServer is an
+                // NSPortNameServer selector, not a
+                // bootstrap-server selector.
+                "sharedInstance" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "machBootstrapServer",
+                            FoundationObject::Port {
+                                name: None,
+                                host: None,
+                                valid: true,
+                                delegate_addr: 0,
+                                mach_port: 0,
+                                kind: "NSMachBootstrapServer",
+                                scheduled: Vec::new(),
+                                registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSMessagePortNameServer" => match selector {
+                // Gate widening 117. The message
+                // port name server is one shared
+                // registry in-process;
+                // sharedInstance always answers
+                // the same server, and it is the
+                // system default name server
+                // in-process because no other
+                // name service exists here.
+                "sharedInstance"
+                | "systemDefaultPortNameServer" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "messagePortNameServer",
+                            FoundationObject::Port {
+                                name: None,
+                                host: None,
+                                valid: true,
+                                delegate_addr: 0,
+                                mach_port: 0,
+                                kind:
+                                    "NSMessagePortNameServer",
+                                scheduled: Vec::new(),
+                                registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSSocketPortNameServer" => match selector {
+                // Gate widening 118. The socket
+                // port name server is one shared
+                // registry in-process;
+                // sharedInstance always answers
+                // the same server, with its own
+                // registry apart from the
+                // bootstrap and message servers.
+                // systemDefaultPortNameServer is
+                // not a socket-server selector.
+                "sharedInstance" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "socketPortNameServer",
+                            FoundationObject::Port {
+                                name: None,
+                                host: None,
+                                valid: true,
+                                delegate_addr: 0,
+                                mach_port: 0,
+                                kind:
+                                    "NSSocketPortNameServer",
+                                scheduled: Vec::new(),
+                                registered: Vec::new(),
+                                socket_family: 0,
+                                socket_type: 0,
+                                socket_protocol: 0,
+                                socket_fd: -1,
+                                address: None,
+                            },
+                        ),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -22033,14 +23707,22 @@ impl FoundationRuntime {
             },
             "NSItemProvider" => match selector {
                 "itemProviderWithItem:typeIdentifier:" => {
-                    let item = a_obj(args, 0, selector)?;
-                    let type_id = self.string_of(a_obj(args, 1, selector)?, selector)?;
+                    let item = provider_item_arg(args, 0, selector)?;
+                    let type_id = self.provider_type_arg(args, 1, selector)?;
                     let mut state = ItemProviderState::default();
-                    state.items.push((type_id, ProviderItem::Object(item)));
+                    state.items.push(ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    });
                     Ok(FoundationValue::Object(
                         self.alloc(FoundationObject::ItemProvider(state)),
                     ))
                 }
+                "errorDomain" => Ok(FoundationValue::Object(
+                    self.nsstring("NSItemProviderErrorDomain"),
+                )),
                 _ => Err(no_method(class, selector)),
             },
             "NSStream" | "NSInputStream" | "NSOutputStream" => {
@@ -22330,6 +24012,21 @@ impl FoundationRuntime {
                 "resetStandardUserDefaults" => Ok(FoundationValue::Void),
                 _ => Err(no_method(class, selector)),
             },
+            "NSUbiquitousKeyValueStore" => match selector {
+                "didChangeExternallyNotification" => Ok(FoundationValue::Object(
+                    self.nsstring(
+                        "NSUbiquitousKeyValueStoreDidChangeExternallyNotification",
+                    ),
+                )),
+                "defaultStore" | "default" => {
+                    self.kv_load();
+                    Ok(FoundationValue::Object(self.get_or_make_singleton(
+                        "ubiquitousKeyValueStore.default",
+                        FoundationObject::UbiquitousKeyValueStore,
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSMeasurement" => match selector {
                 _ => Err(no_method(class, selector)),
             },
@@ -22369,7 +24066,9 @@ pub(crate) fn is_network_class(class: &str) -> bool {
             | "NSCachedURLResponse" | "NSHTTPCookie" | "NSHTTPCookieStorage" | "NSURLCredential"
             | "NSURLCredentialStorage" | "NSURLProtectionSpace" | "NSURLAuthenticationChallenge"
             | "NSURLSessionTaskMetrics" | "NSURLSessionTaskTransactionMetrics"
-            | "NSURLSessionWebSocketMessage" | "NSURLProtocol"
+            | "NSURLSessionWebSocketMessage" | "NSURLProtocol" | "NSURLConnection" | "NSURLDownload"
+            | "NSHost" | "NSNetService"
+            | "NSNetServiceBrowser"
     )
 }
 
@@ -22583,6 +24282,354 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             _ => Err(no_method("NSNotification", selector)),
+        }
+    }
+
+    // --- NSNotificationQueue ---
+    // Gate widening 86. Single guest process only: the
+    // queue holds real notifications and posts them
+    // through its NSNotificationCenter (the default
+    // center when none was given). NSPostNow posts at
+    // once, after any already-queued entries for the
+    // current mode; NSPostASAP and NSPostWhenIdle wait
+    // in the queue and post on the next run-loop
+    // due-work pass (frame pump, runMode:beforeDate:,
+    // runUntilDate:, run), ASAP before idle, each FIFO,
+    // honoring the entry's run-loop modes. Coalescing
+    // removes queued entries matching by name and/or
+    // sender per the mask; dequeue removes matching
+    // entries without posting them. No cross-process
+    // or distributed notification service exists here
+    // and none is faked.
+    fn register_notification_queue(&mut self, queue: ObjectId) {
+        if !self.notification_queues.contains(&queue) {
+            self.notification_queues.push(queue);
+        }
+    }
+
+    fn queue_center(&mut self, queue: ObjectId) -> ObjectId {
+        let held = match self.objects.get(&queue) {
+            Some(FoundationObject::NotificationQueue { center, .. }) => *center,
+            _ => None,
+        };
+        match held {
+            Some(center) => center,
+            None => self.get_or_make_singleton(
+                "notificationCenter",
+                FoundationObject::NotificationCenter(
+                    NotificationCenterState::default(),
+                ),
+            ),
+        }
+    }
+
+    fn notification_parts(
+        &self,
+        note: ObjectId,
+    ) -> Option<(String, Option<ObjectId>)> {
+        match self.objects.get(&note) {
+            Some(FoundationObject::Notification { name, object, .. }) => {
+                Some((name.clone(), *object))
+            }
+            _ => None,
+        }
+    }
+
+    /// Coalesce/dequeue match: mask 0 matches only the
+    /// identical notification; bit 1 (OnName) requires
+    /// equal names, bit 2 (OnSender) equal senders, and
+    /// both bits require both.
+    fn queue_note_matches(
+        &self,
+        queued: ObjectId,
+        note: ObjectId,
+        mask: i64,
+    ) -> bool {
+        if mask == 0 {
+            return queued == note;
+        }
+        let (Some((q_name, q_object)), Some((name, object))) = (
+            self.notification_parts(queued),
+            self.notification_parts(note),
+        ) else {
+            return false;
+        };
+        (mask & 1 == 0 || q_name == name)
+            && (mask & 2 == 0 || q_object == object)
+    }
+
+    fn queue_mode_matches(modes: &[String], mode: &str) -> bool {
+        if modes.is_empty() {
+            return true;
+        }
+        modes.iter().any(|m| {
+            m == mode
+                || m == "NSRunLoopCommonModes"
+                || m == "kCFRunLoopCommonModes"
+                || ((m == "NSDefaultRunLoopMode"
+                    || m == "kCFRunLoopDefaultMode")
+                    && (mode == "NSDefaultRunLoopMode"
+                        || mode == "kCFRunLoopDefaultMode"))
+        })
+    }
+
+    /// Post every queued ASAP/idle entry whose modes
+    /// match `mode` (default mode when None), ASAP
+    /// first. Returns whether anything posted.
+    fn drain_notification_queues(&mut self, mode: Option<&str>) -> bool {
+        let mode = mode.unwrap_or("kCFRunLoopDefaultMode").to_string();
+        let queues = self.notification_queues.clone();
+        let mut posted = false;
+        for queue in queues {
+            let entries = match self.objects.get(&queue) {
+                Some(FoundationObject::NotificationQueue { queued, .. }) => {
+                    queued.clone()
+                }
+                _ => continue,
+            };
+            if entries.is_empty() {
+                continue;
+            }
+            let mut deliver: Vec<(ObjectId, i64)> = Vec::new();
+            let mut keep: Vec<(ObjectId, i64, Vec<String>)> = Vec::new();
+            for (note, style, modes) in entries {
+                if Self::queue_mode_matches(&modes, &mode) {
+                    deliver.push((note, style));
+                } else {
+                    keep.push((note, style, modes));
+                }
+            }
+            if deliver.is_empty() {
+                continue;
+            }
+            if let Some(FoundationObject::NotificationQueue {
+                queued, ..
+            }) = self.objects.get_mut(&queue)
+            {
+                *queued = keep;
+            }
+            // ASAP (2) before idle (1), FIFO within each.
+            deliver.sort_by_key(|(_, style)| if *style == 2 { 0 } else { 1 });
+            let center = self.queue_center(queue);
+            for (note, _) in deliver {
+                self.post_notification(center, note);
+                posted = true;
+            }
+        }
+        posted
+    }
+
+    fn notification_queue_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::NotificationQueue { .. })
+        ) {
+            return Err(missing("NSNotificationQueue"));
+        }
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::NotificationQueue {
+                    center,
+                    queued,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *center = None;
+                    queued.clear();
+                }
+                self.register_notification_queue(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithNotificationCenter:" => {
+                let center = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithNotificationCenter: requires a center",
+                    )
+                })?;
+                if !matches!(
+                    self.objects.get(&center),
+                    Some(FoundationObject::NotificationCenter(_))
+                ) {
+                    return Err(provider_invalid(
+                        "initWithNotificationCenter: center must be an NSNotificationCenter",
+                    ));
+                }
+                if let Some(FoundationObject::NotificationQueue {
+                    center: slot,
+                    queued,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(center);
+                    queued.clear();
+                }
+                self.register_notification_queue(receiver);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "enqueueNotification:postingStyle:"
+            | "enqueueNotification:postingStyle:coalesceMask:forModes:" => {
+                let note = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a notification"
+                    ))
+                })?;
+                if self.notification_parts(note).is_none() {
+                    return Err(provider_invalid(&format!(
+                        "{selector} notification must be an NSNotification"
+                    )));
+                }
+                let style = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a posting style"
+                    ))
+                })?;
+                if !(1..=3).contains(&style) {
+                    return Err(provider_invalid(&format!(
+                        "{selector} posting style {style} is not NSPostWhenIdle, NSPostASAP or NSPostNow"
+                    )));
+                }
+                // The two-argument form coalesces on name
+                // and sender, in the default mode.
+                let (mask, modes) = if selector
+                    == "enqueueNotification:postingStyle:"
+                {
+                    (3, Vec::new())
+                } else {
+                    let mask = a_int(args, 2, selector).map_err(|_| {
+                        provider_invalid(&format!(
+                            "{selector} requires a coalesce mask"
+                        ))
+                    })?;
+                    if mask & !3 != 0 {
+                        return Err(provider_invalid(&format!(
+                            "{selector} coalesce mask {mask} has unknown bits"
+                        )));
+                    }
+                    let mut modes = Vec::new();
+                    if let Some(id) = a_opt_obj(args, 3) {
+                        let elements = match self.objects.get(&id) {
+                            Some(FoundationObject::Array(items))
+                            | Some(FoundationObject::MutableArray(items)) => {
+                                items.clone()
+                            }
+                            _ => {
+                                return Err(provider_invalid(&format!(
+                                    "{selector} modes must be an NSArray of run-loop mode strings"
+                                )))
+                            }
+                        };
+                        if elements.is_empty() {
+                            return Err(provider_invalid(&format!(
+                                "{selector} modes must not be empty; pass nil for the default mode"
+                            )));
+                        }
+                        for element in elements {
+                            match self.nsstring_value(element) {
+                                Some(mode) if !mode.is_empty() => {
+                                    modes.push(mode)
+                                }
+                                _ => {
+                                    return Err(provider_invalid(&format!(
+                                        "{selector} modes must hold non-empty strings"
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    (mask, modes)
+                };
+                // Coalescing drops queued matches first.
+                let queued = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.clone(),
+                    _ => Vec::new(),
+                };
+                let kept: Vec<(ObjectId, i64, Vec<String>)> = queued
+                    .into_iter()
+                    .filter(|(other, _, _)| {
+                        !self.queue_note_matches(*other, note, mask)
+                    })
+                    .collect();
+                if let Some(FoundationObject::NotificationQueue {
+                    queued, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *queued = kept;
+                }
+                self.register_notification_queue(receiver);
+                if style == 3 {
+                    // PostNow: queued entries for the
+                    // current mode post first, then this.
+                    self.drain_notification_queues(None);
+                    let center = self.queue_center(receiver);
+                    self.post_notification(center, note);
+                } else {
+                    if let Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        queued.push((note, style, modes));
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "dequeueNotificationsMatching:coalesceMask:" => {
+                let note = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a notification"
+                    ))
+                })?;
+                if self.notification_parts(note).is_none() {
+                    return Err(provider_invalid(&format!(
+                        "{selector} notification must be an NSNotification"
+                    )));
+                }
+                let mask = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a coalesce mask"
+                    ))
+                })?;
+                if mask & !3 != 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} coalesce mask {mask} has unknown bits"
+                    )));
+                }
+                let queued = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.clone(),
+                    _ => Vec::new(),
+                };
+                let kept: Vec<(ObjectId, i64, Vec<String>)> = queued
+                    .into_iter()
+                    .filter(|(other, _, _)| {
+                        !self.queue_note_matches(*other, note, mask)
+                    })
+                    .collect();
+                if let Some(FoundationObject::NotificationQueue {
+                    queued, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *queued = kept;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let count = match self.objects.get(&receiver) {
+                    Some(FoundationObject::NotificationQueue {
+                        queued, ..
+                    }) => queued.len(),
+                    _ => 0,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSNotificationQueue: {count} queued>"
+                ))))
+            }
+            _ => Err(no_method("NSNotificationQueue", selector)),
         }
     }
 
@@ -22838,6 +24885,25 @@ impl FoundationRuntime {
         let mut fired = false;
         loop {
             let mut progressed = false;
+            // Queued notifications (NSNotificationQueue
+            // ASAP/idle) post on this run-loop pass, in
+            // the loop's current mode when one is set.
+            let queue_mode = {
+                let run_loop = self.get_or_make_singleton(
+                    "mainRunLoop",
+                    FoundationObject::RunLoop(RunLoopState::default()),
+                );
+                match self.objects.get(&run_loop) {
+                    Some(FoundationObject::RunLoop(state)) => {
+                        state.current_mode.clone()
+                    }
+                    _ => None,
+                }
+            };
+            if self.drain_notification_queues(queue_mode.as_deref()) {
+                fired = true;
+                progressed = true;
+            }
             let run_loop = self.get_or_make_singleton(
                 "mainRunLoop",
                 FoundationObject::RunLoop(RunLoopState::default()),
@@ -23242,6 +25308,7 @@ impl FoundationRuntime {
         for block in blocks {
             if block != 0 {
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -23256,6 +25323,7 @@ impl FoundationRuntime {
         }
         if state.completion_block != 0 {
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: state.completion_block,
                 objects: Vec::new(),
                 ints: Vec::new(),
@@ -24112,6 +26180,7 @@ impl FoundationRuntime {
             if action.handler_block != 0 {
                 if let Some(target) = action.target {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block: action.handler_block,
                         objects: vec![target],
                         ints: Vec::new(),
@@ -24623,6 +26692,59 @@ impl FoundationRuntime {
         }
     }
 
+    // --- NSException ---
+    // Gate widening 91. Name, reason and userInfo are
+    // real values held in-process. raise and the class
+    // raise:format: forms raise a Cocoa error whose
+    // domain is the exception name and whose
+    // description is the reason, which is how this
+    // runtime surfaces Foundation exceptions to the
+    // bridge; no guest @try unwinding is faked. No
+    // guest call stack is captured at creation, so
+    // callStackReturnAddresses and callStackSymbols
+    // answer empty arrays rather than fabricated
+    // frames. A nil or empty or non-string name, a
+    // non-string reason, and a non-dictionary
+    // userInfo raise NSInvalidArgumentException.
+    // Plain init holds an empty name and nil reason
+    // and userInfo.
+    fn exception_fields(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<(String, Option<String>, Option<ObjectId>), FoundationError> {
+        let name_id = a_opt_obj(args, 0).ok_or_else(|| {
+            provider_invalid("NSException requires a name")
+        })?;
+        let name = self.string_value(name_id).ok_or_else(|| {
+            provider_invalid("NSException name must be an NSString")
+        })?;
+        if name.is_empty() {
+            return Err(provider_invalid(
+                "NSException name must not be empty",
+            ));
+        }
+        let reason = match a_opt_obj(args, 1) {
+            Some(id) => Some(self.string_value(id).ok_or_else(|| {
+                provider_invalid("NSException reason must be an NSString")
+            })?),
+            None => None,
+        };
+        let user_info = a_opt_obj(args, 2);
+        if let Some(id) = user_info {
+            if !matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Dictionary { .. })
+            ) {
+                return Err(provider_invalid(
+                    "NSException userInfo must be an NSDictionary",
+                ));
+            }
+        }
+        let _ = selector;
+        Ok((name, reason, user_info))
+    }
+
     fn exception_send(
         &mut self,
         selector: &str,
@@ -24635,7 +26757,45 @@ impl FoundationRuntime {
             }
             _ => return Err(missing("NSException")),
         };
+        let store = |rt: &mut Self,
+                     name: String,
+                     reason: Option<String>,
+                     user_info: Option<ObjectId>| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::Exception { name, reason, user_info };
+            }
+        };
         match selector {
+            "init" => {
+                store(self, String::new(), None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                // No host archive exists here; a real coder
+                // is required and the exception starts empty.
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("initWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "initWithCoder: requires an NSCoder",
+                    ));
+                }
+                store(self, String::new(), None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "encodeWithCoder:" => {
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("encodeWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "encodeWithCoder: requires an NSCoder",
+                    ));
+                }
+                self.encode_object_into(coder, receiver)?;
+                Ok(FoundationValue::Void)
+            }
             "name" => Ok(FoundationValue::Object(
                 self.alloc(FoundationObject::String(name)),
             )),
@@ -24653,17 +26813,203 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
             }
             "initWithName:reason:userInfo:" => {
-                let name = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let reason = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let user_info = a_opt_obj(args, 2);
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Exception { name, reason, user_info };
-                }
+                let (name, reason, user_info) =
+                    self.exception_fields(args, selector)?;
+                store(self, name, reason, user_info);
                 Ok(FoundationValue::Object(receiver))
             }
+            "isEqual:" => {
+                let eq = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::Exception {
+                            name: other_name,
+                            reason: other_reason,
+                            user_info: other_user_info,
+                        }) => {
+                            name == *other_name
+                                && reason == *other_reason
+                                && user_info == *other_user_info
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in name.bytes().chain(reason.as_deref().unwrap_or("").bytes()) {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= user_info.map(|id| id.0).unwrap_or(0);
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::Exception { name, reason, user_info },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSException: {} {}>",
+                name,
+                reason.as_deref().unwrap_or("")
+            )))),
             _ => Err(no_method("NSException", selector)),
+        }
+    }
+
+    /// +currentHandler: the handler held in the current
+    /// thread's threadDictionary under NSAssertionHandlerKey
+    /// (@"NSAssertionHandler"), created and stored there on
+    /// first use. A guest-installed custom handler in that
+    /// dictionary is returned as-is; removing it makes the
+    /// next call create a fresh handler.
+    fn current_assertion_handler(&mut self) -> FResult {
+        let thread = self
+            .send_class_message("NSThread", "currentThread", &[])?
+            .as_object()
+            .ok_or_else(|| missing("NSThread"))?;
+        let dictionary = self
+            .send_message("NSThread", "threadDictionary", thread, &[])?
+            .as_object()
+            .ok_or_else(|| missing("threadDictionary"))?;
+        if let Some(FoundationObject::Dictionary { entries, .. }) =
+            self.objects.get(&dictionary)
+        {
+            for (key, value) in entries.clone() {
+                if self.string_value(key).as_deref()
+                    == Some("NSAssertionHandler")
+                {
+                    return Ok(FoundationValue::Object(value));
+                }
+            }
+        }
+        let handler = self.alloc(FoundationObject::AssertionHandler);
+        let key = self.nsstring("NSAssertionHandler");
+        if let Some(FoundationObject::Dictionary { entries, .. }) =
+            self.objects.get_mut(&dictionary)
+        {
+            entries.push((key, handler));
+        }
+        Ok(FoundationValue::Object(handler))
+    }
+
+    fn assertion_failure(
+        &mut self,
+        head: String,
+        file: Option<ObjectId>,
+        line: i64,
+        description: Option<ObjectId>,
+        extra: &[FoundationValue],
+    ) -> FResult {
+        let file = file
+            .and_then(|id| self.string_value(id))
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSAssertionHandler file must be a non-empty NSString",
+                )
+            })?;
+        if line < 0 {
+            return Err(provider_invalid(
+                "NSAssertionHandler lineNumber must not be negative",
+            ));
+        }
+        let format = description
+            .and_then(|id| self.string_value(id))
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSAssertionHandler description must be an NSString",
+                )
+            })?;
+        // Extra values are the variadic format arguments
+        // (foundation-internal callers); the bridge expands
+        // guest varargs itself and passes the formatted
+        // string with no extras, taken literally.
+        let text = if extra.is_empty() {
+            format
+        } else {
+            self.format_string(&format, extra)?
+        };
+        let reason = if text.is_empty() {
+            format!("*** Assertion failure in {head}, {file}:{line}")
+        } else {
+            format!("*** Assertion failure in {head}, {file}:{line}: {text}")
+        };
+        Err(FoundationError::Cocoa {
+            domain: "NSInternalInconsistencyException".to_string(),
+            code: 0,
+            description: reason,
+        })
+    }
+
+    fn assertion_handler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::AssertionHandler)
+        ) {
+            return Err(missing("NSAssertionHandler"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(receiver.0 as i64)),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!("<NSAssertionHandler: {:#x}>", receiver.0),
+            ))),
+            "handleFailureInMethod:object:file:lineNumber:description:" => {
+                let method = self.selector_arg(args, 0, selector)?;
+                if method.is_empty() {
+                    return Err(provider_invalid(
+                        "NSAssertionHandler method must not be empty",
+                    ));
+                }
+                let class = match a_opt_obj(args, 1) {
+                    Some(id) => self
+                        .class_name_of(id)
+                        .unwrap_or_else(|_| "NSObject".to_string()),
+                    None => "(null)".to_string(),
+                };
+                let line = a_int(args, 3, selector)?;
+                self.assertion_failure(
+                    format!("-[{class} {method}]"),
+                    a_opt_obj(args, 2),
+                    line,
+                    a_opt_obj(args, 4),
+                    args.get(5..).unwrap_or(&[]),
+                )
+            }
+            "handleFailureInFunction:file:lineNumber:description:" => {
+                let function = a_opt_obj(args, 0)
+                    .and_then(|id| self.string_value(id))
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSAssertionHandler function must be a non-empty NSString",
+                        )
+                    })?;
+                let head = if function.ends_with(')') {
+                    function
+                } else {
+                    format!("{function}()")
+                };
+                let line = a_int(args, 2, selector)?;
+                self.assertion_failure(
+                    head,
+                    a_opt_obj(args, 1),
+                    line,
+                    a_opt_obj(args, 3),
+                    args.get(4..).unwrap_or(&[]),
+                )
+            }
+            _ => Err(no_method("NSAssertionHandler", selector)),
         }
     }
 
@@ -24732,6 +27078,7 @@ impl FoundationRuntime {
             "detachNewThreadWithBlock:" => {
                 let block = a_addr(args, 0);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -24819,6 +27166,7 @@ impl FoundationRuntime {
                 }
                 if block != 0 {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: Vec::new(),
                         ints: Vec::new(),
@@ -24975,68 +27323,762 @@ impl FoundationRuntime {
         }
     }
 
+    fn port_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid(
+                    "NSPort argument must be an NSString",
+                )
+            }),
+            None => Err(provider_invalid(
+                "NSPort argument must be an NSString",
+            )),
+        }
+    }
+
     fn port_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 111. Validity, delegate
+        // and scheduled run-loop modes held as
+        // real values in-process; plain init and
+        // the port factory hold a valid port with
+        // no delegate and no scheduled modes.
+        // There is no port transport in-process,
+        // so a send delivers nothing, fires no
+        // delegate callback and answers false,
+        // and reserved space is zero. A nil or
+        // non-NSRunLoop run loop, a nil,
+        // non-string or empty mode, a nil or
+        // non-NSDate date, non-array components,
+        // a non-NSPort sender, or a negative
+        // reserved length raises
+        // NSInvalidArgumentException; nothing is
+        // coerced or stored and old values stay.
+        // Identity equality and hash, no copy.
+        let (valid, delegate_addr, kind, mach_port,
+             scheduled, registered, socket_family,
+             socket_type, socket_protocol, socket_fd,
+             address) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::Port {
+                    valid, delegate_addr, kind,
+                    mach_port, scheduled, registered,
+                    socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
+                    ..
+                }) => (*valid, *delegate_addr, *kind,
+                       *mach_port, scheduled.clone(),
+                       registered.clone(), *socket_family,
+                       *socket_type, *socket_protocol,
+                       *socket_fd, address.clone()),
+                _ => return Err(missing("NSPort")),
+            };
+        // Gate widening 116. A name server is
+        // not a port: port selectors do not
+        // leak onto NSMachBootstrapServer (or
+        // the legacy name-server kind) through
+        // the shared port_send. Gate widening
+        // 117: the same for
+        // NSMessagePortNameServer. Gate
+        // widening 118: the same for
+        // NSSocketPortNameServer, whose own
+        // selectors are allowed through and
+        // kind-checked in their arms.
+        if matches!(
+            kind,
+            "NSMachBootstrapServer" | "NSPortNameServer"
+                | "NSMessagePortNameServer"
+                | "NSSocketPortNameServer"
+        ) && !matches!(
+            selector,
+            "init" | "isEqual:" | "hash"
+                | "description" | "portForName:"
+                | "portForName:host:"
+                | "portForName:host:nameServerPortNumber:"
+                | "registerPort:name:"
+                | "registerPort:name:nameServerPortNumber:"
+                | "removePortForName:" | "names"
+                | "defaultNameServerPortNumber"
+                | "setDefaultNameServerPortNumber:"
+        ) {
+            return Err(no_method(kind, selector));
+        }
         match selector {
-            "isValid" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { valid, .. }) => Ok(FoundationValue::Bool(*valid)),
-                _ => Err(missing("NSPort")),
-            },
+            "init" => {
+                if matches!(
+                    kind,
+                    "NSMachBootstrapServer"
+                        | "NSPortNameServer"
+                        | "NSMessagePortNameServer"
+                        | "NSSocketPortNameServer"
+                ) {
+                    return Ok(FoundationValue::Object(
+                        receiver,
+                    ));
+                }
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, mach_port,
+                    scheduled, socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
+                    host, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = true;
+                    *delegate_addr = 0;
+                    *mach_port = 0;
+                    scheduled.clear();
+                    if kind == "NSSocketPort" {
+                        *socket_family = 2;
+                        *socket_type = 1;
+                        *socket_protocol = 0;
+                        *socket_fd = -1;
+                        *address = None;
+                        *host = None;
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithMachPort:"
+            | "initWithMachPort:options:" => {
+                // Gate widening 114. Only an
+                // NSMachPort holds a mach port name;
+                // the name and deallocate options
+                // are validated before anything is
+                // stored, so a bad value raises
+                // NSInvalidArgumentException and
+                // the old values stay. Name 0 is
+                // the null port and holds invalid.
+                if kind != "NSMachPort" {
+                    return Err(no_method(kind, selector));
+                }
+                let name = a_int(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSMachPort mach port must be an integer",
+                    ))?;
+                if !(0..=4294967295).contains(&name) {
+                    return Err(provider_invalid(
+                        "NSMachPort mach port must fit mach_port_t",
+                    ));
+                }
+                if selector == "initWithMachPort:options:" {
+                    let options = a_int(args, 1, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSMachPort options must be an integer",
+                        ))?;
+                    if !(0..=3).contains(&options) {
+                        return Err(provider_invalid(
+                            "NSMachPort options must be 0 to 3",
+                        ));
+                    }
+                }
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, mach_port,
+                    scheduled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = name != 0;
+                    *delegate_addr = 0;
+                    *mach_port = name;
+                    scheduled.clear();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" if matches!(
+                kind,
+                "NSMachBootstrapServer"
+                    | "NSPortNameServer"
+                    | "NSMessagePortNameServer"
+                    | "NSSocketPortNameServer"
+            ) =>
+            {
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<{kind}: {:#x}> {{ registeredNames: {}{} }}",
+                        receiver.0,
+                        registered.len(),
+                        if kind == "NSSocketPortNameServer" {
+                            format!(
+                                ", defaultNameServerPortNumber: {mach_port}"
+                            )
+                        } else {
+                            String::new()
+                        },
+                    ),
+                )))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<{kind}: {:#x}> {{ valid: {}, delegate: {}, scheduledModes: {}{} }}",
+                    receiver.0, valid,
+                    if delegate_addr != 0 {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    scheduled.len(),
+                    if kind == "NSMachPort" {
+                        format!(", machPort: {mach_port}")
+                    } else if kind == "NSSocketPort" {
+                        format!(
+                            ", protocolFamily: {socket_family}, socketType: {socket_type}, protocol: {socket_protocol}, socket: {socket_fd}"
+                        )
+                    } else {
+                        String::new()
+                    },
+                )),
+            )),
+            "isValid" => Ok(FoundationValue::Bool(valid)),
             "invalidate" => {
-                if let Some(FoundationObject::Port { valid, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(FoundationObject::Port {
+                    valid, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *valid = false;
                 }
                 Ok(FoundationValue::Void)
             }
             "setDelegate:" => {
-                let delegate = a_opt_obj(args, 0);
-                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
-                if let Some(FoundationObject::Port { delegate_addr, .. }) =
-                    self.objects.get_mut(&receiver)
+                let addr = match args.first() {
+                    Some(FoundationValue::GuestAddr(a)) => *a,
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        self.external_addr(*id).unwrap_or(0)
+                    }
+                    _ => 0,
+                };
+                if let Some(FoundationObject::Port {
+                    delegate_addr, ..
+                }) = self.objects.get_mut(&receiver)
                 {
                     *delegate_addr = addr;
                 }
                 Ok(FoundationValue::Void)
             }
-            "delegate" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { delegate_addr, .. }) => {
-                    Ok(FoundationValue::GuestAddr(*delegate_addr))
+            "delegate" => {
+                Ok(FoundationValue::GuestAddr(delegate_addr))
+            }
+            "scheduleInRunLoop:forMode:"
+            | "removeFromRunLoop:forMode:" => {
+                let run_loop = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::RunLoop(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSPort run loop must be an NSRunLoop",
+                    )),
+                };
+                let mode = self.port_string_arg(args, 1, selector)?;
+                if mode.is_empty() {
+                    return Err(provider_invalid(
+                        "NSPort mode must not be empty",
+                    ));
                 }
-                _ => Err(missing("NSPort")),
-            },
-            "scheduleInRunLoop:forMode:" => {
-                let run_loop = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&run_loop) {
-                    if !state.ports.contains(&receiver) {
-                        state.ports.push(receiver);
+                let scheduling =
+                    selector == "scheduleInRunLoop:forMode:";
+                if let Some(FoundationObject::Port {
+                    scheduled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if scheduling {
+                        if !scheduled
+                            .contains(&(run_loop, mode.clone()))
+                        {
+                            scheduled.push((run_loop, mode));
+                        }
+                    } else {
+                        scheduled.retain(|entry| {
+                            entry != &(run_loop, mode.clone())
+                        });
+                    }
+                }
+                let still_scheduled = match self.objects
+                    .get(&receiver)
+                {
+                    Some(FoundationObject::Port {
+                        scheduled, ..
+                    }) => scheduled
+                        .iter()
+                        .any(|(rl, _)| *rl == run_loop),
+                    _ => false,
+                };
+                if let Some(FoundationObject::RunLoop(state)) =
+                    self.objects.get_mut(&run_loop)
+                {
+                    if still_scheduled {
+                        if !state.ports.contains(&receiver) {
+                            state.ports.push(receiver);
+                        }
+                    } else {
+                        state.ports.retain(|p| *p != receiver);
                     }
                 }
                 Ok(FoundationValue::Void)
             }
-            "removeFromRunLoop:forMode:" => {
-                let run_loop = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::RunLoop(state)) = self.objects.get_mut(&run_loop) {
-                    state.ports.retain(|p| *p != receiver);
+            "sendBeforeDate:msgid:components:from:reserved:" => {
+                match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Date(_))
+                    ) => {}
+                    _ => return Err(provider_invalid(
+                        "NSPort date must be an NSDate",
+                    )),
+                }
+                a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSPort msgid must be an integer",
+                    )
+                })?;
+                if let Some(id) = a_opt_obj(args, 2) {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Array(_))
+                            | Some(FoundationObject::MutableArray(_))
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPort components must be an NSArray",
+                        ));
+                    }
+                }
+                if let Some(id) = a_opt_obj(args, 3) {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Port { .. })
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPort sender must be an NSPort",
+                        ));
+                    }
+                }
+                let reserved =
+                    a_int(args, 4, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSPort reserved must be an integer",
+                        )
+                    })?;
+                if reserved < 0 {
+                    return Err(provider_invalid(
+                        "NSPort reserved must not be negative",
+                    ));
+                }
+                // No transport in-process: nothing is
+                // delivered and no callback fires.
+                Ok(FoundationValue::Bool(false))
+            }
+            "reservedSpaceLength" => {
+                Ok(FoundationValue::Int(0))
+            }
+            // Gate widening 115. machPort is an
+            // NSMachPort selector only, and the
+            // name-server selectors belong to the
+            // port name servers only; an
+            // NSMessagePort (or plain NSPort)
+            // answering them was the shared
+            // port_send leaking across kinds.
+            // Gate widening 119. NSSocketPort
+            // values are held as real values
+            // in-process: protocol family, socket
+            // type, protocol, socket descriptor
+            // and address bytes. No socket is
+            // created, bound, connected or closed
+            // in-process, so the descriptor is a
+            // held value only (-1 when none was
+            // supplied) and a TCP init holds the
+            // sockaddr_in bytes for its port.
+            // Invalid values raise
+            // NSInvalidArgumentException before
+            // anything is stored, so old values
+            // stay. Socket selectors are
+            // NSSocketPort only; machPort and the
+            // name-server selectors do not leak
+            // onto it.
+            "initWithTCPPort:"
+            | "initRemoteWithTCPPort:host:"
+            | "initWithProtocolFamily:socketType:protocol:address:"
+            | "initRemoteWithProtocolFamily:socketType:protocol:address:"
+            | "initWithProtocolFamily:socketType:protocol:socket:" => {
+                if kind != "NSSocketPort" {
+                    return Err(no_method(kind, selector));
+                }
+                let bad = |what: &str| {
+                    provider_invalid(match what {
+                        "port" => "NSSocketPort TCP port must fit uint16",
+                        "host" => "NSSocketPort host must be a non-empty NSString",
+                        "family" => "NSSocketPort protocol family must be 0 to 255",
+                        "type" => "NSSocketPort socket type must be 0 to 255",
+                        "protocol" => "NSSocketPort protocol must be 0 to 255",
+                        "address" => "NSSocketPort address must be NSData or nil",
+                        _ => "NSSocketPort socket must be a non-negative descriptor",
+                    })
+                };
+                let int_arg = |i: usize, what: &str| {
+                    a_int(args, i, selector).map_err(|_| bad(what))
+                };
+                let (family, stype, proto, fd, addr, host) =
+                    if selector == "initWithTCPPort:"
+                        || selector
+                            == "initRemoteWithTCPPort:host:"
+                    {
+                        let port = int_arg(0, "port")?;
+                        if !(0..=65535).contains(&port) {
+                            return Err(bad("port"));
+                        }
+                        let host = if selector
+                            == "initRemoteWithTCPPort:host:"
+                        {
+                            let id = a_opt_obj(args, 1)
+                                .ok_or_else(|| bad("host"))?;
+                            let host = self
+                                .string_value(id)
+                                .ok_or_else(|| bad("host"))?;
+                            if host.is_empty() {
+                                return Err(bad("host"));
+                            }
+                            Some(host)
+                        } else {
+                            None
+                        };
+                        let mut bytes = vec![0u8; 16];
+                        bytes[0] = 16;
+                        bytes[1] = 2;
+                        bytes[2] = (port >> 8) as u8;
+                        bytes[3] = port as u8;
+                        (2, 1, 6, -1, Some(bytes), host)
+                    } else {
+                        let family = int_arg(0, "family")?;
+                        if !(0..=255).contains(&family) {
+                            return Err(bad("family"));
+                        }
+                        let stype = int_arg(1, "type")?;
+                        if !(0..=255).contains(&stype) {
+                            return Err(bad("type"));
+                        }
+                        let proto = int_arg(2, "protocol")?;
+                        if !(0..=255).contains(&proto) {
+                            return Err(bad("protocol"));
+                        }
+                        if selector.ends_with(":socket:") {
+                            let fd = int_arg(3, "socket")?;
+                            if !(0..=2147483647)
+                                .contains(&fd)
+                            {
+                                return Err(bad("socket"));
+                            }
+                            (family, stype, proto, fd,
+                             None, None)
+                        } else {
+                            let addr = match a_opt_obj(args, 3)
+                            {
+                                None => None,
+                                Some(id) => Some(
+                                    self.data_value(id)
+                                        .ok_or_else(|| {
+                                            bad("address")
+                                        })?,
+                                ),
+                            };
+                            (family, stype, proto, -1,
+                             addr, None)
+                        }
+                    };
+                for (run_loop, _) in &scheduled {
+                    if let Some(FoundationObject::RunLoop(
+                        state,
+                    )) = self.objects.get_mut(run_loop)
+                    {
+                        state.ports.retain(|p| *p != receiver);
+                    }
+                }
+                if let Some(FoundationObject::Port {
+                    valid, delegate_addr, scheduled,
+                    socket_family, socket_type,
+                    socket_protocol, socket_fd, address,
+                    host: held_host, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *valid = true;
+                    *delegate_addr = 0;
+                    scheduled.clear();
+                    *socket_family = family;
+                    *socket_type = stype;
+                    *socket_protocol = proto;
+                    *socket_fd = fd;
+                    *address = addr;
+                    *held_host = host;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "protocolFamily" | "socketType" | "protocol"
+            | "socket" | "address" => {
+                if kind != "NSSocketPort" {
+                    return Err(no_method(kind, selector));
+                }
+                match selector {
+                    "protocolFamily" => Ok(
+                        FoundationValue::Int(socket_family),
+                    ),
+                    "socketType" => Ok(
+                        FoundationValue::Int(socket_type),
+                    ),
+                    "protocol" => Ok(
+                        FoundationValue::Int(socket_protocol),
+                    ),
+                    "socket" => {
+                        Ok(FoundationValue::Int(socket_fd))
+                    }
+                    _ => match &address {
+                        Some(bytes) => Ok(
+                            FoundationValue::Object(
+                                self.nsdata(bytes),
+                            ),
+                        ),
+                        None => Ok(FoundationValue::Null),
+                    },
+                }
+            }
+            "machPort" => {
+                if kind != "NSMachPort" {
+                    return Err(no_method(kind, selector));
+                }
+                Ok(FoundationValue::Int(mach_port))
+            }
+            "portForName:" | "portForName:host:"
+            | "portForName:host:nameServerPortNumber:"
+            | "registerPort:name:"
+            | "registerPort:name:nameServerPortNumber:"
+            | "removePortForName:" | "names"
+            | "defaultNameServerPortNumber"
+            | "setDefaultNameServerPortNumber:"
+            if !matches!(
+                kind,
+                "NSPortNameServer"
+                    | "NSMachBootstrapServer"
+                    | "NSMessagePortNameServer"
+                    | "NSSocketPortNameServer"
+            ) =>
+            {
+                Err(no_method(kind, selector))
+            }
+            // Gate widening 116. The registry is
+            // held as real values in-process: a
+            // registered name answers its port,
+            // a duplicate name is refused with
+            // the old port staying, removing an
+            // absent name answers false, and
+            // names lists the held names. There
+            // is no bootstrap service or remote
+            // host in-process, so a non-nil host
+            // lookup answers nil. A nil,
+            // non-string or empty name, a
+            // non-string host, or a nil or
+            // non-NSPort port raises
+            // NSInvalidArgumentException; nothing
+            // is coerced or stored.
+            "portForName:" | "portForName:host:"
+            | "portForName:host:nameServerPortNumber:" => {
+                // Gate widening 118. The socket
+                // name-server port number is
+                // validated as a uint16 and then
+                // ignored, as Apple documents;
+                // the lookup stays in-process.
+                // The three-argument form is a
+                // socket-server selector only.
+                if selector
+                    == "portForName:host:nameServerPortNumber:"
+                {
+                    if kind != "NSSocketPortNameServer" {
+                        return Err(no_method(kind, selector));
+                    }
+                    let number = a_int(args, 2, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSSocketPortNameServer name server port number must be an integer",
+                        ))?;
+                    if !(0..=65535).contains(&number) {
+                        return Err(provider_invalid(
+                            "NSSocketPortNameServer name server port number must fit uint16",
+                        ));
+                    }
+                }
+                let name =
+                    self.port_string_arg(args, 0, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        &format!("{kind} name must not be empty"),
+                    ));
+                }
+                if selector != "portForName:" {
+                    if let Some(host_id) = a_opt_obj(args, 1)
+                    {
+                        self.string_of(host_id, selector)
+                            .map_err(|_| {
+                                provider_invalid(
+                                    &format!("{kind} host must be an NSString"),
+                                )
+                            })?;
+                        return Ok(FoundationValue::Null);
+                    }
+                }
+                match registered
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                {
+                    Some((_, port)) => Ok(
+                        FoundationValue::Object(*port),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "registerPort:name:"
+            | "registerPort:name:nameServerPortNumber:" => {
+                if selector
+                    == "registerPort:name:nameServerPortNumber:"
+                {
+                    if kind != "NSSocketPortNameServer" {
+                        return Err(no_method(kind, selector));
+                    }
+                    let number = a_int(args, 2, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSSocketPortNameServer name server port number must be an integer",
+                        ))?;
+                    if !(0..=65535).contains(&number) {
+                        return Err(provider_invalid(
+                            "NSSocketPortNameServer name server port number must fit uint16",
+                        ));
+                    }
+                }
+                let port = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Port {
+                            kind: port_kind, ..
+                        }) if !matches!(
+                            *port_kind,
+                            "NSMachBootstrapServer"
+                                | "NSPortNameServer"
+                                | "NSMessagePortNameServer"
+                                | "NSSocketPortNameServer"
+                        )
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        &format!("{kind} port must be an NSPort"),
+                    )),
+                };
+                let name =
+                    self.port_string_arg(args, 1, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        &format!("{kind} name must not be empty"),
+                    ));
+                }
+                if registered.iter().any(|(n, _)| *n == name)
+                {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::Port {
+                    registered, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    registered.push((name, port));
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "removePortForName:" => {
+                let name =
+                    self.port_string_arg(args, 0, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        &format!("{kind} name must not be empty"),
+                    ));
+                }
+                if !registered.iter().any(|(n, _)| *n == name)
+                {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::Port {
+                    registered, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    registered.retain(|(n, _)| *n != name);
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            // Gate widening 118. The default
+            // name-server port number is held
+            // as a real uint16 value in the
+            // mach_port slot; Apple documents
+            // it as currently ignored, and no
+            // socket name service exists
+            // in-process. Out-of-range values
+            // raise and the old value stays.
+            "defaultNameServerPortNumber" => {
+                if kind != "NSSocketPortNameServer" {
+                    return Err(no_method(kind, selector));
+                }
+                Ok(FoundationValue::Int(mach_port))
+            }
+            "setDefaultNameServerPortNumber:" => {
+                if kind != "NSSocketPortNameServer" {
+                    return Err(no_method(kind, selector));
+                }
+                let number = a_int(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSSocketPortNameServer default name server port number must be an integer",
+                    ))?;
+                if !(0..=65535).contains(&number) {
+                    return Err(provider_invalid(
+                        "NSSocketPortNameServer default name server port number must fit uint16",
+                    ));
+                }
+                if let Some(FoundationObject::Port {
+                    mach_port, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *mach_port = number;
                 }
                 Ok(FoundationValue::Void)
             }
-            "sendBeforeDate:msgid:components:from:reserved:" => Ok(FoundationValue::Bool(true)),
-            "machPort" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { mach_port, .. }) => {
-                    Ok(FoundationValue::Int(*mach_port))
+            "names" => {
+                let mut ids = Vec::new();
+                for (name, _) in &registered {
+                    ids.push(self.nsstring(name));
                 }
-                _ => Err(missing("NSMachPort")),
-            },
-            "portForName:" | "portForName:host:" => Ok(FoundationValue::Null),
-            "registerPort:name:" => Ok(FoundationValue::Bool(true)),
-            "removePortForName:" => Ok(FoundationValue::Bool(true)),
-            "names" => Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new())))),
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Array(ids),
+                )))
+            }
             _ => Err(no_method("NSPort", selector)),
         }
     }
@@ -27768,10 +30810,47 @@ impl FoundationRuntime {
     fn process_info_send(
         &mut self,
         selector: &str,
-        _receiver: ObjectId,
+        receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // A required non-empty NSString argument (process
+        // name, activity and termination reasons).
+        let reason_arg = |this: &Self, index: usize| -> Result<String, FoundationError> {
+            a_opt_obj(args, index)
+                .and_then(|id| this.string_value(id))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "NSProcessInfo {selector} requires a non-empty NSString"
+                    ))
+                })
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(receiver.0 as i64)),
+            "description" => {
+                let name = self
+                    .process_name_override
+                    .clone()
+                    .unwrap_or_else(|| {
+                        self.process_arguments
+                            .first()
+                            .map(|a| last_path_component(a))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "App".to_string())
+                    });
+                let text = format!(
+                    "<NSProcessInfo: {:#x}> {{processName = {name}, processIdentifier = {}}}",
+                    receiver.0,
+                    std::process::id()
+                );
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(text)),
+                ))
+            }
             "arguments" => {
                 let arguments = self.process_arguments.clone();
                 let objects: Vec<ObjectId> = arguments
@@ -27803,16 +30882,31 @@ impl FoundationRuntime {
             }
             "processName" => {
                 let name = self
-                    .process_arguments
-                    .first()
-                    .map(|a| last_path_component(a))
-                    .unwrap_or_else(|| "App".to_string());
+                    .process_name_override
+                    .clone()
+                    .unwrap_or_else(|| {
+                        self.process_arguments
+                            .first()
+                            .map(|a| last_path_component(a))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "App".to_string())
+                    });
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name))))
             }
-            "setProcessName:" => Ok(FoundationValue::Void),
-            "hostName" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String("localhost".to_string())),
-            )),
+            "setProcessName:" => {
+                self.process_name_override = Some(reason_arg(self, 0)?);
+                Ok(FoundationValue::Void)
+            }
+            "hostName" => {
+                let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "localhost".to_string());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
+            }
             "operatingSystemVersionString" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::String("Version 18.0 (Build 22A3354)".to_string()),
             ))),
@@ -27831,23 +30925,77 @@ impl FoundationRuntime {
                         };
                         (read(0), read(8), read(16))
                     }
-                    _ => (0, 0, 0),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProcessInfo isOperatingSystemAtLeastVersion: requires an NSOperatingSystemVersion",
+                        ))
+                    }
                 };
+                if major < 0 || minor < 0 || patch < 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo operating system version components must not be negative",
+                    ));
+                }
                 Ok(FoundationValue::Bool(
                     (18, 0, 0) >= (major, minor, patch),
                 ))
             }
-            "systemUptime" => Ok(FoundationValue::Double(self.now() - self.start_time)),
+            // NSMACHOperatingSystem, the guest OS family.
+            "operatingSystem" => Ok(FoundationValue::Int(5)),
+            "operatingSystemName" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::String("NSMACHOperatingSystem".to_string()),
+            ))),
+            // The guest is an iOS app; it is neither a Mac
+            // Catalyst app nor an iOS app running on a Mac.
+            "isMacCatalystApp" | "macCatalystApp" | "isiOSAppOnMac"
+            | "iOSAppOnMac" => Ok(FoundationValue::Bool(false)),
+            "systemUptime" => {
+                let uptime = std::fs::read_to_string("/proc/uptime")
+                    .ok()
+                    .and_then(|s| {
+                        s.split_whitespace().next()?.parse::<f64>().ok()
+                    })
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or_else(|| (self.now() - self.start_time).max(0.0));
+                Ok(FoundationValue::Double(uptime))
+            }
             "globallyUniqueString" => {
                 let uuid = uuid_string(&random_uuid_bytes());
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(uuid))))
             }
-            "userName" | "fullUserName" => Ok(FoundationValue::Object(
-                self.alloc(FoundationObject::String("mobile".to_string())),
-            )),
+            "userName" | "fullUserName" => {
+                let name = ["USER", "LOGNAME"]
+                    .iter()
+                    .find_map(|key| self.process_environment.get(*key))
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| "mobile".to_string());
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
+            }
+            // No host thermal or power-mode sensor reaches
+            // the foundation layer; nominal state is the
+            // standing answer, not a sampled reading.
             "thermalState" => Ok(FoundationValue::Int(0)),
-            "isLowPowerModeEnabled" => Ok(FoundationValue::Bool(false)),
-            "physicalMemory" => Ok(FoundationValue::Int(4 * 1024 * 1024 * 1024)),
+            "isLowPowerModeEnabled" | "lowPowerModeEnabled" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "physicalMemory" => {
+                let bytes = std::fs::read_to_string("/proc/meminfo")
+                    .ok()
+                    .and_then(|text| {
+                        text.lines().find_map(|line| {
+                            let rest = line.strip_prefix("MemTotal:")?;
+                            let kib: i64 =
+                                rest.split_whitespace().next()?.parse().ok()?;
+                            Some(kib * 1024)
+                        })
+                    })
+                    .filter(|v| *v > 0)
+                    .unwrap_or(4 * 1024 * 1024 * 1024);
+                Ok(FoundationValue::Int(bytes))
+            }
             "processorCount" | "activeProcessorCount" => {
                 let count = std::thread::available_parallelism()
                     .map(|n| n.get() as i64)
@@ -27855,15 +31003,49 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Int(count))
             }
             "beginActivityWithOptions:reason:" => {
+                let options = a_int(args, 0, selector)?;
+                let reason = reason_arg(self, 1)?;
                 self.next_activity_id += 1;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::ActivityToken {
-                    id: self.next_activity_id,
-                })))
+                let id = self.next_activity_id;
+                self.active_activities.push((id, options, reason));
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::ActivityToken { id }),
+                ))
             }
-            "endActivity:" => Ok(FoundationValue::Void),
+            "endActivity:" => {
+                let token = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSProcessInfo endActivity: requires an activity token",
+                    )
+                })?;
+                let id = match self.objects.get(&token) {
+                    Some(FoundationObject::ActivityToken { id }) => *id,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProcessInfo endActivity: argument is not an activity token",
+                        ))
+                    }
+                };
+                let before = self.active_activities.len();
+                self.active_activities.retain(|(live, _, _)| *live != id);
+                if self.active_activities.len() == before {
+                    return Err(provider_invalid(
+                        "NSProcessInfo endActivity: token is not a live activity",
+                    ));
+                }
+                Ok(FoundationValue::Void)
+            }
             "performActivityWithOptions:reason:usingBlock:" => {
+                let _options = a_int(args, 0, selector)?;
+                let _reason = reason_arg(self, 1)?;
                 let block = a_addr(args, 2);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo performActivityWithOptions:reason:usingBlock: requires a non-nil block",
+                    ));
+                }
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -27871,19 +31053,54 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "performExpiringActivityWithReason:usingBlock:" => {
+                let _reason = reason_arg(self, 0)?;
                 let block = a_addr(args, 1);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "NSProcessInfo performExpiringActivityWithReason:usingBlock: requires a non-nil block",
+                    ));
+                }
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
                 });
                 Ok(FoundationValue::Void)
             }
-            "disableSuddenTermination" | "enableSuddenTermination"
-            | "disableAutomaticTermination:" | "enableAutomaticTermination:" => {
+            "disableSuddenTermination" => {
+                self.sudden_termination_disable_count += 1;
                 Ok(FoundationValue::Void)
             }
-            "automaticTerminationSupportEnabled" => Ok(FoundationValue::Bool(true)),
+            "enableSuddenTermination" => {
+                self.sudden_termination_disable_count =
+                    (self.sudden_termination_disable_count - 1).max(0);
+                Ok(FoundationValue::Void)
+            }
+            "disableAutomaticTermination:" => {
+                let reason = reason_arg(self, 0)?;
+                self.automatic_termination_reasons.push(reason);
+                Ok(FoundationValue::Void)
+            }
+            "enableAutomaticTermination:" => {
+                let reason = reason_arg(self, 0)?;
+                if let Some(at) = self
+                    .automatic_termination_reasons
+                    .iter()
+                    .position(|held| *held == reason)
+                {
+                    self.automatic_termination_reasons.remove(at);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "automaticTerminationSupportEnabled" => Ok(FoundationValue::Bool(
+                self.automatic_termination_support_enabled,
+            )),
+            "setAutomaticTerminationSupportEnabled:" => {
+                self.automatic_termination_support_enabled =
+                    a_bool(args, 0, selector)?;
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method("NSProcessInfo", selector)),
         }
     }
@@ -28704,6 +31921,7 @@ impl FoundationRuntime {
         };
         if handler != 0 {
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: handler,
                 objects: Vec::new(),
                 ints: Vec::new(),
@@ -28885,6 +32103,7 @@ impl FoundationRuntime {
                 }
                 if block != 0 {
                     self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
                         block,
                         objects: Vec::new(),
                         ints: Vec::new(),
@@ -29570,6 +32789,132 @@ impl FoundationRuntime {
         }
     }
 
+    fn provider_type_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil type identifier"))
+        })?;
+        let type_id = self
+            .string_of(id, selector)
+            .map_err(|_| provider_invalid(&format!("{selector} type identifier is not a string")))?;
+        if type_id.is_empty() {
+            return Err(provider_invalid(&format!(
+                "{selector} type identifier is empty"
+            )));
+        }
+        Ok(type_id)
+    }
+
+    fn provider_state(&self, receiver: ObjectId) -> Result<ItemProviderState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::ItemProvider(state)) => Ok(state.clone()),
+            _ => Err(missing("NSItemProvider")),
+        }
+    }
+
+    fn provider_push(&mut self, receiver: ObjectId, rep: ProviderRep) {
+        if let Some(FoundationObject::ItemProvider(state)) = self.objects.get_mut(&receiver) {
+            state.items.push(rep);
+        }
+    }
+
+    fn provider_error(&mut self, code: i64) -> ObjectId {
+        self.alloc(FoundationObject::Error {
+            domain: "NSItemProviderErrorDomain".to_string(),
+            code,
+            user_info: None,
+        })
+    }
+
+    fn provider_progress(&mut self) -> FoundationValue {
+        match self.alloc_default("NSProgress") {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        }
+    }
+
+    /// Answer a load completion handler with (value, error):
+    /// exactly one of the two is non-nil.
+    fn provider_complete(&mut self, block: u64, value: Option<ObjectId>, error_code: i64) {
+        let null = self.nsnull();
+        let objects = match value {
+            Some(id) => vec![id, null],
+            None => {
+                let error = self.provider_error(error_code);
+                vec![null, error]
+            }
+        };
+        self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
+            block,
+            objects,
+            ints: Vec::new(),
+        });
+    }
+
+    /// The representation a load for `query` uses: an exact
+    /// type match first, then a registered type that
+    /// conforms to the query (plain-text loads as text,
+    /// never the reverse).
+    fn provider_rep_for(state: &ItemProviderState, query: &str) -> Option<ProviderRep> {
+        // A servable representation wins over a block or
+        // promise one for the same type: those loads
+        // answer item-unavailable, so they are used only
+        // when nothing servable matches.
+        let servable = |rep: &ProviderRep| {
+            !matches!(rep.item, ProviderItem::Block(_) | ProviderItem::Promise)
+        };
+        state
+            .items
+            .iter()
+            .find(|rep| rep.type_id == query && servable(rep))
+            .or_else(|| state.items.iter().find(|rep| rep.type_id == query))
+            .or_else(|| {
+                state
+                    .items
+                    .iter()
+                    .find(|rep| uti_conforms(&rep.type_id, query) && servable(rep))
+            })
+            .or_else(|| {
+                state
+                    .items
+                    .iter()
+                    .find(|rep| uti_conforms(&rep.type_id, query))
+            })
+            .cloned()
+    }
+
+    /// Bytes for a representation, or an
+    /// NSItemProviderErrorDomain code: block load handlers
+    /// cannot be called (no completion block can be
+    /// minted), a missing file is item-unavailable, and an
+    /// object with no data form is unavailable-coercion.
+    fn provider_bytes(&mut self, rep: &ProviderRep) -> Result<Vec<u8>, i64> {
+        match &rep.item {
+            ProviderItem::Data(bytes) => Ok(bytes.clone()),
+            ProviderItem::Block(_) | ProviderItem::Promise => Err(-1000),
+            ProviderItem::File { path, .. } => {
+                let host = self.resolve_path(path).map_err(|_| -1000)?;
+                std::fs::read(host).map_err(|_| -1000)
+            }
+            ProviderItem::Object(id) => match self.objects.get(id) {
+                Some(FoundationObject::String(s)) => Ok(s.clone().into_bytes()),
+                Some(FoundationObject::MutableString(s)) => Ok(s.clone().into_bytes()),
+                Some(FoundationObject::Data(b)) => Ok(b.clone()),
+                Some(FoundationObject::MutableData(b)) => Ok(b.clone()),
+                Some(FoundationObject::Url(url)) => Ok(url.string.clone().into_bytes()),
+                Some(FoundationObject::AttributedString { text, .. }) => {
+                    Ok(text.clone().into_bytes())
+                }
+                _ => Err(-1200),
+            },
+        }
+    }
+
     fn item_provider_send(
         &mut self,
         selector: &str,
@@ -29577,313 +32922,923 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithItem:typeIdentifier:" => {
-                let item = a_obj(args, 0, selector)?;
-                let type_id = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Object(item)));
-                }
+                let item = provider_item_arg(args, 0, selector)?;
+                let type_id = self.provider_type_arg(args, 1, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithObject:" => {
-                let item = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(item)?;
-                let type_id = type_identifier_for_class(&class);
+                let item = provider_item_arg(args, 0, selector)?;
+                let type_id = self.provider_writable_type(item, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithContentsOfURL:" | "initWithContentsOf:" => {
+                let url = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!("{selector} requires a non-nil file URL"))
+                })?;
+                let path = match self.file_path_of_url(url) {
+                    Some(path) if !path.is_empty() => path,
+                    _ => {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires a file URL"
+                        )))
+                    }
+                };
+                let name = path.rsplit('/').next().unwrap_or("item").to_string();
+                let type_id = type_identifier_for_path(&path);
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::File { url, path },
+                        visibility: 0,
+                        file_options: 1,
+                    },
+                );
                 if let Some(FoundationObject::ItemProvider(state)) =
                     self.objects.get_mut(&receiver)
                 {
-                    state.items.push((type_id, ProviderItem::Object(item)));
+                    if state.suggested_name.is_none() {
+                        state.suggested_name = Some(name);
+                    }
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "registerObject:visibility:" => {
-                let item = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(item)?;
-                let type_id = type_identifier_for_class(&class);
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Object(item)));
-                }
+                let item = provider_item_arg(args, 0, selector)?;
+                let visibility = provider_visibility_arg(args, 1, selector)?;
+                let type_id = self.provider_writable_type(item, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Object(item),
+                        visibility,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Void)
             }
             "registerItemForTypeIdentifier:loadHandler:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let block = a_addr(args, 1);
-                if let Some(FoundationObject::ItemProvider(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.items.push((type_id, ProviderItem::Block(block)));
-                }
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility: 0,
+                        file_options: 0,
+                    },
+                );
                 Ok(FoundationValue::Void)
             }
-            "registeredTypeIdentifiers" => {
-                let types = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()
-                    }
-                    _ => Vec::new(),
-                };
-                let objects: Vec<ObjectId> = types
-                    .into_iter()
-                    .map(|t| self.alloc(FoundationObject::String(t)))
-                    .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+            "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:" => {
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let visibility = provider_visibility_arg(args, 1, selector)?;
+                let block = provider_block_arg(args, 2, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility,
+                        file_options: 0,
+                    },
+                );
+                Ok(FoundationValue::Void)
             }
-            "registeredTypeIdentifiersWithFileOptions:" => {
-                let types = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>()
-                    }
-                    _ => Vec::new(),
+            "registerFileRepresentationForTypeIdentifier:fileOptions:visibility:loadHandler:" => {
+                let type_id = self.provider_type_arg(args, 0, selector)?;
+                let file_options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} file options is not an integer"))
+                })?;
+                let visibility = provider_visibility_arg(args, 2, selector)?;
+                let block = provider_block_arg(args, 3, selector)?;
+                self.provider_push(
+                    receiver,
+                    ProviderRep {
+                        type_id,
+                        item: ProviderItem::Block(block),
+                        visibility,
+                        file_options,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "registeredTypeIdentifiers"
+            | "registeredTypeIdentifiersWithFileOptions:"
+            | "registeredTypeIdentifiersFileOptions:" => {
+                let file_options = if selector == "registeredTypeIdentifiers" {
+                    0
+                } else {
+                    a_int(args, 0, selector).map_err(|_| {
+                        provider_invalid(&format!("{selector} file options is not an integer"))
+                    })?
                 };
+                let state = self.provider_state(receiver)?;
+                let mut types: Vec<String> = Vec::new();
+                for rep in &state.items {
+                    if file_options != 0 && rep.file_options & file_options != file_options {
+                        continue;
+                    }
+                    if !types.contains(&rep.type_id) {
+                        types.push(rep.type_id.clone());
+                    }
+                }
                 let objects: Vec<ObjectId> = types
                     .into_iter()
                     .map(|t| self.alloc(FoundationObject::String(t)))
                     .collect();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(objects))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(objects)),
+                ))
             }
             "hasItemConformingToTypeIdentifier:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let has = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().any(|(t, _)| *t == type_id)
-                    }
-                    _ => false,
-                };
-                Ok(FoundationValue::Bool(has))
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(
+                    state
+                        .items
+                        .iter()
+                        .any(|rep| uti_conforms(&rep.type_id, &query)),
+                ))
+            }
+            "hasRepresentationConformingToTypeIdentifier:fileOptions:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let file_options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} file options is not an integer"))
+                })?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(state.items.iter().any(|rep| {
+                    uti_conforms(&rep.type_id, &query)
+                        && (file_options == 0
+                            || rep.file_options & file_options == file_options)
+                })))
             }
             "canLoadObjectOfClass:" => {
-                let class_id = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(class_id)?;
-                let type_id = type_identifier_for_class(&class);
-                let has = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => {
-                        state.items.iter().any(|(t, _)| *t == type_id)
-                    }
-                    _ => false,
-                };
-                Ok(FoundationValue::Bool(has))
+                let class = self.provider_class_arg(args, 0, selector)?;
+                let state = self.provider_state(receiver)?;
+                Ok(FoundationValue::Bool(provider_can_load(&state, &class)))
             }
             "loadItemForTypeIdentifier:options:completionHandler:" => {
-                let type_id = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let block = a_addr(args, 2);
-                let item = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => state
-                        .items
-                        .iter()
-                        .find(|(t, _)| *t == type_id)
-                        .map(|(_, item)| item.clone()),
-                    _ => None,
-                };
-                match item {
-                    Some(ProviderItem::Object(id)) => {
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    Some(ProviderItem::Data(bytes)) => {
-                        let id = self.alloc(FoundationObject::Data(bytes));
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    Some(ProviderItem::Block(load_block)) => {
-                        self.pending_blocks.push(PendingBlock {
-                            block: load_block,
-                            objects: Vec::new(),
-                            ints: Vec::new(),
-                        });
-                    }
-                    None => {
-                        let error = self.alloc(FoundationObject::Error {
-                            domain: "NSItemProviderErrorDomain".to_string(),
-                            code: -1000,
-                            user_info: None,
-                        });
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![null, error],
-                            ints: Vec::new(),
-                        });
-                    }
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 2, selector)?;
+                let state = self.provider_state(receiver)?;
+                match Self::provider_rep_for(&state, &query) {
+                    Some(rep) => match &rep.item {
+                        ProviderItem::Object(id) => {
+                            let id = *id;
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        ProviderItem::Data(bytes) => {
+                            let id = self.alloc(FoundationObject::Data(bytes.clone()));
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        ProviderItem::File { url, .. } => {
+                            let url = *url;
+                            self.provider_complete(block, Some(url), 0);
+                        }
+                        ProviderItem::Block(_) | ProviderItem::Promise => {
+                            self.provider_complete(block, None, -1000);
+                        }
+                    },
+                    None => self.provider_complete(block, None, -1000),
                 }
-                Ok(FoundationValue::Void)
+                Ok(self.provider_progress())
+            }
+            "loadDataRepresentationForTypeIdentifier:completionHandler:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let state = self.provider_state(receiver)?;
+                match Self::provider_rep_for(&state, &query) {
+                    Some(rep) => match self.provider_bytes(&rep) {
+                        Ok(bytes) => {
+                            let id = self.alloc(FoundationObject::Data(bytes));
+                            self.provider_complete(block, Some(id), 0);
+                        }
+                        Err(code) => self.provider_complete(block, None, code),
+                    },
+                    None => self.provider_complete(block, None, -1000),
+                }
+                Ok(self.provider_progress())
+            }
+            "loadFileRepresentationForTypeIdentifier:completionHandler:"
+            | "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:" => {
+                let query = self.provider_type_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let in_place_only =
+                    selector.starts_with("loadInPlaceFileRepresentation");
+                let state = self.provider_state(receiver)?;
+                let rep = Self::provider_rep_for(&state, &query);
+                let outcome: Result<(ObjectId, bool), i64> = match rep {
+                    None => Err(-1000),
+                    Some(rep) => {
+                        if let ProviderItem::File { url, .. } = &rep.item {
+                            if rep.file_options & 1 != 0 {
+                                Ok((*url, true))
+                            } else if in_place_only {
+                                Err(-1000)
+                            } else {
+                                self.provider_file_copy(&state, &rep)
+                                    .map(|url| (url, false))
+                            }
+                        } else if in_place_only {
+                            Err(-1000)
+                        } else {
+                            self.provider_file_copy(&state, &rep)
+                                .map(|url| (url, false))
+                        }
+                    }
+                };
+                let null = self.nsnull();
+                let ordered = match outcome {
+                    Ok((url, open_in_place)) => vec![
+                        PendingBlockArg::Object(url),
+                        PendingBlockArg::Int(open_in_place as i64),
+                        PendingBlockArg::Object(null),
+                    ],
+                    Err(code) => {
+                        let error = self.provider_error(code);
+                        vec![
+                            PendingBlockArg::Object(null),
+                            PendingBlockArg::Int(0),
+                            PendingBlockArg::Object(error),
+                        ]
+                    }
+                };
+                self.pending_blocks.push(PendingBlock {
+                    ordered,
+                    block,
+                    objects: Vec::new(),
+                    ints: Vec::new(),
+                });
+                Ok(self.provider_progress())
             }
             "loadObjectOfClass:completionHandler:" => {
-                let class_id = a_obj(args, 0, selector)?;
-                let class = self.class_name_of(class_id)?;
-                let type_id = type_identifier_for_class(&class);
-                let block = a_addr(args, 1);
-                let item = match self.objects.get(&receiver) {
-                    Some(FoundationObject::ItemProvider(state)) => state
-                        .items
-                        .iter()
-                        .find(|(t, _)| *t == type_id)
-                        .map(|(_, item)| item.clone()),
-                    _ => None,
-                };
-                match item {
-                    Some(ProviderItem::Object(id)) => {
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![id, null],
-                            ints: Vec::new(),
-                        });
-                    }
-                    _ => {
-                        let error = self.alloc(FoundationObject::Error {
-                            domain: "NSItemProviderErrorDomain".to_string(),
-                            code: -1000,
-                            user_info: None,
-                        });
-                        let null = self.nsnull();
-                        self.pending_blocks.push(PendingBlock {
-                            block,
-                            objects: vec![null, error],
-                            ints: Vec::new(),
-                        });
+                let class = self.provider_class_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let state = self.provider_state(receiver)?;
+                if !provider_can_load(&state, &class) {
+                    let code = if state.items.is_empty() { -1000 } else { -1100 };
+                    self.provider_complete(block, None, code);
+                    return Ok(self.provider_progress());
+                }
+                // The first representation that can serve the
+                // class, coerced to it.
+                let mut served = None;
+                for rep in state.items.clone() {
+                    if let Some(id) = self.provider_coerce(&rep, &class) {
+                        served = Some(id);
+                        break;
                     }
                 }
-                Ok(FoundationValue::Void)
+                match served {
+                    Some(id) => self.provider_complete(block, Some(id), 0),
+                    None => self.provider_complete(block, None, -1100),
+                }
+                Ok(self.provider_progress())
             }
-            "suggestedName" => match self.objects.get(&receiver) {
-                Some(FoundationObject::ItemProvider(state)) => {
-                    Ok(opt_string_value(self, state.suggested_name.clone()))
-                }
-                _ => Err(missing("NSItemProvider")),
-            },
+            "loadPreviewImageWithOptions:completionHandler:"
+            | "loadPreviewImageOptions:completionHandler:" => {
+                let block = provider_block_arg(args, 1, selector)?;
+                // No preview image exists in this process and
+                // a previewImageHandler receives a completion
+                // block this bridge cannot mint, so the load
+                // answers item-unavailable either way.
+                self.provider_complete(block, None, -1000);
+                Ok(self.provider_progress())
+            }
+            "suggestedName" => {
+                let state = self.provider_state(receiver)?;
+                Ok(opt_string_value(self, state.suggested_name.clone()))
+            }
             "setSuggestedName:" => {
-                let name = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let name = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid("setSuggestedName: requires a string or nil")
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::ItemProvider(state)) =
                     self.objects.get_mut(&receiver)
                 {
                     state.suggested_name = name;
                 }
                 Ok(FoundationValue::Void)
-            },
+            }
+            "previewImageHandler" => {
+                let state = self.provider_state(receiver)?;
+                if state.preview_handler == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::GuestAddr(state.preview_handler))
+                }
+            }
+            "setPreviewImageHandler:" => {
+                let handler = a_addr(args, 0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.preview_handler = handler;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "initWithFileType:delegate:" => {
+                let file_type = self.provider_type_arg(args, 0, selector)?;
+                let delegate = a_opt_obj(args, 1).ok_or_else(|| {
+                    provider_invalid(&format!("{selector} requires a non-nil delegate"))
+                })?;
+                let addr = self.external_addr(delegate).unwrap_or(0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise = true;
+                    state.promise_file_type = Some(file_type.clone());
+                    state.promise_delegate = Some(delegate);
+                    state.promise_delegate_addr = addr;
+                    state.items.retain(|rep| !matches!(rep.item, ProviderItem::Promise));
+                    state.items.push(ProviderRep {
+                        type_id: file_type,
+                        item: ProviderItem::Promise,
+                        visibility: 0,
+                        file_options: 0,
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                match state.promise_delegate {
+                    Some(id) if state.promise_delegate_addr == 0 => {
+                        Ok(FoundationValue::Object(id))
+                    }
+                    _ => Ok(FoundationValue::GuestAddr(state.promise_delegate_addr)),
+                }
+            }
+            "setDelegate:" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                let delegate = a_opt_obj(args, 0);
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise_delegate = delegate;
+                    state.promise_delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "userInfo" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                Ok(match state.promise_user_info {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setUserInfo:" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                let info = match a_opt_obj(args, 0) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Dictionary { .. }) => Some(id),
+                        _ => {
+                            return Err(provider_invalid(
+                                "setUserInfo: requires a dictionary or nil",
+                            ))
+                        }
+                    },
+                    None => None,
+                };
+                if let Some(FoundationObject::ItemProvider(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.promise_user_info = info;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileType" => {
+                let state = self.provider_state(receiver)?;
+                if !state.promise {
+                    return Err(no_method("NSItemProvider", selector));
+                }
+                Ok(opt_string_value(self, state.promise_file_type.clone()))
+            }
+            "description" => {
+                let state = self.provider_state(receiver)?;
+                let types: Vec<&str> =
+                    state.items.iter().map(|rep| rep.type_id.as_str()).collect();
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<{}: {}>",
+                    if state.promise { "NSFilePromiseProvider" } else { "NSItemProvider" },
+                    types.join(", ")
+                ))))
+            }
             _ => Err(no_method("NSItemProvider", selector)),
+        }
+    }
+
+    fn provider_writable_type(
+        &self,
+        item: ObjectId,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let class = self.class_name_of(item)?;
+        match class.as_str() {
+            "NSString" | "NSMutableString" => Ok("public.plain-text".to_string()),
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                Ok("public.rtf".to_string())
+            }
+            "NSData" | "NSMutableData" => Ok("public.data".to_string()),
+            "NSURL" => Ok("public.url".to_string()),
+            "UIImage" => Ok("public.image".to_string()),
+            _ => Err(provider_invalid(&format!(
+                "{selector} object of class {class} does not conform to NSItemProviderWriting"
+            ))),
+        }
+    }
+
+    fn provider_class_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil class"))
+        })?;
+        self.class_name_of(id)
+            .map_err(|_| provider_invalid(&format!("{selector} requires a class")))
+    }
+
+    /// Coerce one representation to a readable class, or
+    /// None when it cannot serve that class.
+    fn provider_coerce(&mut self, rep: &ProviderRep, class: &str) -> Option<ObjectId> {
+        match class {
+            "NSString" | "NSMutableString" => {
+                if !uti_conforms(&rep.type_id, "public.text") {
+                    return None;
+                }
+                match &rep.item {
+                    ProviderItem::Object(id)
+                        if matches!(
+                            self.objects.get(id),
+                            Some(FoundationObject::String(_))
+                                | Some(FoundationObject::MutableString(_))
+                        ) =>
+                    {
+                        Some(*id)
+                    }
+                    _ => {
+                        let bytes = self.provider_bytes(rep).ok()?;
+                        let text = String::from_utf8(bytes).ok()?;
+                        Some(self.alloc(FoundationObject::String(text)))
+                    }
+                }
+            }
+            "NSData" | "NSMutableData" => {
+                let bytes = self.provider_bytes(rep).ok()?;
+                Some(self.alloc(FoundationObject::Data(bytes)))
+            }
+            "NSURL" => match &rep.item {
+                ProviderItem::Object(id)
+                    if matches!(self.objects.get(id), Some(FoundationObject::Url(_))) =>
+                {
+                    Some(*id)
+                }
+                ProviderItem::File { url, .. } => Some(*url),
+                _ => None,
+            },
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                if rep.type_id != "public.rtf" {
+                    return None;
+                }
+                match &rep.item {
+                    ProviderItem::Object(id) => Some(*id),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Write a representation's bytes to a fresh file under
+    /// tmp/itemprovider-N and answer its file URL: the
+    /// copy loadFileRepresentation hands over, never the
+    /// original unless it is open-in-place.
+    fn provider_file_copy(
+        &mut self,
+        state: &ItemProviderState,
+        rep: &ProviderRep,
+    ) -> Result<ObjectId, i64> {
+        let bytes = self.provider_bytes(rep)?;
+        self.provider_file_seq += 1;
+        let seq = self.provider_file_seq;
+        let name = state
+            .suggested_name
+            .clone()
+            .filter(|n| !n.is_empty() && !n.contains('/'))
+            .unwrap_or_else(|| "item".to_string());
+        let dir = self
+            .sandbox_root
+            .join("tmp")
+            .join(format!("itemprovider-{seq}"));
+        std::fs::create_dir_all(&dir).map_err(|_| -1000)?;
+        std::fs::write(dir.join(&name), &bytes).map_err(|_| -1000)?;
+        let guest = format!("/tmp/itemprovider-{seq}/{name}");
+        Ok(self.make_url(&file_url_for_path(&guest, None)))
+    }
+}
+
+
+fn provider_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+fn provider_item_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<ObjectId, FoundationError> {
+    a_opt_obj(args, i)
+        .ok_or_else(|| provider_invalid(&format!("{selector} requires a non-nil item")))
+}
+
+fn provider_block_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<u64, FoundationError> {
+    let block = a_addr(args, i);
+    if block == 0 {
+        return Err(provider_invalid(&format!(
+            "{selector} requires a non-nil block"
+        )));
+    }
+    Ok(block)
+}
+
+fn provider_visibility_arg(
+    args: &[FoundationValue],
+    i: usize,
+    selector: &str,
+) -> Result<i64, FoundationError> {
+    let visibility = a_int(args, i, selector)
+        .map_err(|_| provider_invalid(&format!("{selector} visibility is not an integer")))?;
+    if !(0..=3).contains(&visibility) {
+        return Err(provider_invalid(&format!(
+            "{selector} visibility {visibility} is not a known visibility"
+        )));
+    }
+    Ok(visibility)
+}
+
+/// The UTI parent chain for the types this runtime
+/// registers and loads. Unknown types conform only to
+/// themselves; nothing is invented for them.
+fn uti_parent(type_id: &str) -> Option<&'static str> {
+    Some(match type_id {
+        "public.plain-text" | "public.rtf" | "public.html" | "public.json"
+        | "public.xml" | "public.source-code" => "public.text",
+        "public.text" | "public.url" | "public.image" | "public.audio"
+        | "public.movie" | "com.adobe.pdf" | "public.archive" => "public.data",
+        "public.jpeg" | "public.png" | "public.tiff" | "public.gif"
+        | "public.heic" | "public.heif" | "com.compuserve.gif" => "public.image",
+        "public.data" | "public.content" => "public.item",
+        _ => return None,
+    })
+}
+
+fn uti_conforms(type_id: &str, query: &str) -> bool {
+    let mut current = type_id;
+    loop {
+        if current == query {
+            return true;
+        }
+        match uti_parent(current) {
+            Some(parent) => current = parent,
+            None => return false,
         }
     }
 }
 
-pub(crate) fn type_identifier_for_class(class: &str) -> String {
-    match class {
-        "NSString" | "NSMutableString" => "public.plain-text".to_string(),
-        "NSAttributedString" | "NSMutableAttributedString" => "public.rtf".to_string(),
-        "NSData" | "NSMutableData" => "public.data".to_string(),
-        "NSURL" => "public.url".to_string(),
-        "UIImage" => "public.image".to_string(),
-        _ => "public.data".to_string(),
+fn type_identifier_for_path(path: &str) -> String {
+    let ext = path
+        .rsplit('.')
+        .next()
+        .filter(|e| !e.contains('/'))
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "txt" | "text" | "log" | "md" => "public.plain-text",
+        "rtf" => "public.rtf",
+        "html" | "htm" => "public.html",
+        "json" => "public.json",
+        "xml" => "public.xml",
+        "png" => "public.png",
+        "jpg" | "jpeg" => "public.jpeg",
+        "gif" => "public.gif",
+        "tiff" | "tif" => "public.tiff",
+        "heic" => "public.heic",
+        "pdf" => "com.adobe.pdf",
+        "mp3" | "wav" | "m4a" | "aac" => "public.audio",
+        "mp4" | "mov" | "m4v" => "public.movie",
+        "zip" => "public.archive",
+        _ => "public.data",
     }
+    .to_string()
+}
+
+/// Whether any representation can serve a readable class.
+/// Block representations cannot: their load handler needs
+/// a completion block this bridge cannot mint.
+fn provider_can_load(state: &ItemProviderState, class: &str) -> bool {
+    state.items.iter().any(|rep| {
+        if matches!(rep.item, ProviderItem::Block(_) | ProviderItem::Promise) {
+            return false;
+        }
+        match class {
+            "NSString" | "NSMutableString" => uti_conforms(&rep.type_id, "public.text"),
+            "NSData" | "NSMutableData" => true,
+            "NSURL" => {
+                rep.type_id == "public.url"
+                    || matches!(rep.item, ProviderItem::File { .. })
+            }
+            "NSAttributedString" | "NSMutableAttributedString" => {
+                rep.type_id == "public.rtf"
+                    && matches!(rep.item, ProviderItem::Object(_))
+            }
+            "UIImage" => uti_conforms(&rep.type_id, "public.image"),
+            _ => false,
+        }
+    })
 }
 
 impl FoundationRuntime {
     // ---------------- Streams ----------------
 
+    fn stream_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("-[NSStream {selector}]: {what}"),
+        }
+    }
+
+    fn stream_state(&self, receiver: ObjectId) -> Result<StreamState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::Stream(state)) => Ok(state.clone()),
+            _ => Err(missing("NSStream")),
+        }
+    }
+
+    fn stream_alloc(&mut self, kind: StreamKind) -> ObjectId {
+        self.alloc(FoundationObject::Stream(StreamState {
+            kind,
+            status: 0,
+            error: None,
+            delegate: None,
+            delegate_addr: 0,
+            properties: Vec::new(),
+            scheduled_modes: Vec::new(),
+        }))
+    }
+
+    fn stream_replace(&mut self, receiver: ObjectId, kind: StreamKind) {
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::Stream(StreamState {
+                kind,
+                status: 0,
+                error: None,
+                delegate: None,
+                delegate_addr: 0,
+                properties: Vec::new(),
+                scheduled_modes: Vec::new(),
+            });
+        }
+    }
+
+    /// Queue stream:handleEvent: for a scheduled stream
+    /// with a delegate; unscheduled streams never call it.
+    pub(crate) fn queue_stream_event(&mut self, stream: ObjectId, event: i64) {
+        let delegate = match self.objects.get(&stream) {
+            Some(FoundationObject::Stream(state))
+                if !state.scheduled_modes.is_empty() =>
+            {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            self.pending_stream_events.push(PendingStreamEvent {
+                stream,
+                delegate,
+                event,
+            });
+        }
+    }
+
+    /// Record a stream error; `fatal` also moves the
+    /// status to NSStreamStatusError and reports
+    /// NSStreamEventErrorOccurred to a scheduled delegate.
+    pub(crate) fn stream_fail(
+        &mut self,
+        stream: ObjectId,
+        code: i64,
+        description: &str,
+        fatal: bool,
+    ) {
+        let error = self.make_error(
+            "NSCocoaErrorDomain",
+            code,
+            Some(description.to_string()),
+        );
+        if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&stream) {
+            state.error = Some(error);
+            if fatal {
+                state.status = 7;
+            }
+        }
+        if fatal {
+            self.queue_stream_event(stream, 8);
+        }
+    }
+
+    fn stream_data_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil NSData")
+        })?;
+        self.data_value(id).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires an NSData argument")
+        })
+    }
+
+    fn stream_path_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil path")
+        })?;
+        self.string_of(id, selector).map_err(|_| {
+            Self::stream_invalid(selector, "requires an NSString path")
+        })
+    }
+
+    /// The sandbox path of a file URL argument; a non-file
+    /// URL answers None (the initializer answers nil), a
+    /// nil or wrong-type argument raises.
+    fn stream_url_path(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Option<String>, FoundationError> {
+        let id = a_opt_obj(args, 0).ok_or_else(|| {
+            Self::stream_invalid(selector, "requires a non-nil NSURL")
+        })?;
+        let url = self.url_parsed(id).map_err(|_| {
+            Self::stream_invalid(selector, "requires an NSURL argument")
+        })?;
+        if matches!(&url.scheme, Some(scheme) if !scheme.is_empty() && scheme != "file") {
+            return Ok(None);
+        }
+        Ok(Some(percent_decode(&url.path)))
+    }
+
     fn stream_class(&mut self, class: &str, selector: &str, args: &[FoundationValue]) -> FResult {
         match selector {
             "inputStreamWithData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputData { data: bytes, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let bytes = self.stream_data_arg(args, selector)?;
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputData { data: bytes, offset: 0 },
+                )))
             }
             "inputStreamWithFileAtPath:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let path = self.stream_path_arg(args, selector)?;
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                )))
             }
             "inputStreamWithURL:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                )))
             }
-            "outputStreamToMemory" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputMemory { data: Vec::new() },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
-            }
+            "outputStreamToMemory" => Ok(FoundationValue::Object(
+                self.stream_alloc(StreamKind::OutputMemory { data: Vec::new() }),
+            )),
             "outputStreamToFileAtPath:append:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.stream_path_arg(args, selector)?;
                 let append = a_bool(args, 1, selector)?;
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputFile { path: resolved, append },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputFile { path: resolved, append },
+                )))
             }
-            "outputStreamToURL:append:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
+            "outputStreamToURL:append:" | "outputStreamWithURL:append:" => {
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
                 let append = a_bool(args, 1, selector)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Stream(StreamState {
-                    kind: StreamKind::OutputFile { path: resolved, append },
-                    status: 0,
-                    error: None,
-                    delegate: None,
-                    delegate_addr: 0,
-                    properties: Vec::new(),
-                    scheduled_modes: Vec::new(),
-                }))))
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputFile { path: resolved, append },
+                )))
             }
-            "getStreamsToHostWithName:port:inputStream:outputStream:" => {
+            "outputStreamToBuffer:capacity:" => {
+                let (addr, capacity) = Self::stream_buffer_args(args, selector)?;
+                Ok(FoundationValue::Object(self.stream_alloc(
+                    StreamKind::OutputBuffer { addr, capacity, written: 0 },
+                )))
+            }
+            "getStreamsToHostWithName:port:inputStream:outputStream:"
+            | "getStreamsToHost:port:inputStream:outputStream:"
+            | "getBoundStreamsWithBufferSize:inputStream:outputStream:" => {
+                // Out-parameters need the bridge; it
+                // intercepts these before dispatch.
                 Err(FoundationError::Cocoa {
                     domain: "NSCocoaErrorDomain".to_string(),
                     code: 0,
-                    description: "host streams need the bridge".to_string(),
+                    description: "stream pair out-parameters need the bridge"
+                        .to_string(),
                 })
             }
             _ => Err(no_method(class, selector)),
         }
+    }
+
+    fn stream_buffer_args(
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<(u64, usize), FoundationError> {
+        let addr = match args.first() {
+            Some(FoundationValue::GuestAddr(addr)) => *addr,
+            Some(FoundationValue::Int(addr)) => *addr as u64,
+            _ => 0,
+        };
+        let capacity = a_int(args, 1, selector)?;
+        if addr == 0 || capacity < 0 {
+            return Err(Self::stream_invalid(
+                selector,
+                "requires a non-nil buffer and a non-negative capacity",
+            ));
+        }
+        Ok((addr, capacity as usize))
     }
 
     fn stream_send(
@@ -29893,86 +33848,292 @@ impl FoundationRuntime {
         args: &[FoundationValue],
     ) -> FResult {
         match selector {
+            "init" => {
+                // Plain init keeps the allocated direction:
+                // an empty data input or a memory output.
+                let state = self.stream_state(receiver)?;
+                let kind = match state.kind {
+                    StreamKind::OutputMemory { .. }
+                    | StreamKind::OutputFile { .. }
+                    | StreamKind::OutputBuffer { .. }
+                    | StreamKind::BoundOutput { .. } => {
+                        StreamKind::OutputMemory { data: Vec::new() }
+                    }
+                    StreamKind::Host { input: false, .. } => {
+                        StreamKind::OutputMemory { data: Vec::new() }
+                    }
+                    _ => StreamKind::InputData { data: Vec::new(), offset: 0 },
+                };
+                self.stream_replace(receiver, kind);
+                Ok(FoundationValue::Object(receiver))
+            }
             "open" => {
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let state = self.stream_state(receiver)?;
+                if state.status != 0 {
+                    // Already open, at end, closed or in
+                    // error: open is a no-op and a closed
+                    // stream cannot reopen.
+                    return Ok(FoundationValue::Void);
+                }
+                let failure: Option<(i64, String)> = match &state.kind {
+                    StreamKind::InputFile { path, .. } => {
+                        match std::fs::metadata(path) {
+                            Ok(meta) if meta.is_file() => None,
+                            Ok(_) => Some((
+                                256,
+                                "The file could not be opened because it is not a regular file."
+                                    .to_string(),
+                            )),
+                            Err(e) => {
+                                let code = match io_error(&e) {
+                                    FoundationError::Cocoa { code, .. } => code,
+                                    _ => 260,
+                                };
+                                Some((code, e.to_string()))
+                            }
+                        }
+                    }
+                    StreamKind::OutputFile { path, append } => {
+                        // Create (and truncate unless
+                        // appending) once, here at open.
+                        match std::fs::OpenOptions::new()
+                            .write(true)
+                            .create(true)
+                            .append(*append)
+                            .truncate(!append)
+                            .open(path)
+                        {
+                            Ok(_) => None,
+                            Err(e) => {
+                                let code = match io_error(&e) {
+                                    FoundationError::Cocoa { code, .. } => code,
+                                    _ => 512,
+                                };
+                                Some((code, e.to_string()))
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some((code, description)) = failure {
+                    self.stream_fail(receiver, code, &description, true);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.status = 2; // NSStreamStatusOpen
+                    state.error = None;
+                }
+                self.queue_stream_event(receiver, 1);
+                let ready = self
+                    .stream_send(
+                        if matches!(
+                            state.kind,
+                            StreamKind::InputData { .. }
+                                | StreamKind::InputFile { .. }
+                                | StreamKind::BoundInput { .. }
+                        ) {
+                            "hasBytesAvailable"
+                        } else {
+                            "hasSpaceAvailable"
+                        },
+                        receiver,
+                        &[],
+                    )
+                    .map(|v| v == FoundationValue::Bool(true))
+                    .unwrap_or(false);
+                if ready {
+                    let event = if matches!(
+                        state.kind,
+                        StreamKind::InputData { .. }
+                            | StreamKind::InputFile { .. }
+                            | StreamKind::BoundInput { .. }
+                    ) {
+                        2
+                    } else {
+                        4
+                    };
+                    self.queue_stream_event(receiver, event);
                 }
                 Ok(FoundationValue::Void)
             }
             "close" => {
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let state = self.stream_state(receiver)?;
+                if state.status == 6 {
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.status = 6; // NSStreamStatusClosed
+                }
+                if let StreamKind::BoundOutput { peer, .. } = state.kind {
+                    if let Some(FoundationObject::Stream(peer_state)) =
+                        self.objects.get_mut(&peer)
+                    {
+                        if let StreamKind::BoundInput { closed, .. } =
+                            &mut peer_state.kind
+                        {
+                            *closed = true;
+                        }
+                    }
+                    self.queue_stream_event(peer, 16);
                 }
                 Ok(FoundationValue::Void)
             }
-            "streamStatus" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Int(state.status)),
-                _ => Err(missing("NSStream")),
-            },
-            "streamError" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(match state.error {
+            "streamStatus" => {
+                let state = self.stream_state(receiver)?;
+                Ok(FoundationValue::Int(state.status))
+            }
+            "streamError" => {
+                let state = self.stream_state(receiver)?;
+                Ok(match state.error {
                     Some(id) => FoundationValue::Object(id),
                     None => FoundationValue::Null,
-                }),
-                _ => Err(missing("NSStream")),
-            },
-            "delegate" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => {
-                    Ok(FoundationValue::GuestAddr(state.delegate_addr))
-                }
-                _ => Err(missing("NSStream")),
-            },
+                })
+            }
+            "delegate" => {
+                let state = self.stream_state(receiver)?;
+                Ok(FoundationValue::GuestAddr(state.delegate_addr))
+            }
             "setDelegate:" => {
                 let delegate = a_opt_obj(args, 0);
                 let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.delegate = delegate;
                     state.delegate_addr = addr;
                 }
                 Ok(FoundationValue::Void)
-            },
+            }
             "scheduleInRunLoop:forMode:" => {
-                let mode = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
-                    state.scheduled_modes.push(mode);
+                if a_opt_obj(args, 0).is_none() {
+                    return Err(Self::stream_invalid(
+                        selector,
+                        "requires a non-nil run loop",
+                    ));
+                }
+                let mode_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil mode")
+                })?;
+                let mode = self.string_of(mode_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString mode")
+                })?;
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
             "removeFromRunLoop:forMode:" => {
-                let mode = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let mode_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil mode")
+                })?;
+                let mode = self.string_of(mode_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString mode")
+                })?;
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     state.scheduled_modes.retain(|m| *m != mode);
                 }
                 Ok(FoundationValue::Void)
             }
             "propertyForKey:" => {
-                let key = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let key_id = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil key")
+                })?;
+                let key = self.string_of(key_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString key")
+                })?;
+                let state = self.stream_state(receiver)?;
                 if key == "NSStreamDataWrittenToMemoryStreamKey" {
-                    if let Some(FoundationObject::Stream(state)) = self.objects.get(&receiver) {
-                        if let StreamKind::OutputMemory { data } = &state.kind {
-                            return Ok(FoundationValue::Object(
-                                self.alloc(FoundationObject::Data(data.clone())),
-                            ));
+                    return Ok(match &state.kind {
+                        StreamKind::OutputMemory { data } => {
+                            FoundationValue::Object(self.alloc(
+                                FoundationObject::Data(data.clone()),
+                            ))
                         }
-                    }
-                    return Ok(FoundationValue::Null);
+                        _ => FoundationValue::Null,
+                    });
                 }
-                match self.objects.get(&receiver) {
-                    Some(FoundationObject::Stream(state)) => Ok(match state
-                        .properties
-                        .iter()
-                        .find(|(k, _)| *k == key)
-                    {
-                        Some((_, id)) => FoundationValue::Object(*id),
+                if key == "NSStreamFileCurrentOffsetKey" {
+                    let offset = match &state.kind {
+                        StreamKind::InputFile { offset, .. } => Some(*offset as i64),
+                        StreamKind::OutputFile { path, .. } => std::fs::metadata(path)
+                            .map(|m| m.len() as i64)
+                            .ok(),
+                        _ => None,
+                    };
+                    return Ok(match offset {
+                        Some(offset) => {
+                            FoundationValue::Object(self.nsnumber_int(offset))
+                        }
                         None => FoundationValue::Null,
-                    }),
-                    _ => Err(missing("NSStream")),
+                    });
                 }
+                Ok(match state.properties.iter().find(|(k, _)| *k == key) {
+                    Some((_, id)) => FoundationValue::Object(*id),
+                    None => FoundationValue::Null,
+                })
             }
             "setProperty:forKey:" => {
                 let value = a_opt_obj(args, 0);
-                let key = self.string_of(a_obj(args, 1, selector)?, selector)?;
-                if let Some(FoundationObject::Stream(state)) = self.objects.get_mut(&receiver) {
+                let key_id = a_opt_obj(args, 1).ok_or_else(|| {
+                    Self::stream_invalid(selector, "requires a non-nil key")
+                })?;
+                let key = self.string_of(key_id, selector).map_err(|_| {
+                    Self::stream_invalid(selector, "requires an NSString key")
+                })?;
+                if key == "NSStreamDataWrittenToMemoryStreamKey" {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if key == "NSStreamFileCurrentOffsetKey" {
+                    // Seeking is supported on file and data
+                    // input streams; the value is an
+                    // NSNumber byte offset.
+                    let Some(value) = value else {
+                        return Ok(FoundationValue::Bool(false));
+                    };
+                    let offset = match self.number_value(value) {
+                        Ok(NumberValue::Int(v)) => v,
+                        Ok(NumberValue::UInt(v)) => v as i64,
+                        Ok(NumberValue::LongLong(v)) => v,
+                        Ok(NumberValue::ULongLong(v)) => v as i64,
+                        _ => return Ok(FoundationValue::Bool(false)),
+                    };
+                    if offset < 0 {
+                        return Ok(FoundationValue::Bool(false));
+                    }
+                    let mut done = false;
+                    if let Some(FoundationObject::Stream(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        match &mut state.kind {
+                            StreamKind::InputFile { offset: o, .. } => {
+                                *o = offset as u64;
+                                done = true;
+                            }
+                            StreamKind::InputData { data, offset: o } => {
+                                *o = (offset as usize).min(data.len());
+                                done = true;
+                            }
+                            _ => {}
+                        }
+                        if done && state.status == 5 {
+                            state.status = 2;
+                        }
+                    }
+                    return Ok(FoundationValue::Bool(done));
+                }
+                if let Some(FoundationObject::Stream(state)) =
+                    self.objects.get_mut(&receiver)
+                {
                     match value {
                         Some(id) => match state.properties.iter_mut().find(|(k, _)| *k == key) {
                             Some(slot) => slot.1 = id,
@@ -29983,121 +34144,132 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Bool(true))
             }
-            "hasBytesAvailable" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Bool(match &state.kind {
-                    StreamKind::InputData { data, offset } => *offset < data.len(),
-                    StreamKind::InputFile { path, offset } => {
-                        std::fs::metadata(path).map(|m| *offset < m.len()).unwrap_or(false)
-                    }
-                    _ => false,
-                })),
-                _ => Err(missing("NSInputStream")),
-            },
-            "hasSpaceAvailable" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Stream(state)) => Ok(FoundationValue::Bool(matches!(
-                    state.kind,
-                    StreamKind::OutputMemory { .. }
-                        | StreamKind::OutputFile { .. }
-                        | StreamKind::OutputBuffer { .. }
-                ))),
-                _ => Err(missing("NSOutputStream")),
-            },
-            "initWithData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).ok_or_else(|| missing(selector))?;
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputData { data: bytes, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
+            "hasBytesAvailable" => {
+                let state = self.stream_state(receiver)?;
+                if !matches!(state.status, 2 | 3) {
+                    return Ok(FoundationValue::Bool(false));
                 }
+                Ok(FoundationValue::Bool(match &state.kind {
+                    StreamKind::InputData { data, offset }
+                    | StreamKind::BoundInput { data, offset, .. } => {
+                        *offset < data.len()
+                    }
+                    StreamKind::InputFile { path, offset } => std::fs::metadata(path)
+                        .map(|m| *offset < m.len())
+                        .unwrap_or(false),
+                    _ => false,
+                }))
+            }
+            "hasSpaceAvailable" => {
+                let state = self.stream_state(receiver)?;
+                if !matches!(state.status, 2 | 4) {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                let space = match &state.kind {
+                    StreamKind::OutputMemory { .. }
+                    | StreamKind::OutputFile { .. } => true,
+                    StreamKind::OutputBuffer { capacity, written, .. } => {
+                        written < capacity
+                    }
+                    StreamKind::BoundOutput { peer, capacity } => {
+                        match self.objects.get(peer) {
+                            Some(FoundationObject::Stream(peer_state)) => {
+                                match &peer_state.kind {
+                                    StreamKind::BoundInput {
+                                        data,
+                                        offset,
+                                        closed,
+                                    } => {
+                                        !closed
+                                            && data.len().saturating_sub(*offset)
+                                                < *capacity
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            _ => false,
+                        }
+                    }
+                    StreamKind::Host { input, .. } => !input,
+                    _ => false,
+                };
+                Ok(FoundationValue::Bool(space))
+            }
+            "initWithData:" => {
+                let bytes = self.stream_data_arg(args, selector)?;
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputData { data: bytes, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithFileAtPath:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let path = self.stream_path_arg(args, selector)?;
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithURL:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::InputFile { path: resolved, offset: 0 },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
+                let resolved = match self.resolve_path(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::InputFile { path: resolved, offset: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initToMemory" => {
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputMemory { data: Vec::new() },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputMemory { data: Vec::new() },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             "initToFileAtPath:append:" => {
-                let path = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let path = self.stream_path_arg(args, selector)?;
                 let append = a_bool(args, 1, selector)?;
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputFile { path: resolved, append },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputFile { path: resolved, append },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
-            "initToURL:append:" => {
-                let url = self.url_parsed(a_obj(args, 0, selector)?)?;
+            "initToURL:append:" | "initWithURL:append:" => {
+                let Some(path) = self.stream_url_path(args, selector)? else {
+                    return Ok(FoundationValue::Null);
+                };
                 let append = a_bool(args, 1, selector)?;
-                let path = percent_decode(&url.path);
-                let resolved = match self.resolve_path_intermediates(&path) { Ok(p) => p, Err(_) => return Ok(FoundationValue::Null) };
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::Stream(StreamState {
-                        kind: StreamKind::OutputFile { path: resolved, append },
-                        status: 0,
-                        error: None,
-                        delegate: None,
-                        delegate_addr: 0,
-                        properties: Vec::new(),
-                        scheduled_modes: Vec::new(),
-                    });
-                }
+                let resolved = match self.resolve_path_intermediates(&path) {
+                    Ok(p) => p,
+                    Err(_) => return Ok(FoundationValue::Null),
+                };
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputFile { path: resolved, append },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initToBuffer:capacity:" => {
+                let (addr, capacity) = Self::stream_buffer_args(args, selector)?;
+                self.stream_replace(
+                    receiver,
+                    StreamKind::OutputBuffer { addr, capacity, written: 0 },
+                );
                 Ok(FoundationValue::Object(receiver))
             }
             _ => Err(no_method("NSStream", selector)),
@@ -44484,96 +48656,237 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 112. Tags, bundle, loading
+        // priority, accessing state and progress
+        // held as real values in-process; plain
+        // init holds no tags, no bundle, priority
+        // 0.5 and not accessing. There is no
+        // on-demand pack download in-process, so
+        // begin and conditionally-begin only move
+        // the accessing state and answer their
+        // completion at once. A nil or non-NSSet
+        // tags argument, a non-string or empty
+        // tag, a non-NSBundle bundle, or a
+        // non-finite or out-of-range loading
+        // priority raises
+        // NSInvalidArgumentException; nothing is
+        // coerced or stored and old values stay.
+        // Identity equality and hash, no copy.
+        let (tags, priority, accessing, bundle) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::BundleResourceRequest {
+                    tags, priority, accessing, bundle, ..
+                }) => (tags.clone(), *priority, *accessing,
+                       *bundle),
+                _ => return Err(missing(
+                    "NSBundleResourceRequest")),
+            };
         match selector {
-            "initWithTags:" => {
-                let tags = self.set_items(a_obj(args, 0, selector)?)?;
-                if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::BundleResourceRequest {
-                        tags,
-                        priority: 0.5,
-                        accessing: false,
-                        progress: None,
+            "init" | "initWithTags:"
+            | "initWithTags:bundle:" => {
+                let mut new_tags: Vec<ObjectId> = Vec::new();
+                let mut new_bundle: Option<ObjectId> = None;
+                if selector != "init" {
+                    let set_id = match a_opt_obj(args, 0) {
+                        Some(id) if matches!(
+                            self.objects.get(&id),
+                            Some(FoundationObject::Set(_))
+                            | Some(FoundationObject::MutableSet(_))
+                            | Some(FoundationObject::CountedSet(_))
+                        ) => id,
+                        _ => return Err(provider_invalid(
+                            "NSBundleResourceRequest tags must be an NSSet",
+                        )),
                     };
+                    let mut seen: Vec<String> = Vec::new();
+                    for item in self.set_items(set_id)? {
+                        let tag = self.string_of(item, selector)
+                            .map_err(|_| provider_invalid(
+                                "NSBundleResourceRequest tag must be an NSString",
+                            ))?;
+                        if tag.is_empty() {
+                            return Err(provider_invalid(
+                                "NSBundleResourceRequest tag must not be empty",
+                            ));
+                        }
+                        if !seen.contains(&tag) {
+                            seen.push(tag);
+                            new_tags.push(item);
+                        }
+                    }
+                }
+                if selector == "initWithTags:bundle:" {
+                    if let Some(id) = a_opt_obj(args, 1) {
+                        if !matches!(
+                            self.objects.get(&id),
+                            Some(FoundationObject::Bundle(_))
+                        ) {
+                            return Err(provider_invalid(
+                                "NSBundleResourceRequest bundle must be an NSBundle",
+                            ));
+                        }
+                        new_bundle = Some(id);
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::BundleResourceRequest {
+                            tags: new_tags,
+                            priority: 0.5,
+                            accessing: false,
+                            progress: None,
+                            bundle: new_bundle,
+                        };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "tags" => {
-                let tags = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { tags, .. }) => tags.clone(),
-                    _ => return Err(missing("NSBundleResourceRequest")),
-                };
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Set(tags))))
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let mut names: Vec<String> = Vec::new();
+                for item in &tags {
+                    if let Ok(name) =
+                        self.string_of(*item, selector)
+                    {
+                        names.push(name);
+                    }
+                }
+                names.sort();
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSBundleResourceRequest: {:#x}> {{ tags: [{}], loadingPriority: {}, accessing: {}, bundle: {} }}",
+                        receiver.0,
+                        names.join(", "),
+                        priority,
+                        accessing,
+                        if bundle.is_some() {
+                            "set"
+                        } else {
+                            "none"
+                        },
+                    ),
+                )))
             }
+            "tags" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Set(tags)),
+            )),
             "loadingPriority" => {
-                let priority = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { priority, .. }) => *priority,
-                    _ => return Err(missing("NSBundleResourceRequest")),
-                };
                 Ok(FoundationValue::Double(priority))
             }
             "setLoadingPriority:" => {
-                let priority = a_dbl(args, 0, selector)?;
-                if let Some(FoundationObject::BundleResourceRequest { priority: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                let value = a_dbl(args, 0, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSBundleResourceRequest loadingPriority must be a number",
+                    ))?;
+                if !value.is_finite()
+                    || !(0.0..=1.0).contains(&value)
                 {
-                    *slot = priority;
+                    return Err(provider_invalid(
+                        "NSBundleResourceRequest loadingPriority must be between 0 and 1",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        priority: slot, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
                 }
                 Ok(FoundationValue::Void)
             }
-            "beginAccessingResourcesWithCompletionHandler:" => {
+            "beginAccessingResourcesWithCompletionHandler:"
+            | "beginAccessingResourcesCompletionHandler:" => {
                 let block = a_addr(args, 0);
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = true;
                 }
-                let null = self.nsnull();
-                self.pending_blocks.push(PendingBlock {
-                    block,
-                    objects: vec![null],
-                    ints: Vec::new(),
-                });
+                if block != 0 {
+                    let null = self.nsnull();
+                    self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
+                        block,
+                        objects: vec![null],
+                        ints: Vec::new(),
+                    });
+                }
                 Ok(FoundationValue::Void)
             }
-            "conditionallyBeginAccessingResourcesWithCompletionHandler:" => {
+            "conditionallyBeginAccessingResourcesWithCompletionHandler:"
+            | "conditionallyBeginAccessingResourcesCompletionHandler:" => {
                 let block = a_addr(args, 0);
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = true;
                 }
-                self.pending_blocks.push(PendingBlock {
-                    block,
-                    objects: Vec::new(),
-                    ints: vec![1],
-                });
+                if block != 0 {
+                    self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
+                        block,
+                        objects: Vec::new(),
+                        ints: vec![1],
+                    });
+                }
                 Ok(FoundationValue::Void)
             }
             "endAccessingResources" => {
-                if let Some(FoundationObject::BundleResourceRequest { accessing, .. }) =
-                    self.objects.get_mut(&receiver)
+                if let Some(
+                    FoundationObject::BundleResourceRequest {
+                        accessing, ..
+                    },
+                ) = self.objects.get_mut(&receiver)
                 {
                     *accessing = false;
                 }
                 Ok(FoundationValue::Void)
             }
             "progress" => {
-                let (progress, accessing) = match self.objects.get(&receiver) {
-                    Some(FoundationObject::BundleResourceRequest { progress, accessing, .. }) => {
-                        (*progress, *accessing)
-                    }
-                    _ => return Err(missing("NSBundleResourceRequest")),
+                let progress = match self.objects.get(&receiver)
+                {
+                    Some(
+                        FoundationObject::BundleResourceRequest {
+                            progress, ..
+                        },
+                    ) => *progress,
+                    _ => return Err(missing(
+                        "NSBundleResourceRequest")),
                 };
                 let progress = match progress {
                     Some(id) => id,
                     None => {
-                        let id = self.alloc(FoundationObject::Progress(ProgressState {
-                            total: 1,
-                            completed: if accessing { 1 } else { 0 },
-                            ..ProgressState::default()
-                        }));
-                        if let Some(FoundationObject::BundleResourceRequest { progress: slot, .. }) =
-                            self.objects.get_mut(&receiver)
+                        let id = self.alloc(
+                            FoundationObject::Progress(
+                                ProgressState {
+                                    total: 1,
+                                    completed: if accessing {
+                                        1
+                                    } else {
+                                        0
+                                    },
+                                    ..ProgressState::default()
+                                },
+                            ),
+                        );
+                        if let Some(
+                            FoundationObject::BundleResourceRequest {
+                                progress: slot, ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
                         {
                             *slot = Some(id);
                         }
@@ -44583,6 +48896,9 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(progress))
             }
             "bundle" => {
+                if let Some(id) = bundle {
+                    return Ok(FoundationValue::Object(id));
+                }
                 let main = self.get_or_make_singleton(
                     "mainBundle",
                     FoundationObject::Bundle(BundleState {
@@ -44593,7 +48909,1674 @@ impl FoundationRuntime {
                 );
                 Ok(FoundationValue::Object(main))
             }
-            _ => Err(no_method("NSBundleResourceRequest", selector)),
+            _ => Err(no_method(
+                "NSBundleResourceRequest", selector)),
+        }
+    }
+
+    fn distributed_lock_path(
+        &mut self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<String, FoundationError> {
+        // Gate widening 120. The path is held as a
+        // real value; a nil, non-string or empty
+        // path raises NSInvalidArgumentException
+        // with nothing coerced or stored.
+        let id = a_opt_obj(args, index).ok_or_else(|| {
+            provider_invalid(
+                "NSDistributedLock path must be a non-empty NSString",
+            )
+        })?;
+        match self.string_value(id) {
+            Some(path) if !path.is_empty() => Ok(path),
+            _ => Err(provider_invalid(
+                "NSDistributedLock path must be a non-empty NSString",
+            )),
+        }
+    }
+
+    fn distributed_lock_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 120. Path, held state and
+        // lock date held as real values in-process.
+        // Plain init holds no path and no lock;
+        // initWithPath: and lockWithPath: hold the
+        // validated path unlocked. Contention is
+        // by path across lock objects in this
+        // process: tryLock answers true and holds
+        // the lock with its date only when no lock
+        // object at the same path holds it, and
+        // false otherwise. unlock releases this
+        // object's hold; breakLock breaks every
+        // hold at the path. lockDate answers the
+        // held date at the path or nil when
+        // unlocked. No lock directory is created
+        // on disk and no other process is
+        // arbitrated with. A nil, non-string or
+        // empty path, or a lock operation with no
+        // path held, raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let (path, locked, lock_date) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::DistributedLock {
+                    path,
+                    locked,
+                    lock_date,
+                }) => (path.clone(), *locked, *lock_date),
+                _ => return Err(missing("NSDistributedLock")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistributedLock {
+                        path: None,
+                        locked: false,
+                        lock_date: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPath:" => {
+                let new_path =
+                    self.distributed_lock_path(args, 0)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistributedLock {
+                        path: Some(new_path),
+                        locked: false,
+                        lock_date: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistributedLock: {:#x}> {{ path: {}, locked: {} }}",
+                    receiver.0,
+                    path.as_deref().unwrap_or("none"),
+                    locked,
+                )),
+            )),
+            "tryLock" | "unlock" | "breakLock" | "lockDate" => {
+                let Some(path) = path else {
+                    if selector == "lockDate" {
+                        return Ok(FoundationValue::Null);
+                    }
+                    return Err(provider_invalid(
+                        "NSDistributedLock has no path",
+                    ));
+                };
+                match selector {
+                    "tryLock" => {
+                        let held = self.objects.values().any(|o| {
+                            matches!(o, FoundationObject::DistributedLock { path: Some(p), locked: true, .. } if *p == path)
+                        });
+                        if held {
+                            return Ok(FoundationValue::Bool(false));
+                        }
+                        let now = self.now_reference();
+                        if let Some(
+                            FoundationObject::DistributedLock {
+                                locked: slot,
+                                lock_date: date_slot,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
+                        {
+                            *slot = true;
+                            *date_slot = Some(now);
+                        }
+                        Ok(FoundationValue::Bool(true))
+                    }
+                    "unlock" => {
+                        if let Some(
+                            FoundationObject::DistributedLock {
+                                locked: slot,
+                                lock_date: date_slot,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
+                        {
+                            *slot = false;
+                            *date_slot = None;
+                        }
+                        Ok(FoundationValue::Void)
+                    }
+                    "breakLock" => {
+                        for object in self.objects.values_mut() {
+                            if let FoundationObject::DistributedLock {
+                                path: Some(p),
+                                locked: slot,
+                                lock_date: date_slot,
+                            } = object
+                            {
+                                if *p == path {
+                                    *slot = false;
+                                    *date_slot = None;
+                                }
+                            }
+                        }
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => {
+                        let held_date = if locked {
+                            lock_date
+                        } else {
+                            self.objects.values().find_map(|o| {
+                                match o {
+                                    FoundationObject::DistributedLock {
+                                        path: Some(p),
+                                        locked: true,
+                                        lock_date,
+                                    } if *p == path => *lock_date,
+                                    _ => None,
+                                }
+                            })
+                        };
+                        match held_date {
+                            Some(date) => Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::Date(date)),
+                            )),
+                            None => Ok(FoundationValue::Null),
+                        }
+                    }
+                }
+            }
+            _ => Err(no_method("NSDistributedLock", selector)),
+        }
+    }
+
+    fn port_coder_port(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        // Gate widening 121. A port argument is nil
+        // or a real NSPort (not a name server); any
+        // other value raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Port { kind, .. })
+                    if !matches!(
+                        *kind,
+                        "NSMachBootstrapServer"
+                            | "NSPortNameServer"
+                            | "NSMessagePortNameServer"
+                            | "NSSocketPortNameServer"
+                    )
+            ) => Ok(Some(id)),
+            Some(_) => Err(provider_invalid(
+                "NSPortCoder port must be an NSPort",
+            )),
+        }
+    }
+
+    fn port_coder_parts(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<
+        (Option<ObjectId>, Option<ObjectId>, Vec<ObjectId>),
+        FoundationError,
+    > {
+        // Gate widening 121. Receive port, send port
+        // and components validated before anything
+        // is stored; components are nil or an array
+        // of NSData and NSPort values, copied.
+        let receive_port = self.port_coder_port(args, 0)?;
+        let send_port = self.port_coder_port(args, 1)?;
+        let components = match a_opt_obj(args, 2) {
+            None => Vec::new(),
+            Some(id) => {
+                let items = self.array_items(id).map_err(|_| {
+                    provider_invalid(
+                        "NSPortCoder components must be an NSArray",
+                    )
+                })?;
+                for item in &items {
+                    let ok = matches!(
+                        self.objects.get(item),
+                        Some(FoundationObject::Data(_))
+                    ) || matches!(
+                        self.objects.get(item),
+                        Some(FoundationObject::Port { kind, .. })
+                            if !matches!(
+                                *kind,
+                                "NSMachBootstrapServer"
+                                    | "NSPortNameServer"
+                                    | "NSMessagePortNameServer"
+                                    | "NSSocketPortNameServer"
+                            )
+                    );
+                    if !ok {
+                        return Err(provider_invalid(
+                            "NSPortCoder components must be NSData or NSPort values",
+                        ));
+                    }
+                }
+                items
+            }
+        };
+        Ok((receive_port, send_port, components))
+    }
+
+    fn port_coder_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 121. Receive port, send
+        // port, components and encoded port
+        // objects held as real values in-process.
+        // Plain init holds no ports and no
+        // components; the init and factory hold
+        // the validated ports and a copy of the
+        // components. encodePortObject: holds the
+        // port in order and decodePortObject
+        // answers held ports back FIFO, nil when
+        // none. isBycopy and isByref answer false:
+        // no bycopy or byref encoding is held.
+        // connection answers nil: no NSConnection
+        // is created. dispatch hands the held
+        // components off and clears them with the
+        // encoded ports; no port message is sent
+        // or received in-process. A non-NSPort
+        // port, non-array components, or a
+        // component that is neither NSData nor
+        // NSPort raises NSInvalidArgumentException
+        // with old values staying. Identity
+        // equality and hash, no copy.
+        let (receive_port, send_port, components,
+             encoded_ports) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::PortCoder {
+                    receive_port,
+                    send_port,
+                    components,
+                    encoded_ports,
+                }) => (
+                    *receive_port,
+                    *send_port,
+                    components.clone(),
+                    encoded_ports.clone(),
+                ),
+                _ => return Err(missing("NSPortCoder")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::PortCoder {
+                        receive_port: None,
+                        send_port: None,
+                        components: Vec::new(),
+                        encoded_ports: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithReceivePort:sendPort:components:" => {
+                let (receive_port, send_port, components) =
+                    self.port_coder_parts(args)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::PortCoder {
+                        receive_port,
+                        send_port,
+                        components,
+                        encoded_ports: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" => Ok(FoundationValue::Null),
+            "isBycopy" | "isByref" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "encodePortObject:" => {
+                let port = self.port_coder_port(args, 0)?
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSPortCoder port must be an NSPort",
+                        )
+                    })?;
+                if let Some(FoundationObject::PortCoder {
+                    encoded_ports, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    encoded_ports.push(port);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "decodePortObject" => {
+                if encoded_ports.is_empty() {
+                    return Ok(FoundationValue::Null);
+                }
+                let port = encoded_ports[0];
+                if let Some(FoundationObject::PortCoder {
+                    encoded_ports, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    encoded_ports.remove(0);
+                }
+                Ok(FoundationValue::Object(port))
+            }
+            "dispatch" => {
+                if let Some(FoundationObject::PortCoder {
+                    components,
+                    encoded_ports,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    components.clear();
+                    encoded_ports.clear();
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPortCoder: {:#x}> {{ receivePort: {}, sendPort: {}, components: {}, encodedPorts: {} }}",
+                    receiver.0,
+                    if receive_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if send_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    components.len(),
+                    encoded_ports.len(),
+                )),
+            )),
+            _ => Err(no_method("NSPortCoder", selector)),
+        }
+    }
+
+    fn distant_object_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 122. An object reference is
+        // nil, a registry object, or a guest address;
+        // any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSDistantObject value must be an object",
+            )),
+        }
+    }
+
+    fn distant_object_parts(
+        &self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> Result<(u64, bool), FoundationError> {
+        // Gate widening 122. The target or local
+        // object must be non-nil. The connection
+        // must be nil: no NSConnection exists
+        // in-process, so a non-nil connection
+        // raises instead of being held as a
+        // wrong-typed value.
+        let target = self
+            .distant_object_ref(args, 0)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSDistantObject target must be non-nil",
+                )
+            })?;
+        if self.distant_object_ref(args, 1)?.is_some() {
+            return Err(provider_invalid(
+                "NSDistantObject connection must be nil in-process",
+            ));
+        }
+        Ok((target, selector.contains("Local")))
+    }
+
+    fn distant_object_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 122. Target or local object
+        // and proxy protocol held as real values
+        // in-process. Plain init holds no target
+        // and no protocol; the target and local
+        // inits and factories hold the validated
+        // object, local marking which form made
+        // it. connectionForProxy answers nil: no
+        // NSConnection is created and no message
+        // is forwarded anywhere.
+        // setProtocolForProxy: holds the protocol
+        // reference, nil clearing it.
+        // initWithCoder: holds no target and no
+        // protocol. A nil target, a non-nil
+        // connection, or a non-object target,
+        // connection, coder or protocol raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let (target, local, protocol) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::DistantObject {
+                    target,
+                    local,
+                    protocol,
+                }) => (*target, *local, *protocol),
+                _ => return Err(missing("NSDistantObject")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: None,
+                        local: false,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTarget:connection:"
+            | "initWithLocal:connection:" => {
+                let (target, local) =
+                    self.distant_object_parts(selector, args)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: Some(target),
+                        local,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.distant_object_ref(args, 0)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: None,
+                        local: false,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "setProtocolForProxy:" => {
+                let protocol =
+                    self.distant_object_ref(args, 0)?;
+                if let Some(FoundationObject::DistantObject {
+                    protocol: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = protocol;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "connectionForProxy" => Ok(FoundationValue::Null),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistantObject: {:#x}> {{ target: {}, local: {}, protocol: {}, connection: none }}",
+                    receiver.0,
+                    if target.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    local,
+                    if protocol.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method("NSDistantObject", selector)),
+        }
+    }
+
+    fn connection_port(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        // Gate widening 123. A port argument is nil
+        // or a real NSPort (not a name server); any
+        // other value raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Port { kind, .. })
+                    if !matches!(
+                        *kind,
+                        "NSMachBootstrapServer"
+                            | "NSPortNameServer"
+                            | "NSMessagePortNameServer"
+                            | "NSSocketPortNameServer"
+                    )
+            ) => Ok(Some(id)),
+            Some(_) => Err(provider_invalid(
+                "NSConnection port must be an NSPort",
+            )),
+        }
+    }
+
+    fn connection_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 123. An object reference is
+        // nil, a registry object, or a guest
+        // address; any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSConnection value must be an object",
+            )),
+        }
+    }
+
+    fn connection_timeout(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<f64, FoundationError> {
+        // Gate widening 123. A timeout is a finite
+        // non-negative number of seconds; anything
+        // else raises NSInvalidArgumentException
+        // with the old value staying.
+        let value = match args.first() {
+            Some(FoundationValue::Double(v)) => *v,
+            Some(FoundationValue::Int(v)) => *v as f64,
+            _ => {
+                return Err(provider_invalid(
+                    "NSConnection timeout must be a number",
+                ))
+            }
+        };
+        if !value.is_finite() || value < 0.0 {
+            return Err(provider_invalid(
+                "NSConnection timeout must be finite and non-negative",
+            ));
+        }
+        Ok(value)
+    }
+
+    fn connection_mode(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<String, FoundationError> {
+        // Gate widening 123. A request mode is a
+        // non-empty NSString; anything else raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, 0)
+            .and_then(|id| self.string_value(id))
+        {
+            Some(mode) if !mode.is_empty() => Ok(mode),
+            _ => Err(provider_invalid(
+                "NSConnection request mode must be a non-empty NSString",
+            )),
+        }
+    }
+
+    fn connection_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 123. Receive and send
+        // ports, root object, delegate, request
+        // modes and timeouts held as real values
+        // in-process. Plain init holds no ports,
+        // no root object and no delegate, the
+        // default request mode, zero timeouts,
+        // and is valid; the port init and factory
+        // hold the validated ports. invalidate
+        // makes isValid false; re-init restores
+        // validity. No port message is sent or
+        // received and no distant object is
+        // vended. A non-NSPort port, a non-object
+        // root object or delegate, a bad timeout,
+        // or a bad request mode raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::Connection {
+                receive_port,
+                send_port,
+                root_object,
+                delegate,
+                request_modes,
+                request_timeout,
+                reply_timeout,
+                valid,
+            }) => (
+                *receive_port,
+                *send_port,
+                *root_object,
+                *delegate,
+                request_modes.clone(),
+                *request_timeout,
+                *reply_timeout,
+                *valid,
+            ),
+            _ => return Err(missing("NSConnection")),
+        };
+        let (receive_port, send_port, root_object,
+             delegate, request_modes, request_timeout,
+             reply_timeout, valid) = state;
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::Connection {
+                        receive_port: None,
+                        send_port: None,
+                        root_object: None,
+                        delegate: None,
+                        request_modes: vec![
+                            "NSDefaultRunLoopMode"
+                                .to_string(),
+                        ],
+                        request_timeout: 0.0,
+                        reply_timeout: 0.0,
+                        valid: true,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithReceivePort:sendPort:" => {
+                let receive_port =
+                    self.connection_port(args, 0)?;
+                let send_port =
+                    self.connection_port(args, 1)?;
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::Connection {
+                        receive_port,
+                        send_port,
+                        root_object: None,
+                        delegate: None,
+                        request_modes: vec![
+                            "NSDefaultRunLoopMode"
+                                .to_string(),
+                        ],
+                        request_timeout: 0.0,
+                        reply_timeout: 0.0,
+                        valid: true,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "receivePort" => Ok(match receive_port {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "sendPort" => Ok(match send_port {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "rootObject" => Ok(match root_object {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "setRootObject:" => {
+                let value = self.connection_ref(args, 0)?;
+                if let Some(FoundationObject::Connection {
+                    root_object: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "delegate" => Ok(match delegate {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "setDelegate:" => {
+                let value = self.connection_ref(args, 0)?;
+                if let Some(FoundationObject::Connection {
+                    delegate: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isValid" => Ok(FoundationValue::Bool(valid)),
+            "invalidate" => {
+                if let Some(FoundationObject::Connection {
+                    valid: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = false;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "requestTimeout" => {
+                Ok(FoundationValue::Double(request_timeout))
+            }
+            "setRequestTimeout:" => {
+                let value = self.connection_timeout(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_timeout: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "replyTimeout" => {
+                Ok(FoundationValue::Double(reply_timeout))
+            }
+            "setReplyTimeout:" => {
+                let value = self.connection_timeout(args)?;
+                if let Some(FoundationObject::Connection {
+                    reply_timeout: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "addRequestMode:" => {
+                let mode = self.connection_mode(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_modes: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if !slot.contains(&mode) {
+                        slot.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeRequestMode:" => {
+                let mode = self.connection_mode(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_modes: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    slot.retain(|m| m != &mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "requestModes" => {
+                let ids: Vec<ObjectId> = request_modes
+                    .iter()
+                    .map(|m| self.nsstring(m))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSConnection: {:#x}> {{ receivePort: {}, sendPort: {}, rootObject: {}, delegate: {}, requestModes: {}, requestTimeout: {}, replyTimeout: {}, valid: {} }}",
+                    receiver.0,
+                    if receive_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if send_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if root_object.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if delegate.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    request_modes.len(),
+                    request_timeout,
+                    reply_timeout,
+                    valid,
+                )),
+            )),
+            _ => Err(no_method("NSConnection", selector)),
+        }
+    }
+
+    fn protocol_checker_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 124. An object reference is
+        // nil, a registry object, or a guest address;
+        // any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSProtocolChecker value must be an object",
+            )),
+        }
+    }
+
+    fn protocol_checker_parts(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<(u64, u64), FoundationError> {
+        // Gate widening 124. The target and the
+        // protocol must both be non-nil objects.
+        let target = self
+            .protocol_checker_ref(args, 0)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSProtocolChecker target must be non-nil",
+                )
+            })?;
+        let protocol = self
+            .protocol_checker_ref(args, 1)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSProtocolChecker protocol must be non-nil",
+                )
+            })?;
+        Ok((target, protocol))
+    }
+
+    fn protocol_checker_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 124. Target and protocol
+        // held as real values in-process. Plain
+        // init holds no target and no protocol;
+        // initWithTarget:protocol: and the
+        // factory hold the validated target and
+        // protocol, answered back by target and
+        // protocol. No message is checked
+        // against the protocol or forwarded to
+        // the target anywhere. A nil or
+        // non-object target or protocol raises
+        // NSInvalidArgumentException with old
+        // values staying. Checker selectors do
+        // not leak onto other objects and their
+        // selectors do not leak onto the
+        // checker. Identity equality and hash,
+        // no copy.
+        let (target, protocol) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::ProtocolChecker {
+                    target,
+                    protocol,
+                }) => (*target, *protocol),
+                _ => return Err(missing("NSProtocolChecker")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ProtocolChecker {
+                            target: None,
+                            protocol: None,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTarget:protocol:" => {
+                let (target, protocol) =
+                    self.protocol_checker_parts(args)?;
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ProtocolChecker {
+                            target: Some(target),
+                            protocol: Some(protocol),
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "target" => Ok(match target {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "protocol" => Ok(match protocol {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSProtocolChecker: {:#x}> {{ target: {}, protocol: {} }}",
+                    receiver.0,
+                    if target.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if protocol.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSProtocolChecker", selector)),
+        }
+    }
+
+    fn distant_object_request_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 125. Plain init holds
+        // no reply exception and has not
+        // replied; connection, conversation,
+        // and invocation answer nil with no
+        // connection or invocation created
+        // in-process. replyWithException:
+        // holds a nil or object exception as
+        // a real value and marks the request
+        // replied, with no reply sent
+        // anywhere; a non-object exception
+        // raises NSInvalidArgumentException
+        // with old values staying. Request
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the request. Identity
+        // equality and hash, no copy.
+        let (reply_exception, replied) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::DistantObjectRequest {
+                        reply_exception,
+                        replied,
+                    },
+                ) => (*reply_exception, *replied),
+                _ => {
+                    return Err(missing(
+                        "NSDistantObjectRequest",
+                    ))
+                }
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::DistantObjectRequest {
+                        reply_exception: None,
+                        replied: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" | "conversation"
+            | "invocation" => {
+                Ok(FoundationValue::Null)
+            }
+            "replyWithException:" => {
+                let exception = match args.get(0) {
+                    None
+                    | Some(FoundationValue::Null) => {
+                        None
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(id.0)
+                    }
+                    Some(FoundationValue::Object(_)) => {
+                        None
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => Some(*addr),
+                    Some(FoundationValue::GuestAddr(
+                        _,
+                    )) => None,
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSDistantObjectRequest exception must be an object",
+                        ))
+                    }
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::DistantObjectRequest {
+                        reply_exception: exception,
+                        replied: true,
+                    };
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistantObjectRequest: {:#x}> {{ connection: none, conversation: none, invocation: none, replied: {}, exception: {} }}",
+                    receiver.0,
+                    replied,
+                    if reply_exception.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSDistantObjectRequest", selector)),
+        }
+    }
+
+    fn markdown_parsing_options_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 126. Plain init holds
+        // Apple's defaults: extended attributes
+        // and source-position attributes off,
+        // failure policy 0
+        // (returnPartiallyParsedIfPossible),
+        // interpreted syntax 0 (full), no
+        // language code. Setters hold validated
+        // real values in-process; no markdown
+        // is parsed anywhere. Out-of-range
+        // policy or syntax, a non-boolean flag,
+        // or a non-string language code raises
+        // NSInvalidArgumentException with old
+        // values staying. Option selectors do
+        // not leak onto other objects and their
+        // selectors do not leak onto the
+        // options. Identity equality and hash,
+        // no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::MarkdownParsingOptions {
+                    allows_extended_attributes,
+                    applies_source_position_attributes,
+                    failure_policy,
+                    interpreted_syntax,
+                    language_code,
+                    language_code_addr,
+                },
+            ) => (
+                *allows_extended_attributes,
+                *applies_source_position_attributes,
+                *failure_policy,
+                *interpreted_syntax,
+                *language_code,
+                *language_code_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSAttributedStringMarkdownParsingOptions",
+                ))
+            }
+        };
+        let (extended, source_pos, policy, syntax,
+            language_code, language_addr) = state;
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::MarkdownParsingOptions {
+                            allows_extended_attributes:
+                                false,
+                            applies_source_position_attributes:
+                                false,
+                            failure_policy: 0,
+                            interpreted_syntax: 0,
+                            language_code: None,
+                            language_code_addr: 0,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "allowsExtendedAttributes" => {
+                Ok(FoundationValue::Bool(extended))
+            }
+            "setAllowsExtendedAttributes:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions allowsExtendedAttributes must be a BOOL",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        allows_extended_attributes: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "appliesSourcePositionAttributes" => {
+                Ok(FoundationValue::Bool(source_pos))
+            }
+            "setAppliesSourcePositionAttributes:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions appliesSourcePositionAttributes must be a BOOL",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        applies_source_position_attributes:
+                            slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "failurePolicy" => {
+                Ok(FoundationValue::Int(policy))
+            }
+            "setFailurePolicy:" => {
+                let value = a_int(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions failurePolicy must be an integer",
+                        )
+                    })?;
+                if !(0..=1).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSAttributedStringMarkdownParsingOptions failurePolicy out of range",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        failure_policy: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "interpretedSyntax" => {
+                Ok(FoundationValue::Int(syntax))
+            }
+            "setInterpretedSyntax:" => {
+                let value = a_int(args, 0, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions interpretedSyntax must be an integer",
+                        )
+                    })?;
+                if !(0..=2).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSAttributedStringMarkdownParsingOptions interpretedSyntax out of range",
+                    ));
+                }
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        interpreted_syntax: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "languageCode" => Ok(
+                if language_addr != 0 {
+                    FoundationValue::GuestAddr(
+                        language_addr,
+                    )
+                } else {
+                    match language_code {
+                        Some(id) => {
+                            FoundationValue::Object(id)
+                        }
+                        None => FoundationValue::Null,
+                    }
+                },
+            ),
+            "setLanguageCode:" => {
+                let (code, addr) = match args.get(0) {
+                    None
+                    | Some(FoundationValue::Null) => {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 == 0 =>
+                    {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id)) => {
+                        let text = self
+                            .string_value(*id)
+                            .ok_or_else(|| {
+                                provider_invalid(
+                                    "NSAttributedStringMarkdownParsingOptions languageCode must be an NSString or nil",
+                                )
+                            })?;
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSAttributedStringMarkdownParsingOptions languageCode must not be empty",
+                            ));
+                        }
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSAttributedStringMarkdownParsingOptions languageCode must not be empty",
+                            ));
+                        }
+                        (Some(self.nsstring(text)), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    Some(FoundationValue::GuestAddr(_)) => {
+                        (None, 0)
+                    }
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSAttributedStringMarkdownParsingOptions languageCode must be an NSString or nil",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::MarkdownParsingOptions {
+                        language_code: slot,
+                        language_code_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = code;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSAttributedStringMarkdownParsingOptions: {:#x}> {{ allowsExtendedAttributes: {}, appliesSourcePositionAttributes: {}, failurePolicy: {}, interpretedSyntax: {}, languageCode: {} }}",
+                    receiver.0,
+                    extended,
+                    source_pos,
+                    policy,
+                    syntax,
+                    if language_code.is_some()
+                        || language_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSAttributedStringMarkdownParsingOptions",
+                selector)),
+        }
+    }
+
+    fn class_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 127. Described class
+        // and registered description/class
+        // pair held as real values in-process.
+        // Plain init holds no described class
+        // and no registration. initWithFor:
+        // and initWithForClass: hold the
+        // validated described class.
+        // attributeKeys, toOneRelationshipKeys
+        // and toManyRelationshipKeys answer
+        // real empty arrays: no scripting
+        // suite is loaded and no class is
+        // introspected anywhere.
+        // inverseForRelationshipKey: answers
+        // nil for a valid key, as no inverse
+        // relationship is held. register:for:
+        // holds the validated pair;
+        // invalidateClassDescriptionCache
+        // clears the held registration.
+        // Nil or non-object class/description
+        // or a non-string or empty key raises
+        // NSInvalidArgumentException with old
+        // values staying. Description
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the description. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ClassDescription {
+                    described,
+                    described_addr,
+                    registered,
+                    registered_addr,
+                    registered_for,
+                    registered_for_addr,
+                },
+            ) => (
+                *described,
+                *described_addr,
+                *registered,
+                *registered_addr,
+                *registered_for,
+                *registered_for_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSClassDescription",
+                ))
+            }
+        };
+        let (described, described_addr, registered,
+            registered_addr, registered_for,
+            registered_for_addr) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            if id.is_some() || addr != 0 {
+                "held"
+            } else {
+                "none"
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ClassDescription {
+                            described: None,
+                            described_addr: 0,
+                            registered: None,
+                            registered_addr: 0,
+                            registered_for: None,
+                            registered_for_addr: 0,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFor:" | "initWithForClass:" => {
+                let (id, addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSClassDescription described class must be an object",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        described: slot,
+                        described_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attributeKeys"
+            | "toOneRelationshipKeys"
+            | "toManyRelationshipKeys" => Ok(
+                FoundationValue::Object(
+                    self.nsarray(&[]),
+                ),
+            ),
+            "inverseForRelationshipKey:" => {
+                match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        let text = self
+                            .string_value(*id)
+                            .ok_or_else(|| {
+                                provider_invalid(
+                                    "NSClassDescription relationship key must be an NSString",
+                                )
+                            })?;
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSClassDescription relationship key must not be empty",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSClassDescription relationship key must not be empty",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSClassDescription relationship key must be an NSString",
+                        ))
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "register:for:" => {
+                let pair = |i: usize| match args.get(i) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some((Some(*id), 0))
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => {
+                        Some((None, *addr))
+                    }
+                    _ => None,
+                };
+                let (desc, desc_addr) =
+                    pair(0).ok_or_else(|| {
+                        provider_invalid(
+                            "NSClassDescription registered description must be an object",
+                        )
+                    })?;
+                let (for_id, for_addr) =
+                    pair(1).ok_or_else(|| {
+                        provider_invalid(
+                            "NSClassDescription registered class must be an object",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        registered: slot,
+                        registered_addr: addr_slot,
+                        registered_for: for_slot,
+                        registered_for_addr:
+                            for_addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = desc;
+                    *addr_slot = desc_addr;
+                    *for_slot = for_id;
+                    *for_addr_slot = for_addr;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "invalidateClassDescriptionCache" => {
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        registered: slot,
+                        registered_addr: addr_slot,
+                        registered_for: for_slot,
+                        registered_for_addr:
+                            for_addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = None;
+                    *addr_slot = 0;
+                    *for_slot = None;
+                    *for_addr_slot = 0;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSClassDescription: {:#x}> {{ described: {}, registered: {}, registeredFor: {}, attributeKeys: 0, toOneRelationshipKeys: 0, toManyRelationshipKeys: 0 }}",
+                    receiver.0,
+                    held(described, described_addr),
+                    held(registered, registered_addr),
+                    held(
+                        registered_for,
+                        registered_for_addr
+                    ),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSClassDescription",
+                selector)),
         }
     }
 
@@ -44603,13 +50586,79 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
-        let (url, resolved) = match self.objects.get(&receiver) {
-            Some(FoundationObject::FileVersion { url, resolved }) => (*url, *resolved),
-            _ => return Err(missing("NSFileVersion")),
-        };
+        // Gate widening 113. URL, resolved,
+        // discardable and removed state held as
+        // real values in-process; plain init
+        // holds no item, unresolved, not
+        // discardable and not removed. There is
+        // no version store in-process, so there
+        // is no saving computer, modification
+        // date or persistent identifier (all
+        // nil) and no conflict version; replace
+        // copies the held item contents for
+        // real, and remove only marks this
+        // version removed. A nil, non-URL or
+        // non-file replace target, replace
+        // options other than 0 or 1, or a
+        // non-BOOL resolved/discardable value
+        // raises NSInvalidArgumentException;
+        // nothing is coerced or stored and old
+        // values stay. Identity equality and
+        // hash, no copy.
+        let (url, resolved, discardable, removed) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::FileVersion {
+                    url,
+                    resolved,
+                    discardable,
+                    removed,
+                }) => (*url, *resolved, *discardable, *removed),
+                _ => return Err(missing("NSFileVersion")),
+            };
         match selector {
-            "URL" => Ok(FoundationValue::Object(url)),
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::FileVersion {
+                        url: ObjectId::default(),
+                        resolved: false,
+                        discardable: false,
+                        removed: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let path = if url.0 == 0 {
+                    "none".to_string()
+                } else {
+                    self.file_path_of_url(url)
+                        .unwrap_or_else(|| "none".to_string())
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSFileVersion: {:#x}> {{ url: {}, resolved: {}, discardable: {}, conflict: false, removed: {} }}",
+                        receiver.0, path, resolved, discardable,
+                        removed,
+                    ),
+                )))
+            }
+            "URL" => {
+                if url.0 == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(url))
+                }
+            }
             "localizedName" => {
+                if url.0 == 0 {
+                    return Ok(FoundationValue::Null);
+                }
                 let parsed = self.url_parsed(url)?;
                 let name = parsed
                     .path
@@ -44617,25 +50666,63 @@ impl FoundationRuntime {
                     .next()
                     .unwrap_or_default()
                     .to_string();
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::String(name))))
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::String(name)),
+                ))
             }
-            "localizedNameOfSavingComputer" | "modificationDate" | "persistentIdentifier" => {
-                Ok(FoundationValue::Null)
-            }
+            "localizedNameOfSavingComputer" | "modificationDate"
+            | "persistentIdentifier" => Ok(FoundationValue::Null),
             "isResolved" => Ok(FoundationValue::Bool(resolved)),
             "setResolved:" => {
-                let resolved = a_bool(args, 0, selector)?;
-                if let Some(FoundationObject::FileVersion { resolved: slot, .. }) =
-                    self.objects.get_mut(&receiver)
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion resolved must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::FileVersion {
+                    resolved: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
                 {
-                    *slot = resolved;
+                    *slot = value;
                 }
                 Ok(FoundationValue::Void)
             }
-            "isConflict" | "isDiscardable" => Ok(FoundationValue::Bool(false)),
-            "setDiscardable:" => Ok(FoundationValue::Void),
+            "isConflict" => Ok(FoundationValue::Bool(false)),
+            "isDiscardable" => {
+                Ok(FoundationValue::Bool(discardable))
+            }
+            "setDiscardable:" => {
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion discardable must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::FileVersion {
+                    discardable: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
             "replaceItemAtURL:options:error:" => {
-                let target = a_obj(args, 0, selector)?;
+                let target =
+                    self.coordinator_file_url(args, 0, selector)?;
+                let options = a_int(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSFileVersion replace options must be an integer",
+                    )
+                })?;
+                if options != 0 && options != 1 {
+                    return Err(provider_invalid(
+                        "NSFileVersion replace options must be 0 or 1",
+                    ));
+                }
+                if url.0 == 0 || removed {
+                    return Ok(FoundationValue::Bool(false));
+                }
                 let source_path = self.url_file_path(url)?;
                 let target_path = self.url_file_path(target)?;
                 let source = self.resolve_path(&source_path)?;
@@ -44648,7 +50735,16 @@ impl FoundationRuntime {
                     Err(e) => Err(io_error(&e)),
                 }
             }
-            "removeAndReturnError:" => Ok(FoundationValue::Bool(true)),
+            "removeAndReturnError:" => {
+                if let Some(FoundationObject::FileVersion {
+                    removed: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = true;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
             _ => Err(no_method("NSFileVersion", selector)),
         }
     }
@@ -44659,15 +50755,2412 @@ impl FoundationRuntime {
         receiver: ObjectId,
         _args: &[FoundationValue],
     ) -> FResult {
-        let (url, options) = match self.objects.get(&receiver) {
-            Some(FoundationObject::FileAccessIntent { url, options, .. }) => (*url, *options),
+        let (url, writing, options) = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileAccessIntent {
+                url,
+                writing,
+                options,
+            }) => (*url, *writing, *options),
             _ => return Err(missing("NSFileAccessIntent")),
         };
         match selector {
-            "URL" => Ok(FoundationValue::Object(url)),
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "URL" | "url" => {
+                if url.0 == 0 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(url))
+                }
+            }
             "options" => Ok(FoundationValue::Int(options)),
+            "description" => {
+                let path = if url.0 == 0 {
+                    String::new()
+                } else {
+                    self.file_path_of_url(url).unwrap_or_default()
+                };
+                let kind = if writing { "writing" } else { "reading" };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileAccessIntent: {kind} {path} options {options}>"
+                ))))
+            }
             _ => Err(no_method("NSFileAccessIntent", selector)),
         }
+    }
+
+    /// A non-nil file URL argument, or the invalid-argument
+    /// exception Apple raises for nil, a non-URL, or a
+    /// non-file URL. A scheme-less URL counts as a file
+    /// path, matching file_path_of_url.
+    fn coordinator_file_url(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            coordinator_invalid(&format!("{selector} requires a non-nil file URL"))
+        })?;
+        match self.file_path_of_url(id) {
+            Some(path) if !path.is_empty() => Ok(id),
+            _ => Err(coordinator_invalid(&format!(
+                "{selector} requires a file URL"
+            ))),
+        }
+    }
+
+    fn coordinator_block(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<u64, FoundationError> {
+        let block = a_addr(args, i);
+        if block == 0 {
+            return Err(coordinator_invalid(&format!(
+                "{selector} requires a non-nil accessor block"
+            )));
+        }
+        Ok(block)
+    }
+
+    /// Queue a presenter callback for bridge delivery after
+    /// accessor blocks. Every registered presenter except
+    /// the coordinator's own hears it: presentedItemURL is
+    /// guest code the host cannot call synchronously, so
+    /// there is no per-URL matching in this single-process
+    /// registry. The bridge skips presenters that do not
+    /// implement the selector.
+    fn coordinator_notify_presenters(
+        &mut self,
+        own: Option<ObjectId>,
+        selector: &str,
+        args: Vec<NetArg>,
+    ) {
+        for presenter in self.file_presenters.clone() {
+            if Some(presenter) == own {
+                continue;
+            }
+            self.pending_presenter_events.push(PendingNetEvent {
+                delegate: presenter,
+                selector: selector.to_string(),
+                args: args.clone(),
+            });
+        }
+    }
+
+    /// The URL an accessor receives for one coordinated
+    /// item. Reading with ResolvesSymbolicLink (2) hands
+    /// over the resolved target; reading ForUploading (8)
+    /// hands over a snapshot copy under tmp so the
+    /// original is never the upload source. Everything
+    /// else is the URL itself: the guest does the actual
+    /// read, write, move, or delete inside the accessor,
+    /// exactly as on Apple platforms.
+    fn coordinator_accessor_url(
+        &mut self,
+        url: ObjectId,
+        writing: bool,
+        options: i64,
+    ) -> Result<ObjectId, FoundationError> {
+        if writing {
+            return Ok(url);
+        }
+        let Some(path) = self.file_path_of_url(url) else {
+            return Ok(url);
+        };
+        if options & 8 != 0 {
+            // ForUploading snapshot copy.
+            let source = self.resolve_path(&path).map_err(|_| {
+                coordinator_cocoa(260, "coordinated upload source does not exist")
+            })?;
+            self.coordinator_upload_seq += 1;
+            let seq = self.coordinator_upload_seq;
+            let name = source
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "item".to_string());
+            let dir = self
+                .sandbox_root
+                .join("tmp")
+                .join(format!("coordinated-upload-{seq}"));
+            std::fs::create_dir_all(&dir).map_err(|e| io_error(&e))?;
+            let dest = dir.join(&name);
+            coordinator_copy_tree(&source, &dest).map_err(|e| io_error(&e))?;
+            let guest = format!("/tmp/coordinated-upload-{seq}/{name}");
+            return Ok(self.make_url(&file_url_for_path(&guest, None)));
+        }
+        if options & 2 != 0 {
+            // ResolvesSymbolicLink.
+            if let Ok(host) = self.resolve_path(&path) {
+                if let Ok(rel) = host.strip_prefix(&self.sandbox_root) {
+                    let guest = format!("/{}", rel.to_string_lossy());
+                    if guest != path {
+                        return Ok(self.make_url(&file_url_for_path(&guest, None)));
+                    }
+                }
+            }
+        }
+        Ok(url)
+    }
+
+    /// One coordinated access: validate, honor a pending
+    /// cancel, queue the accessor block, then queue
+    /// presenter change callbacks for writing items so
+    /// they drain after the accessor has run.
+    fn coordinator_coordinate(
+        &mut self,
+        receiver: ObjectId,
+        items: &[(ObjectId, bool, i64)],
+        block: u64,
+    ) -> FResult {
+        let (own, cancelled) = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileCoordinator {
+                presenter,
+                cancelled,
+                ..
+            }) => (*presenter, *cancelled),
+            _ => return Err(missing("NSFileCoordinator")),
+        };
+        if cancelled {
+            if let Some(FoundationObject::FileCoordinator { cancelled, .. }) =
+                self.objects.get_mut(&receiver)
+            {
+                *cancelled = false;
+            }
+            return Err(coordinator_cocoa(
+                3072,
+                "file coordination was cancelled",
+            ));
+        }
+        let mut objects = Vec::new();
+        let mut wrote = false;
+        for (url, writing, options) in items {
+            objects.push(self.coordinator_accessor_url(*url, *writing, *options)?);
+            wrote |= *writing;
+        }
+        self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
+            block,
+            objects,
+            ints: Vec::new(),
+        });
+        if wrote {
+            self.coordinator_notify_presenters(
+                own,
+                "presentedItemDidChange",
+                Vec::new(),
+            );
+        }
+        Ok(FoundationValue::Void)
+    }
+
+    fn file_coordinator_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::FileCoordinator { .. })
+        ) {
+            return Err(missing("NSFileCoordinator"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithFilePresenter:" => {
+                // nil is Apple's documented no-presenter form.
+                let presenter = a_opt_obj(args, 0);
+                if let Some(FoundationObject::FileCoordinator {
+                    presenter: slot,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = presenter;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "purposeIdentifier" => {
+                let purpose = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { purpose, .. }) => *purpose,
+                    _ => None,
+                };
+                Ok(match purpose {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setPurposeIdentifier:" => {
+                let purpose = match a_opt_obj(args, 0) {
+                    Some(id) => {
+                        self.string_of(id, selector).map_err(|_| {
+                            coordinator_invalid(
+                                "purposeIdentifier must be an NSString or nil",
+                            )
+                        })?;
+                        Some(id)
+                    }
+                    None => None,
+                };
+                if let Some(FoundationObject::FileCoordinator {
+                    purpose: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = purpose;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::FileCoordinator { cancelled, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let purpose = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { purpose, .. }) => *purpose,
+                    _ => None,
+                };
+                let text = match purpose {
+                    Some(id) => format!(
+                        "<NSFileCoordinator: {}>",
+                        self.string_of(id, selector).unwrap_or_default()
+                    ),
+                    None => "<NSFileCoordinator>".to_string(),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "coordinateReadingItemAtURL:options:error:byAccessor:"
+            | "coordinateReadingItemAt:options:error:byAccessor:"
+            | "coordinateWritingItemAtURL:options:error:byAccessor:"
+            | "coordinateWritingItemAt:options:error:byAccessor:" => {
+                let writing = selector.contains("Writing");
+                let url = self.coordinator_file_url(args, 0, selector)?;
+                let options = a_int(args, 1, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let block = self.coordinator_block(args, 3, selector)?;
+                self.coordinator_coordinate(receiver, &[(url, writing, options)], block)
+            }
+            "coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:"
+            | "coordinateReadingItemAt:options:writingItemAt:options:error:byAccessor:"
+            | "coordinateWritingItemAtURL:options:writingItemAtURL:options:error:byAccessor:"
+            | "coordinateWritingItemAt:options:writingItemAt:options:error:byAccessor:" => {
+                let first_writing = selector.starts_with("coordinateWriting");
+                let first = self.coordinator_file_url(args, 0, selector)?;
+                let first_options = a_int(args, 1, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let second = self.coordinator_file_url(args, 2, selector)?;
+                let second_options = a_int(args, 3, selector)
+                    .map_err(|_| coordinator_invalid("coordination options is not an integer"))?;
+                let block = self.coordinator_block(args, 5, selector)?;
+                self.coordinator_coordinate(
+                    receiver,
+                    &[
+                        (first, first_writing, first_options),
+                        (second, true, second_options),
+                    ],
+                    block,
+                )
+            }
+            "coordinateAccessWithIntents:queue:byAccessor:"
+            | "coordinateWith:queue:byAccessor:" => {
+                let intents_id = a_opt_obj(args, 0).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil intents array"
+                    ))
+                })?;
+                let intent_ids = self.array_items(intents_id).map_err(|_| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires an NSArray of NSFileAccessIntent"
+                    ))
+                })?;
+                if intent_ids.is_empty() {
+                    return Err(coordinator_invalid(&format!(
+                        "{selector} requires at least one intent"
+                    )));
+                }
+                let mut items = Vec::new();
+                for id in intent_ids {
+                    match self.objects.get(&id) {
+                        Some(FoundationObject::FileAccessIntent {
+                            url,
+                            writing,
+                            options,
+                        }) if url.0 != 0 => items.push((*url, *writing, *options)),
+                        _ => {
+                            return Err(coordinator_invalid(&format!(
+                                "{selector} requires NSFileAccessIntent values with file URLs"
+                            )))
+                        }
+                    }
+                }
+                let queue = a_opt_obj(args, 1).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil NSOperationQueue"
+                    ))
+                })?;
+                if self.class_name_of(queue).unwrap_or_default() != "NSOperationQueue" {
+                    return Err(coordinator_invalid(&format!(
+                        "{selector} requires an NSOperationQueue"
+                    )));
+                }
+                let block = self.coordinator_block(args, 2, selector)?;
+                // The accessor receives an NSError, nil when
+                // access is granted. Single process: granted
+                // at once, queued like every accessor block.
+                // Writing intents still notify presenters
+                // after the accessor runs.
+                let (own, cancelled) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator {
+                        presenter,
+                        cancelled,
+                        ..
+                    }) => (*presenter, *cancelled),
+                    _ => return Err(missing("NSFileCoordinator")),
+                };
+                if cancelled {
+                    if let Some(FoundationObject::FileCoordinator {
+                        cancelled, ..
+                    }) = self.objects.get_mut(&receiver)
+                    {
+                        *cancelled = false;
+                    }
+                    let error = self.make_error(
+                        "NSCocoaErrorDomain",
+                        3072,
+                        Some("file coordination was cancelled".to_string()),
+                    );
+                    self.pending_blocks.push(PendingBlock {
+                        ordered: Vec::new(),
+                        block,
+                        objects: vec![error],
+                        ints: Vec::new(),
+                    });
+                    return Ok(FoundationValue::Void);
+                }
+                // ForUploading snapshots are taken now so a
+                // bad source fails before the accessor runs.
+                for (url, writing, options) in &items {
+                    let _ = self.coordinator_accessor_url(*url, *writing, *options)?;
+                }
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
+                    block,
+                    objects: vec![null],
+                    ints: Vec::new(),
+                });
+                if items.iter().any(|(_, writing, _)| *writing) {
+                    self.coordinator_notify_presenters(
+                        own,
+                        "presentedItemDidChange",
+                        Vec::new(),
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:willMoveToURL:" | "itemAt:willMoveTo:" => {
+                let _from = self.coordinator_file_url(args, 0, selector)?;
+                let _to = self.coordinator_file_url(args, 1, selector)?;
+                // No presenter callback exists for will-move;
+                // presenters hear didMove after the move.
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:didMoveToURL:" | "itemAt:didMoveTo:" => {
+                let _from = self.coordinator_file_url(args, 0, selector)?;
+                let to = self.coordinator_file_url(args, 1, selector)?;
+                let own = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { presenter, .. }) => {
+                        *presenter
+                    }
+                    _ => None,
+                };
+                self.coordinator_notify_presenters(
+                    own,
+                    "presentedItemDidMoveToURL:",
+                    vec![NetArg::Object(to)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "itemAtURL:didChangeUbiquityAttributes:"
+            | "itemAt:didChangeUbiquityAttributes:" => {
+                let _url = self.coordinator_file_url(args, 0, selector)?;
+                let attrs = a_opt_obj(args, 1).ok_or_else(|| {
+                    coordinator_invalid(&format!(
+                        "{selector} requires a non-nil attribute set"
+                    ))
+                })?;
+                let own = match self.objects.get(&receiver) {
+                    Some(FoundationObject::FileCoordinator { presenter, .. }) => {
+                        *presenter
+                    }
+                    _ => None,
+                };
+                self.coordinator_notify_presenters(
+                    own,
+                    "presentedItemDidChangeUbiquityAttributes:",
+                    vec![NetArg::Object(attrs)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSFileCoordinator", selector)),
+        }
+    }
+
+    // --- NSFileProviderDomain / NSFileProviderManager ---
+    // Gate widening 81. Single guest process only: the
+    // domain registry lives in this process, there is no
+    // file-provider daemon, extension host, or Files app
+    // on the other side, and none is faked. Adding,
+    // removing, and listing domains are real registry
+    // operations here; signaling an enumerator needs the
+    // daemon, so its completion answers
+    // NSFileProviderErrorDomain server-unreachable
+    // (-1003) instead of a fake success.
+
+    fn fp_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+        label: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil {label}"))
+        })?;
+        let value = self.string_of(id, selector).map_err(|_| {
+            provider_invalid(&format!("{selector} {label} is not a string"))
+        })?;
+        if value.is_empty() {
+            return Err(provider_invalid(&format!(
+                "{selector} requires a non-empty {label}"
+            )));
+        }
+        Ok(value)
+    }
+
+    fn fp_domain_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        let id = a_opt_obj(args, i).ok_or_else(|| {
+            provider_invalid(&format!("{selector} requires a non-nil domain"))
+        })?;
+        match self.objects.get(&id) {
+            Some(FoundationObject::FileProviderDomain { .. }) => Ok(id),
+            _ => Err(provider_invalid(&format!(
+                "{selector} requires an NSFileProviderDomain"
+            ))),
+        }
+    }
+
+    fn fp_domain_fields(
+        &self,
+        id: ObjectId,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::FileProviderDomain {
+                identifier,
+                display_name,
+                path_relative,
+            }) => Some((
+                identifier.clone(),
+                display_name.clone(),
+                path_relative.clone(),
+            )),
+            _ => None,
+        }
+    }
+
+    fn fp_error(&mut self, code: i64) -> ObjectId {
+        self.alloc(FoundationObject::Error {
+            domain: "NSFileProviderErrorDomain".to_string(),
+            code,
+            user_info: None,
+        })
+    }
+
+    /// Answer a one-argument (NSError?) completion block.
+    fn fp_complete(&mut self, block: u64, error_code: Option<i64>) {
+        let object = match error_code {
+            Some(code) => self.fp_error(code),
+            None => self.nsnull(),
+        };
+        self.pending_blocks.push(PendingBlock {
+            block,
+            objects: vec![object],
+            ints: Vec::new(),
+            ordered: Vec::new(),
+        });
+    }
+
+    fn file_provider_domain_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if self.fp_domain_fields(receiver).is_none() {
+            return Err(missing("NSFileProviderDomain"));
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithIdentifier:displayName:"
+            | "initWithIdentifier:displayName:pathRelativeToDocumentStorage:" => {
+                let identifier = self.fp_string_arg(args, 0, selector, "identifier")?;
+                let display = self.fp_string_arg(args, 1, selector, "displayName")?;
+                let path = if selector.contains("pathRelative") {
+                    Some(self.fp_string_arg(
+                        args,
+                        2,
+                        selector,
+                        "pathRelativeToDocumentStorage",
+                    )?)
+                } else {
+                    None
+                };
+                if let Some(FoundationObject::FileProviderDomain {
+                    identifier: slot,
+                    display_name,
+                    path_relative,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(identifier);
+                    *display_name = Some(display);
+                    *path_relative = path;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" | "displayName" | "pathRelativeToDocumentStorage" => {
+                let (identifier, display, path) =
+                    self.fp_domain_fields(receiver).unwrap();
+                let value = match selector {
+                    "identifier" => identifier,
+                    "displayName" => display,
+                    _ => path,
+                };
+                Ok(match value {
+                    Some(text) => FoundationValue::Object(self.nsstring(&text)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqual:" => {
+                let mine = self.fp_domain_fields(receiver).unwrap().0;
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.fp_domain_fields(other) {
+                        Some((theirs, _, _)) => {
+                            mine.is_some() && mine == theirs
+                        }
+                        None => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let identifier = self.fp_domain_fields(receiver).unwrap().0;
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in identifier.unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => {
+                let (identifier, display, path) =
+                    self.fp_domain_fields(receiver).unwrap();
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::FileProviderDomain {
+                        identifier,
+                        display_name: display,
+                        path_relative: path,
+                    },
+                )))
+            }
+            "description" => {
+                let (identifier, display, _) =
+                    self.fp_domain_fields(receiver).unwrap();
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileProviderDomain: {} ({})>",
+                    identifier.unwrap_or_default(),
+                    display.unwrap_or_default()
+                ))))
+            }
+            _ => Err(no_method("NSFileProviderDomain", selector)),
+        }
+    }
+
+    fn file_provider_manager_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let domain = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileProviderManager { domain }) => *domain,
+            _ => return Err(missing("NSFileProviderManager")),
+        };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "domain" => Ok(match domain {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "documentStorageURL" => {
+                // A real directory under tmp/fileprovider,
+                // per domain identifier (default manager:
+                // "default"), plus the domain's relative
+                // path when it carries one. Created here
+                // so the guest can write into it at once.
+                let (name, relative) = match domain {
+                    Some(id) => {
+                        let (identifier, _, path) =
+                            self.fp_domain_fields(id).unwrap_or_default();
+                        (
+                            identifier.unwrap_or_else(|| "default".to_string()),
+                            path,
+                        )
+                    }
+                    None => ("default".to_string(), None),
+                };
+                let safe: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let mut guest = format!("/tmp/fileprovider/{safe}");
+                if let Some(relative) = relative.filter(|p| !p.is_empty()) {
+                    guest.push('/');
+                    guest.push_str(relative.trim_matches('/'));
+                }
+                let host = self.sandbox_root.join(guest.trim_start_matches('/'));
+                let _ = std::fs::create_dir_all(&host);
+                Ok(FoundationValue::Object(
+                    self.make_url(&file_url_for_path(&guest, None)),
+                ))
+            }
+            "signalEnumeratorForContainerItemIdentifier:completionHandler:" => {
+                let _container =
+                    self.fp_string_arg(args, 0, selector, "container item identifier")?;
+                let block = provider_block_arg(args, 1, selector)?;
+                // No daemon or enumerator exists here to
+                // signal; say so, never fake success.
+                self.fp_complete(block, Some(-1003));
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let label = match domain {
+                    Some(id) => self
+                        .fp_domain_fields(id)
+                        .and_then(|(identifier, _, _)| identifier)
+                        .unwrap_or_default(),
+                    None => "default".to_string(),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSFileProviderManager: {label}>"
+                ))))
+            }
+            _ => Err(no_method("NSFileProviderManager", selector)),
+        }
+    }
+
+    // --- NSFileProviderService ---
+    // Gate widening 82. Single guest process only: a
+    // service handle carries its name here, but there is
+    // no file-provider daemon or extension host on the
+    // other side to vend an NSXPCConnection, and none is
+    // faked. Asking for the connection answers
+    // NSFileProviderErrorDomain server-unreachable
+    // (-1003) with a nil connection, never a fake one.
+    fn file_provider_service_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let name = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileProviderService { name }) => name.clone(),
+            _ => return Err(missing("NSFileProviderService")),
+        };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithName:" => {
+                let value = self.fp_string_arg(args, 0, selector, "name")?;
+                if let Some(FoundationObject::FileProviderService { name: slot }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(value);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "name" => Ok(match name {
+                Some(value) => FoundationValue::Object(self.nsstring(&value)),
+                None => FoundationValue::Null,
+            }),
+            "getFileProviderConnectionWithCompletionHandler:"
+            | "getFileProviderConnectionCompletionHandler:" => {
+                let block = provider_block_arg(args, 0, selector)?;
+                // No daemon or extension host exists here
+                // to vend a connection; say so, never fake
+                // one. Completion: (nil connection, error).
+                let error = self.fp_error(-1003);
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    block,
+                    objects: vec![null, error],
+                    ints: Vec::new(),
+                    ordered: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::FileProviderService {
+                            name: theirs,
+                        }) => name.is_some() && &name == theirs,
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in name.unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::FileProviderService { name }),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSFileProviderService: {}>",
+                name.unwrap_or_default()
+            )))),
+            _ => Err(no_method("NSFileProviderService", selector)),
+        }
+    }
+
+    // --- NSMetadataItem ---
+    // Gate widening 84. Single guest process only: the
+    // item carries one file URL and its attributes are
+    // read from the real file under the sandbox at
+    // access time (path, name, size, dates, content
+    // type from the extension). There is no Spotlight
+    // index or metadata daemon here and none is faked,
+    // so indexed attributes (authors, keywords, EXIF
+    // and the rest) and unknown keys answer nil, and a
+    // missing file keeps only its path-derived values.
+    fn metadata_item_value(
+        &mut self,
+        path: &str,
+        key: &str,
+    ) -> Option<ObjectId> {
+        let host = self.resolve_path(path).ok();
+        let metadata = host
+            .as_ref()
+            .and_then(|full| std::fs::metadata(full).ok());
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let date = |time: Option<std::time::SystemTime>| {
+            time.and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH).ok()
+            })
+            .map(|d| d.as_secs_f64() - REFERENCE_DATE_EPOCH)
+        };
+        match key {
+            "kMDItemPath" => Some(self.nsstring(path)),
+            "kMDItemFSName" | "kMDItemDisplayName" => {
+                if name.is_empty() {
+                    None
+                } else {
+                    Some(self.nsstring(&name))
+                }
+            }
+            "kMDItemFSSize" => metadata.map(|m| {
+                self.alloc(FoundationObject::Number(
+                    NumberValue::Int(m.len() as i64),
+                ))
+            }),
+            "kMDItemFSCreationDate"
+            | "kMDItemContentCreationDate" => metadata
+                .and_then(|m| date(m.created().ok()))
+                .map(|s| self.alloc(FoundationObject::Date(s))),
+            "kMDItemFSContentChangeDate"
+            | "kMDItemContentModificationDate" => metadata
+                .and_then(|m| date(m.modified().ok()))
+                .map(|s| self.alloc(FoundationObject::Date(s))),
+            "kMDItemContentType" | "kMDItemContentTypeTree" => {
+                let is_dir = metadata
+                    .as_ref()
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
+                let ext = name
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let uti = if is_dir {
+                    "public.folder"
+                } else {
+                    match ext.as_str() {
+                        "txt" | "md" | "log" => "public.plain-text",
+                        "json" => "public.json",
+                        "xml" => "public.xml",
+                        "html" | "htm" => "public.html",
+                        "pdf" => "com.adobe.pdf",
+                        "png" => "public.png",
+                        "jpg" | "jpeg" => "public.jpeg",
+                        "gif" => "public.gif",
+                        "heic" => "public.heic",
+                        "mp3" | "m4a" | "wav" => "public.audio",
+                        "mp4" | "mov" | "m4v" => "public.movie",
+                        "zip" => "public.archive",
+                        _ => "public.data",
+                    }
+                };
+                if key == "kMDItemContentType" {
+                    Some(self.nsstring(uti))
+                } else {
+                    // The conformance chain, most specific
+                    // first, over the same parent table the
+                    // item provider uses.
+                    let mut chain = vec![uti.to_string()];
+                    let mut current = uti;
+                    while let Some(parent) = uti_parent(current) {
+                        chain.push(parent.to_string());
+                        current = parent;
+                    }
+                    let ids = chain
+                        .iter()
+                        .map(|value| self.nsstring(value))
+                        .collect();
+                    Some(self.alloc(FoundationObject::Array(ids)))
+                }
+            }
+            // Indexed or unknown attribute: no Spotlight
+            // index here, so nil, never an invented value.
+            _ => None,
+        }
+    }
+
+    fn metadata_item_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let path = match self.objects.get(&receiver) {
+            Some(FoundationObject::MetadataItem { path }) => {
+                path.clone()
+            }
+            _ => return Err(missing("NSMetadataItem")),
+        };
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::MetadataItem {
+                    path: slot,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = None;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(&format!(
+                        "{selector} requires a non-nil URL"
+                    ))
+                })?;
+                let value = match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts))
+                        if matches!(
+                            parts.scheme.as_deref(),
+                            None | Some("file")
+                        ) && !parts.path.is_empty() =>
+                    {
+                        percent_decode(&parts.path)
+                    }
+                    _ => {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires a file URL"
+                        )))
+                    }
+                };
+                if let Some(FoundationObject::MetadataItem {
+                    path: slot,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(value);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attributes" => {
+                let mut keys = Vec::new();
+                if let Some(path) = &path {
+                    for key in [
+                        "kMDItemPath",
+                        "kMDItemFSName",
+                        "kMDItemDisplayName",
+                        "kMDItemFSSize",
+                        "kMDItemFSCreationDate",
+                        "kMDItemFSContentChangeDate",
+                        "kMDItemContentCreationDate",
+                        "kMDItemContentModificationDate",
+                        "kMDItemContentType",
+                        "kMDItemContentTypeTree",
+                    ] {
+                        if self
+                            .metadata_item_value(path, key)
+                            .is_some()
+                        {
+                            keys.push(self.nsstring(key));
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(keys)),
+                ))
+            }
+            "valueForAttribute:" => {
+                let key =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                match &path {
+                    Some(path) => Ok(match self
+                        .metadata_item_value(path, &key)
+                    {
+                        Some(id) => FoundationValue::Object(id),
+                        None => FoundationValue::Null,
+                    }),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "valuesForAttributes:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "valuesForAttributes: requires a non-nil array",
+                    )
+                })?;
+                let elements = match self.objects.get(&id) {
+                    Some(FoundationObject::Array(items))
+                    | Some(FoundationObject::MutableArray(items)) => {
+                        items.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "valuesForAttributes: requires an NSArray",
+                        ))
+                    }
+                };
+                let mut entries = Vec::new();
+                for element in elements {
+                    let key = self
+                        .string_of(element, selector)
+                        .map_err(|_| {
+                            provider_invalid(
+                                "valuesForAttributes: attributes must be strings",
+                            )
+                        })?;
+                    if key.is_empty() {
+                        return Err(provider_invalid(
+                            "valuesForAttributes: attributes must not be empty",
+                        ));
+                    }
+                    if let Some(path) = &path {
+                        if let Some(value) =
+                            self.metadata_item_value(path, &key)
+                        {
+                            entries.push((self.nsstring(&key), value));
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::MetadataItem {
+                            path: theirs,
+                        }) => path.is_some() && &path == theirs,
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in path.clone().unwrap_or_default().bytes() {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::MetadataItem { path }),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataItem: {}>",
+                    path.unwrap_or_default()
+                ),
+            ))),
+            _ => Err(no_method("NSMetadataItem", selector)),
+        }
+    }
+
+    // --- NSMetadataQueryResultGroup + Tuple ---
+    // Gate widening 85. Single guest process only: a
+    // group (attribute, value, NSMetadataItem results,
+    // nested subgroups) and a value tuple (attribute,
+    // value, count) hold real values constructed here.
+    // There is no Spotlight index or metadata daemon
+    // and none is faked, so NSMetadataQuery never vends
+    // either (groupedResults/valueLists stay empty).
+    // Apple vends these from a query and publishes no
+    // value initializer, so initWithAttribute:... is a
+    // runtime extension, named as such in the header;
+    // plain init answers nil attribute/value, empty
+    // results/subgroups and zero counts.
+    fn metadata_group_count(&self, id: ObjectId, depth: u32) -> i64 {
+        if depth > 32 {
+            return 0;
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::MetadataQueryResultGroup {
+                results,
+                subgroups,
+                ..
+            }) => {
+                if !results.is_empty() {
+                    results.len() as i64
+                } else {
+                    subgroups
+                        .iter()
+                        .map(|sub| {
+                            self.metadata_group_count(*sub, depth + 1)
+                        })
+                        .sum()
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    // --- NSExtensionItem ---
+    // Gate widening 87. Single guest process only: the
+    // attributed title/content text, attachments and
+    // userInfo are real values held here, but there is
+    // no extension host or share-sheet service and none
+    // is faked, so items are only ever constructed
+    // in-process and never delivered to a host. Nil
+    // clears a property; wrong types raise
+    // NSInvalidArgumentException.
+
+    // --- NSBackgroundActivityScheduler ---
+    // Gate widening 88. Single guest process only: the
+    // identifier and scheduling values are real values
+    // held here, but there is no background-activity
+    // daemon and none is faked, so schedule records the
+    // block in-process and it is never invoked (no
+    // daemon ever grants the activity). shouldDefer is
+    // true while a block is pending, false otherwise.
+    // Invalidate drops the pending block and is
+    // idempotent. Invalid identifier, interval,
+    // tolerance, qualityOfService or a nil block raise
+    // NSInvalidArgumentException.
+    fn background_activity_scheduler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (identifier, repeats, interval, tolerance, qos, pending) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::BackgroundActivityScheduler {
+                    identifier,
+                    repeats,
+                    interval,
+                    tolerance,
+                    quality_of_service,
+                    pending_block,
+                }) => (
+                    identifier.clone(),
+                    *repeats,
+                    *interval,
+                    *tolerance,
+                    *quality_of_service,
+                    *pending_block,
+                ),
+                _ => return Err(missing("NSBackgroundActivityScheduler")),
+            };
+        let store = |rt: &mut Self,
+                     identifier: Option<String>,
+                     repeats: bool,
+                     interval: f64,
+                     tolerance: f64,
+                     qos: i64,
+                     pending: u64| {
+            if let Some(
+                FoundationObject::BackgroundActivityScheduler {
+                    identifier: held_id,
+                    repeats: held_repeats,
+                    interval: held_interval,
+                    tolerance: held_tolerance,
+                    quality_of_service: held_qos,
+                    pending_block: held_pending,
+                },
+            ) = rt.objects.get_mut(&receiver)
+            {
+                *held_id = identifier;
+                *held_repeats = repeats;
+                *held_interval = interval;
+                *held_tolerance = tolerance;
+                *held_qos = qos;
+                *held_pending = pending;
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, None, false, 0.0, 0.0, 9, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithIdentifier:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithIdentifier: requires an identifier",
+                    )
+                })?;
+                let name = self.string_value(id).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithIdentifier: requires an NSString",
+                    )
+                })?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        "initWithIdentifier: identifier is empty",
+                    ));
+                }
+                store(self, Some(name), false, 0.0, 0.0, 9, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => Ok(match identifier {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "repeats" => Ok(FoundationValue::Bool(repeats)),
+            "setRepeats:" => {
+                let value = a_bool(args, 0, selector)?;
+                store(self, identifier, value, interval, tolerance, qos, pending);
+                Ok(FoundationValue::Void)
+            }
+            "interval" => Ok(FoundationValue::Double(interval)),
+            "tolerance" => Ok(FoundationValue::Double(tolerance)),
+            "setInterval:" | "setTolerance:" => {
+                let value = a_dbl(args, 0, selector)?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} requires a finite non-negative value"
+                    )));
+                }
+                if selector == "setInterval:" {
+                    store(self, identifier, repeats, value, tolerance, qos, pending);
+                } else {
+                    store(self, identifier, repeats, interval, value, qos, pending);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "qualityOfService" => Ok(FoundationValue::Int(qos)),
+            "setQualityOfService:" => {
+                let value = a_int(args, 0, selector)?;
+                // NSQualityOfService: default -1, background
+                // 9, utility 17, userInitiated 25,
+                // userInteractive 33.
+                if !matches!(value, -1 | 9 | 17 | 25 | 33) {
+                    return Err(provider_invalid(
+                        "setQualityOfService: unknown NSQualityOfService",
+                    ));
+                }
+                store(self, identifier, repeats, interval, tolerance, value, pending);
+                Ok(FoundationValue::Void)
+            }
+            "shouldDefer" => {
+                Ok(FoundationValue::Bool(pending != 0))
+            }
+            "schedule:" | "scheduleWithBlock:" => {
+                if identifier.is_none() {
+                    return Err(provider_invalid(
+                        "schedule requires an identifier",
+                    ));
+                }
+                let block = a_addr(args, 0);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "schedule requires a block",
+                    ));
+                }
+                // Recorded only: no daemon grants it.
+                store(self, identifier, repeats, interval, tolerance, qos, block);
+                Ok(FoundationValue::Void)
+            }
+            "invalidate" => {
+                store(self, identifier, repeats, interval, tolerance, qos, 0);
+                Ok(FoundationValue::Void)
+            }
+            // NSBackgroundActivityResult values.
+            "finished" => Ok(FoundationValue::Int(0)),
+            "deferred" => Ok(FoundationValue::Int(1)),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSBackgroundActivityScheduler: {}>",
+                    identifier.as_deref().unwrap_or("(no identifier)")
+                )),
+            )),
+            _ => Err(no_method(
+                "NSBackgroundActivityScheduler",
+                selector,
+            )),
+        }
+    }
+
+    // --- NSAttributedStringMarkdownSourcePosition ---
+    // Gate widening 89. Pure value: one-based line and
+    // column span held in-process. rangeInString: walks
+    // the real string (UTF-16 offsets, lines split on
+    // newline) and answers the span, or NSNotFound with
+    // zero length when the span falls outside it. No
+    // markdown parser service exists here or is faked.
+    // Negative coordinates, an end before the start,
+    // and a nil or non-string argument raise
+    // NSInvalidArgumentException. Plain init is all
+    // zeroes, which is outside any string.
+    fn markdown_source_position_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let held = match self.objects.get(&receiver) {
+            Some(FoundationObject::MarkdownSourcePosition {
+                start_line,
+                start_column,
+                end_line,
+                end_column,
+            }) => (*start_line, *start_column, *end_line, *end_column),
+            _ => return Err(missing("NSAttributedStringMarkdownSourcePosition")),
+        };
+        // UTF-16 offset of a one-based line/column, or
+        // None when outside the string. Column may point
+        // one past the last character of its line.
+        let offset = |text: &str, line: i64, column: i64| -> Option<u64> {
+            if line < 1 || column < 1 {
+                return None;
+            }
+            let mut base: u64 = 0;
+            for (i, part) in text.split('\n').enumerate() {
+                let len = part.encode_utf16().count() as u64;
+                if i as i64 + 1 == line {
+                    if column as u64 - 1 > len {
+                        return None;
+                    }
+                    return Some(base + column as u64 - 1);
+                }
+                base += len + 1;
+            }
+            None
+        };
+        match selector {
+            "init" => {
+                if let Some(FoundationObject::MarkdownSourcePosition {
+                    start_line,
+                    start_column,
+                    end_line,
+                    end_column,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *start_line = 0;
+                    *start_column = 0;
+                    *end_line = 0;
+                    *end_column = 0;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithStartLine:startColumn:endLine:endColumn:" => {
+                let sl = a_int(args, 0, selector)?;
+                let sc = a_int(args, 1, selector)?;
+                let el = a_int(args, 2, selector)?;
+                let ec = a_int(args, 3, selector)?;
+                if sl < 0 || sc < 0 || el < 0 || ec < 0 {
+                    return Err(provider_invalid(
+                        "initWithStartLine: negative line or column",
+                    ));
+                }
+                if (el, ec) < (sl, sc) {
+                    return Err(provider_invalid(
+                        "initWithStartLine: end before start",
+                    ));
+                }
+                if let Some(FoundationObject::MarkdownSourcePosition {
+                    start_line,
+                    start_column,
+                    end_line,
+                    end_column,
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *start_line = sl;
+                    *start_column = sc;
+                    *end_line = el;
+                    *end_column = ec;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "startLine" => Ok(FoundationValue::Int(held.0)),
+            "startColumn" => Ok(FoundationValue::Int(held.1)),
+            "endLine" => Ok(FoundationValue::Int(held.2)),
+            "endColumn" => Ok(FoundationValue::Int(held.3)),
+            "rangeInString:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("rangeInString: requires a string")
+                })?;
+                let text = self.string_value(id).ok_or_else(|| {
+                    provider_invalid("rangeInString: requires an NSString")
+                })?;
+                let not_found = FoundationValue::Range {
+                    location: i64::MAX as u64,
+                    length: 0,
+                };
+                match (
+                    offset(&text, held.0, held.1),
+                    offset(&text, held.2, held.3),
+                ) {
+                    (Some(start), Some(end)) if end >= start => {
+                        Ok(FoundationValue::Range {
+                            location: start,
+                            length: end - start,
+                        })
+                    }
+                    _ => Ok(not_found),
+                }
+            }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::MarkdownSourcePosition {
+                        start_line,
+                        start_column,
+                        end_line,
+                        end_column,
+                    }) => {
+                        held == (*start_line, *start_column, *end_line, *end_column)
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                (held.0.wrapping_mul(31) ^ held.1)
+                    .wrapping_mul(31)
+                    ^ held.2.wrapping_mul(31)
+                    ^ held.3,
+            )),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::MarkdownSourcePosition {
+                    start_line: held.0,
+                    start_column: held.1,
+                    end_line: held.2,
+                    end_column: held.3,
+                },
+            ))),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSAttributedStringMarkdownSourcePosition: {}:{}-{}:{}>",
+                    held.0, held.1, held.2, held.3
+                ),
+            ))),
+            _ => Err(no_method(
+                "NSAttributedStringMarkdownSourcePosition",
+                selector,
+            )),
+        }
+    }
+
+    fn extension_item_is_a(&self, id: ObjectId, want: &str) -> bool {
+        let mut current = match self.class_name_of(id) {
+            Ok(name) => name,
+            Err(_) => return false,
+        };
+        loop {
+            if current == want {
+                return true;
+            }
+            match foundation_superclass(&current) {
+                Some(parent) => current = parent.to_string(),
+                None => return false,
+            }
+        }
+    }
+
+    fn extension_item_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (title, content, attachments, user_info) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::ExtensionItem {
+                    attributed_title,
+                    attributed_content_text,
+                    attachments,
+                    user_info,
+                }) => (
+                    *attributed_title,
+                    *attributed_content_text,
+                    *attachments,
+                    *user_info,
+                ),
+                _ => return Err(missing("NSExtensionItem")),
+            };
+        let store = |rt: &mut Self,
+                     title: Option<ObjectId>,
+                     content: Option<ObjectId>,
+                     attachments: Option<ObjectId>,
+                     user_info: Option<ObjectId>| {
+            if let Some(FoundationObject::ExtensionItem {
+                attributed_title,
+                attributed_content_text,
+                attachments: held_attachments,
+                user_info: held_user_info,
+            }) = rt.objects.get_mut(&receiver)
+            {
+                *attributed_title = title;
+                *attributed_content_text = content;
+                *held_attachments = attachments;
+                *held_user_info = user_info;
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, None, None, None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                // No host archive exists here; a real coder
+                // is required and the item starts empty.
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("initWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "initWithCoder: requires an NSCoder",
+                    ));
+                }
+                store(self, None, None, None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "encodeWithCoder:" => {
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("encodeWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "encodeWithCoder: requires an NSCoder",
+                    ));
+                }
+                self.encode_object_into(coder, receiver)?;
+                Ok(FoundationValue::Void)
+            }
+            "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
+            "attributedTitle" => Ok(match title {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "attributedContentText" => Ok(match content {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "attachments" => Ok(match attachments {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "userInfo" => Ok(match user_info {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setAttributedTitle:" | "setAttributedContentText:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    if !self.extension_item_is_a(id, "NSAttributedString") {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires an NSAttributedString"
+                        )));
+                    }
+                }
+                if selector == "setAttributedTitle:" {
+                    store(self, value, content, attachments, user_info);
+                } else {
+                    store(self, title, value, attachments, user_info);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setAttachments:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    let items = match self.objects.get(&id) {
+                        Some(FoundationObject::Array(items))
+                        | Some(FoundationObject::MutableArray(items)) => {
+                            items.clone()
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "setAttachments: requires an NSArray",
+                            ))
+                        }
+                    };
+                    for item in items {
+                        if !self.extension_item_is_a(item, "NSItemProvider") {
+                            return Err(provider_invalid(
+                                "setAttachments: requires NSItemProvider attachments",
+                            ));
+                        }
+                    }
+                }
+                store(self, title, content, value, user_info);
+                Ok(FoundationValue::Void)
+            }
+            "setUserInfo:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Dictionary { .. })
+                    ) {
+                        return Err(provider_invalid(
+                            "setUserInfo: requires an NSDictionary",
+                        ));
+                    }
+                }
+                store(self, title, content, attachments, value);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::ExtensionItem {
+                            attributed_title,
+                            attributed_content_text,
+                            attachments: other_attachments,
+                            user_info: other_user_info,
+                        }) => {
+                            title == *attributed_title
+                                && content == *attributed_content_text
+                                && attachments == *other_attachments
+                                && user_info == *other_user_info
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for part in [title, content, attachments, user_info] {
+                    hash ^= part.map(|id| id.0).unwrap_or(0);
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::ExtensionItem {
+                    attributed_title: title,
+                    attributed_content_text: content,
+                    attachments,
+                    user_info,
+                }),
+            )),
+            "description" => {
+                let count = match attachments {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Array(items))
+                        | Some(FoundationObject::MutableArray(items)) => {
+                            items.len()
+                        }
+                        _ => 0,
+                    },
+                    None => 0,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSExtensionItem: {count} attachments>"
+                ))))
+            }
+            _ => Err(no_method("NSExtensionItem", selector)),
+        }
+    }
+
+    fn metadata_group_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (attribute, value, results, subgroups) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::MetadataQueryResultGroup {
+                    attribute,
+                    value,
+                    results,
+                    subgroups,
+                }) => (
+                    attribute.clone(),
+                    *value,
+                    results.clone(),
+                    subgroups.clone(),
+                ),
+                _ => return Err(missing("NSMetadataQueryResultGroup")),
+            };
+        match selector {
+            "init" => {
+                if let Some(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute: a,
+                        value: v,
+                        results: r,
+                        subgroups: s,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = None;
+                    *v = None;
+                    r.clear();
+                    s.clear();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAttribute:value:results:subgroups:" => {
+                let attribute =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                let value = a_opt_obj(args, 1);
+                let mut checked = Vec::new();
+                for (index, label, want_group) in
+                    [(2usize, "results", false), (3, "subgroups", true)]
+                {
+                    let mut items = Vec::new();
+                    if let Some(id) = a_opt_obj(args, index) {
+                        let elements = match self.objects.get(&id) {
+                            Some(FoundationObject::Array(items))
+                            | Some(FoundationObject::MutableArray(
+                                items,
+                            )) => items.clone(),
+                            _ => {
+                                return Err(provider_invalid(&format!(
+                                    "{selector} {label} must be an NSArray"
+                                )))
+                            }
+                        };
+                        for element in elements {
+                            let ok = match self.objects.get(&element) {
+                                Some(
+                                    FoundationObject::MetadataItem {
+                                        ..
+                                    },
+                                ) => !want_group,
+                                Some(
+                                    FoundationObject::MetadataQueryResultGroup {
+                                        ..
+                                    },
+                                ) => want_group,
+                                _ => false,
+                            };
+                            if !ok {
+                                return Err(provider_invalid(
+                                    &format!(
+                                        "{selector} {label} holds wrong-type objects"
+                                    ),
+                                ));
+                            }
+                            items.push(element);
+                        }
+                    }
+                    checked.push(items);
+                }
+                let subgroups = checked.pop().unwrap_or_default();
+                let results = checked.pop().unwrap_or_default();
+                if let Some(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute: a,
+                        value: v,
+                        results: r,
+                        subgroups: s,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = Some(attribute);
+                    *v = value;
+                    *r = results;
+                    *s = subgroups;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attribute" => Ok(match attribute {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "value" => Ok(match value {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "results" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(results)),
+            )),
+            "subgroups" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(subgroups)),
+            )),
+            "resultCount" => Ok(FoundationValue::Int(
+                self.metadata_group_count(receiver, 0),
+            )),
+            "resultAtIndex:" | "resultAt:" => {
+                let index = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires an index"
+                    ))
+                })?;
+                if index < 0 || index as usize >= results.len() {
+                    return Err(FoundationError::Cocoa {
+                        domain: "NSRangeException".to_string(),
+                        code: 0,
+                        description: format!(
+                            "{selector} index {index} out of bounds: group has {} results",
+                            results.len()
+                        ),
+                    });
+                }
+                Ok(FoundationValue::Object(results[index as usize]))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(
+                            FoundationObject::MetadataQueryResultGroup {
+                                attribute: a,
+                                value: v,
+                                results: r,
+                                subgroups: s,
+                            },
+                        ) => {
+                            attribute.is_some()
+                                && &attribute == a
+                                && value == *v
+                                && &results == r
+                                && &subgroups == s
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in attribute
+                    .clone()
+                    .unwrap_or_default()
+                    .bytes()
+                {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= results.len() as u64;
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::MetadataQueryResultGroup {
+                        attribute,
+                        value,
+                        results,
+                        subgroups,
+                    },
+                ),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataQueryResultGroup: {} {} results>",
+                    attribute.unwrap_or_default(),
+                    results.len()
+                ),
+            ))),
+            _ => Err(no_method("NSMetadataQueryResultGroup", selector)),
+        }
+    }
+
+    fn metadata_tuple_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (attribute, value, count) = match self.objects.get(&receiver)
+        {
+            Some(FoundationObject::MetadataQueryAttributeValueTuple {
+                attribute,
+                value,
+                count,
+            }) => (attribute.clone(), *value, *count),
+            _ => {
+                return Err(missing(
+                    "NSMetadataQueryAttributeValueTuple",
+                ))
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute: a,
+                        value: v,
+                        count: c,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = None;
+                    *v = None;
+                    *c = 0;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAttribute:value:count:" => {
+                let attribute =
+                    self.fp_string_arg(args, 0, selector, "attribute")?;
+                let value = a_opt_obj(args, 1);
+                let count = a_int(args, 2, selector).map_err(|_| {
+                    provider_invalid(&format!(
+                        "{selector} requires a count"
+                    ))
+                })?;
+                if count < 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} count must not be negative"
+                    )));
+                }
+                if let Some(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute: a,
+                        value: v,
+                        count: c,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *a = Some(attribute);
+                    *v = value;
+                    *c = count;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attribute" => Ok(match attribute {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "value" => Ok(match value {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "count" => Ok(FoundationValue::Int(count)),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(
+                            FoundationObject::MetadataQueryAttributeValueTuple {
+                                attribute: a,
+                                value: v,
+                                count: c,
+                            },
+                        ) => {
+                            attribute.is_some()
+                                && &attribute == a
+                                && value == *v
+                                && count == *c
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for byte in attribute
+                    .clone()
+                    .unwrap_or_default()
+                    .bytes()
+                {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= count as u64;
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::MetadataQueryAttributeValueTuple {
+                        attribute,
+                        value,
+                        count,
+                    },
+                ),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMetadataQueryAttributeValueTuple: {} count {}>",
+                    attribute.unwrap_or_default(),
+                    count
+                ),
+            ))),
+            _ => Err(no_method(
+                "NSMetadataQueryAttributeValueTuple",
+                selector,
+            )),
+        }
+    }
+
+    // --- NSMetadataQuery ---
+    // Gate widening 83. Single guest process only: the
+    // query state (predicate, scopes, descriptors,
+    // delegate, queue, batching interval) is real here,
+    // but there is no Spotlight index or metadata daemon
+    // on the other side and none is faked. Starting posts
+    // the real gathering notifications in this process
+    // and finishes at once with no results; result access
+    // raises NSRangeException and enumeration never calls
+    // its block. Updates never arrive, so the update
+    // notification never fires.
+    fn metadata_query_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Snapshot the fields; setters write back below.
+        let fields = match self.objects.get(&receiver) {
+            Some(FoundationObject::MetadataQuery {
+                predicate,
+                delegate,
+                operation_queue,
+                search_scopes,
+                search_items,
+                sort_descriptors,
+                grouping_attributes,
+                value_list_attributes,
+                batching_interval,
+                started,
+                stopped,
+                updates_enabled,
+            }) => (
+                *predicate,
+                *delegate,
+                *operation_queue,
+                *search_scopes,
+                *search_items,
+                *sort_descriptors,
+                *grouping_attributes,
+                *value_list_attributes,
+                *batching_interval,
+                *started,
+                *stopped,
+                *updates_enabled,
+            ),
+            _ => return Err(missing("NSMetadataQuery")),
+        };
+        let (predicate, delegate, queue, scopes, items, sorts, groups, value_attrs, interval, started, stopped, _updates) = fields;
+        let opt = |value: Option<ObjectId>| match value {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        };
+        // Validate an array-typed property value: nil
+        // clears, anything but an array raises.
+        let array_arg = |rt: &Self| -> Result<Option<ObjectId>, FoundationError> {
+            match a_opt_obj(args, 0) {
+                None => Ok(None),
+                Some(id) => match rt.objects.get(&id) {
+                    Some(FoundationObject::Array(_))
+                    | Some(FoundationObject::MutableArray(_)) => Ok(Some(id)),
+                    _ => Err(provider_invalid(&format!(
+                        "{selector} requires an NSArray or nil"
+                    ))),
+                },
+            }
+        };
+        macro_rules! set_field {
+            ($field:ident, $value:expr) => {{
+                let value = $value;
+                if let Some(FoundationObject::MetadataQuery { $field: slot, .. }) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                return Ok(FoundationValue::Void);
+            }};
+        }
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "delegate" => Ok(opt(delegate)),
+            "setDelegate:" => set_field!(delegate, a_opt_obj(args, 0)),
+            "predicate" => Ok(opt(predicate)),
+            "setPredicate:" => {
+                let value = match a_opt_obj(args, 0) {
+                    None => None,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Predicate(_)) => Some(id),
+                        _ => {
+                            return Err(provider_invalid(
+                                "setPredicate: requires an NSPredicate or nil",
+                            ))
+                        }
+                    },
+                };
+                set_field!(predicate, value)
+            }
+            "searchScopes" => Ok(opt(scopes)),
+            "setSearchScopes:" => set_field!(search_scopes, array_arg(self)?),
+            "searchItems" => Ok(opt(items)),
+            "setSearchItems:" => set_field!(search_items, array_arg(self)?),
+            "sortDescriptors" => Ok(opt(sorts)),
+            "setSortDescriptors:" => {
+                set_field!(sort_descriptors, array_arg(self)?)
+            }
+            "groupingAttributes" => Ok(opt(groups)),
+            "setGroupingAttributes:" => {
+                set_field!(grouping_attributes, array_arg(self)?)
+            }
+            "valueListAttributes" => Ok(opt(value_attrs)),
+            "setValueListAttributes:" => {
+                set_field!(value_list_attributes, array_arg(self)?)
+            }
+            "operationQueue" => Ok(opt(queue)),
+            "setOperationQueue:" => {
+                let value = match a_opt_obj(args, 0) {
+                    None => None,
+                    Some(id)
+                        if self.class_name_of(id).unwrap_or_default()
+                            == "NSOperationQueue" =>
+                    {
+                        Some(id)
+                    }
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "setOperationQueue: requires an NSOperationQueue or nil",
+                        ))
+                    }
+                };
+                set_field!(operation_queue, value)
+            }
+            "notificationBatchingInterval" => {
+                Ok(FoundationValue::Double(interval))
+            }
+            "setNotificationBatchingInterval:" => {
+                let value = a_dbl(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "setNotificationBatchingInterval: requires a number",
+                    )
+                })?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(provider_invalid(
+                        "setNotificationBatchingInterval: interval must not be negative",
+                    ));
+                }
+                set_field!(batching_interval, value)
+            }
+            "startQuery" | "start" => {
+                if started {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::MetadataQuery {
+                    started: s,
+                    stopped: t,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *s = true;
+                    *t = false;
+                }
+                // No index here: gathering starts and
+                // finishes in this process with nothing.
+                for name in [
+                    "NSMetadataQueryDidStartGatheringNotification",
+                    "NSMetadataQueryDidFinishGatheringNotification",
+                ] {
+                    let center = self.get_or_make_singleton(
+                        "notificationCenter",
+                        FoundationObject::NotificationCenter(
+                            NotificationCenterState::default(),
+                        ),
+                    );
+                    let note = self.alloc(FoundationObject::Notification {
+                        name: name.to_string(),
+                        object: Some(receiver),
+                        user_info: None,
+                    });
+                    self.post_notification(center, note);
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "stopQuery" | "stop" => {
+                if let Some(FoundationObject::MetadataQuery {
+                    started: s,
+                    stopped: t,
+                    ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *s = false;
+                    *t = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isStarted" | "started" => Ok(FoundationValue::Bool(started)),
+            // Gathering finishes inside startQuery.
+            "isGathering" | "gathering" => Ok(FoundationValue::Bool(false)),
+            "isStopped" | "stopped" => Ok(FoundationValue::Bool(stopped)),
+            "disableUpdates" => set_field!(updates_enabled, false),
+            "enableUpdates" => set_field!(updates_enabled, true),
+            "resultCount" => Ok(FoundationValue::Int(0)),
+            "results" | "groupedResults" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(Vec::new())),
+            )),
+            "valueLists" => Ok(FoundationValue::Object(self.alloc(
+                FoundationObject::Dictionary {
+                    entries: Vec::new(),
+                    mutable: false,
+                },
+            ))),
+            "resultAtIndex:" | "resultAt:" => {
+                let _ = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} requires an index"))
+                })?;
+                Err(FoundationError::Cocoa {
+                    domain: "NSRangeException".to_string(),
+                    code: 0,
+                    description: format!(
+                        "{selector} index out of bounds: query has no results"
+                    ),
+                })
+            }
+            "indexOfResult:" => {
+                if a_opt_obj(args, 0).is_none() {
+                    return Err(provider_invalid(
+                        "indexOfResult: requires a non-nil result",
+                    ));
+                }
+                // NSNotFound: no result is ever in the list.
+                Ok(FoundationValue::Int(i64::MAX))
+            }
+            "valueOfAttribute:forResultAtIndex:"
+            | "valueOfAttribute:forResultAt:" => {
+                let _ = self.fp_string_arg(args, 0, selector, "attribute")?;
+                Err(FoundationError::Cocoa {
+                    domain: "NSRangeException".to_string(),
+                    code: 0,
+                    description: format!(
+                        "{selector} index out of bounds: query has no results"
+                    ),
+                })
+            }
+            "enumerateResultsUsingBlock:" | "enumerateResults:" => {
+                let _ = provider_block_arg(args, 0, selector)?;
+                // No results: the block is never called.
+                Ok(FoundationValue::Void)
+            }
+            "enumerateResultsWithOptions:usingBlock:"
+            | "enumerateResultsOptions:using:" => {
+                let options = a_int(args, 0, selector).map_err(|_| {
+                    provider_invalid(&format!("{selector} requires options"))
+                })?;
+                if options & !1 != 0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} options {options} is not a known option"
+                    )));
+                }
+                let _ = provider_block_arg(args, 1, selector)?;
+                Ok(FoundationValue::Void)
+            }
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!("<NSMetadataQuery: started={started} results=0>"),
+            ))),
+            _ => Err(no_method("NSMetadataQuery", selector)),
+        }
+    }
+
+    fn file_provider_manager_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "defaultManager" => Ok(FoundationValue::Object(
+                self.get_or_make_singleton(
+                    "fileProviderDefaultManager",
+                    FoundationObject::FileProviderManager { domain: None },
+                ),
+            )),
+            "managerForDomain:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::FileProviderManager {
+                        domain: Some(domain),
+                    },
+                )))
+            }
+            "addDomain:completionHandler:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let identifier = self
+                    .fp_domain_fields(domain)
+                    .and_then(|(identifier, _, _)| identifier)
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "addDomain:completionHandler: domain has no identifier",
+                        )
+                    })?;
+                // Re-adding an identifier replaces its
+                // registry entry in place, keeping order.
+                let existing = self.file_provider_domains.iter().position(|id| {
+                    self.fp_domain_fields(*id)
+                        .and_then(|(other, _, _)| other)
+                        .as_deref()
+                        == Some(identifier.as_str())
+                });
+                match existing {
+                    Some(index) => self.file_provider_domains[index] = domain,
+                    None => self.file_provider_domains.push(domain),
+                }
+                self.fp_complete(block, None);
+                Ok(FoundationValue::Void)
+            }
+            "removeDomain:completionHandler:" => {
+                let domain = self.fp_domain_arg(args, 0, selector)?;
+                let block = provider_block_arg(args, 1, selector)?;
+                let identifier = self
+                    .fp_domain_fields(domain)
+                    .and_then(|(identifier, _, _)| identifier);
+                let before = self.file_provider_domains.len();
+                let kept: Vec<_> = self
+                    .file_provider_domains
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.fp_domain_fields(*id)
+                            .and_then(|(other, _, _)| other)
+                            != identifier
+                    })
+                    .collect();
+                self.file_provider_domains = kept;
+                if self.file_provider_domains.len() == before {
+                    // Nothing registered under that
+                    // identifier: noSuchItem, not success.
+                    self.fp_complete(block, Some(-1000));
+                } else {
+                    self.fp_complete(block, None);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "getDomainsWithCompletionHandler:" => {
+                let block = provider_block_arg(args, 0, selector)?;
+                let domains = self.file_provider_domains.clone();
+                let array = self.nsarray(&domains);
+                let null = self.nsnull();
+                self.pending_blocks.push(PendingBlock {
+                    block,
+                    objects: vec![array, null],
+                    ints: Vec::new(),
+                    ordered: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSFileProviderManager", selector)),
+        }
+    }
+
+}
+
+/// NSFileCoordinator / NSFileAccessIntent (gate widening
+/// 78). Coordination is single guest process only: there
+/// is no second process holding files and no file-provider
+/// daemon to arbitrate with, and none is faked. Access is
+/// therefore granted immediately, the accessor block runs
+/// with the item URL (a resolved target for
+/// ResolvesSymbolicLink, a snapshot copy for ForUploading),
+/// and registered presenters in this process are told
+/// after a coordinated write or move. Cross-process
+/// relinquish/accommodate arbitration does not exist
+/// here. prepareForReadingItemsAtURLs:... is not
+/// implemented: its accessor receives a completion block
+/// this bridge cannot mint for the guest.
+fn coordinator_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+fn coordinator_cocoa(code: i64, message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSCocoaErrorDomain".to_string(),
+        code,
+        description: message.to_string(),
+    }
+}
+
+/// Recursive copy for a ForUploading snapshot; symlinks
+/// are followed to their contents, as an upload copy
+/// carries bytes, not links.
+fn coordinator_copy_tree(
+    source: &std::path::Path,
+    dest: &std::path::Path,
+) -> std::io::Result<()> {
+    let meta = std::fs::metadata(source)?;
+    if meta.is_dir() {
+        std::fs::create_dir_all(dest)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            coordinator_copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(source, dest)?;
+        Ok(())
     }
 }
 
@@ -45733,7 +54226,23 @@ impl FoundationRuntime {
             }
             ("NSURLSession", "sessionWithConfiguration:")
             | ("NSURLSession", "sessionWithConfiguration:delegate:delegateQueue:") => {
-                let configuration = a_opt_obj(args, 0);
+                // Gate widening 107: a non-nil
+                // configuration that is not an
+                // NSURLSessionConfiguration raises
+                // NSInvalidArgumentException; nil is
+                // held as the default configuration.
+                let configuration = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlSessionConfiguration(_))
+                    ) => Some(id),
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSURLSession configuration must be an NSURLSessionConfiguration",
+                        ))
+                    }
+                    None => None,
+                };
                 let delegate = a_opt_obj(args, 1);
                 let delegate_addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
                 let delegate_queue = a_addr(args, 2);
@@ -45779,7 +54288,15 @@ impl FoundationRuntime {
                 )))
             }
             ("NSURLSessionConfiguration", "backgroundSessionConfigurationWithIdentifier:") => {
-                let identifier = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let identifier = a_opt_obj(args, 0)
+                    .ok_or_else(|| provider_invalid(
+                        "NSURLSessionConfiguration identifier must be an NSString",
+                    ))
+                    .and_then(|id| self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration identifier must be an NSString",
+                        )
+                    }))?;
                 let mut state = UrlSessionConfigurationState::default();
                 state.identifier = Some(identifier);
                 Ok(FoundationValue::Object(self.alloc(
@@ -45806,10 +54323,28 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             ("NSHTTPCookieStorage", "sharedHTTPCookieStorage") => {
-                let storage = self.get_or_make_singleton(
-                    "cookieStorage.shared",
-                    FoundationObject::HttpCookieStorage(HttpCookieStorageState::default()),
-                );
+                Ok(FoundationValue::Object(self.shared_cookie_storage()))
+            }
+            ("NSHTTPCookieStorage", "sharedCookieStorageForGroupContainerIdentifier:") => {
+                let identifier = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        cookie_invalid("sharedCookieStorageForGroupContainerIdentifier: identifier is not an NSString")
+                    })?,
+                    None => return Err(cookie_invalid(
+                        "sharedCookieStorageForGroupContainerIdentifier: nil identifier",
+                    )),
+                };
+                if identifier.is_empty() {
+                    return Err(cookie_invalid(
+                        "sharedCookieStorageForGroupContainerIdentifier: empty identifier",
+                    ));
+                }
+                let key = format!("cookieStorage.group.{identifier}");
+                if let Some(id) = self.batch_singletons.get(&key) {
+                    return Ok(FoundationValue::Object(*id));
+                }
+                let storage = self.make_persistent_cookie_storage(&format!("group-{identifier}"));
+                self.batch_singletons.insert(key, storage);
                 Ok(FoundationValue::Object(storage))
             }
             ("NSURLCredentialStorage", "sharedCredentialStorage") => {
@@ -45820,27 +54355,64 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(storage))
             }
             ("NSHTTPCookie", "cookieWithProperties:") => {
-                let dict = a_obj(args, 0, selector)?;
+                let dict = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("cookieWithProperties: nil properties")),
+                };
                 match self.make_cookie(dict)? {
                     Some(id) => Ok(FoundationValue::Object(id)),
                     None => Ok(FoundationValue::Null),
                 }
             }
             ("NSHTTPCookie", "cookiesWithResponseHeaderFields:forURL:") => {
-                let fields = a_obj(args, 0, selector)?;
-                let url = a_obj(args, 1, selector)?;
+                let fields = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: nil header fields",
+                    )),
+                };
+                let url = match a_opt_obj(args, 1) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: nil URL",
+                    )),
+                };
                 let cookies = self.cookies_from_header_fields(fields, url)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(cookies))))
             }
             ("NSHTTPCookie", "requestHeaderFieldsWithCookies:") => {
-                let cookies = self.array_items(a_obj(args, 0, selector)?)?;
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid(
+                        "requestHeaderFieldsWithCookies: nil cookies",
+                    )),
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid("requestHeaderFieldsWithCookies: argument is not an NSArray")
+                })?;
                 let mut pairs = Vec::new();
                 for cookie in cookies {
+                    if !matches!(
+                        self.objects.get(&cookie),
+                        Some(FoundationObject::HttpCookie(_))
+                    ) {
+                        return Err(cookie_invalid(
+                            "requestHeaderFieldsWithCookies: element is not an NSHTTPCookie",
+                        ));
+                    }
                     if let (Some(name), Some(value)) =
                         (self.cookie_property(cookie, "NSHTTPCookieName"), self.cookie_property(cookie, "NSHTTPCookieValue"))
                     {
                         pairs.push(format!("{name}={value}"));
                     }
+                }
+                if pairs.is_empty() {
+                    return Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Dictionary {
+                            entries: Vec::new(),
+                            mutable: false,
+                        },
+                    )));
                 }
                 let key = self.alloc(FoundationObject::String("Cookie".to_string()));
                 let value = self.alloc(FoundationObject::String(pairs.join("; ")));
@@ -45850,47 +54422,100 @@ impl FoundationRuntime {
                 })))
             }
             ("NSURLCredential", "credentialWithUser:password:persistence:") => {
-                let user = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let password = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?
-                    .unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
-                    UrlCredentialState {
-                        user,
-                        has_password: true,
-                        password,
-                        persistence,
-                        certificates: Vec::new(),
-                    },
-                ))))
+                let state = self.credential_user_state(args, selector)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredential(state)),
+                ))
             }
             ("NSURLCredential", "credentialWithIdentity:certificates:persistence:") => {
-                let certificates = self.array_items(a_obj(args, 1, selector)?).unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
-                    UrlCredentialState {
-                        user: String::new(),
-                        password: String::new(),
-                        has_password: false,
-                        persistence,
-                        certificates,
-                    },
-                ))))
+                let state = self.credential_identity_state(args, selector)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredential(state)),
+                ))
             }
             ("NSURLCredential", "credentialForTrust:") => {
+                // No SecTrust object model: the trust is
+                // not held, the credential is the plain
+                // default (empty user, no password,
+                // persistence None, no certificates).
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
                     UrlCredentialState::default(),
                 ))))
             }
-            ("NSURLProtocol", "canInitWithRequest:") => Ok(FoundationValue::Bool(false)),
+            ("NSHost", "currentHost") => Ok(FoundationValue::Object(
+                self.cached_host(current_host_state()),
+            )),
+            ("NSHost", "hostWithName:") => {
+                let name = host_string_arg(self, args, selector)?;
+                match resolve_host_name(&name) {
+                    Some(state) => Ok(FoundationValue::Object(self.cached_host(state))),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            ("NSHost", "hostWithAddress:") => {
+                let address = host_string_arg(self, args, selector)?;
+                match resolve_host_address(&address) {
+                    Some(state) => Ok(FoundationValue::Object(self.cached_host(state))),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            ("NSHost", "flushHostCache") => {
+                self.host_cache.clear();
+                Ok(FoundationValue::Void)
+            }
+            ("NSHost", "isHostCacheEnabled") => {
+                Ok(FoundationValue::Bool(self.host_cache_enabled))
+            }
+            ("NSHost", "setHostCacheEnabled:") => {
+                let enabled = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(host_invalid(
+                            "setHostCacheEnabled: argument is not a BOOL",
+                        ))
+                    }
+                };
+                self.host_cache_enabled = enabled;
+                if !enabled {
+                    self.host_cache.clear();
+                }
+                Ok(FoundationValue::Void)
+            }
+            ("NSNetService", "dataFromTXTRecordDictionary:") => {
+                self.net_txt_data_from_dictionary(args, selector)
+            }
+            ("NSNetService", "dictionaryFromTXTRecordData:") => {
+                self.net_txt_dictionary_from_data(args, selector)
+            }
+            // Gate widening 108. The base class
+            // claims no request or task, canonical
+            // request is the request itself, cache
+            // equivalence is by held URL, registered
+            // guest subclasses are recorded by
+            // address, and properties are real
+            // values held per request and key. A nil
+            // or non-NSURLRequest request, a nil or
+            // non-NSURLSessionTask task, a nil or
+            // non-string key, or a nil property value
+            // raises NSInvalidArgumentException;
+            // nothing is coerced or stored.
+            ("NSURLProtocol", "canInitWithRequest:") => {
+                self.protocol_request_arg(args, 0)?;
+                Ok(FoundationValue::Bool(false))
+            }
+            ("NSURLProtocol", "canInitWithTask:") => {
+                self.protocol_task_arg(args, 0)?;
+                Ok(FoundationValue::Bool(false))
+            }
             ("NSURLProtocol", "canonicalRequestForRequest:") => {
-                Ok(FoundationValue::Object(a_obj(args, 0, selector)?))
+                Ok(FoundationValue::Object(
+                    self.protocol_request_arg(args, 0)?,
+                ))
             }
             ("NSURLProtocol", "requestIsCacheEquivalent:toRequest:") => {
-                let a = a_obj(args, 0, selector)?;
-                let b = a_obj(args, 1, selector)?;
+                let a = self.protocol_request_arg(args, 0)?;
+                let b = self.protocol_request_arg(args, 1)?;
                 let url_a = self.request_url_string(a);
                 let url_b = self.request_url_string(b);
                 Ok(FoundationValue::Bool(url_a == url_b && url_a.is_some()))
@@ -45900,16 +54525,105 @@ impl FoundationRuntime {
                 if addr != 0 && !self.registered_protocol_classes.contains(&addr) {
                     self.registered_protocol_classes.push(addr);
                 }
-                Ok(FoundationValue::Bool(true))
+                Ok(FoundationValue::Bool(addr != 0))
             }
             ("NSURLProtocol", "unregisterClass:") => {
                 let addr = a_addr(args, 0);
                 self.registered_protocol_classes.retain(|a| *a != addr);
                 Ok(FoundationValue::Void)
             }
-            ("NSURLProtocol", "propertyForKey:inRequest:") => Ok(FoundationValue::Null),
-            ("NSURLProtocol", "setProperty:forKey:inRequest:")
-            | ("NSURLProtocol", "removePropertyForKey:inRequest:") => Ok(FoundationValue::Void),
+            ("NSURLProtocol", "propertyForKey:inRequest:") => {
+                let key = self.protocol_key_arg(args, 0, selector)?;
+                let request = self.protocol_request_arg(args, 1)?;
+                Ok(match self.protocol_properties.iter().find(|(r, k, _)| {
+                    *r == request && *k == key
+                }) {
+                    Some((_, _, value)) => FoundationValue::Object(*value),
+                    None => FoundationValue::Null,
+                })
+            }
+            ("NSURLProtocol", "setProperty:forKey:inRequest:") => {
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLProtocol property value must not be nil",
+                        ))
+                    }
+                };
+                let key = self.protocol_key_arg(args, 1, selector)?;
+                let request = self.protocol_request_arg(args, 2)?;
+                self.protocol_properties
+                    .retain(|(r, k, _)| !(*r == request && *k == key));
+                self.protocol_properties.push((request, key, value));
+                Ok(FoundationValue::Void)
+            }
+            ("NSURLProtocol", "removePropertyForKey:inRequest:") => {
+                let key = self.protocol_key_arg(args, 0, selector)?;
+                let request = self.protocol_request_arg(args, 1)?;
+                self.protocol_properties
+                    .retain(|(r, k, _)| !(*r == request && *k == key));
+                Ok(FoundationValue::Void)
+            }
+            // Gate widening 109. Request, delegate,
+            // delegate queue, start/cancel state and
+            // scheduled run-loop modes are real
+            // values held in-process; no loading
+            // happens and no delegate callback
+            // fires. A nil or non-NSURLRequest
+            // request, a nil or non-NSOperationQueue
+            // queue, a nil run loop, or a nil or
+            // non-string mode raises
+            // NSInvalidArgumentException; nothing
+            // is coerced or stored.
+            // Gate widening 110. No download or
+            // decoded resume happens in-process, so
+            // no encoding MIME type can resume; a
+            // nil or non-string type raises
+            // NSInvalidArgumentException.
+            ("NSURLDownload",
+             "canResumeDownloadDecodedWithEncodingMIMEType:") => {
+                self.download_string_arg(args, 0, selector)?;
+                Ok(FoundationValue::Bool(false))
+            }
+            ("NSURLConnection", "canHandleRequest:") => {
+                let request = self.connection_request_arg(args, 0)?;
+                let url = self.request_url_string(request)
+                    .unwrap_or_default();
+                Ok(FoundationValue::Bool(
+                    url.starts_with("http://")
+                        || url.starts_with("https://"),
+                ))
+            }
+            ("NSURLConnection", "connectionWithRequest:delegate:") => {
+                let request = self.connection_request_arg(args, 0)?;
+                let delegate = a_addr(args, 1);
+                let id = self.alloc_default("NSURLConnection")
+                    .ok_or_else(|| missing("NSURLConnection"))?;
+                if let Some(slot) = self.objects.get_mut(&id) {
+                    *slot = FoundationObject::UrlConnection {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        delegate_queue: None,
+                        started: true,
+                        cancelled: false,
+                        modes: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(id))
+            }
+            ("NSURLConnection",
+             "sendSynchronousRequest:returningResponse:error:") => {
+                self.connection_request_arg(args, 0)?;
+                // No loading in-process: no data.
+                Ok(FoundationValue::Null)
+            }
+            ("NSURLConnection",
+             "sendAsynchronousRequest:queue:completionHandler:") => {
+                self.connection_request_arg(args, 0)?;
+                self.connection_queue_arg(args, 1, false)?;
+                Ok(FoundationValue::Void)
+            }
             _ => Err(no_method(class, selector)),
         }
     }
@@ -45966,6 +54680,9 @@ impl FoundationRuntime {
             "NSCachedURLResponse" => self.cached_response_send(selector, receiver, args),
             "NSHTTPCookie" => self.http_cookie_send(selector, receiver, args),
             "NSHTTPCookieStorage" => self.cookie_storage_send(selector, receiver, args),
+            "NSHost" => self.host_send(selector, receiver, args),
+            "NSNetService" => self.net_service_send(selector, receiver, args),
+            "NSNetServiceBrowser" => self.net_browser_send(selector, receiver, args),
             "NSURLCredential" => self.url_credential_send(selector, receiver, args),
             "NSURLCredentialStorage" => self.credential_storage_send(selector, receiver, args),
             "NSURLProtectionSpace" => self.protection_space_send(selector, receiver, args),
@@ -45976,6 +54693,8 @@ impl FoundationRuntime {
             }
             "NSURLSessionWebSocketMessage" => self.websocket_message_send(selector, receiver, args),
             "NSURLProtocol" => self.url_protocol_send(selector, receiver, args),
+            "NSURLConnection" => self.url_connection_send(selector, receiver, args),
+            "NSURLDownload" => self.url_download_send(selector, receiver, args),
             _ => Err(no_method(class, selector)),
         }
     }
@@ -46277,16 +54996,55 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 94. URL, MIME type, expected
+        // length and text encoding are real values held
+        // in-process; suggestedFilename derives from the
+        // Content-Disposition header, else the URL's
+        // last path component (percent-decoded, MIME
+        // extension appended when it has none), else
+        // "Unknown". A non-NSURL URL, empty or
+        // non-string MIME type or text encoding, and an
+        // expected length below -1 (NSURLResponseUnknownLength)
+        // raise NSInvalidArgumentException. Plain init
+        // holds nil URL/MIME/encoding and unknown length.
         match selector {
+            "init" => {
+                let http = self.response_state(receiver).map(|s| s.http).unwrap_or(false);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    let mut state = UrlResponseState::default();
+                    state.http = http;
+                    *slot = FoundationObject::UrlResponse(state);
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
             "initWithURL:MIMEType:expectedContentLength:textEncodingName:" => {
                 let url = a_opt_obj(args, 0);
-                let mime_type = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if let Some(id) = url {
+                    if !matches!(self.objects.get(&id), Some(FoundationObject::Url(_))) {
+                        return Err(provider_invalid(
+                            "NSURLResponse initWithURL: URL is not an NSURL",
+                        ));
+                    }
+                }
+                let held_string = |rt: &Self, index: usize, what: &str| {
+                    match a_opt_obj(args, index) {
+                        None => Ok(None),
+                        Some(id) => match rt.string_of(id, selector) {
+                            Ok(value) if !value.trim().is_empty() => Ok(Some(value)),
+                            _ => Err(provider_invalid(&format!(
+                                "NSURLResponse initWithURL: {what} must be a non-empty NSString"
+                            ))),
+                        },
+                    }
+                };
+                let mime_type = held_string(self, 1, "MIMEType")?;
                 let expected_length = a_int(args, 2, selector)?;
-                let text_encoding = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if expected_length < -1 {
+                    return Err(provider_invalid(
+                        "NSURLResponse initWithURL: expectedContentLength below NSURLResponseUnknownLength",
+                    ));
+                }
+                let text_encoding = held_string(self, 3, "textEncodingName")?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlResponse(UrlResponseState {
                         url,
@@ -46302,24 +55060,91 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithURL:statusCode:HTTPVersion:headerFields:" => {
+                // Gate widening 95. Status code and header
+                // fields are real values held in-process;
+                // MIMEType, textEncodingName and
+                // expectedContentLength derive from the
+                // Content-Type and Content-Length headers
+                // as Foundation derives them. A non-NSURL
+                // URL, a non-string HTTP version, a
+                // non-dictionary headerFields, or a
+                // non-string header name or value raises
+                // NSInvalidArgumentException; no header
+                // value is stringified into place.
                 let url = a_opt_obj(args, 0);
+                if let Some(id) = url {
+                    if !matches!(self.objects.get(&id), Some(FoundationObject::Url(_))) {
+                        return Err(provider_invalid(
+                            "NSHTTPURLResponse initWithURL: URL is not an NSURL",
+                        ));
+                    }
+                }
                 let status_code = a_int(args, 1, selector)?;
+                if let Some(id) = a_opt_obj(args, 2) {
+                    self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse initWithURL: HTTPVersion must be an NSString",
+                        )
+                    })?;
+                }
                 let mut header_fields = Vec::new();
                 if let Some(dict) = a_opt_obj(args, 3) {
-                    for (k, v) in self.dict_entries(dict)? {
-                        let name = self.string_of(k, selector)?;
-                        let value = self
-                            .string_of(v, selector)
-                            .unwrap_or_else(|_| self.object_description(v));
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse initWithURL: headerFields must be an NSDictionary",
+                        )
+                    })?;
+                    for (k, v) in entries {
+                        let name = self.string_of(k, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSHTTPURLResponse initWithURL: header name must be an NSString",
+                            )
+                        })?;
+                        let value = self.string_of(v, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSHTTPURLResponse initWithURL: header value must be an NSString",
+                            )
+                        })?;
                         header_fields.push((name, value));
                     }
                 }
+                let header = |name: &str| {
+                    header_fields
+                        .iter()
+                        .find(|(field, _)| field.eq_ignore_ascii_case(name))
+                        .map(|(_, value)| value.clone())
+                };
+                let (mime_type, text_encoding) = match header("Content-Type") {
+                    Some(content_type) => {
+                        let mut parts = content_type.split(';');
+                        let mime = parts.next().unwrap_or_default().trim().to_string();
+                        let mut encoding = None;
+                        for part in parts {
+                            let part = part.trim();
+                            if let Some(value) = part
+                                .split_once('=')
+                                .filter(|(key, _)| key.trim().eq_ignore_ascii_case("charset"))
+                                .map(|(_, value)| value.trim().trim_matches('"').to_string())
+                            {
+                                if !value.is_empty() {
+                                    encoding = Some(value);
+                                }
+                            }
+                        }
+                        (if mime.is_empty() { None } else { Some(mime) }, encoding)
+                    }
+                    None => (None, None),
+                };
+                let expected_length = header("Content-Length")
+                    .and_then(|value| value.trim().parse::<i64>().ok())
+                    .filter(|length| *length >= 0)
+                    .unwrap_or(-1);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlResponse(UrlResponseState {
                         url,
-                        mime_type: None,
-                        expected_length: -1,
-                        text_encoding: None,
+                        mime_type,
+                        expected_length,
+                        text_encoding,
                         suggested_filename: None,
                         http: true,
                         status_code,
@@ -46371,6 +55196,15 @@ impl FoundationRuntime {
                                     let decoded = percent_decode(&last);
                                     if decoded.is_empty() {
                                         "Unknown".to_string()
+                                    } else if !decoded.contains('.') {
+                                        match state
+                                            .mime_type
+                                            .as_deref()
+                                            .and_then(mime_type_extension)
+                                        {
+                                            Some(ext) => format!("{decoded}.{ext}"),
+                                            None => decoded,
+                                        }
                                     } else {
                                         decoded
                                     }
@@ -46381,6 +55215,76 @@ impl FoundationRuntime {
                     }
                 };
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::String(filename))))
+            }
+            "isEqual:" => {
+                let state = self.response_state(receiver)?;
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlResponse(other_state)) => {
+                        let url_string = |rt: &Self, st: &UrlResponseState| {
+                            st.url.and_then(|id| match rt.objects.get(&id) {
+                                Some(FoundationObject::Url(parts)) => {
+                                    Some(parts.string.clone())
+                                }
+                                _ => None,
+                            })
+                        };
+                        url_string(self, &state) == url_string(self, other_state)
+                            && state.mime_type == other_state.mime_type
+                            && state.expected_length == other_state.expected_length
+                            && state.text_encoding == other_state.text_encoding
+                            && state.http == other_state.http
+                            && state.status_code == other_state.status_code
+                            && state.header_fields == other_state.header_fields
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = self.response_state(receiver)?;
+                let url_string = state.url.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts)) => Some(parts.string.clone()),
+                    _ => None,
+                });
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |bytes: &[u8]| {
+                    for b in bytes {
+                        hash = (hash ^ *b as i64).wrapping_mul(1099511628211);
+                    }
+                };
+                mix(url_string.as_deref().unwrap_or_default().as_bytes());
+                mix(state.mime_type.as_deref().unwrap_or_default().as_bytes());
+                mix(&state.expected_length.to_le_bytes());
+                mix(state.text_encoding.as_deref().unwrap_or_default().as_bytes());
+                mix(&[state.http as u8]);
+                mix(&state.status_code.to_le_bytes());
+                for (name, value) in &state.header_fields {
+                    mix(name.as_bytes());
+                    mix(value.as_bytes());
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = self.response_state(receiver)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlResponse(state)),
+                ))
+            }
+            "description" => {
+                let state = self.response_state(receiver)?;
+                let url_string = state.url.and_then(|id| match self.objects.get(&id) {
+                    Some(FoundationObject::Url(parts)) => Some(parts.string.clone()),
+                    _ => None,
+                });
+                let class = if state.http { "NSHTTPURLResponse" } else { "NSURLResponse" };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<{class}: {:#x}> {{ URL: {} }} {{ MIMEType: {}, expectedContentLength: {} }}",
+                    receiver.0,
+                    url_string.as_deref().unwrap_or("(null)"),
+                    state.mime_type.as_deref().unwrap_or("(null)"),
+                    state.expected_length
+                ))))
             }
             "statusCode" => Ok(FoundationValue::Int(self.response_state(receiver)?.status_code)),
             "allHeaderFields" => {
@@ -46396,6 +55300,31 @@ impl FoundationRuntime {
                     mutable: false,
                 })))
             }
+            "valueForHTTPHeaderField:" => {
+                let field = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse valueForHTTPHeaderField: field must be an NSString",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSHTTPURLResponse valueForHTTPHeaderField: field must be an NSString",
+                        ));
+                    }
+                };
+                let state = self.response_state(receiver)?;
+                Ok(match state
+                    .header_fields
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(&field))
+                {
+                    Some((_, value)) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(value.clone())))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
             _ => Err(no_method("NSURLResponse", selector)),
         }
     }
@@ -46406,11 +55335,32 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 105. Identifier, cellular and
+        // connectivity flags, timeouts, connection
+        // limit, additional headers, cookie/cache/
+        // credential storages, policies, service and
+        // multipath types, TLS bounds, cookie and
+        // launch-event flags, shared container, proxy
+        // dictionary, protocol classes and idle mode
+        // are real values held in-process. A nil or
+        // non-string background identifier, a negative
+        // or NaN timeout, a negative connection
+        // limit, an out-of-range policy, service,
+        // multipath or TLS value, a non-dictionary
+        // headers or proxy value, a non-string header
+        // name or shared container, a wrong-type
+        // storage, or a non-array protocol classes
+        // value raises NSInvalidArgumentException;
+        // nothing is coerced. Nil headers, storages,
+        // shared container, proxy dictionary and
+        // protocol classes are held as none or empty.
+        // Plain init holds the default configuration.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::UrlSessionConfiguration(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionConfiguration")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "identifier" => Ok(opt_string_value(self, state.identifier)),
             "allowsCellularAccess" => Ok(FoundationValue::Bool(state.allows_cellular)),
             "setAllowsCellularAccess:" => {
@@ -46424,19 +55374,37 @@ impl FoundationRuntime {
             }
             "timeoutIntervalForRequest" => Ok(FoundationValue::Double(state.timeout_request)),
             "setTimeoutIntervalForRequest:" => {
-                let value = a_dbl(args, 0, selector)?; self.set_configuration(receiver, |s| s.timeout_request = value);
+                let value = a_dbl(args, 0, selector)?;
+                if value < 0.0 || value.is_nan() {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration timeout must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.timeout_request = value);
                 Ok(FoundationValue::Void)
             }
             "timeoutIntervalForResource" => Ok(FoundationValue::Double(state.timeout_resource)),
             "setTimeoutIntervalForResource:" => {
-                let value = a_dbl(args, 0, selector)?; self.set_configuration(receiver, |s| s.timeout_resource = value);
+                let value = a_dbl(args, 0, selector)?;
+                if value < 0.0 || value.is_nan() {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration timeout must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.timeout_resource = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPMaximumConnectionsPerHost" => {
                 Ok(FoundationValue::Int(state.max_connections_per_host))
             }
             "setHTTPMaximumConnectionsPerHost:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.max_connections_per_host = value);
+                let value = a_int(args, 0, selector)?;
+                if value < 0 {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration HTTPMaximumConnectionsPerHost must not be negative",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.max_connections_per_host = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPAdditionalHeaders" => {
@@ -46453,8 +55421,18 @@ impl FoundationRuntime {
             "setHTTPAdditionalHeaders:" => {
                 let mut headers = Vec::new();
                 if let Some(dict) = a_opt_obj(args, 0) {
-                    for (k, v) in self.dict_entries(dict)? {
-                        headers.push((self.string_of(k, selector)?, v));
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration HTTPAdditionalHeaders must be an NSDictionary",
+                        )
+                    })?;
+                    for (k, v) in entries {
+                        let name = self.string_of(k, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSURLSessionConfiguration header name must be an NSString",
+                            )
+                        })?;
+                        headers.push((name, v));
                     }
                 }
                 self.set_configuration(receiver, |s| s.headers = headers);
@@ -46462,13 +55440,19 @@ impl FoundationRuntime {
             }
             "HTTPCookieStorage" => Ok(match state.http_cookie_storage {
                 Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.get_or_make_singleton(
-                    "cookieStorage.shared",
-                    FoundationObject::HttpCookieStorage(HttpCookieStorageState::default()),
-                )),
+                None => FoundationValue::Object(self.shared_cookie_storage()),
             }),
             "setHTTPCookieStorage:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::HttpCookieStorage(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSHTTPCookieStorage",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.http_cookie_storage = value);
                 Ok(FoundationValue::Void)
             }
@@ -46485,7 +55469,16 @@ impl FoundationRuntime {
                 )),
             }),
             "setURLCache:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCache(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSURLCache",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.url_cache = value);
                 Ok(FoundationValue::Void)
             }
@@ -46497,23 +55490,50 @@ impl FoundationRuntime {
                 )),
             }),
             "setURLCredentialStorage:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredentialStorage(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration storage must be an NSURLCredentialStorage",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.url_credential_storage = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPCookieAcceptPolicy" => Ok(FoundationValue::Int(state.cookie_accept_policy)),
             "setHTTPCookieAcceptPolicy:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.cookie_accept_policy = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=2).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration HTTPCookieAcceptPolicy is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.cookie_accept_policy = value);
                 Ok(FoundationValue::Void)
             }
             "requestCachePolicy" => Ok(FoundationValue::Int(state.request_cache_policy)),
             "setRequestCachePolicy:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.request_cache_policy = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=5).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration requestCachePolicy is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.request_cache_policy = value);
                 Ok(FoundationValue::Void)
             }
             "networkServiceType" => Ok(FoundationValue::Int(state.network_service_type)),
             "setNetworkServiceType:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.network_service_type = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=8).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration networkServiceType is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.network_service_type = value);
                 Ok(FoundationValue::Void)
             }
             "sessionSendsLaunchEvents" => Ok(FoundationValue::Bool(state.session_sends_launch_events)),
@@ -46528,17 +55548,35 @@ impl FoundationRuntime {
             }
             "multipathServiceType" => Ok(FoundationValue::Int(state.multipath_service_type)),
             "setMultipathServiceType:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.multipath_service_type = value);
+                let value = a_int(args, 0, selector)?;
+                if !(0..=3).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration multipathServiceType is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.multipath_service_type = value);
                 Ok(FoundationValue::Void)
             }
             "TLSMinimumSupportedProtocolVersion" => Ok(FoundationValue::Int(state.tls_min)),
             "setTLSMinimumSupportedProtocolVersion:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.tls_min = value);
+                let value = a_int(args, 0, selector)?;
+                if !(769..=772).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration TLSMinimumSupportedProtocolVersion is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.tls_min = value);
                 Ok(FoundationValue::Void)
             }
             "TLSMaximumSupportedProtocolVersion" => Ok(FoundationValue::Int(state.tls_max)),
             "setTLSMaximumSupportedProtocolVersion:" => {
-                let value = a_int(args, 0, selector)?; self.set_configuration(receiver, |s| s.tls_max = value);
+                let value = a_int(args, 0, selector)?;
+                if !(769..=772).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSURLSessionConfiguration TLSMaximumSupportedProtocolVersion is out of range",
+                    ));
+                }
+                self.set_configuration(receiver, |s| s.tls_max = value);
                 Ok(FoundationValue::Void)
             }
             "HTTPShouldSetCookies" => Ok(FoundationValue::Bool(state.should_set_cookies)),
@@ -46548,9 +55586,14 @@ impl FoundationRuntime {
             }
             "sharedContainerIdentifier" => Ok(opt_string_value(self, state.shared_container)),
             "setSharedContainerIdentifier:" => {
-                let value = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration sharedContainerIdentifier must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.shared_container = value);
                 Ok(FoundationValue::Void)
             }
@@ -46559,7 +55602,16 @@ impl FoundationRuntime {
                 None => FoundationValue::Null,
             }),
             "setConnectionProxyDictionary:" => {
-                let value = a_opt_obj(args, 0);
+                let value = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Dictionary { .. })
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLSessionConfiguration connectionProxyDictionary must be an NSDictionary",
+                    )),
+                    None => None,
+                };
                 self.set_configuration(receiver, |s| s.connection_proxy_dict = value);
                 Ok(FoundationValue::Void)
             }
@@ -46569,7 +55621,14 @@ impl FoundationRuntime {
                 ))
             }
             "setProtocolClasses:" => {
-                let classes = self.array_items(a_obj(args, 0, selector)?)?;
+                let classes = match a_opt_obj(args, 0) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionConfiguration protocolClasses must be an NSArray",
+                        )
+                    })?,
+                    None => Vec::new(),
+                };
                 self.set_configuration(receiver, |s| s.protocol_classes = classes);
                 Ok(FoundationValue::Void)
             }
@@ -46580,6 +55639,74 @@ impl FoundationRuntime {
                 let value = a_bool(args, 0, selector)?; self.set_configuration(receiver, |s| s.extended_background_idle = value);
                 Ok(FoundationValue::Void)
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlSessionConfiguration(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |value: i64| {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                };
+                for byte in state.identifier.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for value in [
+                    state.allows_cellular as i64,
+                    state.waits_for_connectivity as i64,
+                    state.timeout_request.to_bits() as i64,
+                    state.timeout_resource.to_bits() as i64,
+                    state.max_connections_per_host,
+                    state.cookie_accept_policy,
+                    state.request_cache_policy,
+                    state.network_service_type,
+                    state.session_sends_launch_events as i64,
+                    state.discretionary as i64,
+                    state.multipath_service_type,
+                    state.tls_min,
+                    state.tls_max,
+                    state.should_set_cookies as i64,
+                    state.extended_background_idle as i64,
+                ] {
+                    mix(value);
+                }
+                for (name, value) in &state.headers {
+                    for byte in name.bytes() {
+                        mix(byte as i64);
+                    }
+                    mix(value.0 as i64);
+                }
+                for value in [
+                    state.http_cookie_storage,
+                    state.url_cache,
+                    state.url_credential_storage,
+                    state.connection_proxy_dict,
+                ] {
+                    mix(value.map(|id| id.0 as i64).unwrap_or(0));
+                }
+                for byte in state.shared_container.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for id in &state.protocol_classes {
+                    mix(id.0 as i64);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlSessionConfiguration(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionConfiguration: {:#x}> {{ identifier: {}, timeoutForRequest: {} }}",
+                receiver.0,
+                state.identifier.as_deref().unwrap_or("none"),
+                state.timeout_request,
+            )))),
             _ => Err(no_method("NSURLSessionConfiguration", selector)),
         }
     }
@@ -46596,88 +55723,183 @@ impl FoundationRuntime {
         }
     }
 
+    fn session_url_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        _selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Url(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLSession URL must be an NSURL",
+            )),
+        }
+    }
+
+    fn session_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLSession request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn session_data_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<Vec<u8>, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Data(bytes))
+                | Some(FoundationObject::MutableData(bytes)) => Ok(bytes.clone()),
+                _ => Err(provider_invalid(
+                    "NSURLSession data must be NSData",
+                )),
+            },
+            None => Err(provider_invalid(
+                "NSURLSession data must be NSData",
+            )),
+        }
+    }
+
     fn url_session_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 107. Configuration,
+        // delegate, delegate queue, session
+        // description and the task list are real
+        // values held in-process; tasks are
+        // recorded as the factories make them.
+        // Plain init and a nil configuration hold
+        // the default configuration, the same
+        // object each call. A non-string session
+        // description, a nil or non-NSURL URL, a
+        // nil or non-NSURLRequest request, nil or
+        // non-NSData resume or upload data, a nil
+        // or non-NSURL file URL, a non-string
+        // stream host, a stream port outside
+        // 0-65535, or protocols that are not an
+        // array of strings raise
+        // NSInvalidArgumentException; nothing is
+        // coerced and no task is recorded. Nil
+        // session description is held as none.
+        // Equality and hash are by identity; there
+        // is no copy.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::UrlSession(state)) => state.clone(),
             _ => return Err(missing("NSURLSession")),
         };
         match selector {
-            "configuration" => Ok(match state.configuration {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(
-                    FoundationObject::UrlSessionConfiguration(
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSession: {:#x}> {{ sessionDescription: {}, tasks: {} }}",
+                receiver.0,
+                state.description.as_deref().unwrap_or("none"),
+                state.tasks.len(),
+            )))),
+            "configuration" => Ok(FoundationValue::Object(match state.configuration {
+                Some(id) => id,
+                None => {
+                    let id = self.alloc(FoundationObject::UrlSessionConfiguration(
                         UrlSessionConfigurationState::default(),
-                    ),
-                )),
-            }),
+                    ));
+                    if let Some(FoundationObject::UrlSession(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.configuration = Some(id);
+                    }
+                    id
+                }
+            })),
             "delegate" => Ok(FoundationValue::GuestAddr(state.delegate_addr)),
             "delegateQueue" => Ok(FoundationValue::GuestAddr(state.delegate_queue)),
             "sessionDescription" => Ok(opt_string_value(self, state.description)),
             "setSessionDescription:" => {
-                let description = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let description = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession sessionDescription must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSession(state)) = self.objects.get_mut(&receiver) {
                     state.description = description;
                 }
                 Ok(FoundationValue::Void)
             }
             "dataTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithURL:completionHandler:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let completion = a_addr(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithRequest:completionHandler:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let completion = a_addr(args, 1);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithURL:completionHandler:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let completion = a_addr(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithRequest:completionHandler:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let completion = a_addr(args, 1);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithResumeData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).unwrap_or_default();
+                let bytes = self.session_data_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Download, None, 0);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -46687,9 +55909,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithResumeData:completionHandler:" => {
-                let data = a_obj(args, 0, selector)?;
+                let bytes = self.session_data_arg(args, 0)?;
                 let completion = a_addr(args, 1);
-                let bytes = self.data_value(data).unwrap_or_default();
                 let task = self.make_task(receiver, TaskKind::Download, None, completion);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -46699,8 +55920,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromData:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let bytes = self.data_value(a_obj(args, 1, selector)?).unwrap_or_default();
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let bytes = self.session_data_arg(args, 1)?;
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
                     state.body = Some(bytes);
                 }
@@ -46708,8 +55929,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromData:completionHandler:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let bytes = self.data_value(a_obj(args, 1, selector)?).unwrap_or_default();
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let bytes = self.session_data_arg(args, 1)?;
                 let completion = a_addr(args, 2);
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
                     state.body = Some(bytes);
@@ -46718,8 +55939,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromFile:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let file_url = a_obj(args, 1, selector)?;
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let file_url = self.session_url_arg(args, 1, selector)?;
                 let path = self.url_file_path(file_url)?;
                 let bytes = self.read_file_at(&path).unwrap_or_default();
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
@@ -46729,8 +55950,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromFile:completionHandler:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let file_url = a_obj(args, 1, selector)?;
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let file_url = self.session_url_arg(args, 1, selector)?;
                 let completion = a_addr(args, 2);
                 let path = self.url_file_path(file_url)?;
                 let bytes = self.read_file_at(&path).unwrap_or_default();
@@ -46741,13 +55962,29 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithStreamedRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Upload, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "streamTaskWithHostName:port:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let host = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession stream host must be an NSString",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLSession stream host must be an NSString",
+                        ))
+                    }
+                };
                 let port = a_int(args, 1, selector)?;
+                if !(0..=65535).contains(&port) {
+                    return Err(provider_invalid(
+                        "NSURLSession stream port is out of range",
+                    ));
+                }
                 let task = self.make_task(receiver, TaskKind::Stream, None, 0);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -46758,17 +55995,32 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::WebSocket, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithURL:protocols:" => {
-                let url = a_obj(args, 0, selector)?;
-                let protocols = self.array_items(a_obj(args, 1, selector)?)?;
+                let url = self.session_url_arg(args, 0, selector)?;
+                let protocols = match a_opt_obj(args, 1) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        ))
+                    }
+                };
                 let mut names = Vec::new();
                 for id in protocols {
-                    names.push(self.string_of(id, selector)?);
+                    names.push(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        )
+                    })?);
                 }
                 let request = self.make_request(url, true);
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
@@ -46779,7 +56031,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::WebSocket, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
@@ -46804,6 +56056,7 @@ impl FoundationRuntime {
                 let upload_id = self.alloc(FoundationObject::Array(upload_tasks));
                 let download_id = self.alloc(FoundationObject::Array(download_tasks));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![data_id, upload_id, download_id],
                     ints: Vec::new(),
@@ -46814,6 +56067,7 @@ impl FoundationRuntime {
                 let block = a_addr(args, 0);
                 let tasks_id = self.alloc(FoundationObject::Array(state.tasks.clone()));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![tasks_id],
                     ints: Vec::new(),
@@ -46839,6 +56093,7 @@ impl FoundationRuntime {
             "resetWithCompletionHandler:" | "flushWithCompletionHandler:" => {
                 let block = a_addr(args, 0);
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: Vec::new(),
                     ints: Vec::new(),
@@ -46946,6 +56201,7 @@ impl FoundationRuntime {
             _ => null,
         };
         self.pending_blocks.push(PendingBlock {
+            ordered: Vec::new(),
             block: state.completion,
             objects: vec![first, response, error],
             ints: Vec::new(),
@@ -46959,8 +56215,41 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 106. Task identifier, request,
+        // response, error, state, byte counts,
+        // description, priority, earliest begin date,
+        // progress and delegate are real values held
+        // in-process, recorded by the session; plain
+        // init holds a suspended task with no request,
+        // response or error, zero counts sent and
+        // received, unknown expected counts, priority
+        // 0.5 and no description or begin date. A
+        // non-string task description, a priority
+        // outside 0.0-1.0 or NaN, a non-NSDate begin
+        // date, a negative maximum message size, a
+        // close code outside 1000-4999, a non-NSData
+        // close reason, or a nil or
+        // non-NSURLSessionWebSocketMessage message
+        // raises NSInvalidArgumentException; nothing
+        // is coerced. Nil description, begin date and
+        // close reason are held as none. Equality and
+        // hash are by identity; there is no copy.
         let state = self.task_state(receiver)?;
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<{}: {:#x}> {{ taskIdentifier: {}, state: {} }}",
+                state.class_name(),
+                receiver.0,
+                state.task_id,
+                state.state,
+            )))),
             "taskIdentifier" => Ok(FoundationValue::Int(state.task_id as i64)),
             "originalRequest" | "currentRequest" => Ok(match state.request {
                 Some(id) => FoundationValue::Object(id),
@@ -46983,9 +56272,14 @@ impl FoundationRuntime {
             }
             "taskDescription" => Ok(opt_string_value(self, state.description)),
             "setTaskDescription:" => {
-                let description = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let description = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionTask taskDescription must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -46996,6 +56290,11 @@ impl FoundationRuntime {
             "priority" => Ok(FoundationValue::Double(state.priority)),
             "setPriority:" => {
                 let priority = a_dbl(args, 0, selector)?;
+                if !(0.0..=1.0).contains(&priority) {
+                    return Err(provider_invalid(
+                        "NSURLSessionTask priority must be between 0.0 and 1.0",
+                    ));
+                }
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -47008,9 +56307,22 @@ impl FoundationRuntime {
                 None => FoundationValue::Null,
             }),
             "setEarliestBeginDate:" => {
-                let date = a_opt_obj(args, 0)
-                    .map(|id| self.date_value(id))
-                    .transpose()?;
+                let date = match a_opt_obj(args, 0) {
+                    Some(id) => {
+                        let value = self.date_value(id).map_err(|_| {
+                            provider_invalid(
+                                "NSURLSessionTask earliestBeginDate must be an NSDate",
+                            )
+                        })?;
+                        if !value.is_finite() {
+                            return Err(provider_invalid(
+                                "NSURLSessionTask earliestBeginDate must be an NSDate",
+                            ));
+                        }
+                        Some(value)
+                    }
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -47078,6 +56390,7 @@ impl FoundationRuntime {
                 let resume = state.resume_data.clone().unwrap_or_default();
                 let data_id = self.alloc(FoundationObject::Data(resume));
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![data_id],
                     ints: Vec::new(),
@@ -47096,6 +56409,7 @@ impl FoundationRuntime {
                 });
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null, null, error],
                     ints: Vec::new(),
@@ -47110,6 +56424,7 @@ impl FoundationRuntime {
                     user_info: None,
                 });
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![error],
                     ints: Vec::new(),
@@ -47119,6 +56434,11 @@ impl FoundationRuntime {
             "maximumMessageSize" => Ok(FoundationValue::Int(state.maximum_message_size)),
             "setMaximumMessageSize:" => {
                 let size = a_int(args, 0, selector)?;
+                if size < 0 {
+                    return Err(provider_invalid(
+                        "NSURLSessionWebSocketTask maximumMessageSize must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -47127,6 +56447,17 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "sendMessage:completionHandler:" => {
+                match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::WebSocketMessage { .. })
+                    ) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLSessionWebSocketTask message must be an NSURLSessionWebSocketMessage",
+                        ))
+                    }
+                }
                 let block = a_addr(args, 1);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
@@ -47134,6 +56465,7 @@ impl FoundationRuntime {
                     user_info: None,
                 });
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![error],
                     ints: Vec::new(),
@@ -47149,6 +56481,7 @@ impl FoundationRuntime {
                 });
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![null, error],
                     ints: Vec::new(),
@@ -47157,7 +56490,24 @@ impl FoundationRuntime {
             }
             "cancelWithCloseCode:reason:" => {
                 let code = a_int(args, 0, selector)?;
-                let reason = a_opt_obj(args, 1);
+                if !(1000..=4999).contains(&code) {
+                    return Err(provider_invalid(
+                        "NSURLSessionWebSocketTask close code is out of range",
+                    ));
+                }
+                let reason = match a_opt_obj(args, 1) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Data(_))
+                            | Some(FoundationObject::MutableData(_))
+                    ) => Some(id),
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSURLSessionWebSocketTask close reason must be NSData",
+                        ))
+                    }
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -47229,6 +56579,30 @@ pub(crate) fn http_status_text(code: i64) -> &'static str {
     }
 }
 
+/// File extension for the common MIME types
+/// NSURLResponse suggestedFilename appends when the
+/// URL's last path component carries none. Unknown
+/// types answer None; no extension is invented.
+pub(crate) fn mime_type_extension(mime: &str) -> Option<&'static str> {
+    Some(match mime.trim().to_ascii_lowercase().as_str() {
+        "text/html" => "html",
+        "text/plain" => "txt",
+        "text/css" => "css",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        "application/xml" | "text/xml" => "xml",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        "audio/mpeg" => "mp3",
+        "video/mp4" => "mp4",
+        _ => return None,
+    })
+}
+
 pub(crate) fn content_disposition_filename(value: &str) -> Option<String> {
     for part in value.split(';') {
         let part = part.trim();
@@ -47258,13 +56632,35 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 101. Capacities, disk path and
+        // cached responses are real values held
+        // in-process keyed by request URL. A negative
+        // capacity, a non-string disk path, a
+        // non-NSURL directory URL, a nil or
+        // non-NSURLRequest request, or a nil or
+        // non-NSCachedURLResponse cached response
+        // raises NSInvalidArgumentException; nothing
+        // is coerced. Nil disk path and directory URL
+        // are held as none. Plain init holds the
+        // default capacities and no entries.
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithMemoryCapacity:diskCapacity:diskPath:" => {
                 let memory = a_int(args, 0, selector)?;
                 let disk = a_int(args, 1, selector)?;
-                let path = a_opt_obj(args, 2)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if memory < 0 || disk < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
+                let path = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLCache diskPath must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlCache(UrlCacheState {
                         memory_capacity: memory,
@@ -47278,9 +56674,19 @@ impl FoundationRuntime {
             "initWithMemoryCapacity:diskCapacity:directoryURL:" => {
                 let memory = a_int(args, 0, selector)?;
                 let disk = a_int(args, 1, selector)?;
-                let path = a_opt_obj(args, 2)
-                    .map(|id| self.url_file_path(id))
-                    .transpose()?;
+                if memory < 0 || disk < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
+                let path = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.url_file_path(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLCache directoryURL must be an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlCache(UrlCacheState {
                         memory_capacity: memory,
@@ -47300,6 +56706,11 @@ impl FoundationRuntime {
             }
             "setMemoryCapacity:" => {
                 let capacity = a_int(args, 0, selector)?;
+                if capacity < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlCache(state)) = self.objects.get_mut(&receiver) {
                     state.memory_capacity = capacity;
                 }
@@ -47314,6 +56725,11 @@ impl FoundationRuntime {
             }
             "setDiskCapacity:" => {
                 let capacity = a_int(args, 0, selector)?;
+                if capacity < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlCache(state)) = self.objects.get_mut(&receiver) {
                     state.disk_capacity = capacity;
                 }
@@ -47329,27 +56745,55 @@ impl FoundationRuntime {
                     if let Some(FoundationObject::CachedUrlResponse(state)) =
                         self.objects.get(&cached)
                     {
-                        total += self.data_value(state.data).map(|d| d.len() as i64).unwrap_or(0);
+                        total += state.data.and_then(|id| self.data_value(id)).map(|d| d.len() as i64).unwrap_or(0);
                     }
                 }
                 Ok(FoundationValue::Int(total))
             }
             "currentDiskUsage" => Ok(FoundationValue::Int(0)),
             "cachedResponseForRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 Ok(match self.cache_lookup(receiver, request) {
                     Some(id) => FoundationValue::Object(id),
                     None => FoundationValue::Null,
                 })
             }
             "storeCachedResponse:forRequest:" => {
-                let cached = a_obj(args, 0, selector)?;
-                let request = a_obj(args, 1, selector)?;
+                let cached = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::CachedUrlResponse(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache cachedResponse must be an NSCachedURLResponse",
+                ))?;
+                let request = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 self.cache_store(receiver, request, cached);
                 Ok(FoundationValue::Void)
             }
             "removeCachedResponseForRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 if let Some(key) = self.request_url_string(request) {
                     if let Some(FoundationObject::UrlCache(state)) =
                         self.objects.get_mut(&receiver)
@@ -47375,6 +56819,7 @@ impl FoundationRuntime {
                     .and_then(|request| self.cache_lookup(receiver, request));
                 let null = self.nsnull();
                 self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
                     block,
                     objects: vec![cached.unwrap_or(null)],
                     ints: Vec::new(),
@@ -47382,7 +56827,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "storeCachedResponse:forDataTask:" => {
-                let cached = a_obj(args, 0, selector)?;
+                let cached = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::CachedUrlResponse(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache cachedResponse must be an NSCachedURLResponse",
+                ))?;
                 let task = a_obj(args, 1, selector)?;
                 if let Ok(state) = self.task_state(task) {
                     if let Some(request) = state.request {
@@ -47405,6 +56857,62 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCache(other_state)) => {
+                        state.memory_capacity == other_state.memory_capacity
+                            && state.disk_capacity == other_state.disk_capacity
+                            && state.disk_path == other_state.disk_path
+                            && state.entries == other_state.entries
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [state.memory_capacity, state.disk_capacity] {
+                    hash = (hash ^ part).wrapping_mul(1099511628211);
+                }
+                for (key, cached) in &state.entries {
+                    for byte in key.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                    hash = (hash ^ cached.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCache(state)),
+                ))
+            }
+            "description" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLCache: {:#x}> {{ memoryCapacity: {}, diskCapacity: {}, entries: {} }}",
+                    receiver.0,
+                    state.memory_capacity,
+                    state.disk_capacity,
+                    state.entries.len(),
+                ))))
             }
             _ => Err(no_method("NSURLCache", selector)),
         }
@@ -47437,15 +56945,58 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 96. Response, data, userInfo and
+        // storagePolicy are real values held in-process.
+        // A non-NSURLResponse response, non-NSData data,
+        // non-dictionary userInfo, or a storagePolicy
+        // outside NSURLCacheStorageAllowed (0),
+        // AllowedInMemoryOnly (1) and NotAllowed (2)
+        // raises NSInvalidArgumentException; nothing is
+        // coerced into place. Plain init holds nil
+        // response, data and userInfo with policy 0.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::CachedUrlResponse(state)) => state.clone(),
+            _ => return Err(missing("NSCachedURLResponse")),
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithResponse:data:" | "initWithResponse:data:userInfo:storagePolicy:" => {
-                let response = a_obj(args, 0, selector)?;
-                let data = a_obj(args, 1, selector)?;
+                let response = a_opt_obj(args, 0);
+                if !matches!(
+                    response.and_then(|id| self.objects.get(&id)),
+                    Some(FoundationObject::UrlResponse(_))
+                ) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: response must be an NSURLResponse",
+                    ));
+                }
+                let data = a_opt_obj(args, 1);
+                if !matches!(
+                    data.and_then(|id| self.objects.get(&id)),
+                    Some(FoundationObject::Data(_))
+                ) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: data must be an NSData",
+                    ));
+                }
                 let (user_info, storage_policy) = if args.len() > 3 {
-                    (a_opt_obj(args, 2), a_int(args, 3, selector)?)
+                    let user_info = a_opt_obj(args, 2);
+                    if let Some(id) = user_info {
+                        self.dict_entries(id).map_err(|_| {
+                            provider_invalid(
+                                "NSCachedURLResponse initWithResponse: userInfo must be an NSDictionary",
+                            )
+                        })?;
+                    }
+                    (user_info, a_int(args, 3, selector)?)
                 } else {
                     (None, 0)
                 };
+                if !(0..=2).contains(&storage_policy) {
+                    return Err(provider_invalid(
+                        "NSCachedURLResponse initWithResponse: storagePolicy is not a NSURLCacheStoragePolicy",
+                    ));
+                }
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::CachedUrlResponse(CachedUrlResponseState {
                         response,
@@ -47456,37 +57007,48 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "response" => {
-                let response = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.response,
-                    _ => return Err(missing("NSCachedURLResponse")),
+            "response" => Ok(match state.response {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "data" => Ok(match state.data {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "userInfo" => Ok(match state.user_info {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "storagePolicy" => Ok(FoundationValue::Int(state.storage_policy)),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::CachedUrlResponse(other_state)) => {
+                        state.response == other_state.response
+                            && state.data == other_state.data
+                            && state.user_info == other_state.user_info
+                            && state.storage_policy == other_state.storage_policy
+                    }
+                    _ => other == Some(receiver),
                 };
-                Ok(FoundationValue::Object(response))
+                Ok(FoundationValue::Bool(eq))
             }
-            "data" => {
-                let data = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.data,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(FoundationValue::Object(data))
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for id in [state.response, state.data, state.user_info] {
+                    hash = (hash ^ id.map(|id| id.0 as i64).unwrap_or(0))
+                        .wrapping_mul(1099511628211);
+                }
+                hash = (hash ^ state.storage_policy).wrapping_mul(1099511628211);
+                Ok(FoundationValue::Int(hash))
             }
-            "userInfo" => {
-                let user_info = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.user_info,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(match user_info {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "storagePolicy" => {
-                let policy = match self.objects.get(&receiver) {
-                    Some(FoundationObject::CachedUrlResponse(state)) => state.storage_policy,
-                    _ => return Err(missing("NSCachedURLResponse")),
-                };
-                Ok(FoundationValue::Int(policy))
-            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::CachedUrlResponse(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSCachedURLResponse: {:#x}> {{ storagePolicy: {} }}",
+                receiver.0, state.storage_policy
+            )))),
             _ => Err(no_method("NSCachedURLResponse", selector)),
         }
     }
@@ -47513,47 +57075,380 @@ impl FoundationRuntime {
         }
     }
 
+    fn cookie_bool_property(&self, cookie: ObjectId, key: &str) -> bool {
+        match self.cookie_property_id(cookie, key) {
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Number(n)) => n.as_bool(),
+                _ => self
+                    .string_of(id, "NSHTTPCookie")
+                    .map(|s| {
+                        s.eq_ignore_ascii_case("TRUE")
+                            || s.eq_ignore_ascii_case("YES")
+                            || s == "1"
+                    })
+                    .unwrap_or(false),
+            },
+            None => false,
+        }
+    }
+
+    fn cookie_expired(&self, cookie: ObjectId) -> bool {
+        match self.cookie_property_id(cookie, "NSHTTPCookieExpires") {
+            Some(id) => self
+                .date_value(id)
+                .map(|expires| expires <= self.now() - REFERENCE_DATE_EPOCH)
+                .unwrap_or(false),
+            None => false,
+        }
+    }
+
+    /// (name, domain without leading dot lowercased, path):
+    /// the identity a storage replaces and deletes by.
+    fn cookie_identity(&self, cookie: ObjectId) -> (String, String, String) {
+        (
+            self.cookie_property(cookie, "NSHTTPCookieName")
+                .unwrap_or_default(),
+            self.cookie_property(cookie, "NSHTTPCookieDomain")
+                .unwrap_or_default()
+                .trim_start_matches('.')
+                .to_lowercase(),
+            self.cookie_property(cookie, "NSHTTPCookiePath")
+                .unwrap_or_else(|| "/".to_string()),
+        )
+    }
+
+    fn cookie_is_cookie(&self, id: ObjectId) -> bool {
+        matches!(self.objects.get(&id), Some(FoundationObject::HttpCookie(_)))
+    }
+
+    fn post_cookie_changed(&mut self, storage: ObjectId) {
+        let center = self.get_or_make_singleton(
+            "notificationCenter",
+            FoundationObject::NotificationCenter(NotificationCenterState::default()),
+        );
+        let notification = self.alloc(FoundationObject::Notification {
+            name: "NSHTTPCookieManagerCookiesChangedNotification".to_string(),
+            object: Some(storage),
+            user_info: None,
+        });
+        self.post_notification(center, notification);
+    }
+
+    fn cookie_storage_file(&self, persistent_id: &str) -> std::path::PathBuf {
+        let safe: String = persistent_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.sandbox_root
+            .join("Library")
+            .join("Cookies")
+            .join(format!("{safe}.cookies"))
+    }
+
+    /// The one shared storage, created persistent on
+    /// first use however it is reached.
+    fn shared_cookie_storage(&mut self) -> ObjectId {
+        if let Some(id) = self.singletons.get("cookieStorage.shared") {
+            return *id;
+        }
+        let storage = self.make_persistent_cookie_storage("shared");
+        self.singletons.insert("cookieStorage.shared", storage);
+        storage
+    }
+
+    /// A shared/group storage: reloads its persisted
+    /// non-session, unexpired cookies from the sandbox.
+    fn make_persistent_cookie_storage(&mut self, persistent_id: &str) -> ObjectId {
+        let storage = self.alloc(FoundationObject::HttpCookieStorage(
+            HttpCookieStorageState {
+                persistent_id: Some(persistent_id.to_string()),
+                ..HttpCookieStorageState::default()
+            },
+        ));
+        let Ok(text) = std::fs::read_to_string(self.cookie_storage_file(persistent_id)) else {
+            return storage;
+        };
+        let mut current: Option<(bool, f64, Vec<(String, ObjectId)>)> = None;
+        let mut loaded: Vec<(ObjectId, f64)> = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            match fields.next() {
+                Some("cookie") => {
+                    if let Some((host_only, created, properties)) = current.take() {
+                        let cookie =
+                            self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+                                properties,
+                                host_only,
+                            }));
+                        if !self.cookie_expired(cookie) {
+                            loaded.push((cookie, created));
+                        }
+                    }
+                    let host_only = fields.next() == Some("1");
+                    let created = fields
+                        .next()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                    current = Some((host_only, created, Vec::new()));
+                }
+                Some("prop") => {
+                    let (Some(key), Some(kind), Some(raw)) =
+                        (fields.next(), fields.next(), fields.next())
+                    else {
+                        continue;
+                    };
+                    let value = cookie_unescape(raw);
+                    let id = match kind {
+                        "s" => self.alloc(FoundationObject::String(value)),
+                        "b" => self.alloc(FoundationObject::Number(NumberValue::Bool(
+                            value == "1",
+                        ))),
+                        "i" => self.alloc(FoundationObject::Number(NumberValue::Int(
+                            value.parse().unwrap_or(0),
+                        ))),
+                        "d" => {
+                            self.alloc(FoundationObject::Date(value.parse().unwrap_or(0.0)))
+                        }
+                        "u" => {
+                            let parsed = parse_url_full(&value).unwrap_or_default();
+                            self.make_url(&parsed)
+                        }
+                        "a" => {
+                            let items = value
+                                .split(',')
+                                .filter(|v| !v.is_empty())
+                                .filter_map(|v| v.parse::<i64>().ok())
+                                .map(|n| {
+                                    self.alloc(FoundationObject::Number(
+                                        NumberValue::Int(n),
+                                    ))
+                                })
+                                .collect();
+                            self.alloc(FoundationObject::Array(items))
+                        }
+                        _ => continue,
+                    };
+                    if let Some((_, _, properties)) = &mut current {
+                        properties.push((key.to_string(), id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((host_only, created, properties)) = current.take() {
+            let cookie = self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+                properties,
+                host_only,
+            }));
+            if !self.cookie_expired(cookie) {
+                loaded.push((cookie, created));
+            }
+        }
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies = loaded.iter().map(|(id, _)| *id).collect();
+            state.created = loaded;
+        }
+        storage
+    }
+
+    /// Write a persistent storage's non-session, unexpired
+    /// cookies back to the sandbox; ephemeral storages and
+    /// session cookies never reach disk.
+    fn persist_cookie_storage(&mut self, storage: ObjectId) {
+        let (persistent_id, cookies, created) = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => (
+                state.persistent_id.clone(),
+                state.cookies.clone(),
+                state.created.clone(),
+            ),
+            _ => return,
+        };
+        let Some(persistent_id) = persistent_id else {
+            return;
+        };
+        let mut text = String::new();
+        for cookie in cookies {
+            if self.cookie_property_id(cookie, "NSHTTPCookieExpires").is_none()
+                || self.cookie_expired(cookie)
+            {
+                continue;
+            }
+            let (host_only, properties) = match self.objects.get(&cookie) {
+                Some(FoundationObject::HttpCookie(state)) => {
+                    (state.host_only, state.properties.clone())
+                }
+                _ => continue,
+            };
+            let born = created
+                .iter()
+                .find(|(id, _)| *id == cookie)
+                .map(|(_, at)| *at)
+                .unwrap_or(0.0);
+            text.push_str(&format!(
+                "cookie\t{}\t{born}\n",
+                if host_only { 1 } else { 0 }
+            ));
+            for (key, value) in properties {
+                let (kind, raw) = match self.objects.get(&value) {
+                    Some(FoundationObject::String(s)) => ("s", s.clone()),
+                    Some(FoundationObject::MutableString(s)) => ("s", s.clone()),
+                    Some(FoundationObject::Number(NumberValue::Bool(b))) => {
+                        ("b", if *b { "1".into() } else { "0".into() })
+                    }
+                    Some(FoundationObject::Number(n)) => ("i", n.as_i64().to_string()),
+                    Some(FoundationObject::Date(d)) => ("d", d.to_string()),
+                    Some(FoundationObject::Url(parts)) => ("u", parts.string.clone()),
+                    Some(FoundationObject::Array(items)) => {
+                        let nums: Vec<String> = items
+                            .iter()
+                            .filter_map(|id| self.number_value(*id).ok())
+                            .map(|n| n.as_i64().to_string())
+                            .collect();
+                        ("a", nums.join(","))
+                    }
+                    _ => continue,
+                };
+                text.push_str(&format!("prop\t{key}\t{kind}\t{}\n", cookie_escape(&raw)));
+            }
+        }
+        let file = self.cookie_storage_file(&persistent_id);
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(file, text);
+    }
+
+    /// Drop expired cookies; true when anything changed.
+    fn prune_expired_cookies(&mut self, storage: ObjectId) -> bool {
+        let cookies = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+            _ => return false,
+        };
+        let expired: Vec<ObjectId> = cookies
+            .into_iter()
+            .filter(|c| self.cookie_expired(*c))
+            .collect();
+        if expired.is_empty() {
+            return false;
+        }
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies.retain(|c| !expired.contains(c));
+            state.created.retain(|(c, _)| !expired.contains(c));
+        }
+        self.persist_cookie_storage(storage);
+        true
+    }
+
     fn make_cookie(&mut self, dict: ObjectId) -> Result<Option<ObjectId>, FoundationError> {
+        let entries = self.dict_entries(dict).map_err(|_| {
+            cookie_invalid("cookieWithProperties: argument is not an NSDictionary")
+        })?;
         let mut properties: Vec<(String, ObjectId)> = Vec::new();
-        for (k, v) in self.dict_entries(dict)? {
-            properties.push((self.string_of(k, "cookieWithProperties:")?, v));
+        for (k, v) in entries {
+            let key = self.string_of(k, "cookieWithProperties:").map_err(|_| {
+                cookie_invalid("cookieWithProperties: property key is not an NSString")
+            })?;
+            properties.push((key, v));
         }
         let get = |props: &[(String, ObjectId)], key: &str| {
             props.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
         };
-        let name = get(&properties, "NSHTTPCookieName")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        let value = get(&properties, "NSHTTPCookieValue")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        if name.is_none() || value.is_none() {
+        let text = |rt: &Self, props: &[(String, ObjectId)], key: &str| {
+            get(props, key).and_then(|id| rt.string_of(id, "cookieWithProperties:").ok())
+        };
+        let Some(name) = text(self, &properties, "NSHTTPCookieName") else {
+            return Ok(None);
+        };
+        let Some(value) = text(self, &properties, "NSHTTPCookieValue") else {
+            return Ok(None);
+        };
+        if !cookie_valid_name(&name) || value.chars().any(|c| c == ';' || c.is_control()) {
             return Ok(None);
         }
-        let mut domain = get(&properties, "NSHTTPCookieDomain")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
-        let mut path = get(&properties, "NSHTTPCookiePath")
-            .and_then(|id| self.string_of(id, "cookieWithProperties:").ok());
+        let mut domain = text(self, &properties, "NSHTTPCookieDomain");
+        let mut path = text(self, &properties, "NSHTTPCookiePath");
+        if get(&properties, "NSHTTPCookieDomain").is_some() && domain.is_none() {
+            return Ok(None);
+        }
+        if get(&properties, "NSHTTPCookiePath").is_some() && path.is_none() {
+            return Ok(None);
+        }
         if domain.is_none() || path.is_none() {
             if let Some(origin) = get(&properties, "NSHTTPCookieOriginURL") {
-                if let Ok(parsed) = self.url_parsed(origin) {
-                    if domain.is_none() {
-                        domain = parsed.host.clone();
-                    }
-                    if path.is_none() {
-                        path = Some(cookie_default_path(&parsed.path));
-                    }
+                let Ok(parsed) = self.url_parsed(origin) else {
+                    return Ok(None);
+                };
+                if domain.is_none() {
+                    domain = parsed.host.clone();
+                }
+                if path.is_none() {
+                    path = Some(cookie_default_path(&parsed.path));
                 }
             }
         }
-        if domain.is_none() {
+        let Some(domain) = domain else {
+            return Ok(None);
+        };
+        let host_only = !domain.starts_with('.');
+        let domain = domain.trim_start_matches('.').to_lowercase();
+        if !cookie_valid_domain(&domain) {
             return Ok(None);
         }
         let path = path.unwrap_or_else(|| "/".to_string());
-        let domain_id = self.alloc(FoundationObject::String(domain.unwrap_or_default()));
+        if !path.starts_with('/') {
+            return Ok(None);
+        }
+        if let Some(expires) = get(&properties, "NSHTTPCookieExpires") {
+            if self.date_value(expires).is_err() {
+                return Ok(None);
+            }
+        }
+        if let Some(comment_url) = get(&properties, "NSHTTPCookieCommentURL") {
+            if self.url_parsed(comment_url).is_err() {
+                return Ok(None);
+            }
+        }
+        if let Some(ports) = get(&properties, "NSHTTPCookiePort") {
+            match self.array_items(ports) {
+                Ok(items) if items.iter().all(|id| self.number_value(*id).is_ok()) => {}
+                _ => return Ok(None),
+            }
+        }
+        if let Some(same_site) = text(self, &properties, "NSHTTPCookieSameSitePolicy") {
+            let normalized = match same_site.to_lowercase().as_str() {
+                "lax" => Some("Lax"),
+                "strict" => Some("Strict"),
+                "none" => Some("None"),
+                _ => None,
+            };
+            match normalized {
+                Some(policy) => {
+                    let id = self.alloc(FoundationObject::String(policy.to_string()));
+                    properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy");
+                    properties.push(("NSHTTPCookieSameSitePolicy".to_string(), id));
+                }
+                None => properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy"),
+            }
+        }
+        let domain_id = self.alloc(FoundationObject::String(domain));
         let path_id = self.alloc(FoundationObject::String(path));
         properties.retain(|(k, _)| k != "NSHTTPCookieDomain" && k != "NSHTTPCookiePath");
         properties.push(("NSHTTPCookieDomain".to_string(), domain_id));
         properties.push(("NSHTTPCookiePath".to_string(), path_id));
-        Ok(Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState { properties }))))
+        Ok(Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+            properties,
+            host_only,
+        }))))
     }
 
     fn cookies_from_header_fields(
@@ -47561,11 +57456,36 @@ impl FoundationRuntime {
         fields: ObjectId,
         url: ObjectId,
     ) -> Result<Vec<ObjectId>, FoundationError> {
-        let parsed_url = self.url_parsed(url)?;
+        let parsed_url = self.url_parsed(url).map_err(|_| {
+            cookie_invalid("cookiesWithResponseHeaderFields:forURL: URL is not an NSURL")
+        })?;
+        if parsed_url.host.is_none() {
+            return Err(cookie_invalid(
+                "cookiesWithResponseHeaderFields:forURL: URL has no host",
+            ));
+        }
+        let entries = self.dict_entries(fields).map_err(|_| {
+            cookie_invalid(
+                "cookiesWithResponseHeaderFields:forURL: fields is not an NSDictionary",
+            )
+        })?;
         let mut header = String::new();
-        for (k, v) in self.dict_entries(fields)? {
-            if self.string_of(k, "cookiesWithResponseHeaderFields:")?.eq_ignore_ascii_case("Set-Cookie") {
-                header = self.string_of(v, "cookiesWithResponseHeaderFields:")?;
+        for (k, v) in entries {
+            let key = self
+                .string_of(k, "cookiesWithResponseHeaderFields:")
+                .map_err(|_| {
+                    cookie_invalid(
+                        "cookiesWithResponseHeaderFields:forURL: key is not an NSString",
+                    )
+                })?;
+            if key.eq_ignore_ascii_case("Set-Cookie") {
+                header = self
+                    .string_of(v, "cookiesWithResponseHeaderFields:")
+                    .map_err(|_| {
+                        cookie_invalid(
+                            "cookiesWithResponseHeaderFields:forURL: value is not an NSString",
+                        )
+                    })?;
             }
         }
         let mut cookies = Vec::new();
@@ -47582,10 +57502,18 @@ impl FoundationRuntime {
         let first = parts.next()?.trim();
         let (name, value) = first.split_once('=')?;
         let name = name.trim().to_string();
-        if name.is_empty() {
+        if !cookie_valid_name(&name) {
             return None;
         }
-        let value = value.trim().trim_matches('"').to_string();
+        let raw_value = value.trim();
+        let value = raw_value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(raw_value)
+            .to_string();
+        if value.chars().any(|c| c.is_control()) {
+            return None;
+        }
         let mut properties: Vec<(String, ObjectId)> = Vec::new();
         let name_id = self.alloc(FoundationObject::String(name));
         properties.push(("NSHTTPCookieName".to_string(), name_id));
@@ -47601,7 +57529,9 @@ impl FoundationRuntime {
         for part in parts {
             let part = part.trim();
             let (key, val) = match part.split_once('=') {
-                Some((k, v)) => (k.trim().to_lowercase(), v.trim().trim_matches('"').to_string()),
+                Some((k, v)) => {
+                    (k.trim().to_lowercase(), v.trim().trim_matches('"').to_string())
+                }
                 None => (part.to_lowercase(), String::new()),
             };
             match key.as_str() {
@@ -47611,6 +57541,19 @@ impl FoundationRuntime {
                 "max-age" => max_age = val.parse::<i64>().ok(),
                 "secure" => secure = true,
                 "httponly" => http_only = true,
+                "samesite" => {
+                    let policy = match val.to_lowercase().as_str() {
+                        "lax" => Some("Lax"),
+                        "strict" => Some("Strict"),
+                        "none" => Some("None"),
+                        _ => None,
+                    };
+                    if let Some(policy) = policy {
+                        properties.retain(|(k, _)| k != "NSHTTPCookieSameSitePolicy");
+                        let id = self.alloc(FoundationObject::String(policy.to_string()));
+                        properties.push(("NSHTTPCookieSameSitePolicy".to_string(), id));
+                    }
+                }
                 "version" => version = val.parse::<i64>().unwrap_or(0),
                 "comment" => {
                     let id = self.alloc(FoundationObject::String(val));
@@ -47640,17 +57583,34 @@ impl FoundationRuntime {
                 _ => {}
             }
         }
-        let domain = domain
-            .or_else(|| url.host.clone())
-            .unwrap_or_default();
-        let path = path.unwrap_or_else(|| cookie_default_path(&url.path));
+        // A Domain attribute must domain-match the origin
+        // host, or the cookie is rejected outright; without
+        // one the cookie is host-only.
+        let host = url.host.clone().unwrap_or_default().to_lowercase();
+        let (domain, host_only) = match domain {
+            Some(attr) => {
+                let attr = attr.trim_start_matches('.').to_lowercase();
+                if !cookie_valid_domain(&attr)
+                    || (host != attr && !host.ends_with(&format!(".{attr}")))
+                {
+                    return None;
+                }
+                (attr, false)
+            }
+            None => (host, true),
+        };
+        let path = match path {
+            Some(p) if p.starts_with('/') => p,
+            _ => cookie_default_path(&url.path),
+        };
         let domain_id = self.alloc(FoundationObject::String(domain));
         properties.push(("NSHTTPCookieDomain".to_string(), domain_id));
         let path_id = self.alloc(FoundationObject::String(path));
         properties.push(("NSHTTPCookiePath".to_string(), path_id));
-        let expires = match (expires, max_age) {
-            (Some(e), _) => Some(e),
-            (None, Some(age)) => Some(self.now() - REFERENCE_DATE_EPOCH + age as f64),
+        // Max-Age wins over Expires when both are present.
+        let expires = match (max_age, expires) {
+            (Some(age), _) => Some(self.now() - REFERENCE_DATE_EPOCH + age as f64),
+            (None, Some(e)) => Some(e),
             (None, None) => None,
         };
         if let Some(expires) = expires {
@@ -47667,7 +57627,10 @@ impl FoundationRuntime {
         }
         let version_id = self.alloc(FoundationObject::Number(NumberValue::Int(version)));
         properties.push(("NSHTTPCookieVersion".to_string(), version_id));
-        Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState { properties })))
+        Some(self.alloc(FoundationObject::HttpCookie(HttpCookieState {
+            properties,
+            host_only,
+        })))
     }
 
     fn http_cookie_send(
@@ -47678,17 +57641,18 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "initWithProperties:" => {
-                let dict = a_obj(args, 0, selector)?;
+                let dict = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("initWithProperties: nil properties")),
+                };
                 match self.make_cookie(dict)? {
                     Some(cookie) => {
-                        let properties = match self.objects.get(&cookie) {
-                            Some(FoundationObject::HttpCookie(state)) => {
-                                state.properties.clone()
-                            }
-                            _ => Vec::new(),
+                        let state = match self.objects.get(&cookie) {
+                            Some(FoundationObject::HttpCookie(state)) => state.clone(),
+                            _ => HttpCookieState::default(),
                         };
                         if let Some(slot) = self.objects.get_mut(&receiver) {
-                            *slot = FoundationObject::HttpCookie(HttpCookieState { properties });
+                            *slot = FoundationObject::HttpCookie(state);
                         }
                         Ok(FoundationValue::Object(receiver))
                     }
@@ -47710,55 +57674,241 @@ impl FoundationRuntime {
                     mutable: false,
                 })))
             }
-            "name" => Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieName"))),
-            "value" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieValue")))
+            "name" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieName"),
+            )),
+            "value" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieValue"),
+            )),
+            "domain" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieDomain"),
+            )),
+            "path" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookiePath"),
+            )),
+            "expiresDate" => {
+                Ok(match self.cookie_property_id(receiver, "NSHTTPCookieExpires") {
+                    Some(id) if self.date_value(id).is_ok() => FoundationValue::Object(id),
+                    _ => FoundationValue::Null,
+                })
             }
-            "domain" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieDomain")))
-            }
-            "path" => Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookiePath"))),
-            "expiresDate" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookieExpires") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            }),
-            "isSecure" => {
-                let secure = self.cookie_property(receiver, "NSHTTPCookieSecure");
-                Ok(FoundationValue::Bool(
-                    secure.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("TRUE")),
-                ))
-            }
-            "isHTTPOnly" => {
-                let value = self.cookie_property_id(receiver, "NSHTTPCookieHTTPOnly");
-                Ok(FoundationValue::Bool(match value {
-                    Some(id) => self.number_value(id).map(|n| n.as_bool()).unwrap_or(false),
-                    None => false,
-                }))
-            }
-            "isSessionOnly" => Ok(FoundationValue::Bool(
+            "isSecure" | "secure" => Ok(FoundationValue::Bool(
+                self.cookie_bool_property(receiver, "NSHTTPCookieSecure"),
+            )),
+            "isHTTPOnly" | "HTTPOnly" => Ok(FoundationValue::Bool(
+                self.cookie_bool_property(receiver, "NSHTTPCookieHTTPOnly"),
+            )),
+            "isSessionOnly" | "sessionOnly" => Ok(FoundationValue::Bool(
                 self.cookie_property_id(receiver, "NSHTTPCookieExpires").is_none(),
             )),
+            "sameSitePolicy" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieSameSitePolicy"),
+            )),
             "version" => {
-                let version = self
-                    .cookie_property_id(receiver, "NSHTTPCookieVersion")
-                    .and_then(|id| self.number_value(id).ok())
-                    .map(|n| n.as_i64())
-                    .unwrap_or(0);
+                let version = match self.cookie_property_id(receiver, "NSHTTPCookieVersion") {
+                    Some(id) => self.number_value(id).map(|n| n.as_i64()).unwrap_or_else(|_| {
+                        self.string_of(id, "NSHTTPCookie")
+                            .ok()
+                            .and_then(|s| s.parse::<i64>().ok())
+                            .unwrap_or(0)
+                    }),
+                    None => 0,
+                };
                 Ok(FoundationValue::Int(version))
             }
-            "comment" => {
-                Ok(opt_string_value(self, self.cookie_property(receiver, "NSHTTPCookieComment")))
+            "comment" => Ok(opt_string_value(
+                self,
+                self.cookie_property(receiver, "NSHTTPCookieComment"),
+            )),
+            "commentURL" => {
+                Ok(match self.cookie_property_id(receiver, "NSHTTPCookieCommentURL") {
+                    Some(id) if self.url_parsed(id).is_ok() => FoundationValue::Object(id),
+                    _ => FoundationValue::Null,
+                })
             }
-            "commentURL" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookieCommentURL") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
-            }),
             "portList" => Ok(match self.cookie_property_id(receiver, "NSHTTPCookiePort") {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Null,
+                Some(id) if self.array_items(id).is_ok() => FoundationValue::Object(id),
+                _ => FoundationValue::Null,
             }),
             _ => Err(no_method("NSHTTPCookie", selector)),
         }
+    }
+
+    /// Store one cookie under the accept policy. `url` is
+    /// the origin the cookie arrived from (foreign-domain
+    /// cookies are rejected), `main` the main document for
+    /// the only-from-main-document policy. An expired
+    /// cookie deletes its identity and is not stored.
+    /// True when the storage changed.
+    fn store_cookie(
+        &mut self,
+        storage: ObjectId,
+        cookie: ObjectId,
+        url: Option<&ParsedUrl>,
+        main: Option<&ParsedUrl>,
+    ) -> bool {
+        let policy = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.accept_policy,
+            _ => return false,
+        };
+        if policy == 1 {
+            return false;
+        }
+        if policy == 2 {
+            if let Some(url) = url {
+                let same = match (url.host.as_deref(), main.and_then(|m| m.host.as_deref())) {
+                    (Some(host), Some(main_host)) => cookie_same_site(host, main_host),
+                    _ => false,
+                };
+                if !same {
+                    return false;
+                }
+            }
+        }
+        if let Some(url) = url {
+            let host = url.host.clone().unwrap_or_default().to_lowercase();
+            let (_, domain, _) = self.cookie_identity(cookie);
+            if host != domain && !host.ends_with(&format!(".{domain}")) {
+                return false;
+            }
+        }
+        let identity = self.cookie_identity(cookie);
+        let existing = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+            _ => return false,
+        };
+        let replaced: Vec<ObjectId> = existing
+            .into_iter()
+            .filter(|other| self.cookie_identity(*other) == identity)
+            .collect();
+        let expired = self.cookie_expired(cookie);
+        if expired && replaced.is_empty() {
+            return false;
+        }
+        let now = self.now() - REFERENCE_DATE_EPOCH;
+        if let Some(FoundationObject::HttpCookieStorage(state)) =
+            self.objects.get_mut(&storage)
+        {
+            state.cookies.retain(|c| !replaced.contains(c));
+            state.created.retain(|(c, _)| !replaced.contains(c));
+            if !expired {
+                state.cookies.push(cookie);
+                state.created.push((cookie, now));
+            }
+        }
+        self.persist_cookie_storage(storage);
+        self.post_cookie_changed(storage);
+        true
+    }
+
+    fn cookie_matches(&mut self, cookie: ObjectId, url: &ParsedUrl) -> bool {
+        if self.cookie_expired(cookie) {
+            return false;
+        }
+        let host = url.host.clone().unwrap_or_default().to_lowercase();
+        let (_, domain, path) = self.cookie_identity(cookie);
+        let host_only = match self.objects.get(&cookie) {
+            Some(FoundationObject::HttpCookie(state)) => state.host_only,
+            _ => false,
+        };
+        if host != domain && (host_only || !host.ends_with(&format!(".{domain}"))) {
+            return false;
+        }
+        let request_path = if url.path.is_empty() {
+            "/".to_string()
+        } else {
+            url.path.clone()
+        };
+        // Path-match: equal, or a prefix ending at a slash
+        // boundary (/app matches /app/x, never /apple).
+        let path_matches = request_path == path
+            || (request_path.starts_with(&path)
+                && (path.ends_with('/') || request_path[path.len()..].starts_with('/')));
+        if !path_matches {
+            return false;
+        }
+        if self.cookie_bool_property(cookie, "NSHTTPCookieSecure")
+            && url.scheme.as_deref() != Some("https")
+        {
+            return false;
+        }
+        if let Some(ports_id) = self.cookie_property_id(cookie, "NSHTTPCookiePort") {
+            if let Ok(ports) = self.array_items(ports_id) {
+                if !ports.is_empty() {
+                    let url_port = url.port.unwrap_or(match url.scheme.as_deref() {
+                        Some("https") => 443,
+                        _ => 80,
+                    });
+                    let allowed = ports.iter().any(|id| {
+                        self.number_value(*id).map(|n| n.as_i64()).unwrap_or(-1) == url_port
+                    });
+                    if !allowed {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Cookies matching a URL, longest path first then
+    /// oldest first, as request ordering requires.
+    fn cookies_matching(&mut self, storage: ObjectId, url: &ParsedUrl) -> Vec<ObjectId> {
+        self.prune_expired_cookies(storage);
+        let (cookies, created) = match self.objects.get(&storage) {
+            Some(FoundationObject::HttpCookieStorage(state)) => {
+                (state.cookies.clone(), state.created.clone())
+            }
+            _ => return Vec::new(),
+        };
+        let mut matching: Vec<(usize, f64, ObjectId)> = Vec::new();
+        for cookie in cookies {
+            if self.cookie_matches(cookie, url) {
+                let path_len = self.cookie_identity(cookie).2.len();
+                let born = created
+                    .iter()
+                    .find(|(id, _)| *id == cookie)
+                    .map(|(_, at)| *at)
+                    .unwrap_or(0.0);
+                matching.push((path_len, born, cookie));
+            }
+        }
+        matching.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        matching.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    /// (request URL, main document URL) of a session task.
+    fn task_cookie_urls(
+        &self,
+        task: ObjectId,
+    ) -> Result<(Option<ParsedUrl>, Option<ParsedUrl>), FoundationError> {
+        let request = match self.objects.get(&task) {
+            Some(FoundationObject::UrlSessionTask(state)) => state.request,
+            _ => {
+                return Err(cookie_invalid(
+                    "NSHTTPCookieStorage task argument is not an NSURLSessionTask",
+                ))
+            }
+        };
+        let Some(request) = request else {
+            return Ok((None, None));
+        };
+        let (url, main) = match self.objects.get(&request) {
+            Some(FoundationObject::UrlRequest(state)) => (state.url, state.main_document_url),
+            _ => (None, None),
+        };
+        Ok((
+            url.and_then(|id| self.url_parsed(id).ok()),
+            main.and_then(|id| self.url_parsed(id).ok()),
+        ))
     }
 
     fn cookie_storage_send(
@@ -47769,6 +57919,7 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "cookies" => {
+                self.prune_expired_cookies(receiver);
                 let cookies = match self.objects.get(&receiver) {
                     Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
                     _ => return Err(missing("NSHTTPCookieStorage")),
@@ -47776,55 +57927,124 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(cookies))))
             }
             "cookiesForURL:" => {
-                let url = a_obj(args, 0, selector)?;
-                let parsed = self.url_parsed(url)?;
-                let cookies = match self.objects.get(&receiver) {
-                    Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
-                    _ => return Err(missing("NSHTTPCookieStorage")),
+                let url = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("cookiesForURL: nil URL")),
                 };
-                let mut matching = Vec::new();
-                for cookie in cookies {
-                    if self.cookie_matches(cookie, &parsed) {
-                        matching.push(cookie);
-                    }
-                }
+                let parsed = self
+                    .url_parsed(url)
+                    .map_err(|_| cookie_invalid("cookiesForURL: argument is not an NSURL"))?;
+                let matching = self.cookies_matching(receiver, &parsed);
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(matching))))
             }
             "setCookie:" => {
-                let cookie = a_obj(args, 0, selector)?;
-                self.store_cookie(receiver, cookie);
+                let cookie = match a_opt_obj(args, 0) {
+                    Some(id) if self.cookie_is_cookie(id) => id,
+                    _ => {
+                        return Err(cookie_invalid(
+                            "setCookie: argument is not an NSHTTPCookie",
+                        ))
+                    }
+                };
+                self.store_cookie(receiver, cookie, None, None);
                 Ok(FoundationValue::Void)
             }
             "setCookies:forURL:mainDocumentURL:" => {
-                let cookies = self.array_items(a_obj(args, 0, selector)?)?;
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: nil cookies",
+                        ))
+                    }
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid(
+                        "setCookies:forURL:mainDocumentURL: cookies is not an NSArray",
+                    )
+                })?;
+                let url = match a_opt_obj(args, 1) {
+                    Some(id) => Some(self.url_parsed(id).map_err(|_| {
+                        cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: URL is not an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
+                let main = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.url_parsed(id).map_err(|_| {
+                        cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: main document URL is not an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
                 for cookie in cookies {
-                    self.store_cookie(receiver, cookie);
+                    if !self.cookie_is_cookie(cookie) {
+                        return Err(cookie_invalid(
+                            "setCookies:forURL:mainDocumentURL: element is not an NSHTTPCookie",
+                        ));
+                    }
+                    self.store_cookie(receiver, cookie, url.as_ref(), main.as_ref());
                 }
                 Ok(FoundationValue::Void)
             }
             "deleteCookie:" => {
-                let cookie = a_obj(args, 0, selector)?;
-                if let Some(FoundationObject::HttpCookieStorage(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    state.cookies.retain(|c| *c != cookie);
-                    state.created.retain(|(c, _)| *c != cookie);
+                let cookie = match a_opt_obj(args, 0) {
+                    Some(id) if self.cookie_is_cookie(id) => id,
+                    _ => {
+                        return Err(cookie_invalid(
+                            "deleteCookie: argument is not an NSHTTPCookie",
+                        ))
+                    }
+                };
+                let identity = self.cookie_identity(cookie);
+                let existing = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
+                    _ => return Err(missing("NSHTTPCookieStorage")),
+                };
+                let removed: Vec<ObjectId> = existing
+                    .into_iter()
+                    .filter(|other| self.cookie_identity(*other) == identity)
+                    .collect();
+                if !removed.is_empty() {
+                    if let Some(FoundationObject::HttpCookieStorage(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.cookies.retain(|c| !removed.contains(c));
+                        state.created.retain(|(c, _)| !removed.contains(c));
+                    }
+                    self.persist_cookie_storage(receiver);
+                    self.post_cookie_changed(receiver);
                 }
                 Ok(FoundationValue::Void)
             }
             "removeCookiesSinceDate:" => {
-                let date = self.date_value(a_obj(args, 0, selector)?)?;
-                if let Some(FoundationObject::HttpCookieStorage(state)) =
-                    self.objects.get_mut(&receiver)
-                {
-                    let removed: Vec<ObjectId> = state
+                let date_id = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("removeCookiesSinceDate: nil date")),
+                };
+                let date = self.date_value(date_id).map_err(|_| {
+                    cookie_invalid("removeCookiesSinceDate: argument is not an NSDate")
+                })?;
+                let removed: Vec<ObjectId> = match self.objects.get(&receiver) {
+                    Some(FoundationObject::HttpCookieStorage(state)) => state
                         .created
                         .iter()
                         .filter(|(_, created)| *created >= date)
                         .map(|(id, _)| *id)
-                        .collect();
-                    state.cookies.retain(|c| !removed.contains(c));
-                    state.created.retain(|(c, _)| !removed.contains(c));
+                        .collect(),
+                    _ => return Err(missing("NSHTTPCookieStorage")),
+                };
+                if !removed.is_empty() {
+                    if let Some(FoundationObject::HttpCookieStorage(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.cookies.retain(|c| !removed.contains(c));
+                        state.created.retain(|(c, _)| !removed.contains(c));
+                    }
+                    self.persist_cookie_storage(receiver);
+                    self.post_cookie_changed(receiver);
                 }
                 Ok(FoundationValue::Void)
             }
@@ -47837,6 +58057,11 @@ impl FoundationRuntime {
             }
             "setCookieAcceptPolicy:" => {
                 let policy = a_int(args, 0, selector)?;
+                if !(0..=2).contains(&policy) {
+                    return Err(cookie_invalid(
+                        "setCookieAcceptPolicy: not an NSHTTPCookieAcceptPolicy",
+                    ));
+                }
                 if let Some(FoundationObject::HttpCookieStorage(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -47845,76 +58070,266 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "sortedCookiesUsingDescriptors:" => {
-                let descriptors = self.array_items(a_obj(args, 0, selector)?)?;
+                self.prune_expired_cookies(receiver);
                 let cookies = match self.objects.get(&receiver) {
                     Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
                     _ => return Err(missing("NSHTTPCookieStorage")),
                 };
+                let descriptors = match a_opt_obj(args, 0) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        cookie_invalid(
+                            "sortedCookiesUsingDescriptors: argument is not an NSArray",
+                        )
+                    })?,
+                    None => Vec::new(),
+                };
                 let sorted = self.sort_by_descriptors(cookies, &descriptors)?;
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(sorted))))
+            }
+            "getCookiesForTask:completionHandler:" => {
+                let task = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => {
+                        return Err(cookie_invalid(
+                            "getCookiesForTask:completionHandler: nil task",
+                        ))
+                    }
+                };
+                let (url, _) = self.task_cookie_urls(task)?;
+                let matching = match &url {
+                    Some(url) => self.cookies_matching(receiver, url),
+                    None => Vec::new(),
+                };
+                let array = self.alloc(FoundationObject::Array(matching));
+                self.pending_blocks.push(PendingBlock {
+                    ordered: Vec::new(),
+                    block: a_addr(args, 1),
+                    objects: vec![array],
+                    ints: Vec::new(),
+                });
+                Ok(FoundationValue::Void)
+            }
+            "storeCookies:forTask:" => {
+                let list = match a_opt_obj(args, 0) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("storeCookies:forTask: nil cookies")),
+                };
+                let cookies = self.array_items(list).map_err(|_| {
+                    cookie_invalid("storeCookies:forTask: cookies is not an NSArray")
+                })?;
+                let task = match a_opt_obj(args, 1) {
+                    Some(id) => id,
+                    None => return Err(cookie_invalid("storeCookies:forTask: nil task")),
+                };
+                let (url, main) = self.task_cookie_urls(task)?;
+                for cookie in cookies {
+                    if !self.cookie_is_cookie(cookie) {
+                        return Err(cookie_invalid(
+                            "storeCookies:forTask: element is not an NSHTTPCookie",
+                        ));
+                    }
+                    self.store_cookie(receiver, cookie, url.as_ref(), main.as_ref());
+                }
+                Ok(FoundationValue::Void)
             }
             _ => Err(no_method("NSHTTPCookieStorage", selector)),
         }
     }
 
-    fn store_cookie(&mut self, storage: ObjectId, cookie: ObjectId) {
-        let name = self.cookie_property(cookie, "NSHTTPCookieName");
-        let domain = self.cookie_property(cookie, "NSHTTPCookieDomain");
-        let path = self.cookie_property(cookie, "NSHTTPCookiePath");
-        let existing = match self.objects.get(&storage) {
-            Some(FoundationObject::HttpCookieStorage(state)) => state.cookies.clone(),
-            _ => return,
-        };
-        let mut replaced: Vec<ObjectId> = Vec::new();
-        for other in &existing {
-            if self.cookie_property(*other, "NSHTTPCookieName") == name
-                && self.cookie_property(*other, "NSHTTPCookieDomain") == domain
-                && self.cookie_property(*other, "NSHTTPCookiePath") == path
-            {
-                replaced.push(*other);
-            }
-        }
-        let now = self.now() - REFERENCE_DATE_EPOCH;
-        if let Some(FoundationObject::HttpCookieStorage(state)) = self.objects.get_mut(&storage) {
-            state.cookies.retain(|c| !replaced.contains(c));
-            state.created.retain(|(c, _)| !replaced.contains(c));
-            state.cookies.push(cookie);
-            state.created.push((cookie, now));
+    // ---------------- Credentials and protection spaces ----------------
+
+    fn host_state(&self, receiver: ObjectId) -> Result<HostState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::Host(state)) => Ok(state.clone()),
+            _ => Err(missing("NSHost")),
         }
     }
 
-    fn cookie_matches(&mut self, cookie: ObjectId, url: &ParsedUrl) -> bool {
-        let host = url.host.clone().unwrap_or_default().to_lowercase();
-        let domain = self
-            .cookie_property(cookie, "NSHTTPCookieDomain")
-            .unwrap_or_default()
-            .to_lowercase();
-        let domain = domain.trim_start_matches('.').to_string();
-        if host != domain && !host.ends_with(&format!(".{domain}")) {
-            return false;
-        }
-        let path = self.cookie_property(cookie, "NSHTTPCookiePath").unwrap_or_else(|| "/".to_string());
-        let request_path = if url.path.is_empty() { "/".to_string() } else { url.path.clone() };
-        if !request_path.starts_with(&path) {
-            return false;
-        }
-        let secure = self
-            .cookie_property(cookie, "NSHTTPCookieSecure")
-            .is_some_and(|s| s.eq_ignore_ascii_case("TRUE"));
-        if secure && url.scheme.as_deref() != Some("https") {
-            return false;
-        }
-        if let Some(expires_id) = self.cookie_property_id(cookie, "NSHTTPCookieExpires") {
-            if let Ok(expires) = self.date_value(expires_id) {
-                if expires < self.now() - REFERENCE_DATE_EPOCH {
-                    return false;
+    /// The cached instance for a resolved host when the
+    /// host cache is enabled (the default), so repeated
+    /// lookups by any of its names or addresses answer the
+    /// same object. A fresh instance on every call when
+    /// the cache is disabled or was flushed.
+    fn cached_host(&mut self, state: HostState) -> ObjectId {
+        if self.host_cache_enabled {
+            for name in &state.names {
+                let key = format!("name:{name}");
+                if let Some((_, id)) = self.host_cache.iter().find(|(k, _)| *k == key) {
+                    return *id;
+                }
+            }
+            for address in &state.addresses {
+                let key = format!("addr:{address}");
+                if let Some((_, id)) = self.host_cache.iter().find(|(k, _)| *k == key) {
+                    return *id;
                 }
             }
         }
-        true
+        let names = state.names.clone();
+        let addresses = state.addresses.clone();
+        let id = self.alloc(FoundationObject::Host(state));
+        if self.host_cache_enabled {
+            for name in names {
+                self.host_cache.push((format!("name:{name}"), id));
+            }
+            for address in addresses {
+                self.host_cache.push((format!("addr:{address}"), id));
+            }
+        }
+        id
     }
 
-    // ---------------- Credentials and protection spaces ----------------
+    fn host_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::Host(current_host_state());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "name" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.names.first() {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name.clone())))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "names" => {
+                let state = self.host_state(receiver)?;
+                let names: Vec<&str> = state.names.iter().map(|n| n.as_str()).collect();
+                Ok(string_array_value(self, &names))
+            }
+            "address" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.addresses.first() {
+                    Some(address) => FoundationValue::Object(
+                        self.alloc(FoundationObject::String(address.clone())),
+                    ),
+                    None => FoundationValue::Null,
+                })
+            }
+            "addresses" => {
+                let state = self.host_state(receiver)?;
+                let addresses: Vec<&str> =
+                    state.addresses.iter().map(|a| a.as_str()).collect();
+                Ok(string_array_value(self, &addresses))
+            }
+            "localizedName" => {
+                let state = self.host_state(receiver)?;
+                Ok(match state.localized_name.or_else(|| state.names.first().cloned()) {
+                    Some(name) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(name)))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqualToHost:" => {
+                let state = self.host_state(receiver)?;
+                let Some(other) = a_opt_obj(args, 0) else {
+                    // A nil host is never equal, as with the
+                    // other typed equality methods.
+                    return Ok(FoundationValue::Bool(false));
+                };
+                let other_state = match self.objects.get(&other) {
+                    Some(FoundationObject::Host(state)) => state.clone(),
+                    _ => {
+                        return Err(host_invalid(
+                            "isEqualToHost: argument is not an NSHost",
+                        ))
+                    }
+                };
+                Ok(FoundationValue::Bool(host_states_equal(
+                    &state,
+                    &other_state,
+                )))
+            }
+            _ => Err(no_method("NSHost", selector)),
+        }
+    }
+
+    fn credential_persistence(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<i64, FoundationError> {
+        // NSURLCredentialPersistence: None 0, ForSession
+        // 1, Permanent 2, Synchronizable 3.
+        let persistence = a_int(args, 2, selector)?;
+        if !(0..=3).contains(&persistence) {
+            return Err(provider_invalid(
+                "NSURLCredential persistence is not an NSURLCredentialPersistence",
+            ));
+        }
+        Ok(persistence)
+    }
+
+    fn credential_user_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<UrlCredentialState, FoundationError> {
+        // Gate widening 97. User and password are real
+        // values held in-process. A nil or non-string
+        // user and a non-string password raise
+        // NSInvalidArgumentException; nothing is
+        // coerced. A nil password is no password
+        // (hasPassword NO, password nil); an empty
+        // password is a password (hasPassword YES).
+        let user_id = a_opt_obj(args, 0).ok_or_else(|| {
+            provider_invalid("NSURLCredential user must be an NSString")
+        })?;
+        let user = self.string_of(user_id, selector).map_err(|_| {
+            provider_invalid("NSURLCredential user must be an NSString")
+        })?;
+        let (password, has_password) = match a_opt_obj(args, 1) {
+            Some(id) => (
+                self.string_of(id, selector).map_err(|_| {
+                    provider_invalid("NSURLCredential password must be an NSString")
+                })?,
+                true,
+            ),
+            None => (String::new(), false),
+        };
+        Ok(UrlCredentialState {
+            user,
+            password,
+            has_password,
+            persistence: self.credential_persistence(args, selector)?,
+            certificates: Vec::new(),
+        })
+    }
+
+    fn credential_identity_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<UrlCredentialState, FoundationError> {
+        // Certificates are held as real object ids in a
+        // fresh array each call. Nil certificates hold
+        // an empty array; a non-array raises. There is
+        // no SecIdentity object model, so the identity
+        // argument is not held and identity answers nil.
+        let certificates = match a_opt_obj(args, 1) {
+            Some(id) => self.array_items(id).map_err(|_| {
+                provider_invalid("NSURLCredential certificates must be an NSArray")
+            })?,
+            None => Vec::new(),
+        };
+        Ok(UrlCredentialState {
+            user: String::new(),
+            password: String::new(),
+            has_password: false,
+            persistence: self.credential_persistence(args, selector)?,
+            certificates,
+        })
+    }
 
     fn url_credential_send(
         &mut self,
@@ -47927,50 +58342,84 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLCredential")),
         };
         match selector {
-            "initWithUser:password:persistence:" => {
-                let user = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let password = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?
-                    .unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithTrust:" => {
+                // Trust not held (no SecTrust model):
+                // plain default credential.
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlCredential(UrlCredentialState {
-                        user,
-                        password,
-                        has_password: true,
-                        persistence,
-                        certificates: Vec::new(),
-                    });
+                    *slot = FoundationObject::UrlCredential(UrlCredentialState::default());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithUser:password:persistence:" => {
+                let next = self.credential_user_state(args, selector)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlCredential(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithIdentity:certificates:persistence:" => {
-                let certificates = self.array_items(a_obj(args, 1, selector)?).unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
+                let next = self.credential_identity_state(args, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlCredential(UrlCredentialState {
-                        user: String::new(),
-                        password: String::new(),
-                        has_password: false,
-                        persistence,
-                        certificates,
-                    });
+                    *slot = FoundationObject::UrlCredential(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "user" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(state.user)))),
+            "user" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::String(state.user)),
+            )),
             "password" => Ok(if state.has_password {
-                FoundationValue::Object(self.alloc(FoundationObject::String(state.password)))
+                FoundationValue::Object(
+                    self.alloc(FoundationObject::String(state.password)),
+                )
             } else {
                 FoundationValue::Null
             }),
             "hasPassword" => Ok(FoundationValue::Bool(state.has_password)),
             "persistence" => Ok(FoundationValue::Int(state.persistence)),
-            "certificates" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(state.certificates))))
-            }
+            "certificates" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(state.certificates)),
+            )),
             "identity" => Ok(FoundationValue::Null),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCredential(other_state)) => {
+                        state.user == other_state.user
+                            && state.has_password == other_state.has_password
+                            && (!state.has_password
+                                || state.password == other_state.password)
+                            && state.persistence == other_state.persistence
+                            && state.certificates == other_state.certificates
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for byte in state.user.bytes() {
+                    hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                }
+                if state.has_password {
+                    for byte in state.password.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                hash = (hash ^ state.persistence).wrapping_mul(1099511628211);
+                for id in &state.certificates {
+                    hash = (hash ^ id.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlCredential(state)),
+            )),
+            // Description never carries the password.
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLCredential: {:#x}> {{ user: {}, hasPassword: {}, persistence: {} }}",
+                receiver.0, state.user, state.has_password, state.persistence
+            )))),
             _ => Err(no_method("NSURLCredential", selector)),
         }
     }
@@ -48000,7 +58449,25 @@ impl FoundationRuntime {
     ) -> FResult {
         match selector {
             "credentialsForProtectionSpace:" => {
-                let space = a_obj(args, 0, selector)?;
+                // Gate widening 100. Credentials and
+                // defaults are real values held
+                // in-process keyed by protection
+                // space equality and credential user.
+                // A nil or non-NSURLProtectionSpace
+                // space, a nil or non-NSURLCredential
+                // credential (nil only clears the
+                // default), or non-dictionary remove
+                // options raises
+                // NSInvalidArgumentException; nothing
+                // is coerced.
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let credentials = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.credentials.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -48022,8 +58489,22 @@ impl FoundationRuntime {
                 })))
             }
             "setCredential:forProtectionSpace:" => {
-                let credential = a_obj(args, 0, selector)?;
-                let space = a_obj(args, 1, selector)?;
+                let credential = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlCredential(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage credential must be an NSURLCredential",
+                ))?;
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let user = match self.objects.get(&credential) {
                     Some(FoundationObject::UrlCredential(state)) => state.user.clone(),
                     _ => String::new(),
@@ -48052,8 +58533,34 @@ impl FoundationRuntime {
             }
             "removeCredential:forProtectionSpace:"
             | "removeCredential:forProtectionSpace:options:" => {
-                let credential = a_obj(args, 0, selector)?;
-                let space = a_obj(args, 1, selector)?;
+                let credential = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlCredential(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage credential must be an NSURLCredential",
+                ))?;
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
+                if selector == "removeCredential:forProtectionSpace:options:" {
+                    if let Some(options) = a_opt_obj(args, 2) {
+                        if !matches!(
+                            self.objects.get(&options),
+                            Some(FoundationObject::Dictionary { .. })
+                        ) {
+                            return Err(provider_invalid(
+                                "NSURLCredentialStorage options must be an NSDictionary",
+                            ));
+                        }
+                    }
+                }
                 let existing = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.credentials.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -48074,7 +58581,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "defaultCredentialForProtectionSpace:" => {
-                let space = a_obj(args, 0, selector)?;
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let defaults = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.defaults.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -48087,8 +58601,24 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Null)
             }
             "setDefaultCredential:forProtectionSpace:" => {
-                let credential = a_opt_obj(args, 0);
-                let space = a_obj(args, 1, selector)?;
+                let credential = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredential(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLCredentialStorage credential must be an NSURLCredential",
+                    )),
+                    None => None,
+                };
+                let space = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCredentialStorage protectionSpace must be an NSURLProtectionSpace",
+                ))?;
                 let existing = match self.objects.get(&receiver) {
                     Some(FoundationObject::UrlCredentialStorage(state)) => state.defaults.clone(),
                     _ => return Err(missing("NSURLCredentialStorage")),
@@ -48144,8 +58674,124 @@ impl FoundationRuntime {
                     mutable: false,
                 })))
             }
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCredentialStorage(other_state)) => {
+                        state.credentials == other_state.credentials
+                            && state.defaults == other_state.defaults
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for (space, credential) in
+                    state.credentials.iter().chain(state.defaults.iter())
+                {
+                    for part in [space.0 as i64, credential.0 as i64] {
+                        hash = (hash ^ part).wrapping_mul(1099511628211);
+                    }
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredentialStorage(state)),
+                ))
+            }
+            "description" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCredentialStorage(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCredentialStorage")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLCredentialStorage: {:#x}> {{ credentials: {}, defaults: {} }}",
+                    receiver.0,
+                    state.credentials.len(),
+                    state.defaults.len(),
+                ))))
+            }
             _ => Err(no_method("NSURLCredentialStorage", selector)),
         }
+    }
+
+    fn protection_space_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+        what: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index).ok_or_else(|| {
+            provider_invalid(&format!(
+                "NSURLProtectionSpace {what} must be an NSString"
+            ))
+        })?;
+        self.string_of(id, selector).map_err(|_| {
+            provider_invalid(&format!(
+                "NSURLProtectionSpace {what} must be an NSString"
+            ))
+        })
+    }
+
+    fn protection_space_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+        proxy: bool,
+    ) -> Result<UrlProtectionSpaceState, FoundationError> {
+        // Gate widening 98. Host, port, protocol or
+        // proxy type, realm and authentication method
+        // are real values held in-process. A nil or
+        // non-string host, protocol, proxy type or
+        // authentication method, a non-string realm,
+        // or a port outside 0-65535 raises
+        // NSInvalidArgumentException; nothing is
+        // coerced. A nil realm is no realm.
+        let host = self.protection_space_string(args, 0, selector, "host")?;
+        let port = a_int(args, 1, selector)?;
+        if !(0..=65535).contains(&port) {
+            return Err(provider_invalid(
+                "NSURLProtectionSpace port is not a valid port",
+            ));
+        }
+        let kind = self.protection_space_string(
+            args,
+            2,
+            selector,
+            if proxy { "proxy type" } else { "protocol" },
+        )?;
+        let realm = match a_opt_obj(args, 3) {
+            Some(_) => Some(
+                self.protection_space_string(args, 3, selector, "realm")?,
+            ),
+            None => None,
+        };
+        let method =
+            self.protection_space_string(args, 4, selector, "authenticationMethod")?;
+        Ok(UrlProtectionSpaceState {
+            host,
+            port,
+            protocol: if proxy { String::new() } else { kind.clone() },
+            realm,
+            method,
+            proxy_type: if proxy { Some(kind) } else { None },
+        })
     }
 
     fn protection_space_send(
@@ -48159,43 +58805,18 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLProtectionSpace")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithHost:port:protocol:realm:authenticationMethod:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let port = a_int(args, 1, selector)?;
-                let protocol = self.string_of(a_obj(args, 2, selector)?, selector)?;
-                let realm = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let method = self.string_of(a_obj(args, 4, selector)?, selector)?;
+                let next = self.protection_space_state(args, selector, false)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlProtectionSpace(UrlProtectionSpaceState {
-                        host,
-                        port,
-                        protocol,
-                        realm,
-                        method,
-                        proxy_type: None,
-                    });
+                    *slot = FoundationObject::UrlProtectionSpace(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithProxyHost:port:type:realm:authenticationMethod:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let port = a_int(args, 1, selector)?;
-                let proxy_type = self.string_of(a_obj(args, 2, selector)?, selector)?;
-                let realm = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let method = self.string_of(a_obj(args, 4, selector)?, selector)?;
+                let next = self.protection_space_state(args, selector, true)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlProtectionSpace(UrlProtectionSpaceState {
-                        host,
-                        port,
-                        protocol: String::new(),
-                        realm,
-                        method,
-                        proxy_type: Some(proxy_type),
-                    });
+                    *slot = FoundationObject::UrlProtectionSpace(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -48212,13 +58833,58 @@ impl FoundationRuntime {
             }
             "isProxy" => Ok(FoundationValue::Bool(state.proxy_type.is_some())),
             "proxyType" => Ok(opt_string_value(self, state.proxy_type)),
-            "receivesCredentialSecurely" => {
-                Ok(FoundationValue::Bool(state.protocol == "https"))
-            }
+            // Secure only over https (direct or proxy);
+            // plain http/ftp/socks spaces are not.
+            "receivesCredentialSecurely" => Ok(FoundationValue::Bool(
+                state.protocol == "https"
+                    || state.proxy_type.as_deref() == Some("https"),
+            )),
+            // No SecTrust model: serverTrust is nil and
+            // distinguishedNames is a fresh empty array.
             "serverTrust" => Ok(FoundationValue::Null),
             "distinguishedNames" => {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlProtectionSpace(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [
+                    state.host.as_str(),
+                    state.protocol.as_str(),
+                    state.realm.as_deref().unwrap_or(""),
+                    state.method.as_str(),
+                    state.proxy_type.as_deref().unwrap_or(""),
+                ] {
+                    for byte in part.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                    hash = (hash ^ 0xff).wrapping_mul(1099511628211);
+                }
+                hash = (hash ^ state.port).wrapping_mul(1099511628211);
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlProtectionSpace(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLProtectionSpace: {:#x}> {{ host: {}, port: {}, protocol: {}, realm: {}, authenticationMethod: {}, isProxy: {} }}",
+                receiver.0,
+                state.host,
+                state.port,
+                if state.proxy_type.is_some() { "(null)".to_string() } else { state.protocol.clone() },
+                state.realm.as_deref().unwrap_or("(null)"),
+                state.method,
+                state.proxy_type.is_some()
+            )))),
             _ => Err(no_method("NSURLProtectionSpace", selector)),
         }
     }
@@ -48234,16 +58900,72 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLAuthenticationChallenge")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:" => {
-                let space = a_obj(args, 0, selector)?;
-                let proposed = a_opt_obj(args, 1);
+                // Gate widening 99. Protection space,
+                // proposed credential, failure count,
+                // failure response and error are real
+                // values held in-process. A nil or
+                // non-NSURLProtectionSpace space, a
+                // non-NSURLCredential proposed
+                // credential, a negative failure count,
+                // a non-NSURLResponse failure response
+                // or a non-NSError error raises
+                // NSInvalidArgumentException; nothing
+                // is coerced. Nil proposed credential,
+                // failure response and error are held
+                // as none. The sender argument is not
+                // retained; sender answers a fresh
+                // sender object whose decisions land
+                // on this challenge.
+                let space = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlProtectionSpace(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLAuthenticationChallenge protectionSpace must be an NSURLProtectionSpace",
+                ))?;
+                let proposed = match a_opt_obj(args, 1) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlCredential(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge proposedCredential must be an NSURLCredential",
+                    )),
+                    None => None,
+                };
                 let failures = a_int(args, 2, selector)?;
-                let failure_response = a_opt_obj(args, 3);
-                let error = a_opt_obj(args, 4);
+                if failures < 0 {
+                    return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge previousFailureCount must not be negative",
+                    ));
+                }
+                let failure_response = match a_opt_obj(args, 3) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlResponse(_))
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge failureResponse must be an NSURLResponse",
+                    )),
+                    None => None,
+                };
+                let error = match a_opt_obj(args, 4) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Error { .. })
+                    ) => Some(id),
+                    Some(_) => return Err(provider_invalid(
+                        "NSURLAuthenticationChallenge error must be an NSError",
+                    )),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlAuthenticationChallenge(
                         UrlAuthenticationChallengeState {
-                            protection_space: space,
+                            protection_space: Some(space),
                             credential: None,
                             proposed_credential: proposed,
                             previous_failures: failures,
@@ -48255,7 +58977,10 @@ impl FoundationRuntime {
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "protectionSpace" => Ok(FoundationValue::Object(state.protection_space)),
+            "protectionSpace" => Ok(match state.protection_space {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
             "proposedCredential" => Ok(match state.proposed_credential {
                 Some(id) => FoundationValue::Object(id),
                 None => FoundationValue::Null,
@@ -48273,6 +58998,52 @@ impl FoundationRuntime {
                 addr: receiver.0,
                 class: "NSURLAuthenticationChallengeSender".to_string(),
             }))),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlAuthenticationChallenge(other_state)) => {
+                        state.protection_space == other_state.protection_space
+                            && state.proposed_credential
+                                == other_state.proposed_credential
+                            && state.previous_failures
+                                == other_state.previous_failures
+                            && state.failure_response
+                                == other_state.failure_response
+                            && state.error == other_state.error
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [
+                    state.protection_space.map(|id| id.0 as i64).unwrap_or(0),
+                    state.proposed_credential.map(|id| id.0 as i64).unwrap_or(0),
+                    state.previous_failures,
+                    state.failure_response.map(|id| id.0 as i64).unwrap_or(0),
+                    state.error.map(|id| id.0 as i64).unwrap_or(0),
+                ] {
+                    hash = (hash ^ part).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlAuthenticationChallenge(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLAuthenticationChallenge: {:#x}> {{ protectionSpace: {}, previousFailureCount: {}, proposedCredential: {}, failureResponse: {}, error: {} }}",
+                receiver.0,
+                state.protection_space.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.previous_failures,
+                state.proposed_credential.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.failure_response.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+                state.error.map(|id| format!("{:#x}", id.0))
+                    .unwrap_or_else(|| "(null)".to_string()),
+            )))),
             _ => Err(no_method("NSURLAuthenticationChallenge", selector)),
         }
     }
@@ -48325,13 +59096,24 @@ impl FoundationRuntime {
         &mut self,
         selector: &str,
         receiver: ObjectId,
-        _args: &[FoundationValue],
+        args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 103. Task interval, redirect
+        // count and transaction metrics are real
+        // values held in-process, recorded by the
+        // session when a task finishes; there is no
+        // public initializer or setter taking values,
+        // so no argument is accepted or coerced here.
+        // Plain init holds a zero interval, zero
+        // redirects and no transactions. The interval
+        // and the transaction array are fresh objects
+        // each call over the held values.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::TaskMetrics(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionTaskMetrics")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "taskInterval" => Ok(FoundationValue::Object(self.alloc(
                 FoundationObject::DateInterval {
                     start: state.task_interval_start,
@@ -48342,6 +59124,39 @@ impl FoundationRuntime {
             "transactionMetrics" => {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(state.transactions))))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::TaskMetrics(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for value in [
+                    state.task_interval_start.to_bits() as i64,
+                    state.task_interval_duration.to_bits() as i64,
+                    state.redirect_count,
+                ] {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                }
+                for id in &state.transactions {
+                    hash = (hash ^ id.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TaskMetrics(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionTaskMetrics: {:#x}> {{ redirectCount: {}, transactions: {} }}",
+                receiver.0,
+                state.redirect_count,
+                state.transactions.len(),
+            )))),
             _ => Err(no_method("NSURLSessionTaskMetrics", selector)),
         }
     }
@@ -48350,8 +59165,20 @@ impl FoundationRuntime {
         &mut self,
         selector: &str,
         receiver: ObjectId,
-        _args: &[FoundationValue],
+        args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 104. Request, response,
+        // protocol name, phase dates, fetch type,
+        // connection flags and byte counts are real
+        // values held in-process, recorded by the
+        // session for one transaction; there is no
+        // public initializer or setter taking
+        // values, so no argument is accepted or
+        // coerced here. Plain init holds no request
+        // or response, no protocol name, no phase
+        // dates, fetch type 0, all flags false and
+        // zero byte counts. Phase dates are fresh
+        // objects each call over the held values.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::TransactionMetrics(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionTaskTransactionMetrics")),
@@ -48361,6 +59188,7 @@ impl FoundationRuntime {
             None => FoundationValue::Null,
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "request" => Ok(match state.request {
                 Some(id) => FoundationValue::Object(id),
                 None => FoundationValue::Null,
@@ -48402,6 +59230,69 @@ impl FoundationRuntime {
             "responseBodyBytesAfterDecoding" => {
                 Ok(FoundationValue::Int(state.response_body_bytes_after_decoding))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::TransactionMetrics(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |value: i64| {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                };
+                mix(state.request.map(|id| id.0 as i64).unwrap_or(0));
+                mix(state.response.map(|id| id.0 as i64).unwrap_or(0));
+                for byte in state.protocol_name.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for value in [
+                    state.fetch_start,
+                    state.domain_lookup_start,
+                    state.domain_lookup_end,
+                    state.connect_start,
+                    state.connect_end,
+                    state.secure_start,
+                    state.secure_end,
+                    state.request_start,
+                    state.request_end,
+                    state.response_start,
+                    state.response_end,
+                ] {
+                    mix(value.map(|v| v.to_bits() as i64).unwrap_or(0));
+                }
+                for value in [
+                    state.resource_fetch_type,
+                    state.is_proxy as i64,
+                    state.is_reused as i64,
+                    state.is_multipath as i64,
+                    state.is_cellular as i64,
+                    state.is_expensive as i64,
+                    state.is_constrained as i64,
+                    state.request_header_bytes_sent,
+                    state.request_body_bytes_sent,
+                    state.request_body_bytes_before_encoding,
+                    state.response_header_bytes_received,
+                    state.response_body_bytes_received,
+                    state.response_body_bytes_after_decoding,
+                ] {
+                    mix(value);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TransactionMetrics(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionTaskTransactionMetrics: {:#x}> {{ protocol: {}, fetchType: {} }}",
+                receiver.0,
+                state.protocol_name.as_deref().unwrap_or("none"),
+                state.resource_fetch_type,
+            )))),
             _ => Err(no_method("NSURLSessionTaskTransactionMetrics", selector)),
         }
     }
@@ -48412,9 +59303,23 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 102. Type and payload are
+        // real values held in-process: kind 0 holds
+        // NSData, kind 1 holds a string, and the
+        // other payload answers nil. A nil or
+        // non-NSData data argument or a nil or
+        // non-string string argument raises
+        // NSInvalidArgumentException; nothing is
+        // coerced. Plain init is a data message with
+        // no payload.
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithData:" => {
-                let data = a_obj(args, 0, selector)?;
+                let data = a_opt_obj(args, 0)
+                    .filter(|id| self.data_value(*id).is_some())
+                    .ok_or_else(|| provider_invalid(
+                        "NSURLSessionWebSocketMessage data must be an NSData",
+                    ))?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::WebSocketMessage {
                         kind: 0,
@@ -48425,7 +59330,16 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithString:" => {
-                let string = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let string = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionWebSocketMessage string must be an NSString",
+                        )
+                    })?,
+                    None => return Err(provider_invalid(
+                        "NSURLSessionWebSocketMessage string must be an NSString",
+                    )),
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::WebSocketMessage {
                         kind: 1,
@@ -48459,7 +59373,121 @@ impl FoundationRuntime {
                 };
                 Ok(opt_string_value(self, string))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                let bytes = data.and_then(|id| self.data_value(id));
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::WebSocketMessage {
+                        kind: other_kind,
+                        data: other_data,
+                        string: other_string,
+                    }) => {
+                        kind == *other_kind
+                            && string == *other_string
+                            && bytes
+                                == other_data.and_then(|id| self.data_value(id))
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                hash = (hash ^ kind).wrapping_mul(1099511628211);
+                if let Some(bytes) = data.and_then(|id| self.data_value(id)) {
+                    for byte in bytes {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                if let Some(string) = string {
+                    for byte in string.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let (kind, data, string) = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, data, string }) => {
+                        (*kind, *data, string.clone())
+                    }
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::WebSocketMessage { kind, data, string },
+                )))
+            }
+            "description" => {
+                let kind = match self.objects.get(&receiver) {
+                    Some(FoundationObject::WebSocketMessage { kind, .. }) => *kind,
+                    _ => return Err(missing("NSURLSessionWebSocketMessage")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLSessionWebSocketMessage: {:#x}> {{ type: {} }}",
+                    receiver.0, kind,
+                ))))
+            }
             _ => Err(no_method("NSURLSessionWebSocketMessage", selector)),
+        }
+    }
+
+    fn protocol_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLProtocol request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn protocol_task_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlSessionTask(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLProtocol task must be an NSURLSessionTask",
+            )),
+        }
+    }
+
+    fn protocol_key_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid("NSURLProtocol key must be an NSString")
+            }),
+            None => Err(provider_invalid(
+                "NSURLProtocol key must be an NSString",
+            )),
         }
     }
 
@@ -48469,51 +59497,524 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 108. Request, cached
+        // response, client and task are real values
+        // held in-process. Plain init holds none. A
+        // nil or non-NSURLRequest request, a nil or
+        // non-NSURLSessionTask task, or a non-nil
+        // non-NSCachedURLResponse cached response
+        // raises NSInvalidArgumentException and the
+        // old values stay; nil cached response is
+        // held as none. Equality and hash are by
+        // identity; there is no copy.
+        let (request, cached, client_addr, task) = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlProtocol {
+                request,
+                cached,
+                client_addr,
+                task,
+            }) => (*request, *cached, *client_addr, *task),
+            _ => return Err(missing("NSURLProtocol")),
+        };
+        let cached_arg = |this: &Self| -> Result<Option<ObjectId>, FoundationError> {
+            match a_opt_obj(args, 1) {
+                Some(id) if matches!(
+                    this.objects.get(&id),
+                    Some(FoundationObject::CachedUrlResponse(_))
+                ) => Ok(Some(id)),
+                Some(_) => Err(provider_invalid(
+                    "NSURLProtocol cachedResponse must be an NSCachedURLResponse",
+                )),
+                None => Ok(None),
+            }
+        };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLProtocol: {:#x}> {{ request: {}, cachedResponse: {}, task: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                if cached.is_some() { "set" } else { "none" },
+                if task.is_some() { "set" } else { "none" },
+            )))),
             "initWithRequest:cachedResponse:client:" => {
-                let request = a_opt_obj(args, 0);
-                let cached = a_opt_obj(args, 1);
+                let request = self.protocol_request_arg(args, 0)?;
+                let cached = cached_arg(self)?;
                 let client = a_addr(args, 2);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlProtocol {
+                        request: Some(request),
+                        cached,
+                        client_addr: client,
+                        task: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTask:cachedResponse:client:" => {
+                let task = self.protocol_task_arg(args, 0)?;
+                let cached = cached_arg(self)?;
+                let client = a_addr(args, 2);
+                let request = match self.objects.get(&task) {
+                    Some(FoundationObject::UrlSessionTask(state)) => state.request,
+                    _ => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlProtocol {
                         request,
                         cached,
                         client_addr: client,
+                        task: Some(task),
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "request" => {
-                let request = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { request, .. }) => *request,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(match request {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "cachedResponse" => {
-                let cached = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { cached, .. }) => *cached,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(match cached {
-                    Some(id) => FoundationValue::Object(id),
-                    None => FoundationValue::Null,
-                })
-            }
-            "client" => {
-                let client = match self.objects.get(&receiver) {
-                    Some(FoundationObject::UrlProtocol { client_addr, .. }) => *client_addr,
-                    _ => return Err(missing("NSURLProtocol")),
-                };
-                Ok(FoundationValue::GuestAddr(client))
-            }
+            "request" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "cachedResponse" => Ok(match cached {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "client" => Ok(FoundationValue::GuestAddr(client_addr)),
+            "task" => Ok(match task {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
             "startLoading" | "stopLoading" => Ok(FoundationValue::Void),
             _ => Err(no_method("NSURLProtocol", selector)),
         }
     }
+
+    fn connection_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLConnection request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn connection_queue_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        nil_ok: bool,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::OperationQueue(_))
+            ) => Ok(Some(id)),
+            None if nil_ok => Ok(None),
+            _ => Err(provider_invalid(
+                "NSURLConnection queue must be an NSOperationQueue",
+            )),
+        }
+    }
+
+    fn url_connection_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 109. Request, delegate,
+        // delegate queue, start/cancel state and
+        // scheduled modes held in-process; plain
+        // init holds none and is not started. No
+        // loading happens. Bad request, queue,
+        // run loop or mode raises
+        // NSInvalidArgumentException and old
+        // values stay. Identity equality, no copy.
+        let (request, started, cancelled, modes) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::UrlConnection {
+                    request, started, cancelled, modes, ..
+                }) => (*request, *started, *cancelled, modes.clone()),
+                _ => return Err(missing("NSURLConnection")),
+            };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLConnection: {:#x}> {{ request: {}, started: {}, cancelled: {}, modes: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                started, cancelled, modes.len(),
+            )))),
+            "initWithRequest:delegate:"
+            | "initWithRequest:delegate:startImmediately:" => {
+                let request = self.connection_request_arg(args, 0)?;
+                let delegate = a_addr(args, 1);
+                let start = if selector.ends_with("startImmediately:") {
+                    a_bool(args, 2, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLConnection startImmediately must be a BOOL",
+                        )
+                    })?
+                } else {
+                    true
+                };
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlConnection {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        delegate_queue: None,
+                        started: start,
+                        cancelled: false,
+                        modes: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "originalRequest" | "currentRequest" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "start" => {
+                if let Some(FoundationObject::UrlConnection {
+                    started, cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if !*cancelled {
+                        *started = true;
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::UrlConnection {
+                    started, cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *started = false;
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:"
+            | "unscheduleFromRunLoop:forMode:" => {
+                if a_opt_obj(args, 0).is_none()
+                    && a_addr(args, 0) == 0
+                {
+                    return Err(provider_invalid(
+                        "NSURLConnection run loop must not be nil",
+                    ));
+                }
+                let mode = match a_opt_obj(args, 1) {
+                    Some(id) => self.string_of(id, selector)
+                        .map_err(|_| provider_invalid(
+                            "NSURLConnection mode must be an NSString",
+                        ))?,
+                    None => return Err(provider_invalid(
+                        "NSURLConnection mode must be an NSString",
+                    )),
+                };
+                if let Some(FoundationObject::UrlConnection {
+                    modes, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if selector.starts_with("schedule") {
+                        if !modes.contains(&mode) {
+                            modes.push(mode);
+                        }
+                    } else {
+                        modes.retain(|m| m != &mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setDelegateQueue:" => {
+                let queue = self.connection_queue_arg(args, 0, true)?;
+                if let Some(FoundationObject::UrlConnection {
+                    delegate_queue, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *delegate_queue = queue;
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLConnection", selector)),
+        }
+    }
+    fn download_string_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => self.string_of(id, selector).map_err(|_| {
+                provider_invalid(
+                    "NSURLDownload argument must be an NSString",
+                )
+            }),
+            None => Err(provider_invalid(
+                "NSURLDownload argument must be an NSString",
+            )),
+        }
+    }
+
+    fn url_download_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 110. Request, delegate,
+        // resume data, destination, overwrite and
+        // deletes-file-upon-failure flags and
+        // cancel state held in-process; plain
+        // init holds none and deletes on failure.
+        // No download happens and no delegate
+        // callback fires. A nil or
+        // non-NSURLRequest request, nil or
+        // non-NSData resume data, or a nil,
+        // non-string or empty path raises
+        // NSInvalidArgumentException and old
+        // values stay. Identity equality, no copy.
+        let (request, resume_data, destination,
+             allow_overwrite, deletes, cancelled) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::UrlDownload {
+                    request, resume_data, destination,
+                    allow_overwrite,
+                    deletes_file_upon_failure, cancelled, ..
+                }) => (*request, *resume_data,
+                       destination.clone(), *allow_overwrite,
+                       *deletes_file_upon_failure, *cancelled),
+                _ => return Err(missing("NSURLDownload")),
+            };
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLDownload: {:#x}> {{ request: {}, resumeData: {}, destination: {}, allowOverwrite: {}, deletesFileUponFailure: {}, cancelled: {} }}",
+                receiver.0,
+                if request.is_some() { "set" } else { "none" },
+                if resume_data.is_some() { "set" } else { "none" },
+                destination.as_deref().unwrap_or("none"),
+                allow_overwrite, deletes, cancelled,
+            )))),
+            "initWithRequest:delegate:" => {
+                let request = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlRequest(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSURLDownload request must be an NSURLRequest",
+                    )),
+                };
+                let delegate = a_addr(args, 1);
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlDownload {
+                        request: Some(request),
+                        delegate_addr: delegate,
+                        resume_data: None,
+                        destination: None,
+                        allow_overwrite: false,
+                        deletes_file_upon_failure: true,
+                        cancelled: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithResumeData:delegate:path:" => {
+                let resume_data = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Data(_))
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSURLDownload resumeData must be an NSData",
+                    )),
+                };
+                let delegate = a_addr(args, 1);
+                let path = self.download_string_arg(args, 2, selector)?;
+                if path.is_empty() {
+                    return Err(provider_invalid(
+                        "NSURLDownload path must not be empty",
+                    ));
+                }
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlDownload {
+                        request: None,
+                        delegate_addr: delegate,
+                        resume_data: Some(resume_data),
+                        destination: Some(path),
+                        allow_overwrite: false,
+                        deletes_file_upon_failure: true,
+                        cancelled: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "request" => Ok(match request {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "resumeData" => Ok(match resume_data {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setDestination:allowOverwrite:" => {
+                let path = self.download_string_arg(args, 0, selector)?;
+                if path.is_empty() {
+                    return Err(provider_invalid(
+                        "NSURLDownload path must not be empty",
+                    ));
+                }
+                let overwrite = a_bool(args, 1, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSURLDownload allowOverwrite must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::UrlDownload {
+                    destination, allow_overwrite, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *destination = Some(path);
+                    *allow_overwrite = overwrite;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "deletesFileUponFailure" => {
+                Ok(FoundationValue::Bool(deletes))
+            }
+            "setDeletesFileUponFailure:" => {
+                let value = a_bool(args, 0, selector).map_err(|_| {
+                    provider_invalid(
+                        "NSURLDownload deletesFileUponFailure must be a BOOL",
+                    )
+                })?;
+                if let Some(FoundationObject::UrlDownload {
+                    deletes_file_upon_failure, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *deletes_file_upon_failure = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancel" => {
+                if let Some(FoundationObject::UrlDownload {
+                    cancelled, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *cancelled = true;
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLDownload", selector)),
+        }
+    }
+
+}
+
+
+/// NSInvalidArgumentException for a bad cookie argument.
+pub(crate) fn cookie_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// RFC 6265 cookie-name token: no separators or controls.
+pub(crate) fn cookie_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c))
+}
+
+pub(crate) fn cookie_valid_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+/// Same-site approximation: the registrable domain (last
+/// two labels) matches; IP hosts must be identical.
+pub(crate) fn cookie_same_site(a: &str, b: &str) -> bool {
+    let a = a.to_lowercase();
+    let b = b.to_lowercase();
+    if a == b {
+        return true;
+    }
+    let registrable = |host: &str| {
+        let labels: Vec<&str> = host.split('.').collect();
+        if labels.len() <= 2
+            || labels
+                .iter()
+                .all(|l| l.chars().all(|c| c.is_ascii_digit()))
+        {
+            host.to_string()
+        } else {
+            labels[labels.len() - 2..].join(".")
+        }
+    };
+    registrable(&a) == registrable(&b)
+}
+
+pub(crate) fn cookie_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+pub(crate) fn cookie_unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub(crate) fn cookie_default_path(path: &str) -> String {
@@ -48854,6 +60355,7 @@ impl FoundationRuntime {
                 },
             };
             self.pending_blocks.push(PendingBlock {
+                ordered: Vec::new(),
                 block: state.completion,
                 objects: vec![first, response_id, error_id],
                 ints: Vec::new(),
@@ -48927,7 +60429,7 @@ impl FoundationRuntime {
         }));
         self.alloc(FoundationObject::UrlAuthenticationChallenge(
             UrlAuthenticationChallengeState {
-                protection_space: space,
+                protection_space: Some(space),
                 credential: None,
                 proposed_credential: None,
                 previous_failures,
@@ -48963,20 +60465,139 @@ impl FoundationRuntime {
         self.resolve_path(path).map(|p| p.is_dir()).unwrap_or(false)
     }
 
+    /// Guest read:maxLength: semantics: an unopened,
+    /// closed or errored stream answers -1 through the
+    /// bridge with streamError set; end of data answers 0
+    /// and moves the status to NSStreamStatusAtEnd with
+    /// NSStreamEventEndEncountered for a scheduled
+    /// delegate. A bound input with no bytes yet and a
+    /// live writer answers 0 without ending.
     pub fn stream_read_bytes(
         &mut self,
         stream: ObjectId,
         max_length: usize,
     ) -> Result<Vec<u8>, FoundationError> {
-        self.stream_read(stream, max_length)
+        let state = self.stream_state(stream)?;
+        if state.status == 5 {
+            return Ok(Vec::new());
+        }
+        if !matches!(state.status, 2 | 3) {
+            self.stream_fail(stream, 0, "The stream is not open for reading.", false);
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 0,
+                description: "stream is not open for reading".to_string(),
+            });
+        }
+        if max_length == 0 {
+            return Ok(Vec::new());
+        }
+        match self.stream_read(stream, max_length) {
+            Ok(bytes) => {
+                if bytes.is_empty() {
+                    let ended = match &state.kind {
+                        StreamKind::BoundInput { closed, .. } => *closed,
+                        StreamKind::InputData { .. }
+                        | StreamKind::InputFile { .. } => true,
+                        _ => false,
+                    };
+                    if ended {
+                        if let Some(FoundationObject::Stream(state)) =
+                            self.objects.get_mut(&stream)
+                        {
+                            state.status = 5; // NSStreamStatusAtEnd
+                        }
+                        self.queue_stream_event(stream, 16);
+                    }
+                }
+                Ok(bytes)
+            }
+            Err(e) => {
+                let (code, description) = match &e {
+                    FoundationError::Cocoa { code, description, .. } => {
+                        (*code, description.clone())
+                    }
+                    other => (0, format!("{other:?}")),
+                };
+                self.stream_fail(stream, code, &description, true);
+                Err(e)
+            }
+        }
     }
 
+    /// Guest write:maxLength: semantics: an unopened,
+    /// closed or errored stream answers -1 through the
+    /// bridge with streamError set; a full buffer or
+    /// bound pair answers a short count (0 when full).
     pub fn stream_write_bytes(
         &mut self,
         stream: ObjectId,
         bytes: &[u8],
     ) -> Result<i64, FoundationError> {
-        self.stream_write(stream, bytes)
+        let state = self.stream_state(stream)?;
+        if !matches!(state.status, 2 | 4) {
+            self.stream_fail(stream, 0, "The stream is not open for writing.", false);
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 0,
+                description: "stream is not open for writing".to_string(),
+            });
+        }
+        match self.stream_write(stream, bytes) {
+            Ok(count) => Ok(count),
+            Err(e) => {
+                let (code, description) = match &e {
+                    FoundationError::Cocoa { code, description, .. } => {
+                        (*code, description.clone())
+                    }
+                    other => (0, format!("{other:?}")),
+                };
+                self.stream_fail(stream, code, &description, true);
+                Err(e)
+            }
+        }
+    }
+
+    /// The bound input/output pair for
+    /// getBoundStreamsWithBufferSize:inputStream:outputStream:.
+    /// Writes land in the input side up to the buffer size
+    /// of unread bytes; closing the output ends the input
+    /// after the buffered bytes drain.
+    pub fn make_bound_streams(&mut self, capacity: usize) -> (ObjectId, ObjectId) {
+        let input = self.stream_alloc(StreamKind::BoundInput {
+            data: Vec::new(),
+            offset: 0,
+            closed: false,
+        });
+        let output = self.stream_alloc(StreamKind::BoundOutput {
+            peer: input,
+            capacity: capacity.max(1),
+        });
+        (input, output)
+    }
+
+    /// (guest address, bytes written, capacity) of a
+    /// buffer output stream, for the bridge to copy each
+    /// write into guest memory.
+    pub fn stream_buffer_info(&self, id: ObjectId) -> Option<(u64, usize, usize)> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::Stream(state)) => match &state.kind {
+                StreamKind::OutputBuffer { addr, capacity, written } => {
+                    Some((*addr, *written, *capacity))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Bridge hook: a host stream connection failed.
+    pub fn stream_mark_error(&mut self, id: ObjectId, code: i64, description: &str) {
+        self.stream_fail(id, code, description, true);
+    }
+
+    pub fn take_pending_stream_events(&mut self) -> Vec<PendingStreamEvent> {
+        std::mem::take(&mut self.pending_stream_events)
     }
 
     /// Start and length of the calendar unit containing `date`,
@@ -49197,15 +60818,23 @@ impl FoundationRuntime {
         out
     }
 
-    /// Remaining bytes of a data input stream, for getBuffer:.
+    /// Remaining bytes of an open data input stream, for
+    /// getBuffer:length:; None when unopened, at end, or
+    /// not a data stream.
     pub fn stream_buffer_bytes(&self, id: ObjectId) -> Option<Vec<u8>> {
         match self.objects.get(&id) {
-            Some(FoundationObject::Stream(state)) => match &state.kind {
-                StreamKind::InputData { data, offset } => {
-                    Some(data[*offset..].to_vec())
+            Some(FoundationObject::Stream(state))
+                if matches!(state.status, 2 | 3) =>
+            {
+                match &state.kind {
+                    StreamKind::InputData { data, offset }
+                        if *offset < data.len() =>
+                    {
+                        Some(data[*offset..].to_vec())
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         }
     }
@@ -49676,4 +61305,2760 @@ impl FoundationRuntime {
         Some(self.alloc(FoundationObject::Url(crate::parse_url(&url))))
     }
 
+}
+
+// ---------------------------------------------------------------------------
+// NSFileWrapper: regular file, directory of child wrappers,
+// or symbolic link, with disk read/write inside the sandbox
+// and a serialized representation that round-trips the tree.
+
+impl FoundationRuntime {
+    fn fw_invalid(selector: &str, what: &str) -> FoundationError {
+        FoundationError::Cocoa {
+            domain: "NSInvalidArgumentException".to_string(),
+            code: 0,
+            description: format!("-[NSFileWrapper {selector}]: {what}"),
+        }
+    }
+
+    fn fw_state(&self, receiver: ObjectId) -> Result<FileWrapperState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => Ok(state.clone()),
+            _ => Err(missing("NSFileWrapper")),
+        }
+    }
+
+    fn fw_set(&mut self, receiver: ObjectId, state: FileWrapperState) {
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::FileWrapper(state);
+        }
+    }
+
+    fn fw_alloc(&mut self, state: FileWrapperState) -> ObjectId {
+        self.alloc(FoundationObject::FileWrapper(state))
+    }
+
+    /// A required NSString argument; nil or a wrong type
+    /// raises NSInvalidArgumentException.
+    fn fw_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires a non-nil string"))?;
+        self.string_value(id)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires NSString"))
+    }
+
+    fn fw_opt_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<Option<String>, FoundationError> {
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) => self
+                .string_value(id)
+                .map(Some)
+                .ok_or_else(|| Self::fw_invalid(selector, "requires NSString or nil")),
+        }
+    }
+
+    fn fw_data(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<Vec<u8>, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires non-nil data"))?;
+        self.data_value(id)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires NSData"))
+    }
+
+    /// The file-system path of a required file URL argument.
+    fn fw_url_path(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index)
+            .ok_or_else(|| Self::fw_invalid(selector, "requires a non-nil URL"))?;
+        let parsed = self
+            .url_parsed(id)
+            .map_err(|_| Self::fw_invalid(selector, "requires NSURL"))?;
+        match parsed.scheme.as_deref() {
+            None | Some("file") => Ok(percent_decode(&parsed.path)),
+            Some(_) => Err(Self::fw_invalid(selector, "requires a file URL")),
+        }
+    }
+
+    fn fw_attr_from_object(
+        &self,
+        id: ObjectId,
+        selector: &str,
+    ) -> Result<FileWrapperAttr, FoundationError> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(s)) | Some(FoundationObject::MutableString(s)) => {
+                Ok(FileWrapperAttr::Str(s.clone()))
+            }
+            Some(FoundationObject::Number(NumberValue::Bool(b))) => {
+                Ok(FileWrapperAttr::Bool(*b))
+            }
+            Some(FoundationObject::Number(NumberValue::Int(n))) => {
+                Ok(FileWrapperAttr::Int(*n))
+            }
+            Some(FoundationObject::Number(NumberValue::UInt(n))) => {
+                Ok(FileWrapperAttr::UInt(*n))
+            }
+            Some(FoundationObject::Number(NumberValue::Double(d))) => {
+                Ok(FileWrapperAttr::Double(*d))
+            }
+            Some(FoundationObject::Date(t)) => Ok(FileWrapperAttr::Date(*t)),
+            Some(FoundationObject::Data(b)) | Some(FoundationObject::MutableData(b)) => {
+                Ok(FileWrapperAttr::Data(b.clone()))
+            }
+            _ => Err(Self::fw_invalid(
+                selector,
+                "file attribute values must be string, number, date or data",
+            )),
+        }
+    }
+
+    fn fw_attr_object(&mut self, attr: &FileWrapperAttr) -> ObjectId {
+        let object = match attr {
+            FileWrapperAttr::Str(s) => FoundationObject::String(s.clone()),
+            FileWrapperAttr::Int(n) => FoundationObject::Number(NumberValue::Int(*n)),
+            FileWrapperAttr::UInt(n) => FoundationObject::Number(NumberValue::UInt(*n)),
+            FileWrapperAttr::Double(d) => {
+                FoundationObject::Number(NumberValue::Double(*d))
+            }
+            FileWrapperAttr::Bool(b) => FoundationObject::Number(NumberValue::Bool(*b)),
+            FileWrapperAttr::Date(t) => FoundationObject::Date(*t),
+            FileWrapperAttr::Data(b) => FoundationObject::Data(b.clone()),
+        };
+        self.alloc(object)
+    }
+
+    /// fileAttributes as a fresh dictionary: the stored
+    /// attributes plus NSFileType, and NSFileSize for a
+    /// regular file, when they are not stored.
+    fn fw_attributes_dict(&mut self, state: &FileWrapperState) -> ObjectId {
+        let mut attrs = state.attributes.clone();
+        if !attrs.iter().any(|(k, _)| k == "NSFileType") {
+            let file_type = match state.kind {
+                2 => "NSFileTypeDirectory",
+                3 => "NSFileTypeSymbolicLink",
+                _ => "NSFileTypeRegular",
+            };
+            attrs.push((
+                "NSFileType".to_string(),
+                FileWrapperAttr::Str(file_type.to_string()),
+            ));
+        }
+        if state.kind == 1 && !attrs.iter().any(|(k, _)| k == "NSFileSize") {
+            attrs.push((
+                "NSFileSize".to_string(),
+                FileWrapperAttr::UInt(state.contents.len() as u64),
+            ));
+        }
+        let mut entries = Vec::new();
+        for (key, value) in &attrs {
+            let key_id = self.nsstring(key);
+            let value_id = self.fw_attr_object(value);
+            entries.push((key_id, value_id));
+        }
+        self.alloc(FoundationObject::Dictionary {
+            entries,
+            mutable: false,
+        })
+    }
+
+    /// True when `target` is `root` or inside its subtree,
+    /// so adding it under `root` would make a cycle.
+    fn fw_contains(&self, root: ObjectId, target: ObjectId, depth: usize) -> bool {
+        if root == target {
+            return true;
+        }
+        if depth > 64 {
+            return false;
+        }
+        match self.objects.get(&root) {
+            Some(FoundationObject::FileWrapper(state)) => state
+                .children
+                .iter()
+                .any(|(_, child)| self.fw_contains(*child, target, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// Insert a child under a uniquified key derived from
+    /// `preferred`: an existing key gains " 2", " 3", ...
+    /// before its extension. Answers the key used and sets
+    /// the child's filename to it.
+    fn fw_add_child(
+        &mut self,
+        receiver: ObjectId,
+        child: ObjectId,
+        preferred: &str,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let state = self.fw_state(receiver)?;
+        if state.kind != 2 {
+            return Err(Self::fw_invalid(
+                selector,
+                "only a directory wrapper can hold children",
+            ));
+        }
+        if self.fw_contains(child, receiver, 0) {
+            return Err(Self::fw_invalid(
+                selector,
+                "adding this wrapper would create a cycle",
+            ));
+        }
+        let base = preferred
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("untitled")
+            .to_string();
+        let mut key = base.clone();
+        let mut suffix = 2;
+        while state.children.iter().any(|(k, _)| *k == key) {
+            key = match base.rfind('.') {
+                Some(dot) if dot > 0 => {
+                    format!("{} {suffix}{}", &base[..dot], &base[dot..])
+                }
+                _ => format!("{base} {suffix}"),
+            };
+            suffix += 1;
+        }
+        if let Some(FoundationObject::FileWrapper(child_state)) =
+            self.objects.get_mut(&child)
+        {
+            child_state.filename = Some(key.clone());
+            if child_state.preferred_filename.is_none() {
+                child_state.preferred_filename = Some(key.clone());
+            }
+        }
+        if let Some(FoundationObject::FileWrapper(parent)) =
+            self.objects.get_mut(&receiver)
+        {
+            parent.children.push((key.clone(), child));
+        }
+        Ok(key)
+    }
+
+    /// Read a host path (already sandbox-resolved) into a
+    /// fresh wrapper state, recursively for directories.
+    /// Symlinks stay links; their targets are recorded as
+    /// written, with a sandbox-absolute target mapped back
+    /// to the guest path.
+    fn fw_read_host(&mut self, host: &Path, guest_name: &str) -> Result<FileWrapperState, FoundationError> {
+        let metadata = std::fs::symlink_metadata(host).map_err(|e| io_error(&e))?;
+        let mut state = FileWrapperState {
+            filename: Some(guest_name.to_string()),
+            preferred_filename: Some(guest_name.to_string()),
+            ..FileWrapperState::default()
+        };
+        if metadata.file_type().is_symlink() {
+            let target = std::fs::read_link(host).map_err(|e| io_error(&e))?;
+            let text = match target.strip_prefix(&self.sandbox_root) {
+                Ok(rel) => format!("/{}", rel.to_string_lossy()),
+                Err(_) => target.to_string_lossy().to_string(),
+            };
+            state.kind = 3;
+            state.symlink_dest = Some(text);
+        } else if metadata.is_dir() {
+            state.kind = 2;
+            let mut names: Vec<String> = Vec::new();
+            for entry in std::fs::read_dir(host).map_err(|e| io_error(&e))? {
+                let entry = entry.map_err(|e| io_error(&e))?;
+                names.push(entry.file_name().to_string_lossy().to_string());
+            }
+            names.sort();
+            for name in names {
+                let child_state = self.fw_read_host(&host.join(&name), &name)?;
+                let child = self.fw_alloc(child_state);
+                state.children.push((name, child));
+            }
+        } else {
+            state.kind = 1;
+            state.contents = std::fs::read(host).map_err(|e| io_error(&e))?;
+        }
+        // Stored attributes from disk, minus the synthesized
+        // type and size the getter supplies anyway.
+        let dict = self.file_attributes_dict(host);
+        if let Ok(entries) = self.dict_entries(dict) {
+            for (key_id, value_id) in entries {
+                if let Some(key) = self.string_value(key_id) {
+                    if key == "NSFileType" || key == "NSFileSize" {
+                        continue;
+                    }
+                    if let Ok(attr) = self.fw_attr_from_object(value_id, "readFromURL:") {
+                        state.attributes.push((key, attr));
+                    }
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    /// Read a guest path into a fresh wrapper state. Bundle
+    /// files read as regular files when the sandbox has no
+    /// such path.
+    fn fw_read_guest(&mut self, path: &str) -> Result<FileWrapperState, FoundationError> {
+        let name = path
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        match self.resolve_path_no_follow(path) {
+            Ok(host) if std::fs::symlink_metadata(&host).is_ok() => {
+                self.fw_read_host(&host, &name)
+            }
+            _ => match self.bundle_files.get(path.trim_start_matches('/')).cloned() {
+                Some(bytes) => Ok(FileWrapperState {
+                    kind: 1,
+                    contents: bytes,
+                    filename: Some(name.clone()),
+                    preferred_filename: Some(name),
+                    ..FileWrapperState::default()
+                }),
+                None => Err(FoundationError::Cocoa {
+                    domain: "NSCocoaErrorDomain".to_string(),
+                    code: 260,
+                    description: format!("no such file: {path}"),
+                }),
+            },
+        }
+    }
+
+    /// Write a wrapper tree to a host path. An existing
+    /// destination of the same shape is replaced; children
+    /// are written under their keys.
+    fn fw_write_host(
+        &self,
+        state: &FileWrapperState,
+        host: &Path,
+        depth: usize,
+    ) -> Result<(), FoundationError> {
+        if depth > 64 {
+            return Err(Self::fw_invalid("writeToURL:", "wrapper tree too deep"));
+        }
+        match state.kind {
+            3 => {
+                let dest = state.symlink_dest.clone().unwrap_or_default();
+                if std::fs::symlink_metadata(host).is_ok() {
+                    if host.is_dir() && !host.is_symlink() {
+                        std::fs::remove_dir_all(host).map_err(|e| io_error(&e))?;
+                    } else {
+                        std::fs::remove_file(host).map_err(|e| io_error(&e))?;
+                    }
+                }
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&dest, host).map_err(|e| io_error(&e))?;
+                #[cfg(not(unix))]
+                std::fs::write(host, dest.as_bytes()).map_err(|e| io_error(&e))?;
+                Ok(())
+            }
+            2 => {
+                if std::fs::symlink_metadata(host)
+                    .map(|m| !m.is_dir() || m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    std::fs::remove_file(host).map_err(|e| io_error(&e))?;
+                }
+                std::fs::create_dir_all(host).map_err(|e| io_error(&e))?;
+                for (key, child) in &state.children {
+                    let child_state = self.fw_state(*child)?;
+                    self.fw_write_host(&child_state, &host.join(key), depth + 1)?;
+                }
+                Ok(())
+            }
+            _ => {
+                if std::fs::symlink_metadata(host)
+                    .map(|m| m.is_dir() && !m.file_type().is_symlink())
+                    .unwrap_or(false)
+                {
+                    std::fs::remove_dir_all(host).map_err(|e| io_error(&e))?;
+                }
+                if let Some(parent) = host.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| io_error(&e))?;
+                }
+                std::fs::write(host, &state.contents).map_err(|e| io_error(&e))
+            }
+        }
+    }
+
+    /// Write to a guest path, honoring the atomic option
+    /// (write beside the destination, then rename over it)
+    /// and name updating (filename follows the destination
+    /// for the wrapper and, recursively, its children).
+    fn fw_write_guest(
+        &mut self,
+        receiver: ObjectId,
+        path: &str,
+        atomic: bool,
+        update_names: bool,
+        selector: &str,
+    ) -> Result<(), FoundationError> {
+        if path.is_empty() || path.ends_with('/') {
+            return Err(FoundationError::Cocoa {
+                domain: "NSCocoaErrorDomain".to_string(),
+                code: 260,
+                description: format!("no destination name in path: {path}"),
+            });
+        }
+        let host = self.resolve_path_intermediates(path)?;
+        let state = self.fw_state(receiver)?;
+        if atomic {
+            let parent = host.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            std::fs::create_dir_all(&parent).map_err(|e| io_error(&e))?;
+            let temp = parent.join(format!(
+                ".fw-atomic-{}-{}",
+                std::process::id(),
+                receiver.0
+            ));
+            let _ = std::fs::remove_dir_all(&temp);
+            let _ = std::fs::remove_file(&temp);
+            self.fw_write_host(&state, &temp, 0)?;
+            if std::fs::symlink_metadata(&host).is_ok() {
+                if host.is_dir() && !host.is_symlink() {
+                    std::fs::remove_dir_all(&host).map_err(|e| io_error(&e))?;
+                } else {
+                    std::fs::remove_file(&host).map_err(|e| io_error(&e))?;
+                }
+            }
+            std::fs::rename(&temp, &host).map_err(|e| io_error(&e))?;
+        } else {
+            self.fw_write_host(&state, &host, 0)?;
+        }
+        if update_names {
+            let name = path.rsplit('/').next().unwrap_or("").to_string();
+            self.fw_update_names(receiver, &name, 0);
+        }
+        let _ = selector;
+        Ok(())
+    }
+
+    fn fw_update_names(&mut self, receiver: ObjectId, name: &str, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        let children = match self.objects.get_mut(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => {
+                state.filename = Some(name.to_string());
+                state.children.clone()
+            }
+            _ => return,
+        };
+        for (key, child) in children {
+            self.fw_update_names(child, &key, depth + 1);
+        }
+    }
+
+    /// True when the wrapper tree matches what is on disk
+    /// at the guest path: kind, regular contents, link
+    /// target, and directory children by key.
+    fn fw_matches_guest(&mut self, receiver: ObjectId, path: &str, depth: usize) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let Ok(state) = self.fw_state(receiver) else {
+            return false;
+        };
+        let Ok(disk) = self.fw_read_guest(path) else {
+            return false;
+        };
+        if state.kind != disk.kind {
+            return false;
+        }
+        match state.kind {
+            1 => state.contents == disk.contents,
+            3 => state.symlink_dest == disk.symlink_dest,
+            _ => {
+                if state.children.len() != disk.children.len() {
+                    return false;
+                }
+                state.children.iter().all(|(key, child)| {
+                    disk.children
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, disk_child)| {
+                            let disk_state = self.fw_state(*disk_child).ok();
+                            match disk_state {
+                                Some(disk_state) => {
+                                    let child_state = self.fw_state(*child).ok();
+                                    match child_state {
+                                        Some(child_state) => {
+                                            child_state.kind == disk_state.kind
+                                                && match child_state.kind {
+                                                    1 => {
+                                                        child_state.contents
+                                                            == disk_state.contents
+                                                    }
+                                                    3 => {
+                                                        child_state.symlink_dest
+                                                            == disk_state.symlink_dest
+                                                    }
+                                                    _ => {
+                                                        // Recurse through a
+                                                        // path join.
+                                                        let joined = format!(
+                                                            "{}/{}",
+                                                            path.trim_end_matches('/'),
+                                                            key
+                                                        );
+                                                        self.fw_matches_guest(
+                                                            *child,
+                                                            &joined,
+                                                            depth + 1,
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                        None => false,
+                                    }
+                                }
+                                None => false,
+                            }
+                        })
+                        .unwrap_or(false)
+                })
+            }
+        }
+    }
+
+    fn fw_serialize(&self, receiver: ObjectId, out: &mut Vec<u8>, depth: usize) {
+        fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+            out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        fn put_opt(out: &mut Vec<u8>, value: &Option<String>) {
+            match value {
+                None => out.push(0),
+                Some(text) => {
+                    out.push(1);
+                    put_bytes(out, text.as_bytes());
+                }
+            }
+        }
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileWrapper(state)) => state.clone(),
+            _ => FileWrapperState::default(),
+        };
+        out.extend_from_slice(&state.kind.to_le_bytes());
+        put_opt(out, &state.filename);
+        put_opt(out, &state.preferred_filename);
+        put_opt(out, &state.symlink_dest);
+        put_bytes(out, &state.contents);
+        out.extend_from_slice(&(state.attributes.len() as u64).to_le_bytes());
+        for (key, value) in &state.attributes {
+            put_bytes(out, key.as_bytes());
+            match value {
+                FileWrapperAttr::Str(s) => {
+                    out.push(0);
+                    put_bytes(out, s.as_bytes());
+                }
+                FileWrapperAttr::Int(n) => {
+                    out.push(1);
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                FileWrapperAttr::UInt(n) => {
+                    out.push(2);
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                FileWrapperAttr::Double(d) => {
+                    out.push(3);
+                    out.extend_from_slice(&d.to_bits().to_le_bytes());
+                }
+                FileWrapperAttr::Bool(b) => {
+                    out.push(4);
+                    out.push(*b as u8);
+                }
+                FileWrapperAttr::Date(t) => {
+                    out.push(5);
+                    out.extend_from_slice(&t.to_bits().to_le_bytes());
+                }
+                FileWrapperAttr::Data(b) => {
+                    out.push(6);
+                    put_bytes(out, b);
+                }
+            }
+        }
+        out.extend_from_slice(&(state.children.len() as u64).to_le_bytes());
+        if depth <= 64 {
+            for (key, child) in &state.children {
+                put_bytes(out, key.as_bytes());
+                self.fw_serialize(*child, out, depth + 1);
+            }
+        }
+    }
+
+    fn fw_deserialize(
+        &mut self,
+        bytes: &[u8],
+        pos: &mut usize,
+        depth: usize,
+    ) -> Option<FileWrapperState> {
+        fn take<'a>(bytes: &'a [u8], pos: &mut usize, count: usize) -> Option<&'a [u8]> {
+            let slice = bytes.get(*pos..*pos + count)?;
+            *pos += count;
+            Some(slice)
+        }
+        fn take_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+            let raw = take(bytes, pos, 8)?;
+            Some(u64::from_le_bytes(raw.try_into().ok()?))
+        }
+        fn take_bytes(bytes: &[u8], pos: &mut usize) -> Option<Vec<u8>> {
+            let len = take_u64(bytes, pos)? as usize;
+            if len > bytes.len() {
+                return None;
+            }
+            Some(take(bytes, pos, len)?.to_vec())
+        }
+        fn take_opt(bytes: &[u8], pos: &mut usize) -> Option<Option<String>> {
+            match take(bytes, pos, 1)?[0] {
+                0 => Some(None),
+                1 => Some(Some(String::from_utf8(take_bytes(bytes, pos)?).ok()?)),
+                _ => None,
+            }
+        }
+        if depth > 64 {
+            return None;
+        }
+        let kind = take_u64(bytes, pos)? as i64;
+        if !(1..=3).contains(&kind) {
+            return None;
+        }
+        let filename = take_opt(bytes, pos)?;
+        let preferred_filename = take_opt(bytes, pos)?;
+        let symlink_dest = take_opt(bytes, pos)?;
+        let contents = take_bytes(bytes, pos)?;
+        let attr_count = take_u64(bytes, pos)? as usize;
+        if attr_count > 4096 {
+            return None;
+        }
+        let mut attributes = Vec::new();
+        for _ in 0..attr_count {
+            let key = String::from_utf8(take_bytes(bytes, pos)?).ok()?;
+            let tag = take(bytes, pos, 1)?[0];
+            let value = match tag {
+                0 => FileWrapperAttr::Str(String::from_utf8(take_bytes(bytes, pos)?).ok()?),
+                1 => FileWrapperAttr::Int(take_u64(bytes, pos)? as i64),
+                2 => FileWrapperAttr::UInt(take_u64(bytes, pos)?),
+                3 => FileWrapperAttr::Double(f64::from_bits(take_u64(bytes, pos)?)),
+                4 => FileWrapperAttr::Bool(take(bytes, pos, 1)?[0] != 0),
+                5 => FileWrapperAttr::Date(f64::from_bits(take_u64(bytes, pos)?)),
+                6 => FileWrapperAttr::Data(take_bytes(bytes, pos)?),
+                _ => return None,
+            };
+            attributes.push((key, value));
+        }
+        let child_count = take_u64(bytes, pos)? as usize;
+        if child_count > 65536 {
+            return None;
+        }
+        let mut children = Vec::new();
+        for _ in 0..child_count {
+            let key = String::from_utf8(take_bytes(bytes, pos)?).ok()?;
+            let child_state = self.fw_deserialize(bytes, pos, depth + 1)?;
+            let child = self.fw_alloc(child_state);
+            children.push((key, child));
+        }
+        Some(FileWrapperState {
+            kind,
+            contents,
+            children,
+            symlink_dest,
+            filename,
+            preferred_filename,
+            attributes,
+        })
+    }
+
+    fn file_wrapper_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                self.fw_set(receiver, FileWrapperState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initRegularFileWithContents:" => {
+                let contents = self.fw_data(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 1,
+                        contents,
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initDirectoryWithFileWrappers:" => {
+                let mut children: Vec<(String, ObjectId)> = Vec::new();
+                if let Some(dict) = a_opt_obj(args, 0) {
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        Self::fw_invalid(selector, "requires NSDictionary or nil")
+                    })?;
+                    for (key_id, child) in entries {
+                        let key = self.string_value(key_id).ok_or_else(|| {
+                            Self::fw_invalid(selector, "child keys must be NSString")
+                        })?;
+                        if !matches!(
+                            self.objects.get(&child),
+                            Some(FoundationObject::FileWrapper(_))
+                        ) {
+                            return Err(Self::fw_invalid(
+                                selector,
+                                "child values must be NSFileWrapper",
+                            ));
+                        }
+                        if children.iter().any(|(k, _)| *k == key) {
+                            return Err(Self::fw_invalid(
+                                selector,
+                                "duplicate child filename",
+                            ));
+                        }
+                        children.push((key, child));
+                    }
+                }
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 2,
+                        children: Vec::new(),
+                        ..FileWrapperState::default()
+                    },
+                );
+                for (key, child) in children {
+                    // Keys are exact here, not uniquified: a
+                    // duplicate already raised above.
+                    if let Some(FoundationObject::FileWrapper(child_state)) =
+                        self.objects.get_mut(&child)
+                    {
+                        child_state.filename = Some(key.clone());
+                        if child_state.preferred_filename.is_none() {
+                            child_state.preferred_filename = Some(key.clone());
+                        }
+                    }
+                    if let Some(FoundationObject::FileWrapper(parent)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        parent.children.push((key, child));
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initSymbolicLinkWithDestination:" => {
+                let dest = self.fw_string(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 3,
+                        symlink_dest: Some(dest),
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initSymbolicLinkWithDestinationURL:" => {
+                let dest = self.fw_url_path(args, 0, selector)?;
+                self.fw_set(
+                    receiver,
+                    FileWrapperState {
+                        kind: 3,
+                        symlink_dest: Some(dest),
+                        ..FileWrapperState::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:options:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let _options = a_int(args, 1, selector)?;
+                let state = self.fw_read_guest(&path)?;
+                self.fw_set(receiver, state);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                match self.fw_read_guest(&path) {
+                    Ok(state) => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Object(receiver))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "initWithSerializedRepresentation:" => {
+                let bytes = self.fw_data(args, 0, selector)?;
+                if !bytes.starts_with(b"NSFW1") {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut pos = 5usize;
+                match self.fw_deserialize(&bytes, &mut pos, 0) {
+                    Some(state) if pos == bytes.len() => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Object(receiver))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "isRegularFile" | "regularFile" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 1))
+            }
+            "isDirectory" | "directory" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 2))
+            }
+            "isSymbolicLink" | "symbolicLink" => {
+                Ok(FoundationValue::Bool(self.fw_state(receiver)?.kind == 3))
+            }
+            "preferredFilename" => {
+                let state = self.fw_state(receiver)?;
+                Ok(opt_string_value(self, state.preferred_filename))
+            }
+            "setPreferredFilename:" => {
+                let name = self.fw_opt_string(args, 0, selector)?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.preferred_filename = name;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "filename" => {
+                let state = self.fw_state(receiver)?;
+                Ok(opt_string_value(self, state.filename))
+            }
+            "setFilename:" => {
+                let name = self.fw_opt_string(args, 0, selector)?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.filename = name;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "fileAttributes" => {
+                let state = self.fw_state(receiver)?;
+                Ok(FoundationValue::Object(self.fw_attributes_dict(&state)))
+            }
+            "setFileAttributes:" => {
+                let mut attributes = Vec::new();
+                if let Some(dict) = a_opt_obj(args, 0) {
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        Self::fw_invalid(selector, "requires NSDictionary or nil")
+                    })?;
+                    for (key_id, value_id) in entries {
+                        let key = self.string_value(key_id).ok_or_else(|| {
+                            Self::fw_invalid(selector, "attribute keys must be NSString")
+                        })?;
+                        let value = self.fw_attr_from_object(value_id, selector)?;
+                        attributes.push((key, value));
+                    }
+                }
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.attributes = attributes;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "regularFileContents" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 1 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(state.contents)),
+                ))
+            }
+            "fileWrappers" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 2 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut entries = Vec::new();
+                for (key, child) in &state.children {
+                    let key_id = self.nsstring(key);
+                    entries.push((key_id, *child));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "symbolicLinkDestination" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 3 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(opt_string_value(self, state.symlink_dest))
+            }
+            "symbolicLinkDestinationURL" => {
+                let state = self.fw_state(receiver)?;
+                if state.kind != 3 {
+                    return Ok(FoundationValue::Null);
+                }
+                match state.symlink_dest {
+                    None => Ok(FoundationValue::Null),
+                    Some(dest) => {
+                        let url = if dest.starts_with('/') {
+                            format!("file://{dest}")
+                        } else {
+                            format!("file:///{dest}")
+                        };
+                        Ok(FoundationValue::Object(
+                            self.alloc(FoundationObject::Url(crate::parse_url(&url))),
+                        ))
+                    }
+                }
+            }
+            "addFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                let child_state = match self.objects.get(&child) {
+                    Some(FoundationObject::FileWrapper(state)) => state.clone(),
+                    _ => {
+                        return Err(Self::fw_invalid(
+                            selector,
+                            "requires NSFileWrapper",
+                        ))
+                    }
+                };
+                let preferred = child_state
+                    .preferred_filename
+                    .clone()
+                    .or(child_state.filename.clone())
+                    .unwrap_or_else(|| "untitled".to_string());
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addRegularFileWithContents:preferredFilename:" => {
+                let contents = self.fw_data(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 1,
+                    contents,
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addSymbolicLinkWithDestination:preferredFilename:" => {
+                let dest = self.fw_string(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 3,
+                    symlink_dest: Some(dest),
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addSymbolicLinkWithDestinationURL:preferredFilename:" => {
+                let dest = self.fw_url_path(args, 0, selector)?;
+                let preferred = self.fw_string(args, 1, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                let child = self.fw_alloc(FileWrapperState {
+                    kind: 3,
+                    symlink_dest: Some(dest),
+                    preferred_filename: Some(preferred.clone()),
+                    ..FileWrapperState::default()
+                });
+                let key = self.fw_add_child(receiver, child, &preferred, selector)?;
+                Ok(FoundationValue::Object(self.nsstring(&key)))
+            }
+            "addFileWithPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                if self.fw_state(receiver)?.kind != 2 {
+                    return Err(Self::fw_invalid(
+                        selector,
+                        "only a directory wrapper can hold children",
+                    ));
+                }
+                match self.fw_read_guest(&path) {
+                    Ok(child_state) => {
+                        let preferred = child_state
+                            .preferred_filename
+                            .clone()
+                            .unwrap_or_else(|| "untitled".to_string());
+                        let child = self.fw_alloc(child_state);
+                        let key =
+                            self.fw_add_child(receiver, child, &preferred, selector)?;
+                        Ok(FoundationValue::Object(self.nsstring(&key)))
+                    }
+                    Err(_) => Ok(FoundationValue::Null),
+                }
+            }
+            "removeFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                if let Some(FoundationObject::FileWrapper(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.children.retain(|(_, id)| *id != child);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "keyForFileWrapper:" => {
+                let child = a_opt_obj(args, 0).ok_or_else(|| {
+                    Self::fw_invalid(selector, "requires a non-nil child wrapper")
+                })?;
+                let state = self.fw_state(receiver)?;
+                let key = state
+                    .children
+                    .iter()
+                    .find(|(_, id)| *id == child)
+                    .map(|(key, _)| key.clone());
+                Ok(opt_string_value(self, key))
+            }
+            "writeToURL:options:originalContentsURL:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let options = a_int(args, 1, selector)?;
+                // NSFileWrapperWritingAtomic = 1,
+                // NSFileWrapperWritingWithNameUpdating = 2.
+                self.fw_write_guest(
+                    receiver,
+                    &path,
+                    options & 1 != 0,
+                    options & 2 != 0,
+                    selector,
+                )?;
+                Ok(FoundationValue::Bool(true))
+            }
+            "readFromURL:options:error:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                let _options = a_int(args, 1, selector)?;
+                let state = self.fw_read_guest(&path)?;
+                self.fw_set(receiver, state);
+                Ok(FoundationValue::Bool(true))
+            }
+            "matchesContentsOfURL:" => {
+                let path = self.fw_url_path(args, 0, selector)?;
+                Ok(FoundationValue::Bool(
+                    self.fw_matches_guest(receiver, &path, 0),
+                ))
+            }
+            "writeToFile:atomically:updateFilenames:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                let atomic = a_bool(args, 1, selector)?;
+                let update = a_bool(args, 2, selector)?;
+                match self.fw_write_guest(receiver, &path, atomic, update, selector) {
+                    Ok(()) => Ok(FoundationValue::Bool(true)),
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "needsToBeUpdatedFromPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                Ok(FoundationValue::Bool(
+                    !self.fw_matches_guest(receiver, &path, 0),
+                ))
+            }
+            "updateFromPath:" => {
+                let path = self.fw_string(args, 0, selector)?;
+                match self.fw_read_guest(&path) {
+                    Ok(state) => {
+                        self.fw_set(receiver, state);
+                        Ok(FoundationValue::Bool(true))
+                    }
+                    Err(_) => Ok(FoundationValue::Bool(false)),
+                }
+            }
+            "serializedRepresentation" => {
+                let mut bytes = b"NSFW1".to_vec();
+                self.fw_serialize(receiver, &mut bytes, 0);
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(bytes)),
+                ))
+            }
+            "description" => {
+                let text = self.object_description(receiver);
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "copy" | "copyWithZone:" => {
+                let copied = self.copy_object(receiver, false)?;
+                Ok(FoundationValue::Object(copied))
+            }
+            _ => Err(no_method("NSFileWrapper", selector)),
+        }
+    }
+}
+
+/// NSInvalidArgumentException for a bad NSHost argument.
+pub(crate) fn host_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// The NSString argument of +hostWithName:/+hostWithAddress:.
+/// Nil and wrong-type arguments raise, as on Apple; an
+/// unresolvable string answers nil at the call site.
+fn host_string_arg(
+    rt: &FoundationRuntime,
+    args: &[FoundationValue],
+    selector: &str,
+) -> Result<String, FoundationError> {
+    match args.first() {
+        Some(FoundationValue::Object(id)) if id.0 != 0 => rt
+            .string_of(*id, selector)
+            .map_err(|_| host_invalid(&format!("{selector} argument is not an NSString"))),
+        Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) | None => {
+            Err(host_invalid(&format!("{selector} nil argument")))
+        }
+        Some(_) => Err(host_invalid(&format!(
+            "{selector} argument is not an NSString"
+        ))),
+    }
+}
+
+/// The current host: the guest device, reachable as
+/// localhost (the name NSProcessInfo hostName answers)
+/// and by the guest hostname iphone, on both loopbacks.
+pub(crate) fn current_host_state() -> HostState {
+    HostState {
+        names: vec!["localhost".to_string(), "iphone".to_string()],
+        addresses: vec!["127.0.0.1".to_string(), "::1".to_string()],
+        localized_name: Some("localhost".to_string()),
+    }
+}
+
+fn host_states_equal(a: &HostState, b: &HostState) -> bool {
+    // Equal when the hosts share a name or an address.
+    a.names.iter().any(|n| b.names.contains(n))
+        || a.addresses.iter().any(|addr| b.addresses.contains(addr))
+}
+
+/// Canonical IP text for an address string, or None when
+/// it is not an address. IPv6 zone identifiers are
+/// dropped. IPv4 follows inet_aton: one to four decimal
+/// parts (0x hex, leading-0 octal), the last part filling
+/// the remaining bytes (127.1 is 127.0.0.1).
+fn parse_host_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.contains(':') {
+        let bare = text.split('%').next().unwrap_or(text);
+        return bare
+            .parse::<std::net::Ipv6Addr>()
+            .ok()
+            .map(|addr| addr.to_string());
+    }
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut values = Vec::new();
+    for part in &parts {
+        // inet_aton part forms: 0x hex, a leading 0 is
+        // octal, anything else decimal.
+        let value = if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            u64::from_str_radix(hex, 16).ok()?
+        } else if part.len() > 1 && part.starts_with('0') {
+            if !part.chars().all(|c| ('0'..='7').contains(&c)) {
+                return None;
+            }
+            u64::from_str_radix(part, 8).ok()?
+        } else {
+            if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u64>().ok()?
+        };
+        values.push(value);
+    }
+    let last_bits = 8 * (4 - values.len() as u32 + 1);
+    if values[..values.len() - 1].iter().any(|v| *v > 255)
+        || *values.last().unwrap() >= (1u64 << last_bits)
+    {
+        return None;
+    }
+    let mut addr: u32 = 0;
+    for (i, value) in values[..values.len() - 1].iter().enumerate() {
+        addr |= (*value as u32) << (24 - 8 * i);
+    }
+    addr |= *values.last().unwrap() as u32;
+    Some(std::net::Ipv4Addr::from(addr).to_string())
+}
+
+fn is_loopback_address(address: &str) -> bool {
+    address == "::1"
+        || address
+            .split('.')
+            .next()
+            .map(|first| first == "127")
+            .unwrap_or(false)
+}
+
+/// The local hosts table (/etc/hosts) as address to names.
+/// Resolution stays sandbox-safe: loopback, the current
+/// host, IP literals and this table only, never a DNS
+/// query that could block the guest on the network.
+fn hosts_table() -> Vec<(String, Vec<String>)> {
+    let Ok(text) = std::fs::read_to_string("/etc/hosts") else {
+        return Vec::new();
+    };
+    let mut table = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let mut fields = line.split_whitespace();
+        let Some(address) = fields.next().and_then(parse_host_address) else {
+            continue;
+        };
+        let names: Vec<String> = fields.map(|n| n.to_ascii_lowercase()).collect();
+        if !names.is_empty() {
+            table.push((address, names));
+        }
+    }
+    table
+}
+
+fn dedup_push(list: &mut Vec<String>, value: &str) {
+    if !list.iter().any(|v| v == value) {
+        list.push(value.to_string());
+    }
+}
+
+/// Resolve a host name, or None when it cannot be
+/// resolved locally (the unknown-host answer is nil).
+fn resolve_host_name(name: &str) -> Option<HostState> {
+    let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(address) = parse_host_address(&name) {
+        return resolve_host_address(&address);
+    }
+    // A dotted all-numeric string that is not a valid
+    // address (999.1.1.1) is a bad address, not a name.
+    if name.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if name.len() > 253 || !name.split('.').all(valid_label) {
+        return None;
+    }
+    if matches!(
+        name.as_str(),
+        "localhost"
+            | "localhost.localdomain"
+            | "ip6-localhost"
+            | "ip6-loopback"
+            | "iphone"
+            | "iphone.local"
+    ) {
+        return Some(current_host_state());
+    }
+    let table = hosts_table();
+    let mut state = HostState {
+        names: vec![name.clone()],
+        addresses: Vec::new(),
+        localized_name: Some(name.clone()),
+    };
+    for (address, names) in &table {
+        if names.contains(&name) {
+            dedup_push(&mut state.addresses, address);
+            for alias in names {
+                dedup_push(&mut state.names, alias);
+            }
+        }
+    }
+    if state.addresses.is_empty() {
+        None
+    } else {
+        Some(state)
+    }
+}
+
+/// Resolve an address string, or None when it is not a
+/// valid address. A valid address with no local name
+/// still answers a host, with no names.
+fn resolve_host_address(address: &str) -> Option<HostState> {
+    let address = parse_host_address(address)?;
+    if is_loopback_address(&address) {
+        return Some(current_host_state());
+    }
+    let table = hosts_table();
+    let mut state = HostState {
+        names: Vec::new(),
+        addresses: vec![address.clone()],
+        localized_name: None,
+    };
+    for (entry_address, names) in &table {
+        if *entry_address == address {
+            for name in names {
+                dedup_push(&mut state.names, name);
+            }
+        }
+    }
+    if !state.names.is_empty() {
+        state.localized_name = state.names.first().cloned();
+        let names = state.names.clone();
+        for (entry_address, entry_names) in &table {
+            if entry_names.iter().any(|n| names.contains(n)) {
+                dedup_push(&mut state.addresses, entry_address);
+            }
+        }
+    }
+    Some(state)
+}
+// ---------------------------------------------------------------------------
+// NSNetService / NSNetServiceBrowser (gate widening 76).
+//
+// Bonjour is local-registry only: publish registers the
+// service in the runtime, browse and resolve read the
+// registry, and no mDNS traffic leaves the sandbox. A
+// published service resolves to the guest host
+// (iphone.local. on both loopbacks) with Darwin sockaddr
+// address data. Delegate events queue only while the
+// service or browser is scheduled in a run loop with a
+// delegate; the bridge checks respondsToSelector:.
+
+/// NSNetServices error codes (domain value 10, the
+/// kCFStreamErrorDomainNetServices domain).
+const NET_ERR_COLLISION: i64 = -72002;
+const NET_ERR_NOT_FOUND: i64 = -72003;
+const NET_ERR_ACTIVITY: i64 = -72004;
+
+fn net_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+/// Normalized domain (lowercase, trailing dot), or None
+/// when invalid. The empty domain is the default local
+/// domain, as on Apple.
+fn net_valid_domain(input: &str) -> Option<String> {
+    let domain = input.trim().to_ascii_lowercase();
+    if domain.is_empty() {
+        return Some("local.".to_string());
+    }
+    let bare = domain.strip_suffix('.').unwrap_or(&domain);
+    if bare.is_empty() || bare.len() > 253 {
+        return None;
+    }
+    let valid_label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !bare.split('.').all(valid_label) {
+        return None;
+    }
+    Some(format!("{bare}."))
+}
+
+/// Normalized service type ("_http._tcp."), or None when
+/// invalid: an underscore name of 1-15 letters, digits or
+/// hyphens (at least one letter, no leading or trailing
+/// hyphen) and a _tcp or _udp transport.
+fn net_valid_type(input: &str) -> Option<String> {
+    let kind = input.trim().to_ascii_lowercase();
+    let bare = kind.strip_suffix('.').unwrap_or(&kind);
+    let mut parts = bare.split('.');
+    let name = parts.next()?;
+    let transport = parts.next()?;
+    if parts.next().is_some() || !matches!(transport, "_tcp" | "_udp") {
+        return None;
+    }
+    let name = name.strip_prefix('_')?;
+    if name.is_empty()
+        || name.len() > 15
+        || name.starts_with('-')
+        || name.ends_with('-')
+        || !name.chars().any(|c| c.is_ascii_alphabetic())
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return None;
+    }
+    Some(format!("_{name}.{transport}."))
+}
+
+/// Service instance name, or None when invalid. The empty
+/// name asks for the computer name, as on Apple.
+fn net_valid_name(input: &str) -> Option<String> {
+    if input.is_empty() {
+        return Some("iphone".to_string());
+    }
+    if input.len() > 63 || input.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(input.to_string())
+}
+
+/// Parse TXT record wire data: length-prefixed
+/// "key" / "key=value" strings. None when malformed.
+fn net_parse_txt(bytes: &[u8]) -> Option<Vec<(String, Option<Vec<u8>>)>> {
+    let mut pairs = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let len = bytes[at] as usize;
+        at += 1;
+        if len == 0 || at + len > bytes.len() {
+            return None;
+        }
+        let entry = &bytes[at..at + len];
+        at += len;
+        let (key, value) = match entry.iter().position(|b| *b == b'=') {
+            Some(eq) => (&entry[..eq], Some(entry[eq + 1..].to_vec())),
+            None => (entry, None),
+        };
+        if key.is_empty() || key.len() > 9 + 246 {
+            return None;
+        }
+        let key = String::from_utf8(key.to_vec()).ok()?;
+        if key.chars().any(|c| c.is_control() || c == '=') {
+            return None;
+        }
+        pairs.push((key, value));
+    }
+    Some(pairs)
+}
+
+/// Encode TXT pairs in wire format, keys sorted so the
+/// same dictionary always answers the same data.
+fn net_encode_txt(pairs: &[(String, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut sorted: Vec<&(String, Option<Vec<u8>>)> = pairs.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut bytes = Vec::new();
+    for (key, value) in sorted {
+        let mut entry = key.as_bytes().to_vec();
+        if let Some(value) = value {
+            entry.push(b'=');
+            entry.extend_from_slice(value);
+        }
+        bytes.push(entry.len() as u8);
+        bytes.extend_from_slice(&entry);
+    }
+    bytes
+}
+
+/// Darwin sockaddr data for the guest host on `port`:
+/// sockaddr_in for 127.0.0.1, sockaddr_in6 for ::1.
+fn net_sockaddrs(port: i64) -> Vec<Vec<u8>> {
+    let port = (port as u16).to_be_bytes();
+    let mut v4 = vec![16, 2, port[0], port[1], 127, 0, 0, 1];
+    v4.extend_from_slice(&[0; 8]);
+    let mut v6 = vec![28, 30, port[0], port[1], 0, 0, 0, 0];
+    v6.extend_from_slice(&[0; 15]);
+    v6.push(1);
+    v6.extend_from_slice(&[0; 4]);
+    vec![v4, v6]
+}
+
+impl FoundationRuntime {
+    fn net_service_state(&self, receiver: ObjectId) -> Result<NetServiceState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::NetService(state)) => Ok(state.clone()),
+            _ => Err(missing("NSNetService")),
+        }
+    }
+
+    fn net_browser_state(
+        &self,
+        receiver: ObjectId,
+    ) -> Result<NetServiceBrowserState, FoundationError> {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::NetServiceBrowser(state)) => Ok(state.clone()),
+            _ => Err(missing("NSNetServiceBrowser")),
+        }
+    }
+
+    /// An NSString argument; nil and wrong-type raise.
+    fn net_string_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        match args.get(index) {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => self
+                .string_of(*id, selector)
+                .map_err(|_| net_invalid(&format!("{selector} argument is not an NSString"))),
+            _ => Err(net_invalid(&format!(
+                "{selector} nil or wrong-type argument"
+            ))),
+        }
+    }
+
+    /// A delegate argument: nil clears, an object sets,
+    /// anything else raises.
+    fn net_delegate_arg(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => Ok(Some(*id)),
+            Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) => Ok(None),
+            _ => Err(net_invalid(&format!(
+                "{selector} argument is not an object"
+            ))),
+        }
+    }
+
+    /// The run-loop mode of schedule/remove, validated
+    /// like NSStream: a non-nil run loop and NSString mode.
+    fn net_schedule_mode(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        if a_opt_obj(args, 0).is_none() {
+            return Err(net_invalid(&format!(
+                "{selector} requires a non-nil run loop"
+            )));
+        }
+        let mode_id = a_opt_obj(args, 1)
+            .ok_or_else(|| net_invalid(&format!("{selector} requires a non-nil mode")))?;
+        self.string_of(mode_id, selector)
+            .map_err(|_| net_invalid(&format!("{selector} requires an NSString mode")))
+    }
+
+    /// Queue a service delegate event, only while the
+    /// service is scheduled with a delegate.
+    fn queue_service_event(&mut self, service: ObjectId, selector: &str, extra: Vec<NetArg>) {
+        let delegate = match self.objects.get(&service) {
+            Some(FoundationObject::NetService(state)) if !state.scheduled_modes.is_empty() => {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            let mut args = vec![NetArg::Object(service)];
+            args.extend(extra);
+            self.pending_net_events.push(PendingNetEvent {
+                delegate,
+                selector: selector.to_string(),
+                args,
+            });
+        }
+    }
+
+    /// Queue a browser delegate event, only while the
+    /// browser is scheduled with a delegate.
+    fn queue_browser_event(&mut self, browser: ObjectId, selector: &str, extra: Vec<NetArg>) {
+        let delegate = match self.objects.get(&browser) {
+            Some(FoundationObject::NetServiceBrowser(state))
+                if !state.scheduled_modes.is_empty() =>
+            {
+                state.delegate
+            }
+            _ => None,
+        };
+        if let Some(delegate) = delegate {
+            let mut args = vec![NetArg::Object(browser)];
+            args.extend(extra);
+            self.pending_net_events.push(PendingNetEvent {
+                delegate,
+                selector: selector.to_string(),
+                args,
+            });
+        }
+    }
+
+    /// The error dictionary of didNotPublish:/didNotResolve:/
+    /// didNotSearch:, keyed as Apple keys it.
+    fn net_error_dict(&mut self, code: i64) -> ObjectId {
+        let code_key = self.nsstring("NSNetServicesErrorCode");
+        let code_value = self.nsnumber_int(code);
+        let domain_key = self.nsstring("NSNetServicesErrorDomain");
+        let domain_value = self.nsnumber_int(10);
+        self.nsdictionary(&[(code_key, code_value), (domain_key, domain_value)])
+            .unwrap_or(ObjectId(0))
+    }
+
+    fn queue_service_error(&mut self, service: ObjectId, selector: &str, code: i64) {
+        let scheduled = matches!(
+            self.objects.get(&service),
+            Some(FoundationObject::NetService(state))
+                if !state.scheduled_modes.is_empty() && state.delegate.is_some()
+        );
+        if scheduled {
+            let dict = self.net_error_dict(code);
+            self.queue_service_event(service, selector, vec![NetArg::Object(dict)]);
+        }
+    }
+
+    fn queue_browser_error(&mut self, browser: ObjectId, code: i64) {
+        let scheduled = matches!(
+            self.objects.get(&browser),
+            Some(FoundationObject::NetServiceBrowser(state))
+                if !state.scheduled_modes.is_empty() && state.delegate.is_some()
+        );
+        if scheduled {
+            let dict = self.net_error_dict(code);
+            self.queue_browser_event(
+                browser,
+                "netServiceBrowser:didNotSearch:",
+                vec![NetArg::Object(dict)],
+            );
+        }
+    }
+
+    /// A fresh unresolved copy of a published service, as
+    /// a browser finds it: identity, port and TXT kept,
+    /// host and addresses wait for resolve.
+    fn net_found_copy(&mut self, source: ObjectId) -> Option<ObjectId> {
+        let mut state = self.net_service_state(source).ok()?;
+        state.delegate = None;
+        state.delegate_addr = 0;
+        state.scheduled_modes.clear();
+        state.host_name = None;
+        state.addresses.clear();
+        state.published = false;
+        state.resolved = false;
+        state.monitoring = false;
+        Some(self.alloc(FoundationObject::NetService(state)))
+    }
+
+    fn net_matches(state: &NetServiceState, service_type: &str, domain: &str) -> bool {
+        state.service_type == service_type && state.domain == domain
+    }
+
+    /// Tell searching browsers a service appeared or went
+    /// away in the local registry.
+    fn net_notify_browsers(&mut self, source: ObjectId, removed: bool) {
+        let Ok(state) = self.net_service_state(source) else {
+            return;
+        };
+        for browser in self.net_browsers.clone() {
+            let searching = match self.net_browser_state(browser) {
+                Ok(browser_state) => match browser_state.search {
+                    Some(NetSearch::Services {
+                        service_type,
+                        domain,
+                    }) => Self::net_matches(&state, &service_type, &domain),
+                    _ => false,
+                },
+                Err(_) => false,
+            };
+            if searching {
+                if let Some(found) = self.net_found_copy(source) {
+                    let selector = if removed {
+                        "netServiceBrowser:didRemoveService:moreComing:"
+                    } else {
+                        "netServiceBrowser:didFindService:moreComing:"
+                    };
+                    self.queue_browser_event(
+                        browser,
+                        selector,
+                        vec![NetArg::Object(found), NetArg::Int(0)],
+                    );
+                }
+            }
+        }
+    }
+
+    /// Tell TXT monitors of this service identity that the
+    /// record changed.
+    fn net_notify_monitors(&mut self, source: ObjectId) {
+        let Ok(state) = self.net_service_state(source) else {
+            return;
+        };
+        for monitor in self.net_monitors.clone() {
+            let same = self
+                .net_service_state(monitor)
+                .map(|other| {
+                    other.domain == state.domain
+                        && other.service_type == state.service_type
+                        && other.name == state.name
+                })
+                .unwrap_or(false);
+            if same {
+                let data = self.alloc(FoundationObject::Data(
+                    state.txt.clone().unwrap_or_default(),
+                ));
+                self.queue_service_event(
+                    monitor,
+                    "netService:didUpdateTXTRecordData:",
+                    vec![NetArg::Object(data)],
+                );
+            }
+        }
+    }
+
+    fn net_publish(&mut self, receiver: ObjectId) -> FResult {
+        let state = self.net_service_state(receiver)?;
+        if state.published {
+            self.queue_service_error(receiver, "netService:didNotPublish:", NET_ERR_COLLISION);
+            return Ok(FoundationValue::Void);
+        }
+        let collision = self.net_published.iter().any(|other| {
+            *other != receiver
+                && self
+                    .net_service_state(*other)
+                    .map(|other| {
+                        other.domain == state.domain
+                            && other.service_type == state.service_type
+                            && other.name == state.name
+                    })
+                    .unwrap_or(false)
+        });
+        self.queue_service_event(receiver, "netServiceWillPublish:", Vec::new());
+        if collision {
+            self.queue_service_error(receiver, "netService:didNotPublish:", NET_ERR_COLLISION);
+            return Ok(FoundationValue::Void);
+        }
+        if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+            slot.published = true;
+            slot.host_name = Some("iphone.local.".to_string());
+            slot.addresses = net_sockaddrs(slot.port);
+        }
+        if !self.net_published.contains(&receiver) {
+            self.net_published.push(receiver);
+        }
+        self.queue_service_event(receiver, "netServiceDidPublish:", Vec::new());
+        self.net_notify_browsers(receiver, false);
+        Ok(FoundationValue::Void)
+    }
+
+    fn net_service_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "initWithDomain:type:name:" | "initWithDomain:type:name:port:" => {
+                let domain = net_valid_domain(&self.net_string_arg(args, 0, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid domain")))?;
+                let service_type = net_valid_type(&self.net_string_arg(args, 1, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid type")))?;
+                let name = net_valid_name(&self.net_string_arg(args, 2, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid name")))?;
+                let port = if selector.ends_with("port:") {
+                    let port = a_int(args, 3, selector)
+                        .map_err(|_| net_invalid(&format!("{selector} port is not an integer")))?;
+                    if !(0..=65535).contains(&port) {
+                        return Err(net_invalid(&format!("{selector} port out of range")));
+                    }
+                    port
+                } else {
+                    0
+                };
+                self.net_published.retain(|id| *id != receiver);
+                self.net_monitors.retain(|id| *id != receiver);
+                let old = self.net_service_state(receiver).unwrap_or_default();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::NetService(NetServiceState {
+                        domain,
+                        service_type,
+                        name,
+                        port,
+                        delegate: old.delegate,
+                        delegate_addr: old.delegate_addr,
+                        scheduled_modes: old.scheduled_modes,
+                        ..NetServiceState::default()
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "domain" | "type" | "name" => {
+                let state = self.net_service_state(receiver)?;
+                let text = match selector {
+                    "domain" => state.domain,
+                    "type" => state.service_type,
+                    _ => state.name,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&text)))
+            }
+            "port" => Ok(FoundationValue::Int(self.net_service_state(receiver)?.port)),
+            "delegate" => Ok(FoundationValue::GuestAddr(
+                self.net_service_state(receiver)?.delegate_addr,
+            )),
+            "setDelegate:" => {
+                let delegate = self.net_delegate_arg(args, selector)?;
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    state.delegate = delegate;
+                    state.delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeFromRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetService(state)) = self.objects.get_mut(&receiver) {
+                    state.scheduled_modes.retain(|m| *m != mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "publish" => self.net_publish(receiver),
+            "publishWithOptions:" => {
+                a_int(args, 0, selector)
+                    .map_err(|_| net_invalid("publishWithOptions: argument is not an integer"))?;
+                self.net_publish(receiver)
+            }
+            "resolveWithTimeout:" => {
+                let timeout = a_dbl(args, 0, selector)
+                    .map_err(|_| net_invalid("resolveWithTimeout: argument is not a number"))?;
+                if timeout < 0.0 {
+                    return Err(net_invalid("resolveWithTimeout: negative timeout"));
+                }
+                let state = self.net_service_state(receiver)?;
+                self.queue_service_event(receiver, "netServiceWillResolve:", Vec::new());
+                let found = self.net_published.iter().copied().find(|other| {
+                    self.net_service_state(*other)
+                        .map(|other| {
+                            other.domain == state.domain
+                                && other.service_type == state.service_type
+                                && other.name == state.name
+                        })
+                        .unwrap_or(false)
+                });
+                match found {
+                    Some(source) => {
+                        let source_state = self.net_service_state(source)?;
+                        if let Some(FoundationObject::NetService(slot)) =
+                            self.objects.get_mut(&receiver)
+                        {
+                            slot.port = source_state.port;
+                            slot.txt = source_state.txt.clone();
+                            slot.host_name = Some("iphone.local.".to_string());
+                            slot.addresses = net_sockaddrs(source_state.port);
+                            slot.resolved = true;
+                        }
+                        self.queue_service_event(
+                            receiver,
+                            "netServiceDidResolveAddress:",
+                            Vec::new(),
+                        );
+                    }
+                    None => {
+                        self.queue_service_error(
+                            receiver,
+                            "netService:didNotResolve:",
+                            NET_ERR_NOT_FOUND,
+                        );
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "stop" => {
+                let state = self.net_service_state(receiver)?;
+                let was_active = state.published || state.resolved || state.monitoring;
+                let was_published = state.published;
+                self.net_published.retain(|id| *id != receiver);
+                self.net_monitors.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.published = false;
+                    slot.resolved = false;
+                    slot.monitoring = false;
+                    slot.host_name = None;
+                    slot.addresses.clear();
+                }
+                if was_published {
+                    self.net_notify_browsers(receiver, true);
+                }
+                if was_active {
+                    self.queue_service_event(receiver, "netServiceDidStop:", Vec::new());
+                }
+                Ok(FoundationValue::Void)
+            }
+            "startMonitoring" => {
+                let state = self.net_service_state(receiver)?;
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.monitoring = true;
+                }
+                if !self.net_monitors.contains(&receiver) {
+                    self.net_monitors.push(receiver);
+                }
+                let data = self.alloc(FoundationObject::Data(state.txt.unwrap_or_default()));
+                self.queue_service_event(
+                    receiver,
+                    "netService:didUpdateTXTRecordData:",
+                    vec![NetArg::Object(data)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "stopMonitoring" => {
+                self.net_monitors.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.monitoring = false;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setTXTRecordData:" => {
+                let txt = match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                        let bytes = self.data_value(*id).ok_or_else(|| {
+                            net_invalid("setTXTRecordData: argument is not an NSData")
+                        })?;
+                        if net_parse_txt(&bytes).is_none() {
+                            return Ok(FoundationValue::Bool(false));
+                        }
+                        Some(bytes)
+                    }
+                    Some(FoundationValue::Object(_)) | Some(FoundationValue::Null) => None,
+                    _ => return Err(net_invalid("setTXTRecordData: argument is not an NSData")),
+                };
+                if let Some(FoundationObject::NetService(slot)) = self.objects.get_mut(&receiver) {
+                    slot.txt = txt;
+                }
+                self.net_notify_monitors(receiver);
+                Ok(FoundationValue::Bool(true))
+            }
+            "TXTRecordData" => {
+                let state = self.net_service_state(receiver)?;
+                Ok(match state.txt {
+                    Some(bytes) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::Data(bytes)))
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "hostName" => {
+                let state = self.net_service_state(receiver)?;
+                Ok(match state.host_name {
+                    Some(host) => FoundationValue::Object(self.nsstring(&host)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "addresses" => {
+                let state = self.net_service_state(receiver)?;
+                let items: Vec<ObjectId> = state
+                    .addresses
+                    .into_iter()
+                    .map(|bytes| self.alloc(FoundationObject::Data(bytes)))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(items)),
+                ))
+            }
+            // No listener exists behind the local registry,
+            // so a connection cannot be opened; answer NO
+            // rather than vending dead streams.
+            "getInputStream:outputStream:" => Ok(FoundationValue::Bool(false)),
+            _ => Err(no_method("NSNetService", selector)),
+        }
+    }
+
+    fn net_txt_data_from_dictionary(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> FResult {
+        let dict = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => *id,
+            _ => {
+                return Err(net_invalid(&format!(
+                    "{selector} nil or wrong-type argument"
+                )))
+            }
+        };
+        let entries = self
+            .nsdictionary_entries(dict)
+            .map_err(|_| net_invalid(&format!("{selector} argument is not an NSDictionary")))?;
+        let mut pairs = Vec::new();
+        for (key_id, value_id) in entries {
+            let key = self
+                .string_of(key_id, selector)
+                .map_err(|_| net_invalid(&format!("{selector} key is not an NSString")))?;
+            if key.is_empty() || key.contains('=') || key.chars().any(|c| c.is_control()) {
+                return Err(net_invalid(&format!("{selector} invalid TXT key")));
+            }
+            let value = if matches!(self.objects.get(&value_id), Some(FoundationObject::Null)) {
+                None
+            } else if let Some(bytes) = self.data_value(value_id) {
+                Some(bytes)
+            } else if let Ok(text) = self.string_of(value_id, selector) {
+                Some(text.into_bytes())
+            } else {
+                return Err(net_invalid(&format!(
+                    "{selector} value is not an NSData or NSString"
+                )));
+            };
+            if key.len() + 1 + value.as_ref().map(|v| v.len()).unwrap_or(0) > 255 {
+                return Err(net_invalid(&format!("{selector} TXT entry too long")));
+            }
+            pairs.push((key, value));
+        }
+        Ok(FoundationValue::Object(
+            self.alloc(FoundationObject::Data(net_encode_txt(&pairs))),
+        ))
+    }
+
+    fn net_txt_dictionary_from_data(
+        &mut self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> FResult {
+        let data = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => *id,
+            _ => {
+                return Err(net_invalid(&format!(
+                    "{selector} nil or wrong-type argument"
+                )))
+            }
+        };
+        let bytes = self
+            .data_value(data)
+            .ok_or_else(|| net_invalid(&format!("{selector} argument is not an NSData")))?;
+        let Some(pairs) = net_parse_txt(&bytes) else {
+            return Ok(FoundationValue::Null);
+        };
+        let mut entries = Vec::new();
+        for (key, value) in pairs {
+            let key_id = self.nsstring(&key);
+            let value_id = match value {
+                Some(bytes) => self.alloc(FoundationObject::Data(bytes)),
+                None => self.alloc(FoundationObject::Null),
+            };
+            entries.push((key_id, value_id));
+        }
+        Ok(FoundationValue::Object(
+            self.nsdictionary(&entries).unwrap_or(ObjectId(0)),
+        ))
+    }
+
+    fn net_browser_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "init" => {
+                self.net_browsers.retain(|id| *id != receiver);
+                let old = self.net_browser_state(receiver).unwrap_or_default();
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::NetServiceBrowser(NetServiceBrowserState {
+                        delegate: old.delegate,
+                        delegate_addr: old.delegate_addr,
+                        scheduled_modes: old.scheduled_modes,
+                        ..NetServiceBrowserState::default()
+                    });
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(FoundationValue::GuestAddr(
+                self.net_browser_state(receiver)?.delegate_addr,
+            )),
+            "setDelegate:" => {
+                let delegate = self.net_delegate_arg(args, selector)?;
+                let addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.delegate = delegate;
+                    state.delegate_addr = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "includesPeerToPeer" => Ok(FoundationValue::Bool(
+                self.net_browser_state(receiver)?.includes_peer_to_peer,
+            )),
+            "setIncludesPeerToPeer:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => return Err(net_invalid("setIncludesPeerToPeer: argument is not a BOOL")),
+                };
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.includes_peer_to_peer = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scheduleInRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    if !state.scheduled_modes.contains(&mode) {
+                        state.scheduled_modes.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeFromRunLoop:forMode:" => {
+                let mode = self.net_schedule_mode(args, selector)?;
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.scheduled_modes.retain(|m| *m != mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "searchForServicesOfType:inDomain:" => {
+                let service_type = net_valid_type(&self.net_string_arg(args, 0, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid type")))?;
+                let domain = net_valid_domain(&self.net_string_arg(args, 1, selector)?)
+                    .ok_or_else(|| net_invalid(&format!("{selector} invalid domain")))?;
+                if self.net_browser_state(receiver)?.search.is_some() {
+                    self.queue_browser_error(receiver, NET_ERR_ACTIVITY);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = Some(NetSearch::Services {
+                        service_type: service_type.clone(),
+                        domain: domain.clone(),
+                    });
+                }
+                if !self.net_browsers.contains(&receiver) {
+                    self.net_browsers.push(receiver);
+                }
+                self.queue_browser_event(receiver, "netServiceBrowserWillSearch:", Vec::new());
+                let matches: Vec<ObjectId> = self
+                    .net_published
+                    .iter()
+                    .copied()
+                    .filter(|source| {
+                        self.net_service_state(*source)
+                            .map(|state| Self::net_matches(&state, &service_type, &domain))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                let total = matches.len();
+                for (index, source) in matches.into_iter().enumerate() {
+                    if let Some(found) = self.net_found_copy(source) {
+                        self.queue_browser_event(
+                            receiver,
+                            "netServiceBrowser:didFindService:moreComing:",
+                            vec![
+                                NetArg::Object(found),
+                                NetArg::Int(if index + 1 < total { 1 } else { 0 }),
+                            ],
+                        );
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "searchForBrowsableDomains" | "searchForRegistrationDomains" => {
+                if self.net_browser_state(receiver)?.search.is_some() {
+                    self.queue_browser_error(receiver, NET_ERR_ACTIVITY);
+                    return Ok(FoundationValue::Void);
+                }
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = Some(NetSearch::Domains);
+                }
+                if !self.net_browsers.contains(&receiver) {
+                    self.net_browsers.push(receiver);
+                }
+                self.queue_browser_event(receiver, "netServiceBrowserWillSearch:", Vec::new());
+                let domain = self.nsstring("local.");
+                self.queue_browser_event(
+                    receiver,
+                    "netServiceBrowser:didFindDomain:moreComing:",
+                    vec![NetArg::Object(domain), NetArg::Int(0)],
+                );
+                Ok(FoundationValue::Void)
+            }
+            "stop" => {
+                let was_searching = self.net_browser_state(receiver)?.search.is_some();
+                self.net_browsers.retain(|id| *id != receiver);
+                if let Some(FoundationObject::NetServiceBrowser(state)) =
+                    self.objects.get_mut(&receiver)
+                {
+                    state.search = None;
+                }
+                if was_searching {
+                    self.queue_browser_event(
+                        receiver,
+                        "netServiceBrowserDidStopSearch:",
+                        Vec::new(),
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSNetServiceBrowser", selector)),
+        }
+    }
+
+    pub fn take_pending_net_events(&mut self) -> Vec<PendingNetEvent> {
+        std::mem::take(&mut self.pending_net_events)
+    }
+
+    /// NSFilePresenter callbacks, drained by the bridge
+    /// after accessor blocks so didChange follows the
+    /// coordinated write it describes.
+    pub fn take_pending_presenter_events(&mut self) -> Vec<PendingNetEvent> {
+        std::mem::take(&mut self.pending_presenter_events)
+    }
+}
+
+// NSUbiquitousKeyValueStore (gate widening 77).
+//
+// Apple-server iCloud sync is impossible in this runtime:
+// there is no iCloud account and no Apple server to sync
+// with, and none is faked. The store is local sandbox
+// persistence only: values live in the runtime and in one
+// plist file under the app sandbox, so they survive
+// relaunch on this device and never leave it. The change
+// notification therefore only ever carries the two reasons
+// that can happen locally, InitialSyncChange on the first
+// synchronize and QuotaViolationChange when a write breaks
+// a quota; ServerChange and AccountChange never fire.
+const KV_MAX_KEYS: usize = 1024;
+const KV_MAX_KEY_BYTES: usize = 64;
+const KV_MAX_VALUE_BYTES: usize = 1024 * 1024;
+const KV_MAX_TOTAL_BYTES: usize = 1024 * 1024;
+const KV_REASON_INITIAL_SYNC: i64 = 1;
+const KV_REASON_QUOTA_VIOLATION: i64 = 2;
+
+fn kv_invalid(message: &str) -> FoundationError {
+    FoundationError::Cocoa {
+        domain: "NSInvalidArgumentException".to_string(),
+        code: 0,
+        description: message.to_string(),
+    }
+}
+
+impl FoundationRuntime {
+    fn kv_file(&self) -> std::path::PathBuf {
+        self.sandbox_root
+            .join("Library")
+            .join("UbiquitousKeyValueStore")
+            .join("default.plist")
+    }
+
+    /// Load the persisted local store once. A missing or
+    /// malformed file is an empty store, never an error.
+    fn kv_load(&mut self) {
+        if self.kv_loaded {
+            return;
+        }
+        self.kv_loaded = true;
+        let Ok(bytes) = std::fs::read(self.kv_file()) else {
+            return;
+        };
+        let Ok((plist::PlistValue::Dict(members), _)) = plist::parse(&bytes) else {
+            return;
+        };
+        for (key, value) in members.into_iter().take(KV_MAX_KEYS) {
+            if key.len() > KV_MAX_KEY_BYTES {
+                continue;
+            }
+            let id = self.plist_to_object(&value);
+            self.kv_entries.retain(|(k, _)| *k != key);
+            self.kv_entries.push((key, id));
+        }
+    }
+
+    /// Write the local store back to the sandbox. Guest
+    /// (External) values the bridge has not materialized
+    /// cannot be serialized and stay memory-only.
+    fn kv_persist(&mut self) -> bool {
+        let mut members = Vec::new();
+        for (key, id) in self.kv_entries.clone() {
+            if let Ok(value) = self.object_to_plist(id) {
+                members.push((key, value));
+            }
+        }
+        let text = plist::write_xml(&plist::PlistValue::Dict(members));
+        let file = self.kv_file();
+        if let Some(parent) = file.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        std::fs::write(file, text.as_bytes()).is_ok()
+    }
+
+    fn kv_key(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        selector: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, i)
+            .ok_or_else(|| kv_invalid(&format!("{selector} key is nil")))?;
+        self.string_of(id, selector)
+            .map_err(|_| kv_invalid(&format!("{selector} key is not an NSString")))
+    }
+
+    fn kv_lookup(&self, key: &str) -> Option<ObjectId> {
+        self.kv_entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, id)| *id)
+    }
+
+    /// Strict plist validation for stored values: NSString,
+    /// NSNumber, NSDate, NSData, NSArray and NSDictionary
+    /// with NSString keys, recursively. NSNull is not a
+    /// key-value store type and raises like any other
+    /// wrong type. Depth is capped so a self-referencing
+    /// mutable collection raises instead of recursing.
+    fn kv_validate(&self, id: ObjectId, depth: usize) -> Result<(), FoundationError> {
+        if depth > 100 {
+            return Err(kv_invalid("value nesting is too deep"));
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(_))
+            | Some(FoundationObject::MutableString(_))
+            | Some(FoundationObject::Number(_))
+            | Some(FoundationObject::DecimalNumber(_))
+            | Some(FoundationObject::Data(_))
+            | Some(FoundationObject::MutableData(_))
+            | Some(FoundationObject::Date(_)) => Ok(()),
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                for item in items.clone() {
+                    self.kv_validate(item, depth + 1)?;
+                }
+                Ok(())
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                for (k, v) in entries.clone() {
+                    if self.string_of(k, "setObject:forKey:").is_err() {
+                        return Err(kv_invalid(
+                            "dictionary key is not an NSString",
+                        ));
+                    }
+                    self.kv_validate(v, depth + 1)?;
+                }
+                Ok(())
+            }
+            Some(FoundationObject::External { class, .. }) => match class.as_str() {
+                "NSString" | "NSMutableString" | "NSNumber" | "NSData"
+                | "NSMutableData" | "NSDate" | "NSArray" | "NSMutableArray"
+                | "NSDictionary" | "NSMutableDictionary" => Ok(()),
+                _ => Err(kv_invalid("value is not a property list type")),
+            },
+            _ => Err(kv_invalid("value is not a property list type")),
+        }
+    }
+
+    /// Approximate serialized size for quota accounting.
+    fn kv_size(&self, id: ObjectId, depth: usize) -> usize {
+        if depth > 100 {
+            return KV_MAX_VALUE_BYTES + 1;
+        }
+        match self.objects.get(&id) {
+            Some(FoundationObject::String(s))
+            | Some(FoundationObject::MutableString(s)) => s.len(),
+            Some(FoundationObject::Data(b))
+            | Some(FoundationObject::MutableData(b)) => b.len(),
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                items.iter().map(|item| self.kv_size(*item, depth + 1)).sum()
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => entries
+                .iter()
+                .map(|(k, v)| {
+                    self.string_of(*k, "size").map(|s| s.len()).unwrap_or(0)
+                        + self.kv_size(*v, depth + 1)
+                })
+                .sum(),
+            Some(FoundationObject::External { .. }) => 64,
+            _ => 8,
+        }
+    }
+
+    /// Immutable deep copy: stored values are copies, and
+    /// every getter hands back a copy, so mutating a
+    /// mutable original or a returned collection never
+    /// rewrites the store.
+    fn kv_copy(&mut self, id: ObjectId) -> ObjectId {
+        match self.objects.get(&id).cloned() {
+            Some(FoundationObject::String(s))
+            | Some(FoundationObject::MutableString(s)) => {
+                self.alloc(FoundationObject::String(s))
+            }
+            Some(FoundationObject::Number(n)) => {
+                self.alloc(FoundationObject::Number(n))
+            }
+            Some(FoundationObject::DecimalNumber(d)) => {
+                self.alloc(FoundationObject::DecimalNumber(d))
+            }
+            Some(FoundationObject::Data(b))
+            | Some(FoundationObject::MutableData(b)) => {
+                self.alloc(FoundationObject::Data(b))
+            }
+            Some(FoundationObject::Date(seconds)) => {
+                self.alloc(FoundationObject::Date(seconds))
+            }
+            Some(FoundationObject::Array(items))
+            | Some(FoundationObject::MutableArray(items)) => {
+                let copied: Vec<ObjectId> =
+                    items.into_iter().map(|item| self.kv_copy(item)).collect();
+                self.alloc(FoundationObject::Array(copied))
+            }
+            Some(FoundationObject::Dictionary { entries, .. }) => {
+                let mut copied = Vec::new();
+                for (k, v) in entries {
+                    let key = self.kv_copy(k);
+                    let value = self.kv_copy(v);
+                    copied.push((key, value));
+                }
+                self.alloc(FoundationObject::Dictionary {
+                    entries: copied,
+                    mutable: false,
+                })
+            }
+            _ => id,
+        }
+    }
+
+    fn kv_post_change(&mut self, store: ObjectId, reason: i64, keys: Vec<String>) {
+        let reason_key = self.nsstring("NSUbiquitousKeyValueStoreChangeReasonKey");
+        let reason_id = self.alloc(FoundationObject::Number(NumberValue::Int(reason)));
+        let keys_key = self.nsstring("NSUbiquitousKeyValueStoreChangedKeysKey");
+        let key_ids: Vec<ObjectId> = keys.iter().map(|k| self.nsstring(k)).collect();
+        let keys_id = self.alloc(FoundationObject::Array(key_ids));
+        let user_info = self.alloc(FoundationObject::Dictionary {
+            entries: vec![(reason_key, reason_id), (keys_key, keys_id)],
+            mutable: false,
+        });
+        let center = self.get_or_make_singleton(
+            "notificationCenter",
+            FoundationObject::NotificationCenter(NotificationCenterState::default()),
+        );
+        let notification = self.alloc(FoundationObject::Notification {
+            name: "NSUbiquitousKeyValueStoreDidChangeExternallyNotification"
+                .to_string(),
+            object: Some(store),
+            user_info: Some(user_info),
+        });
+        self.post_notification(center, notification);
+    }
+
+    /// Store one already-validated value, or remove the key
+    /// for nil. A quota-breaking write stores nothing,
+    /// keeps any old value, and posts the quota-violation
+    /// change notification for that key.
+    fn kv_set(&mut self, store: ObjectId, key: String, value: Option<ObjectId>) {
+        let Some(value) = value else {
+            self.kv_entries.retain(|(k, _)| *k != key);
+            self.kv_persist();
+            return;
+        };
+        let existing = self.kv_lookup(&key);
+        let value_size = self.kv_size(value, 0);
+        let total: usize = self
+            .kv_entries
+            .iter()
+            .filter(|(k, _)| *k != key)
+            .map(|(k, id)| k.len() + self.kv_size(*id, 0))
+            .sum();
+        let over_quota = key.len() > KV_MAX_KEY_BYTES
+            || (existing.is_none() && self.kv_entries.len() >= KV_MAX_KEYS)
+            || value_size > KV_MAX_VALUE_BYTES
+            || total + key.len() + value_size > KV_MAX_TOTAL_BYTES;
+        if over_quota {
+            self.kv_post_change(store, KV_REASON_QUOTA_VIOLATION, vec![key]);
+            return;
+        }
+        let copied = self.kv_copy(value);
+        match self.kv_entries.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = copied,
+            None => self.kv_entries.push((key, copied)),
+        }
+        self.kv_persist();
+    }
+
+    fn kv_typed_value(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+        kind: &str,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        let Some(id) = a_opt_obj(args, 0) else {
+            return Ok(None);
+        };
+        let ok = match (kind, self.objects.get(&id)) {
+            ("string", Some(FoundationObject::String(_)))
+            | ("string", Some(FoundationObject::MutableString(_)))
+            | ("array", Some(FoundationObject::Array(_)))
+            | ("array", Some(FoundationObject::MutableArray(_)))
+            | ("dictionary", Some(FoundationObject::Dictionary { .. }))
+            | ("data", Some(FoundationObject::Data(_)))
+            | ("data", Some(FoundationObject::MutableData(_))) => true,
+            (_, Some(FoundationObject::External { class, .. })) => match kind {
+                "string" => matches!(class.as_str(), "NSString" | "NSMutableString"),
+                "array" => matches!(class.as_str(), "NSArray" | "NSMutableArray"),
+                "dictionary" => {
+                    matches!(class.as_str(), "NSDictionary" | "NSMutableDictionary")
+                }
+                "data" => matches!(class.as_str(), "NSData" | "NSMutableData"),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !ok {
+            return Err(kv_invalid(&format!(
+                "{selector} value is not the expected type"
+            )));
+        }
+        self.kv_validate(id, 0)?;
+        Ok(Some(id))
+    }
+
+    fn kv_store_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        if !matches!(
+            self.objects.get(&receiver),
+            Some(FoundationObject::UbiquitousKeyValueStore)
+        ) {
+            return Err(missing("NSUbiquitousKeyValueStore"));
+        }
+        self.kv_load();
+        match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "objectForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => FoundationValue::Object(self.kv_copy(id)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setObject:forKey:" | "set:forKey:" => {
+                let key = self.kv_key(args, 1, selector)?;
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    self.kv_validate(id, 0)?;
+                }
+                self.kv_set(receiver, key, value);
+                Ok(FoundationValue::Void)
+            }
+            "setString:forKey:" | "setArray:forKey:" | "setDictionary:forKey:"
+            | "setData:forKey:" => {
+                let kind = match selector {
+                    "setString:forKey:" => "string",
+                    "setArray:forKey:" => "array",
+                    "setDictionary:forKey:" => "dictionary",
+                    _ => "data",
+                };
+                let value = self.kv_typed_value(args, selector, kind)?;
+                let key = self.kv_key(args, 1, selector)?;
+                self.kv_set(receiver, key, value);
+                Ok(FoundationValue::Void)
+            }
+            "setBool:forKey:" => {
+                let value = a_bool(args, 0, selector)
+                    .map_err(|_| kv_invalid("setBool:forKey: value is not a BOOL"))?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id =
+                    self.alloc(FoundationObject::Number(NumberValue::Bool(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "setLongLong:forKey:" => {
+                let value = a_int(args, 0, selector).map_err(|_| {
+                    kv_invalid("setLongLong:forKey: value is not an integer")
+                })?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id = self
+                    .alloc(FoundationObject::Number(NumberValue::LongLong(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "setDouble:forKey:" => {
+                let value = a_dbl(args, 0, selector)
+                    .map_err(|_| kv_invalid("setDouble:forKey: value is not a double"))?;
+                let key = self.kv_key(args, 1, selector)?;
+                let id =
+                    self.alloc(FoundationObject::Number(NumberValue::Double(value)));
+                self.kv_set(receiver, key, Some(id));
+                Ok(FoundationValue::Void)
+            }
+            "removeObjectForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                self.kv_entries.retain(|(k, _)| *k != key);
+                self.kv_persist();
+                Ok(FoundationValue::Void)
+            }
+            // Coercion mirrors NSUserDefaults: a number
+            // answers its string form, numeric and bool
+            // getters parse strings, and the collection and
+            // data getters answer only their exact type.
+            "stringForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id).cloned() {
+                        Some(FoundationObject::String(_))
+                        | Some(FoundationObject::MutableString(_)) => {
+                            FoundationValue::Object(self.kv_copy(id))
+                        }
+                        Some(FoundationObject::Number(n)) => FoundationValue::Object(
+                            self.alloc(FoundationObject::String(number_string(&n))),
+                        ),
+                        _ => FoundationValue::Null,
+                    },
+                    None => FoundationValue::Null,
+                })
+            }
+            "arrayForKey:" | "dictionaryForKey:" | "dataForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(match self.kv_lookup(&key) {
+                    Some(id) => {
+                        let ok = match (selector, self.objects.get(&id)) {
+                            ("arrayForKey:", Some(FoundationObject::Array(_)))
+                            | ("arrayForKey:", Some(FoundationObject::MutableArray(_)))
+                            | (
+                                "dictionaryForKey:",
+                                Some(FoundationObject::Dictionary { .. }),
+                            )
+                            | ("dataForKey:", Some(FoundationObject::Data(_)))
+                            | ("dataForKey:", Some(FoundationObject::MutableData(_))) => {
+                                true
+                            }
+                            _ => false,
+                        };
+                        if ok {
+                            FoundationValue::Object(self.kv_copy(id))
+                        } else {
+                            FoundationValue::Null
+                        }
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "boolForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Bool(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_bool(),
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            match s.trim().to_lowercase().as_str() {
+                                "true" | "yes" | "1" => true,
+                                "false" | "no" | "0" | "" => false,
+                                other => other
+                                    .parse::<f64>()
+                                    .map(|v| v != 0.0)
+                                    .unwrap_or(false),
+                            }
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                }))
+            }
+            "longLongForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Int(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_i64(),
+                        Some(FoundationObject::DecimalNumber(d)) => {
+                            d.trunc_i128() as i64
+                        }
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => s
+                            .trim()
+                            .parse::<i64>()
+                            .unwrap_or_else(|_| {
+                                s.trim().parse::<f64>().map(|v| v as i64).unwrap_or(0)
+                            }),
+                        _ => 0,
+                    },
+                    None => 0,
+                }))
+            }
+            "doubleForKey:" => {
+                let key = self.kv_key(args, 0, selector)?;
+                Ok(FoundationValue::Double(match self.kv_lookup(&key) {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Number(n)) => n.as_f64(),
+                        Some(FoundationObject::DecimalNumber(d)) => d.double_value(),
+                        Some(FoundationObject::String(s))
+                        | Some(FoundationObject::MutableString(s)) => {
+                            s.trim().parse::<f64>().unwrap_or(0.0)
+                        }
+                        _ => 0.0,
+                    },
+                    None => 0.0,
+                }))
+            }
+            "dictionaryRepresentation" => {
+                let mut entries = Vec::new();
+                for (key, id) in self.kv_entries.clone() {
+                    let key_id = self.nsstring(&key);
+                    let value = self.kv_copy(id);
+                    entries.push((key_id, value));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Dictionary {
+                        entries,
+                        mutable: false,
+                    },
+                )))
+            }
+            "synchronize" => {
+                let written = self.kv_persist();
+                if !self.kv_initial_sync_done {
+                    self.kv_initial_sync_done = true;
+                    let keys: Vec<String> =
+                        self.kv_entries.iter().map(|(k, _)| k.clone()).collect();
+                    self.kv_post_change(receiver, KV_REASON_INITIAL_SYNC, keys);
+                }
+                Ok(FoundationValue::Bool(written))
+            }
+            _ => Err(no_method("NSUbiquitousKeyValueStore", selector)),
+        }
+    }
 }

@@ -1332,6 +1332,34 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
         "NSXMLParser" => "NSObject",
+        "NSFileWrapper" => "NSObject",
+        "NSStream" => "NSObject",
+        "NSInputStream" => "NSStream",
+        "NSOutputStream" => "NSStream",
+        "NSHTTPCookie" => "NSObject",
+        "NSHTTPCookieStorage" => "NSObject",
+        "NSHost" => "NSObject",
+        "NSNetService" => "NSObject",
+        "NSNetServiceBrowser" => "NSObject",
+        "NSUbiquitousKeyValueStore" => "NSObject",
+        "NSFileCoordinator" => "NSObject",
+        "NSFileAccessIntent" => "NSObject",
+        "NSItemProvider" => "NSObject",
+        "NSFilePromiseProvider" => "NSItemProvider",
+        "NSFileProviderDomain" => "NSObject",
+        "NSFileProviderManager" => "NSObject",
+        "NSFileProviderService" => "NSObject",
+        "NSMetadataItem" => "NSObject",
+        "NSMetadataQueryResultGroup" => "NSObject",
+        "NSMetadataQueryAttributeValueTuple" => "NSObject",
+        "NSMetadataQuery" => "NSObject",
+        "NSNotificationQueue" => "NSObject",
+        "NSExtensionItem" => "NSObject",
+        "NSBackgroundActivityScheduler" => "NSObject",
+        "NSAttributedStringMarkdownSourcePosition" => "NSObject",
+        "NSDecimalNumberHandler" => "NSObject",
+        "NSException" => "NSObject",
+        "NSAssertionHandler" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",
@@ -6738,6 +6766,37 @@ fn foundation_interception(
         let mut cursor = ValueCursor::va_list(core, ints[1]);
         return Some(finish_predicate_format(state, core, call, &mut cursor));
     }
+    // NSException raise:format: carries the name in
+    // ints[0] and the format in ints[1]; variadic values
+    // are on the stack. The arguments: form carries a
+    // va_list in ints[2]. Both expand here and dispatch
+    // as raise:format: with the formatted reason, which
+    // raises the named exception on the host.
+    if class == "NSException" && selector == "raise:format:" {
+        let mut cursor = ValueCursor::stack(call);
+        return Some(finish_exception_raise(state, core, call, &mut cursor));
+    }
+    if class == "NSException" && selector == "raise:format:arguments:" {
+        let mut cursor = ValueCursor::va_list(core, ints[2]);
+        return Some(finish_exception_raise(state, core, call, &mut cursor));
+    }
+    // NSAssertionHandler handleFailure...description: is
+    // variadic; the format is the last fixed argument
+    // (ints[4] for the method form, ints[3] for the
+    // function form) and values are on the stack. Expand
+    // here and dispatch with the formatted description,
+    // which raises NSInternalInconsistencyException.
+    if class == "NSAssertionHandler"
+        && matches!(
+            selector,
+            "handleFailureInMethod:object:file:lineNumber:description:"
+                | "handleFailureInFunction:file:lineNumber:description:"
+        )
+        && !call.is_class_method
+    {
+        let mut cursor = ValueCursor::stack(call);
+        return Some(finish_assertion_failure(state, core, call, &mut cursor));
+    }
 
     // Fast string contents: Swift String bridging reads the
     // NSString's internal buffers through these. Return a
@@ -7960,6 +8019,98 @@ fn finish_format_call(
     dispatch_foundation_args(state, core, class, call, &args, None)
 }
 
+fn finish_exception_raise(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    call: &MsgCall,
+    cursor: &mut ValueCursor,
+) -> Result<MsgSendResult, BridgeError> {
+    let name_id = match state.foundation_id_of(core, call.args.ints[0]) {
+        Some(id) => id,
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let format = match state.foundation_id_of(core, call.args.ints[1]) {
+        Some(id) => state.foundation.string_value(id).unwrap_or_default(),
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let values = expand_format_values(state, core, &format, cursor);
+    let formatted = state
+        .foundation
+        .format_string(&format, &values)
+        .unwrap_or_default();
+    let formatted_id = state.foundation.nsstring(&formatted);
+    let result = state.foundation.send_class_message(
+        "NSException",
+        "raise:format:",
+        &[
+            FoundationValue::Object(name_id),
+            FoundationValue::Object(formatted_id),
+        ],
+    );
+    match result {
+        Ok(value) => Ok(foundation_result(state, core, value, None, call)),
+        Err(foundation::FoundationError::Cocoa {
+            domain,
+            code,
+            description,
+        }) => Err(BridgeError::Dispatch(format!(
+            "foundation NSException {}: {domain} error {code}: {description}",
+            call.selector
+        ))),
+        Err(e) => Err(BridgeError::Dispatch(format!(
+            "foundation NSException {}: {e}",
+            call.selector
+        ))),
+    }
+}
+
+fn finish_assertion_failure(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    call: &MsgCall,
+    cursor: &mut ValueCursor,
+) -> Result<MsgSendResult, BridgeError> {
+    let ints = &call.args.ints;
+    let method_form =
+        call.selector.starts_with("handleFailureInMethod:");
+    let format_index = if method_form { 4 } else { 3 };
+    let format = match state.foundation_id_of(core, ints[format_index]) {
+        Some(id) => state.foundation.string_value(id).unwrap_or_default(),
+        None => return Err(BridgeError::BadSelectorString),
+    };
+    let values = expand_format_values(state, core, &format, cursor);
+    let formatted = state
+        .foundation
+        .format_string(&format, &values)
+        .unwrap_or_default();
+    let formatted_id = state.foundation.nsstring(&formatted);
+    let object_value = |state: &mut HleState, core: &mut BridgeCore, addr: u64| {
+        match state.foundation_id_or_external(core, addr) {
+            Some(id) => FoundationValue::Object(id),
+            None => FoundationValue::Null,
+        }
+    };
+    let args = if method_form {
+        vec![
+            FoundationValue::String(
+                core.selector_name(ints[0]).unwrap_or_default(),
+            ),
+            object_value(state, core, ints[1]),
+            object_value(state, core, ints[2]),
+            FoundationValue::Int(ints[3] as i64),
+            FoundationValue::Object(formatted_id),
+        ]
+    } else {
+        vec![
+            object_value(state, core, ints[0]),
+            object_value(state, core, ints[1]),
+            FoundationValue::Int(ints[2] as i64),
+            FoundationValue::Object(formatted_id),
+        ]
+    };
+    dispatch_foundation_args(state, core, "NSAssertionHandler", call, &args, None)
+}
+
 fn finish_predicate_format(
     state: &mut HleState,
     core: &mut BridgeCore,
@@ -8469,11 +8620,27 @@ fn stream_call(
 ) -> Option<Result<MsgSendResult, BridgeError>> {
     let selector = call.selector.as_str();
     let ints = &call.args.ints;
-    if selector == "getStreamsToHostWithName:port:inputStream:outputStream:" && call.is_class_method
+    if call.is_class_method
+        && matches!(
+            selector,
+            "getStreamsToHostWithName:port:inputStream:outputStream:"
+                | "getStreamsToHost:port:inputStream:outputStream:"
+        )
     {
+        // The host argument is an NSString for the WithName
+        // spelling and an NSHost (name) for the other.
         let host = state
             .foundation_id_of(core, ints[0])
-            .and_then(|id| state.foundation.string_value(id))
+            .and_then(|id| {
+                state.foundation.string_value(id).or_else(|| {
+                    match state.foundation.send_message("NSHost", "name", id, &[]) {
+                        Ok(FoundationValue::Object(name)) => {
+                            state.foundation.string_value(name)
+                        }
+                        _ => None,
+                    }
+                })
+            })
             .unwrap_or_default();
         let (input, output) = state.foundation.make_host_streams(&host, ints[1] as i64);
         if ints[2] != 0 {
@@ -8486,15 +8653,71 @@ fn stream_call(
         }
         return Some(Ok(MsgSendResult::Void));
     }
+    if call.is_class_method
+        && selector == "getBoundStreamsWithBufferSize:inputStream:outputStream:"
+    {
+        let (input, output) =
+            state.foundation.make_bound_streams(ints[0] as usize);
+        if ints[1] != 0 {
+            let addr = state.addr_of(core, input);
+            core.write_u64(ints[1], addr);
+        }
+        if ints[2] != 0 {
+            let addr = state.addr_of(core, output);
+            core.write_u64(ints[2], addr);
+        }
+        return Some(Ok(MsgSendResult::Void));
+    }
+    if call.is_class_method && selector == "outputStreamToBuffer:capacity:" {
+        let result = state.foundation.send_class_message(
+            class,
+            selector,
+            &[
+                FoundationValue::GuestAddr(ints[0]),
+                FoundationValue::Int(ints[1] as i64),
+            ],
+        );
+        return Some(Ok(match result {
+            Ok(FoundationValue::Object(id)) => {
+                MsgSendResult::Value(state.addr_of(core, id))
+            }
+            _ => MsgSendResult::Value(0),
+        }));
+    }
     let id = state.foundation_id_of(core, call.object_addr)?;
     match selector {
+        "initToBuffer:capacity:" => {
+            let result = state.foundation.send_message(
+                class,
+                selector,
+                id,
+                &[
+                    FoundationValue::GuestAddr(ints[0]),
+                    FoundationValue::Int(ints[1] as i64),
+                ],
+            );
+            Some(Ok(match result {
+                Ok(FoundationValue::Object(_)) => {
+                    MsgSendResult::Value(call.object_addr)
+                }
+                _ => MsgSendResult::Value(0),
+            }))
+        }
         "open" => {
             let _ = state.foundation.send_message(class, selector, id, &[]);
             if let Some((host, port, _)) = state.foundation.stream_host_info(id) {
                 if !state.tcp_streams.contains_key(&id) {
-                    if let Ok(stream) = std::net::TcpStream::connect((host.as_str(), port as u16))
-                    {
-                        state.tcp_streams.insert(id, stream);
+                    match std::net::TcpStream::connect((host.as_str(), port as u16)) {
+                        Ok(stream) => {
+                            state.tcp_streams.insert(id, stream);
+                        }
+                        Err(e) => {
+                            state.foundation.stream_mark_error(
+                                id,
+                                e.raw_os_error().unwrap_or(0) as i64,
+                                &e.to_string(),
+                            );
+                        }
                     }
                 }
             }
@@ -8506,15 +8729,30 @@ fn stream_call(
             Some(Ok(MsgSendResult::Void))
         }
         "read:maxLength:" => {
+            if ints[0] == 0 {
+                return Some(Ok(MsgSendResult::Value(u64::MAX)));
+            }
+            let max_length = (ints[1] as usize).min(1 << 20);
             if let Some(stream) = state.tcp_streams.get_mut(&id) {
                 use std::io::Read;
-                let mut buffer = vec![0u8; (ints[1] as usize).min(1 << 20)];
-                let read = stream.read(&mut buffer).unwrap_or(0);
-                let _ = core.write_bytes(ints[0], &buffer[..read]);
-                return Some(Ok(MsgSendResult::Value(read as u64)));
+                let mut buffer = vec![0u8; max_length];
+                match stream.read(&mut buffer) {
+                    Ok(read) => {
+                        let _ = core.write_bytes(ints[0], &buffer[..read]);
+                        return Some(Ok(MsgSendResult::Value(read as u64)));
+                    }
+                    Err(e) => {
+                        state.foundation.stream_mark_error(
+                            id,
+                            e.raw_os_error().unwrap_or(0) as i64,
+                            &e.to_string(),
+                        );
+                        return Some(Ok(MsgSendResult::Value(u64::MAX)));
+                    }
+                }
             }
             Some(Ok(
-                match state.foundation.stream_read_bytes(id, ints[1] as usize) {
+                match state.foundation.stream_read_bytes(id, max_length) {
                     Ok(bytes) => {
                         let _ = core.write_bytes(ints[0], &bytes);
                         MsgSendResult::Value(bytes.len() as u64)
@@ -8524,17 +8762,44 @@ fn stream_call(
             ))
         }
         "write:maxLength:" => {
+            if ints[0] == 0 && ints[1] != 0 {
+                return Some(Ok(MsgSendResult::Value(u64::MAX)));
+            }
             let bytes = core
                 .read_bytes(ints[0], (ints[1] as usize).min(1 << 20))
                 .unwrap_or_default();
             if let Some(stream) = state.tcp_streams.get_mut(&id) {
                 use std::io::Write;
-                let written = stream.write(&bytes).unwrap_or(0);
-                return Some(Ok(MsgSendResult::Value(written as u64)));
+                match stream.write(&bytes) {
+                    Ok(written) => {
+                        return Some(Ok(MsgSendResult::Value(written as u64)));
+                    }
+                    Err(e) => {
+                        state.foundation.stream_mark_error(
+                            id,
+                            e.raw_os_error().unwrap_or(0) as i64,
+                            &e.to_string(),
+                        );
+                        return Some(Ok(MsgSendResult::Value(u64::MAX)));
+                    }
+                }
             }
-            Some(Ok(MsgSendResult::Value(
-                state.foundation.stream_write_bytes(id, &bytes).unwrap_or(-1) as u64,
-            )))
+            // A buffer stream's bytes land in guest memory
+            // at the offset written before this call.
+            let buffer = state.foundation.stream_buffer_info(id);
+            let written = state
+                .foundation
+                .stream_write_bytes(id, &bytes)
+                .unwrap_or(-1);
+            if written > 0 {
+                if let Some((addr, offset, _)) = buffer {
+                    let _ = core.write_bytes(
+                        addr + offset as u64,
+                        &bytes[..written as usize],
+                    );
+                }
+            }
+            Some(Ok(MsgSendResult::Value(written as u64)))
         }
         "getBuffer:length:" => Some(Ok(match state.foundation.stream_buffer_bytes(id) {
             Some(bytes) => {
@@ -11014,7 +11279,10 @@ struct DrainBatch {
     notifications: Vec<foundation::wave1::PendingNotification>,
     timers: Vec<foundation::wave1::PendingTimer>,
     xml_events: Vec<foundation::wave1::PendingXmlEvent>,
+    stream_events: Vec<foundation::wave1::PendingStreamEvent>,
+    net_events: Vec<foundation::wave1::PendingNetEvent>,
     blocks: Vec<foundation::wave1::PendingBlock>,
+    presenter_events: Vec<foundation::wave1::PendingNetEvent>,
     cache_evictions: Vec<foundation::wave1::PendingCacheEviction>,
     center_posts: Vec<(String, Option<ObjectId>)>,
 }
@@ -11027,7 +11295,10 @@ impl DrainBatch {
             && self.notifications.is_empty()
             && self.timers.is_empty()
             && self.xml_events.is_empty()
+            && self.stream_events.is_empty()
+            && self.net_events.is_empty()
             && self.blocks.is_empty()
+            && self.presenter_events.is_empty()
             && self.cache_evictions.is_empty()
             && self.center_posts.is_empty()
     }
@@ -11070,7 +11341,10 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 notifications: state.foundation.take_pending_notifications(),
                 timers: state.foundation.take_pending_timers(),
                 xml_events: state.foundation.take_pending_xml_events(),
+                stream_events: state.foundation.take_pending_stream_events(),
+                net_events: state.foundation.take_pending_net_events(),
                 blocks: state.foundation.take_pending_blocks(),
+                presenter_events: state.foundation.take_pending_presenter_events(),
                 cache_evictions: state.foundation.take_pending_cache_evictions(),
                 center_posts: state.foundation.take_pending_center_posts(),
             }
@@ -11108,11 +11382,114 @@ fn drain_foundation_pending_inner(cell: &HleCell, core: &mut BridgeCore) {
                 aborted_parsers.push(parser);
             }
         }
+        for item in batch.stream_events {
+            deliver_stream_event(cell, core, item);
+        }
+        for item in batch.net_events {
+            deliver_net_event(cell, core, item);
+        }
         for item in batch.blocks {
             deliver_block(cell, core, item);
         }
+        // Presenter callbacks drain after accessor blocks:
+        // presentedItemDidChange follows the coordinated
+        // write it describes. Same delivery shape as net
+        // delegate events, only when implemented.
+        for item in batch.presenter_events {
+            deliver_net_event(cell, core, item);
+        }
         for item in batch.cache_evictions {
             deliver_cache_eviction(cell, core, item);
+        }
+    }
+}
+
+/// stream:handleEvent: for a scheduled stream, only when
+/// the delegate implements it.
+fn deliver_stream_event(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingStreamEvent,
+) {
+    let stream_addr = addr_of_id(cell, core, item.stream);
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            if delegate_responds(core, addr, "stream:handleEvent:") {
+                let _ = guest_call(
+                    cell,
+                    core,
+                    addr,
+                    "stream:handleEvent:",
+                    &[stream_addr, item.event as u64],
+                );
+            }
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let _ = state.foundation.send_message(
+                &class,
+                "stream:handleEvent:",
+                item.delegate,
+                &[
+                    FoundationValue::Object(item.stream),
+                    FoundationValue::Int(item.event),
+                ],
+            );
+        }
+    }
+}
+
+/// An NSNetService/NSNetServiceBrowser delegate event,
+/// only when the delegate implements the selector.
+fn deliver_net_event(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    item: foundation::wave1::PendingNetEvent,
+) {
+    use foundation::wave1::NetArg;
+    let delegate_addr = {
+        let state = cell.borrow_mut();
+        state.foundation.external_addr(item.delegate)
+    };
+    match delegate_addr {
+        Some(addr) if addr != 0 => {
+            if delegate_responds(core, addr, &item.selector) {
+                let args: Vec<u64> = item
+                    .args
+                    .iter()
+                    .map(|arg| match arg {
+                        NetArg::Object(id) => addr_of_id(cell, core, *id),
+                        NetArg::Int(value) => *value as u64,
+                    })
+                    .collect();
+                let _ = guest_call(cell, core, addr, &item.selector, &args);
+            }
+        }
+        _ => {
+            let mut state = cell.borrow_mut();
+            let class = state
+                .foundation
+                .object_class_name(item.delegate)
+                .unwrap_or_else(|_| "NSObject".to_string());
+            let args: Vec<FoundationValue> = item
+                .args
+                .iter()
+                .map(|arg| match arg {
+                    NetArg::Object(id) => FoundationValue::Object(*id),
+                    NetArg::Int(value) => FoundationValue::Int(*value),
+                })
+                .collect();
+            let _ = state
+                .foundation
+                .send_message(&class, &item.selector, item.delegate, &args);
         }
     }
 }
@@ -12024,6 +12401,31 @@ fn deliver_block(
     item: foundation::wave1::PendingBlock,
 ) {
     let mut int_args: Vec<u64> = Vec::new();
+    if !item.ordered.is_empty() {
+        // Exact argument order, for handlers with an
+        // integer between object arguments.
+        for arg in &item.ordered {
+            match arg {
+                foundation::wave1::PendingBlockArg::Int(v) => int_args.push(*v as u64),
+                foundation::wave1::PendingBlockArg::Object(object) => {
+                    let is_null = {
+                        let state = cell.borrow_mut();
+                        matches!(
+                            state.foundation.object_class_name(*object),
+                            Ok(class) if class == "NSNull"
+                        )
+                    };
+                    if is_null {
+                        int_args.push(0);
+                    } else {
+                        int_args.push(addr_of_id(cell, core, *object));
+                    }
+                }
+            }
+        }
+        let _ = core.call_guest_block(item.block, &int_args, &[]);
+        return;
+    }
     for object in &item.objects {
         let is_null = {
             let state = cell.borrow_mut();

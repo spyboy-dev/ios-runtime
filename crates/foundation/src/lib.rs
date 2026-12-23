@@ -510,6 +510,56 @@ enum FoundationObject {
         user_info: Option<ObjectId>,
     },
     NotificationCenter(crate::wave1::NotificationCenterState),
+    /// NSNotificationQueue (gate widening 86). Queued
+    /// notifications in this guest process only, posted
+    /// through the held center (nil means the default
+    /// center) on the next run-loop due-work pass for
+    /// ASAP/idle styles, at once for PostNow. Entries are
+    /// (notification, posting style, run-loop modes); an
+    /// empty mode list means the default mode.
+    NotificationQueue {
+        center: Option<ObjectId>,
+        queued: Vec<(ObjectId, i64, Vec<String>)>,
+    },
+    /// NSExtensionItem (gate widening 87). One extension
+    /// item in this guest process only: attributed title
+    /// and content text, attachments and userInfo are
+    /// real values held here. There is no extension host
+    /// or share-sheet service and none is faked, so no
+    /// item is ever vended by or delivered to a host;
+    /// items exist only when constructed in-process.
+    ExtensionItem {
+        attributed_title: Option<ObjectId>,
+        attributed_content_text: Option<ObjectId>,
+        attachments: Option<ObjectId>,
+        user_info: Option<ObjectId>,
+    },
+    /// NSBackgroundActivityScheduler (gate widening 88).
+    /// Identifier and scheduling values are real values
+    /// held in this guest process only. There is no
+    /// background-activity daemon and none is faked, so
+    /// a scheduled block is recorded here and never
+    /// invoked: no daemon ever grants the activity.
+    /// `pending_block` is the recorded guest block
+    /// address (0 = none); invalidate drops it.
+    BackgroundActivityScheduler {
+        identifier: Option<String>,
+        repeats: bool,
+        interval: f64,
+        tolerance: f64,
+        quality_of_service: i64,
+        pending_block: u64,
+    },
+    /// NSAttributedStringMarkdownSourcePosition (gate
+    /// widening 89). One-based line/column span held as
+    /// real values; rangeInString: walks the given
+    /// string. No markdown parser service is faked.
+    MarkdownSourcePosition {
+        start_line: i64,
+        start_column: i64,
+        end_line: i64,
+        end_column: i64,
+    },
     Timer(crate::wave1::TimerState),
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
@@ -549,6 +599,9 @@ enum FoundationObject {
     Stream(crate::wave1::StreamState),
     HttpCookie(crate::wave1::HttpCookieState),
     HttpCookieStorage(crate::wave1::HttpCookieStorageState),
+    Host(crate::wave1::HostState),
+    NetService(crate::wave1::NetServiceState),
+    NetServiceBrowser(crate::wave1::NetServiceBrowserState),
     UrlCache(crate::wave1::UrlCacheState),
     CachedUrlResponse(crate::wave1::CachedUrlResponseState),
     UrlCredential(crate::wave1::UrlCredentialState),
@@ -578,9 +631,14 @@ enum FoundationObject {
     HashTable(crate::wave1::HashTableState),
     PointerArray(crate::wave1::PointerArrayState),
     XmlParser(crate::wave1::XmlParserState),
+    FileWrapper(crate::wave1::FileWrapperState),
     UserDefaults {
         suite: String,
     },
+    /// NSUbiquitousKeyValueStore handle. Every handle
+    /// shares the one local store in the runtime; there
+    /// is no iCloud account or Apple server behind it.
+    UbiquitousKeyValueStore,
     ValueTransformer {
         name: Option<String>,
     },
@@ -615,6 +673,13 @@ enum FoundationObject {
         delegate_addr: u64,
         mach_port: i64,
         kind: &'static str,
+        scheduled: Vec<(ObjectId, String)>,
+        registered: Vec<(String, ObjectId)>,
+        socket_family: i64,
+        socket_type: i64,
+        socket_protocol: i64,
+        socket_fd: i64,
+        address: Option<Vec<u8>>,
     },
     LinguisticTagger {
         schemes: Vec<String>,
@@ -682,15 +747,196 @@ enum FoundationObject {
         priority: f64,
         accessing: bool,
         progress: Option<ObjectId>,
+        bundle: Option<ObjectId>,
     },
     FileVersion {
         url: ObjectId,
         resolved: bool,
+        discardable: bool,
+        removed: bool,
+    },
+    /// NSDistributedLock (gate widening 120). Path, held
+    /// state and lock date held as real values in-process;
+    /// contention is by path across lock objects in this
+    /// process. No lock directory is created on disk and
+    /// no other process is arbitrated with.
+    DistributedLock {
+        path: Option<String>,
+        locked: bool,
+        lock_date: Option<f64>,
+    },
+    /// NSPortCoder (gate widening 121). Receive port, send
+    /// port, components and encoded port objects held as
+    /// real values in-process. No connection is created
+    /// and no port message is sent or received.
+    PortCoder {
+        receive_port: Option<ObjectId>,
+        send_port: Option<ObjectId>,
+        components: Vec<ObjectId>,
+        encoded_ports: Vec<ObjectId>,
+    },
+    /// NSDistantObject (gate widening 122). Target or
+    /// local object and proxy protocol held as real
+    /// values in-process. No NSConnection is created
+    /// and no message is forwarded anywhere.
+    DistantObject {
+        target: Option<u64>,
+        local: bool,
+        protocol: Option<u64>,
+    },
+    /// NSConnection (gate widening 123). Receive
+    /// and send ports, root object, delegate,
+    /// request modes and timeouts held as real
+    /// values in-process. No port message is
+    /// sent or received and no distant object
+    /// is vended.
+    Connection {
+        receive_port: Option<ObjectId>,
+        send_port: Option<ObjectId>,
+        root_object: Option<u64>,
+        delegate: Option<u64>,
+        request_modes: Vec<String>,
+        request_timeout: f64,
+        reply_timeout: f64,
+        valid: bool,
+    },
+    /// NSProtocolChecker (gate widening 124).
+    /// Target and protocol held as real values
+    /// in-process. No message is checked
+    /// against the protocol or forwarded to
+    /// the target anywhere.
+    ProtocolChecker {
+        target: Option<u64>,
+        protocol: Option<u64>,
+    },
+    /// NSDistantObjectRequest (gate widening
+    /// 125). Reply exception held as a real
+    /// value in-process; no connection,
+    /// conversation, or invocation is created
+    /// and no reply is sent anywhere.
+    DistantObjectRequest {
+        reply_exception: Option<u64>,
+        replied: bool,
+    },
+    /// NSAttributedStringMarkdownParsingOptions
+    /// (gate widening 126). Extended-attribute
+    /// and source-position flags, failure
+    /// policy, interpreted syntax and language
+    /// code held as real values in-process. No
+    /// markdown is parsed anywhere.
+    MarkdownParsingOptions {
+        allows_extended_attributes: bool,
+        applies_source_position_attributes: bool,
+        failure_policy: i64,
+        interpreted_syntax: i64,
+        language_code: Option<ObjectId>,
+        language_code_addr: u64,
+    },
+    /// NSClassDescription (gate widening
+    /// 127). Described class and registered
+    /// description/class pair held as real
+    /// values in-process. No scripting
+    /// suite is loaded and no class is
+    /// introspected anywhere.
+    ClassDescription {
+        described: Option<ObjectId>,
+        described_addr: u64,
+        registered: Option<ObjectId>,
+        registered_addr: u64,
+        registered_for: Option<ObjectId>,
+        registered_for_addr: u64,
     },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
         options: i64,
+    },
+    /// NSFileCoordinator. Coordination is single guest
+    /// process only: there is no other process to arbitrate
+    /// with and none is faked, so access is granted at once
+    /// and registered presenters in this process are told
+    /// after a coordinated write or move.
+    FileCoordinator {
+        presenter: Option<ObjectId>,
+        purpose: Option<ObjectId>,
+        cancelled: bool,
+    },
+    /// NSFileProviderDomain (gate widening 81). A named
+    /// domain in this guest process only: there is no
+    /// file-provider daemon or extension host here and
+    /// none is faked.
+    FileProviderDomain {
+        identifier: Option<String>,
+        display_name: Option<String>,
+        path_relative: Option<String>,
+    },
+    /// NSFileProviderManager (gate widening 81). Manages
+    /// the in-process domain registry; signaling an
+    /// enumerator needs the daemon that does not exist
+    /// here, so it answers an error, never a fake success.
+    FileProviderManager {
+        domain: Option<ObjectId>,
+    },
+    /// NSFileProviderService (gate widening 82). A named
+    /// service handle in this guest process only: there
+    /// is no file-provider daemon or extension host to
+    /// vend a connection, and none is faked.
+    FileProviderService {
+        name: Option<String>,
+    },
+    /// NSMetadataItem (gate widening 84). One file URL
+    /// in this guest process only: attributes are read
+    /// from the real file under the sandbox at access
+    /// time. There is no Spotlight index or metadata
+    /// daemon here and none is faked, so only filesystem
+    /// attributes exist; indexed attributes (authors,
+    /// keywords, EXIF and the rest) answer nil.
+    MetadataItem {
+        path: Option<String>,
+    },
+    /// NSMetadataQueryResultGroup (gate widening 85).
+    /// One grouping bucket in this guest process only:
+    /// attribute, value, its NSMetadataItem results and
+    /// nested subgroups are real values held here. There
+    /// is no Spotlight index or metadata daemon and none
+    /// is faked, so NSMetadataQuery never vends a group
+    /// (its groupedResults stay empty); groups exist
+    /// only when constructed in-process.
+    MetadataQueryResultGroup {
+        attribute: Option<String>,
+        value: Option<ObjectId>,
+        results: Vec<ObjectId>,
+        subgroups: Vec<ObjectId>,
+    },
+    /// NSMetadataQueryAttributeValueTuple (gate widening
+    /// 85). One value-list row in this guest process
+    /// only: attribute, value and count are real values
+    /// held here. No Spotlight index or metadata daemon
+    /// exists and none is faked, so NSMetadataQuery
+    /// never vends a tuple (its valueLists stay empty).
+    MetadataQueryAttributeValueTuple {
+        attribute: Option<String>,
+        value: Option<ObjectId>,
+        count: i64,
+    },
+    /// NSMetadataQuery (gate widening 83). Query state in
+    /// this guest process only: there is no Spotlight
+    /// index or metadata daemon here and none is faked,
+    /// so a started query gathers nothing and results
+    /// stay empty.
+    MetadataQuery {
+        predicate: Option<ObjectId>,
+        delegate: Option<ObjectId>,
+        operation_queue: Option<ObjectId>,
+        search_scopes: Option<ObjectId>,
+        search_items: Option<ObjectId>,
+        sort_descriptors: Option<ObjectId>,
+        grouping_attributes: Option<ObjectId>,
+        value_list_attributes: Option<ObjectId>,
+        batching_interval: f64,
+        started: bool,
+        stopped: bool,
+        updates_enabled: bool,
     },
     TaskMetrics(crate::wave1::TaskMetricsState),
     TransactionMetrics(crate::wave1::TransactionMetricsState),
@@ -703,6 +949,24 @@ enum FoundationObject {
         request: Option<ObjectId>,
         cached: Option<ObjectId>,
         client_addr: u64,
+        task: Option<ObjectId>,
+    },
+    UrlConnection {
+        request: Option<ObjectId>,
+        delegate_addr: u64,
+        delegate_queue: Option<ObjectId>,
+        started: bool,
+        cancelled: bool,
+        modes: Vec<String>,
+    },
+    UrlDownload {
+        request: Option<ObjectId>,
+        delegate_addr: u64,
+        resume_data: Option<ObjectId>,
+        destination: Option<String>,
+        allow_overwrite: bool,
+        deletes_file_upon_failure: bool,
+        cancelled: bool,
     },
     AssertionHandler,
     PointerFunctions {
@@ -952,6 +1216,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSOrthography" => "NSObject",
         "NSLinguisticTagger" => "NSObject",
         "NSXMLParser" => "NSObject",
+        "NSFileWrapper" => "NSObject",
         "NSKeyedArchiver" => "NSArchiver",
         "NSKeyedUnarchiver" => "NSUnarchiver",
         "NSDateFormatter" => "NSFormatter",
@@ -969,8 +1234,29 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSURLSessionUploadTask" => "NSURLSessionDataTask",
         "NSURLSessionStreamTask" => "NSURLSessionTask",
         "NSURLSessionWebSocketTask" => "NSURLSessionTask",
+        "NSStream" => "NSObject",
         "NSInputStream" => "NSStream",
         "NSOutputStream" => "NSStream",
+        "NSHTTPCookie" => "NSObject",
+        "NSHTTPCookieStorage" => "NSObject",
+        "NSHost" => "NSObject",
+        "NSNetService" => "NSObject",
+        "NSNetServiceBrowser" => "NSObject",
+        "NSUbiquitousKeyValueStore" => "NSObject",
+        "NSFileCoordinator" => "NSObject",
+        "NSFileAccessIntent" => "NSObject",
+        "NSItemProvider" => "NSObject",
+        "NSFilePromiseProvider" => "NSItemProvider",
+        "NSFileProviderDomain" => "NSObject",
+        "NSFileProviderManager" => "NSObject",
+        "NSFileProviderService" => "NSObject",
+        "NSMetadataItem" => "NSObject",
+        "NSMetadataQueryResultGroup" => "NSObject",
+        "NSMetadataQueryAttributeValueTuple" => "NSObject",
+        "NSMetadataQuery" => "NSObject",
+        "NSNotificationQueue" => "NSObject",
+        "NSExtensionItem" => "NSObject",
+        "NSBackgroundActivityScheduler" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1060,6 +1346,18 @@ pub struct FoundationRuntime {
     pub(crate) bundle_info: Option<ObjectId>,
     pub(crate) process_arguments: Vec<String>,
     pub(crate) process_environment: HashMap<String, String>,
+    /// NSProcessInfo setProcessName: override; None answers
+    /// the basename of argv[0].
+    pub(crate) process_name_override: Option<String>,
+    /// Live NSProcessInfo activity tokens:
+    /// (token id, options, reason), ended by endActivity:.
+    pub(crate) active_activities: Vec<(u64, i64, String)>,
+    /// NSProcessInfo disable/enableSuddenTermination count.
+    pub(crate) sudden_termination_disable_count: i64,
+    /// Reasons holding automatic termination disabled.
+    pub(crate) automatic_termination_reasons: Vec<String>,
+    /// NSProcessInfo automaticTerminationSupportEnabled.
+    pub(crate) automatic_termination_support_enabled: bool,
     /// Test clock override for NSDate/NSTimer/NSRunLoop.
     pub(crate) now_override: Option<f64>,
     pub(crate) kvo: Vec<crate::wave1::KvoEntry>,
@@ -1071,11 +1369,24 @@ pub struct FoundationRuntime {
     /// Notifications waiting for bridge delivery to guest
     /// observers.
     pub(crate) pending_notifications: Vec<crate::wave1::PendingNotification>,
+    /// NSNotificationQueues with ASAP/idle entries waiting
+    /// for the next run-loop due-work pass.
+    pub(crate) notification_queues: Vec<ObjectId>,
     /// Timers waiting for bridge delivery (target/selector
     /// and block timers).
     pub(crate) pending_timers: Vec<crate::wave1::PendingTimer>,
     /// XML parser delegate events waiting for bridge delivery.
     pub(crate) pending_xml_events: Vec<crate::wave1::PendingXmlEvent>,
+    /// NSStream delegate events waiting for bridge delivery.
+    pub(crate) pending_stream_events: Vec<crate::wave1::PendingStreamEvent>,
+    /// NSNetService/Browser delegate events waiting for bridge delivery.
+    pub(crate) pending_net_events: Vec<crate::wave1::PendingNetEvent>,
+    /// Local Bonjour registry: published services, searching
+    /// browsers and TXT monitors. No mDNS traffic ever leaves
+    /// the sandbox; publish, browse and resolve meet here.
+    pub(crate) net_published: Vec<ObjectId>,
+    pub(crate) net_browsers: Vec<ObjectId>,
+    pub(crate) net_monitors: Vec<ObjectId>,
     /// Block invocations waiting for bridge execution:
     /// (block address, integer arguments).
     pub(crate) pending_blocks: Vec<crate::wave1::PendingBlock>,
@@ -1093,6 +1404,29 @@ pub struct FoundationRuntime {
     pub(crate) defaults_stores: HashMap<String, Vec<(String, ObjectId)>>,
     /// NSUserDefaults registration domain.
     pub(crate) defaults_registration: Vec<(String, ObjectId)>,
+    /// NSUbiquitousKeyValueStore local entries. iCloud
+    /// sync is impossible here (no Apple account or
+    /// server), so the store persists only in the app
+    /// sandbox and never leaves the device.
+    pub(crate) kv_entries: Vec<(String, ObjectId)>,
+    pub(crate) kv_loaded: bool,
+    pub(crate) kv_initial_sync_done: bool,
+    /// NSFileCoordinator class registry of presenters in
+    /// this guest process, in registration order.
+    pub(crate) file_presenters: Vec<ObjectId>,
+    /// NSFileProviderManager in-process domain registry,
+    /// in registration order. No daemon backs it.
+    pub(crate) file_provider_domains: Vec<ObjectId>,
+    /// Presenter callbacks waiting for bridge delivery.
+    /// Kept apart from net events so the bridge drains
+    /// them after accessor blocks: a presenter hears
+    /// presentedItemDidChange only once the coordinated
+    /// write it describes has actually run.
+    pub(crate) pending_presenter_events: Vec<crate::wave1::PendingNetEvent>,
+    /// Counter naming ForUploading snapshot copies.
+    pub(crate) coordinator_upload_seq: u64,
+    /// Counter naming NSItemProvider file copies.
+    pub(crate) provider_file_seq: u64,
     /// NSURL resource values set by the app, by URL string.
     pub(crate) url_resource_values: HashMap<String, Vec<(String, ObjectId)>>,
     /// Registered NSValueTransformers by name.
@@ -1102,6 +1436,8 @@ pub struct FoundationRuntime {
     pub(crate) next_activity_id: u64,
     /// Guest NSURLProtocol subclasses registered by address.
     pub(crate) registered_protocol_classes: Vec<u64>,
+    /// NSURLProtocol properties by request, key and value.
+    pub(crate) protocol_properties: Vec<(ObjectId, String, ObjectId)>,
     /// The default time zone name (setDefaultTimeZone:).
     pub(crate) default_time_zone: Option<String>,
     /// The shared NSURLCache override (setSharedURLCache:).
@@ -1148,6 +1484,10 @@ pub struct FoundationRuntime {
     pub(crate) batch_properties: HashMap<(ObjectId, String), FoundationValue>,
     /// Shared instances vended by batch singleton factories.
     pub(crate) batch_singletons: HashMap<String, ObjectId>,
+    /// NSHost cache: enabled by default, keyed by
+    /// "name:<lowercased>" and "addr:<canonical>".
+    pub(crate) host_cache_enabled: bool,
+    pub(crate) host_cache: Vec<(String, ObjectId)>,
 }
 
 impl FoundationRuntime {
@@ -1167,14 +1507,25 @@ impl FoundationRuntime {
             bundle_info: None,
             process_arguments: vec!["iOSRuntime".to_string()],
             process_environment: HashMap::new(),
+            process_name_override: None,
+            active_activities: Vec::new(),
+            sudden_termination_disable_count: 0,
+            automatic_termination_reasons: Vec::new(),
+            automatic_termination_support_enabled: false,
             now_override: None,
             kvo: Vec::new(),
             scheduled_performs: Vec::new(),
             pending_kvo: Vec::new(),
             pending_performs: Vec::new(),
             pending_notifications: Vec::new(),
+            notification_queues: Vec::new(),
             pending_timers: Vec::new(),
             pending_xml_events: Vec::new(),
+            pending_stream_events: Vec::new(),
+            pending_net_events: Vec::new(),
+            net_published: Vec::new(),
+            net_browsers: Vec::new(),
+            net_monitors: Vec::new(),
             pending_blocks: Vec::new(),
             pending_cache_evictions: Vec::new(),
             pending_center_posts: Vec::new(),
@@ -1182,11 +1533,20 @@ impl FoundationRuntime {
             start_time,
             defaults_stores: HashMap::new(),
             defaults_registration: Vec::new(),
+            kv_entries: Vec::new(),
+            kv_loaded: false,
+            kv_initial_sync_done: false,
+            file_presenters: Vec::new(),
+            file_provider_domains: Vec::new(),
+            pending_presenter_events: Vec::new(),
+            coordinator_upload_seq: 0,
+            provider_file_seq: 0,
             url_resource_values: HashMap::new(),
             value_transformers: Vec::new(),
             mutation_counters: HashMap::new(),
             next_activity_id: 1,
             registered_protocol_classes: Vec::new(),
+            protocol_properties: Vec::new(),
             default_time_zone: None,
             shared_url_cache: None,
             archived_fields: Vec::new(),
@@ -1207,6 +1567,8 @@ impl FoundationRuntime {
             guest_locale: crate::host_locale::GuestLocaleStore::new(),
             batch_properties: HashMap::new(),
             batch_singletons: HashMap::new(),
+            host_cache_enabled: true,
+            host_cache: Vec::new(),
         };
         runtime.register_classes();
         runtime
@@ -1232,6 +1594,8 @@ impl FoundationRuntime {
     ) {
         self.process_arguments = arguments;
         self.process_environment = environment;
+        // A new process identity drops any guest-set name.
+        self.process_name_override = None;
     }
 
     /// Pin the clock (tests); None restores the wall clock.
@@ -1405,6 +1769,18 @@ impl FoundationRuntime {
             FoundationObject::SortDescriptor { .. } => "NSSortDescriptor".to_string(),
             FoundationObject::Notification { .. } => "NSNotification".to_string(),
             FoundationObject::NotificationCenter(_) => "NSNotificationCenter".to_string(),
+            FoundationObject::NotificationQueue { .. } => {
+                "NSNotificationQueue".to_string()
+            }
+            FoundationObject::ExtensionItem { .. } => {
+                "NSExtensionItem".to_string()
+            }
+            FoundationObject::BackgroundActivityScheduler { .. } => {
+                "NSBackgroundActivityScheduler".to_string()
+            }
+            FoundationObject::MarkdownSourcePosition { .. } => {
+                "NSAttributedStringMarkdownSourcePosition".to_string()
+            }
             FoundationObject::Timer(_) => "NSTimer".to_string(),
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
             FoundationObject::Operation(_) => "NSOperation".to_string(),
@@ -1435,10 +1811,19 @@ impl FoundationRuntime {
             FoundationObject::ProcessInfo => "NSProcessInfo".to_string(),
             FoundationObject::Progress(_) => "NSProgress".to_string(),
             FoundationObject::UserActivity(_) => "NSUserActivity".to_string(),
-            FoundationObject::ItemProvider(_) => "NSItemProvider".to_string(),
+            FoundationObject::ItemProvider(state) => {
+                if state.promise {
+                    "NSFilePromiseProvider".to_string()
+                } else {
+                    "NSItemProvider".to_string()
+                }
+            }
             FoundationObject::Stream(state) => state.class_name().to_string(),
             FoundationObject::HttpCookie(_) => "NSHTTPCookie".to_string(),
             FoundationObject::HttpCookieStorage(_) => "NSHTTPCookieStorage".to_string(),
+            FoundationObject::Host(_) => "NSHost".to_string(),
+            FoundationObject::NetService(_) => "NSNetService".to_string(),
+            FoundationObject::NetServiceBrowser(_) => "NSNetServiceBrowser".to_string(),
             FoundationObject::UrlCache(_) => "NSURLCache".to_string(),
             FoundationObject::CachedUrlResponse(_) => "NSCachedURLResponse".to_string(),
             FoundationObject::UrlCredential(_) => "NSURLCredential".to_string(),
@@ -1473,7 +1858,11 @@ impl FoundationRuntime {
             FoundationObject::HashTable(_) => "NSHashTable".to_string(),
             FoundationObject::PointerArray(_) => "NSPointerArray".to_string(),
             FoundationObject::XmlParser(_) => "NSXMLParser".to_string(),
+            FoundationObject::FileWrapper(_) => "NSFileWrapper".to_string(),
             FoundationObject::UserDefaults { .. } => "NSUserDefaults".to_string(),
+            FoundationObject::UbiquitousKeyValueStore => {
+                "NSUbiquitousKeyValueStore".to_string()
+            }
             FoundationObject::ValueTransformer { .. } => "NSValueTransformer".to_string(),
             FoundationObject::AutoreleasePool { .. } => "NSAutoreleasePool".to_string(),
             FoundationObject::Exception { .. } => "NSException".to_string(),
@@ -1499,7 +1888,56 @@ impl FoundationRuntime {
                 "NSBundleResourceRequest".to_string()
             }
             FoundationObject::FileVersion { .. } => "NSFileVersion".to_string(),
+            FoundationObject::DistributedLock { .. } => {
+                "NSDistributedLock".to_string()
+            }
+            FoundationObject::PortCoder { .. } => {
+                "NSPortCoder".to_string()
+            }
+            FoundationObject::DistantObject { .. } => {
+                "NSDistantObject".to_string()
+            }
+            FoundationObject::Connection { .. } => {
+                "NSConnection".to_string()
+            }
+            FoundationObject::ProtocolChecker { .. } => {
+                "NSProtocolChecker".to_string()
+            }
+            FoundationObject::DistantObjectRequest {
+                ..
+            } => "NSDistantObjectRequest".to_string(),
+            FoundationObject::MarkdownParsingOptions {
+                ..
+            } => {
+                "NSAttributedStringMarkdownParsingOptions"
+                    .to_string()
+            }
+            FoundationObject::ClassDescription {
+                ..
+            } => "NSClassDescription".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
+            FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
+            FoundationObject::FileProviderDomain { .. } => {
+                "NSFileProviderDomain".to_string()
+            }
+            FoundationObject::FileProviderManager { .. } => {
+                "NSFileProviderManager".to_string()
+            }
+            FoundationObject::FileProviderService { .. } => {
+                "NSFileProviderService".to_string()
+            }
+            FoundationObject::MetadataItem { .. } => {
+                "NSMetadataItem".to_string()
+            }
+            FoundationObject::MetadataQueryResultGroup { .. } => {
+                "NSMetadataQueryResultGroup".to_string()
+            }
+            FoundationObject::MetadataQueryAttributeValueTuple {
+                ..
+            } => "NSMetadataQueryAttributeValueTuple".to_string(),
+            FoundationObject::MetadataQuery { .. } => {
+                "NSMetadataQuery".to_string()
+            }
             FoundationObject::TaskMetrics(_) => "NSURLSessionTaskMetrics".to_string(),
             FoundationObject::TransactionMetrics(_) => {
                 "NSURLSessionTaskTransactionMetrics".to_string()
@@ -1508,6 +1946,8 @@ impl FoundationRuntime {
                 "NSURLSessionWebSocketMessage".to_string()
             }
             FoundationObject::UrlProtocol { .. } => "NSURLProtocol".to_string(),
+            FoundationObject::UrlConnection { .. } => "NSURLConnection".to_string(),
+            FoundationObject::UrlDownload { .. } => "NSURLDownload".to_string(),
             FoundationObject::AssertionHandler => "NSAssertionHandler".to_string(),
             FoundationObject::PointerFunctions { .. } => "NSPointerFunctions".to_string(),
             FoundationObject::TextTab { .. } => "NSTextTab".to_string(),
@@ -2814,6 +3254,15 @@ impl FoundationRuntime {
                         })
                     })
             }
+            (O::Host(s), O::Host(t)) => {
+                // isEqual: is exact identity of the resolved
+                // name and address sets; isEqualToHost: is
+                // the broader share-any-name-or-address test.
+                s.names.len() == t.names.len()
+                    && s.names.iter().all(|n| t.names.contains(n))
+                    && s.addresses.len() == t.addresses.len()
+                    && s.addresses.iter().all(|a| t.addresses.contains(a))
+            }
             (O::External { addr: p, .. }, O::External { addr: q, .. }) => p == q,
             (
                 O::Unit {
@@ -2920,6 +3369,25 @@ impl FoundationRuntime {
             }
             Some(O::Url(p)) => fnv(p.string.as_bytes()),
             Some(O::Uuid(s)) => fnv(s.as_bytes()),
+            Some(O::Host(state)) => {
+                // Order-insensitive over names and addresses
+                // so equal hosts hash equal.
+                let mut names = state.names.clone();
+                names.sort();
+                let mut addresses = state.addresses.clone();
+                addresses.sort();
+                let mut bytes = Vec::new();
+                for name in &names {
+                    bytes.extend_from_slice(name.as_bytes());
+                    bytes.push(0);
+                }
+                bytes.push(1);
+                for address in &addresses {
+                    bytes.extend_from_slice(address.as_bytes());
+                    bytes.push(0);
+                }
+                fnv(&bytes)
+            }
             Some(O::QueryItem { name, value }) => {
                 let mut bytes = name.as_bytes().to_vec();
                 bytes.push(0);
@@ -3206,6 +3674,40 @@ impl FoundationRuntime {
                     parts.join("; ")
                 )
             }
+            O::FileWrapper(state) => {
+                let kind = match state.kind {
+                    2 => "directory",
+                    3 => "symbolic link",
+                    _ => "regular file",
+                };
+                let name = state
+                    .filename
+                    .clone()
+                    .or_else(|| state.preferred_filename.clone())
+                    .unwrap_or_else(|| "(unnamed)".to_string());
+                format!(
+                    "<NSFileWrapper: 0x{:x}> {{filename = {}; kind = {}; children = {}}}",
+                    id.0,
+                    name,
+                    kind,
+                    state.children.len()
+                )
+            }
+            O::Host(state) => format!(
+                "<NSHost: 0x{:x}> {{name = {}; addresses = ({})}}",
+                id.0,
+                state.names.first().map(|n| n.as_str()).unwrap_or("(null)"),
+                state.addresses.join(", ")
+            ),
+            O::NetService(state) => format!(
+                "<NSNetService: 0x{:x}> {{domain = {}; type = {}; name = {}; port = {}}}",
+                id.0, state.domain, state.service_type, state.name, state.port
+            ),
+            O::NetServiceBrowser(state) => format!(
+                "<NSNetServiceBrowser: 0x{:x}> {{searching = {}}}",
+                id.0,
+                state.search.is_some()
+            ),
             O::Null => "<null>".to_string(),
             O::Error { domain, code, .. } => {
                 format!("Error Domain={domain} Code={code}")
@@ -3381,6 +3883,18 @@ impl FoundationRuntime {
                 self.alloc(O::DateInterval { start, duration })
             }
             O::UrlComponents(s) => self.alloc(O::UrlComponents(s)),
+            // Deep copy: children copy recursively so the
+            // copy's tree is independent of the original.
+            O::FileWrapper(state) => {
+                let mut copied = state.clone();
+                let mut children = Vec::new();
+                for (key, child) in &state.children {
+                    let child_copy = self.copy_object(*child, mutable)?;
+                    children.push((key.clone(), child_copy));
+                }
+                copied.children = children;
+                self.alloc(O::FileWrapper(copied))
+            }
             O::Orthography {
                 dominant_script,
                 language_map,
@@ -12084,6 +12598,3901 @@ mod tests {
 
 
     #[test]
+    fn http_cookie_storage_policy_matching_persistence_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cookie-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSHTTPCookie"), Some("NSObject"));
+        assert_eq!(
+            foundation_superclass("NSHTTPCookieStorage"),
+            Some("NSObject")
+        );
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let dict = |rt: &mut FoundationRuntime, pairs: &[(&str, ObjectId)]| {
+            let entries = pairs
+                .iter()
+                .map(|(k, v)| (rt.nsstring(k), *v))
+                .collect();
+            rt.alloc(FoundationObject::Dictionary {
+                entries,
+                mutable: false,
+            })
+        };
+        let s = |rt: &mut FoundationRuntime, v: &str| rt.nsstring(v);
+        let cookie = |rt: &mut FoundationRuntime,
+                      name: &str,
+                      value: &str,
+                      domain: &str,
+                      path: &str| {
+            let (n, v, d, p) = (
+                s(rt, name),
+                s(rt, value),
+                s(rt, domain),
+                s(rt, path),
+            );
+            let props = dict(
+                rt,
+                &[
+                    ("NSHTTPCookieName", n),
+                    ("NSHTTPCookieValue", v),
+                    ("NSHTTPCookieDomain", d),
+                    ("NSHTTPCookiePath", p),
+                ],
+            );
+            obj(send_class(rt, "NSHTTPCookie", "cookieWithProperties:", &[ov(props)]))
+        };
+        let url = |rt: &mut FoundationRuntime, v: &str| {
+            rt.alloc(FoundationObject::Url(crate::parse_url(v)))
+        };
+        let names = |rt: &mut FoundationRuntime, array: ObjectId| -> Vec<String> {
+            match rt.objects.get(&array) {
+                Some(FoundationObject::Array(items)) => items
+                    .clone()
+                    .into_iter()
+                    .map(|id| {
+                        let value = send(rt, "NSHTTPCookie", "name", id, &[]);
+                        strval(rt, value)
+                    })
+                    .collect(),
+                _ => panic!("not an array"),
+            }
+        };
+        let count = |rt: &FoundationRuntime, array: ObjectId| match rt.objects.get(&array) {
+            Some(FoundationObject::Array(items)) => items.len(),
+            _ => panic!("not an array"),
+        };
+        let future = rt.now() - crate::wave1::REFERENCE_DATE_EPOCH + 3600.0;
+
+        // Properties: secure/HTTPOnly/SameSite/expiry and
+        // the Swift-name aliases; invalid answers nil,
+        // nil/wrong-type arguments raise.
+        let (n, v, d, p, sec, ss) = (
+            s(&mut rt, "sid"),
+            s(&mut rt, "abc=1"),
+            s(&mut rt, ".Example.COM"),
+            s(&mut rt, "/app"),
+            s(&mut rt, "TRUE"),
+            s(&mut rt, "strict"),
+        );
+        let http_only = rt.alloc(FoundationObject::Number(NumberValue::Bool(true)));
+        let expires = rt.alloc(FoundationObject::Date(future));
+        let props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", n),
+                ("NSHTTPCookieValue", v),
+                ("NSHTTPCookieDomain", d),
+                ("NSHTTPCookiePath", p),
+                ("NSHTTPCookieSecure", sec),
+                ("NSHTTPCookieHTTPOnly", http_only),
+                ("NSHTTPCookieSameSitePolicy", ss),
+                ("NSHTTPCookieExpires", expires),
+            ],
+        );
+        let sid = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(props)],
+        ));
+        let domain_value = send(&mut rt, "NSHTTPCookie", "domain", sid, &[]);
+        assert_eq!(strval(&rt, domain_value), "example.com");
+        assert!(boolean(send(&mut rt, "NSHTTPCookie", "secure", sid, &[])));
+        assert!(boolean(send(&mut rt, "NSHTTPCookie", "HTTPOnly", sid, &[])));
+        assert!(!boolean(send(&mut rt, "NSHTTPCookie", "sessionOnly", sid, &[])));
+        let same_site = send(&mut rt, "NSHTTPCookie", "sameSitePolicy", sid, &[]);
+        assert_eq!(strval(&rt, same_site), "Strict");
+        let (bn, bv, bd, bp) = (
+            s(&mut rt, "bad name"),
+            s(&mut rt, "1"),
+            s(&mut rt, "example.com"),
+            s(&mut rt, "/"),
+        );
+        let bad_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", bn),
+                ("NSHTTPCookieValue", bv),
+                ("NSHTTPCookieDomain", bd),
+                ("NSHTTPCookiePath", bp),
+            ],
+        );
+        assert!(matches!(
+            send_class(&mut rt, "NSHTTPCookie", "cookieWithProperties:", &[ov(bad_props)]),
+            FoundationValue::Null
+        ));
+        let err = rt
+            .send_class_message(
+                "NSHTTPCookie",
+                "cookieWithProperties:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let not_dict = s(&mut rt, "junk");
+        let err = rt
+            .send_class_message("NSHTTPCookie", "cookieWithProperties:", &[ov(not_dict)])
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        // Set-Cookie: Max-Age beats past Expires, foreign
+        // Domain rejected, host-only without Domain.
+        let header = s(
+            &mut rt,
+            "id=9; Domain=.example.com; Path=/app; \
+             Expires=Wed, 01 Jan 2020 00:00:00 GMT; Max-Age=3600; \
+             Secure; HttpOnly; SameSite=Lax",
+        );
+        let fields = dict(&mut rt, &[("Set-Cookie", header)]);
+        let origin = url(&mut rt, "https://sub.example.com/app/page");
+        let parsed = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields), ov(origin)],
+        ));
+        assert_eq!(count(&rt, parsed), 1);
+        let header2 = s(&mut rt, "x=1; Domain=.other.com; Path=/");
+        let fields2 = dict(&mut rt, &[("Set-Cookie", header2)]);
+        let foreign = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields2), ov(origin)],
+        ));
+        assert_eq!(count(&rt, foreign), 0);
+        let header3 = s(&mut rt, "h=1; Path=/");
+        let fields3 = dict(&mut rt, &[("set-cookie", header3)]);
+        let host_only = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookiesWithResponseHeaderFields:forURL:",
+            &[ov(fields3), ov(origin)],
+        ));
+        assert_eq!(count(&rt, host_only), 1);
+
+        // Storage matching: subdomain vs host-only, path
+        // boundary, secure scheme, port list.
+        let storage = rt.alloc_default("NSHTTPCookieStorage").unwrap();
+        let wide = cookie(&mut rt, "wide", "1", ".example.com", "/app");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(wide)]);
+        let host = cookie(&mut rt, "host", "2", "example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(host)]);
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(sid)]);
+        let (pn, pv, pd, pp) = (
+            s(&mut rt, "porty"),
+            s(&mut rt, "1"),
+            s(&mut rt, ".example.com"),
+            s(&mut rt, "/"),
+        );
+        let port_num = rt.alloc(FoundationObject::Number(NumberValue::Int(8443)));
+        let ports = rt.alloc(FoundationObject::Array(vec![port_num]));
+        let port_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", pn),
+                ("NSHTTPCookieValue", pv),
+                ("NSHTTPCookieDomain", pd),
+                ("NSHTTPCookiePath", pp),
+                ("NSHTTPCookiePort", ports),
+            ],
+        );
+        let porty = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(port_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(porty)]);
+        let sub_url = url(&mut rt, "https://sub.example.com/app/page");
+        let sub = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(sub_url)],
+        ));
+        assert_eq!(names(&mut rt, sub), vec!["wide", "sid"]);
+        let boundary_url = url(&mut rt, "https://example.com/apple");
+        let boundary = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(boundary_url)],
+        ));
+        assert_eq!(names(&mut rt, boundary), vec!["host"]);
+        let port_url = url(&mut rt, "https://example.com:8443/");
+        let ported = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "cookiesForURL:",
+            storage,
+            &[ov(port_url)],
+        ));
+        assert!(names(&mut rt, ported).contains(&"porty".to_string()));
+        let err = rt
+            .send_message(
+                "NSHTTPCookieStorage",
+                "cookiesForURL:",
+                storage,
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        // Replace by identity; expired set deletes; delete
+        // by identity through another object.
+        let wide2 = cookie(&mut rt, "wide", "new", ".example.com", "/app");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(wide2)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 4);
+        let (en, ev, ed, ep) = (
+            s(&mut rt, "wide"),
+            s(&mut rt, "gone"),
+            s(&mut rt, ".example.com"),
+            s(&mut rt, "/app"),
+        );
+        let past = rt.alloc(FoundationObject::Date(future - 7200.0));
+        let expired_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", en),
+                ("NSHTTPCookieValue", ev),
+                ("NSHTTPCookieDomain", ed),
+                ("NSHTTPCookiePath", ep),
+                ("NSHTTPCookieExpires", past),
+            ],
+        );
+        let expired = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(expired_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(expired)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 3);
+        let host_alias = cookie(&mut rt, "host", "other", "example.com", "/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "deleteCookie:",
+            storage,
+            &[ov(host_alias)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+
+        // Accept policies and foreign-domain rejection.
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(1)],
+        );
+        let never = cookie(&mut rt, "never", "1", "example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", storage, &[ov(never)]);
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+        let err = rt
+            .send_message(
+                "NSHTTPCookieStorage",
+                "setCookieAcceptPolicy:",
+                storage,
+                &[FoundationValue::Int(9)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(2)],
+        );
+        let tp = cookie(&mut rt, "tp", "1", ".tracker.com", "/");
+        let tp_list = rt.alloc(FoundationObject::Array(vec![tp]));
+        let tp_url = url(&mut rt, "https://ads.tracker.com/");
+        let main_url = url(&mut rt, "https://example.com/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookies:forURL:mainDocumentURL:",
+            storage,
+            &[ov(tp_list), ov(tp_url), ov(main_url)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 2);
+        let fp = cookie(&mut rt, "fp", "1", ".example.com", "/");
+        let fp_list = rt.alloc(FoundationObject::Array(vec![fp]));
+        let fp_url = url(&mut rt, "https://sub.example.com/");
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookies:forURL:mainDocumentURL:",
+            storage,
+            &[ov(fp_list), ov(fp_url), ov(main_url)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 3);
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "setCookieAcceptPolicy:",
+            storage,
+            &[FoundationValue::Int(0)],
+        );
+
+        // Task cookies: store and get through a session
+        // task's request URL; completion block queued.
+        let task_url = url(&mut rt, "https://example.com/app");
+        let request = rt.alloc(FoundationObject::UrlRequest(
+            crate::wave1::UrlRequestState {
+                url: Some(task_url),
+                ..Default::default()
+            },
+        ));
+        let task = rt.alloc(FoundationObject::UrlSessionTask(
+            crate::wave1::UrlSessionTaskState {
+                request: Some(request),
+                ..Default::default()
+            },
+        ));
+        let tc = cookie(&mut rt, "tasky", "1", ".example.com", "/app");
+        let tc_list = rt.alloc(FoundationObject::Array(vec![tc]));
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "storeCookies:forTask:",
+            storage,
+            &[ov(tc_list), ov(task)],
+        );
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "getCookiesForTask:completionHandler:",
+            storage,
+            &[ov(task), FoundationValue::GuestAddr(0x1234)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1234);
+        assert!(names(&mut rt, blocks[0].objects[0]).contains(&"tasky".to_string()));
+
+        // Request header fields: join and empty.
+        let pair = rt.alloc(FoundationObject::Array(vec![sid, wide2]));
+        let header_fields = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "requestHeaderFieldsWithCookies:",
+            &[ov(pair)],
+        ));
+        let cookie_key = s(&mut rt, "Cookie");
+        let joined = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            header_fields,
+            &[ov(cookie_key)],
+        ));
+        assert_eq!(text(&rt, joined), "sid=abc=1; wide=new");
+        let empty = rt.alloc(FoundationObject::Array(Vec::new()));
+        let empty_fields = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "requestHeaderFieldsWithCookies:",
+            &[ov(empty)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", empty_fields, &[])),
+            0
+        );
+
+        // Persistence: shared storage keeps non-session
+        // cookies across runtimes on the same sandbox,
+        // session cookies do not reload, group storages
+        // are distinct and stable.
+        let shared = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        let shared_again = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        assert_eq!(shared, shared_again);
+        let (kn, kv, kd, kp) = (
+            s(&mut rt, "kept"),
+            s(&mut rt, "1"),
+            s(&mut rt, "gate.example.com"),
+            s(&mut rt, "/"),
+        );
+        let kept_expires = rt.alloc(FoundationObject::Date(future + 86400.0));
+        let kept_props = dict(
+            &mut rt,
+            &[
+                ("NSHTTPCookieName", kn),
+                ("NSHTTPCookieValue", kv),
+                ("NSHTTPCookieDomain", kd),
+                ("NSHTTPCookiePath", kp),
+                ("NSHTTPCookieExpires", kept_expires),
+            ],
+        );
+        let kept = obj(send_class(
+            &mut rt,
+            "NSHTTPCookie",
+            "cookieWithProperties:",
+            &[ov(kept_props)],
+        ));
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", shared, &[ov(kept)]);
+        let session = cookie(&mut rt, "sess", "1", "gate.example.com", "/");
+        send(&mut rt, "NSHTTPCookieStorage", "setCookie:", shared, &[ov(session)]);
+        let group_id = s(&mut rt, "group.gate.a");
+        let group = obj(send_class(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sharedCookieStorageForGroupContainerIdentifier:",
+            &[ov(group_id)],
+        ));
+        assert_ne!(group, shared);
+        let err = rt
+            .send_class_message(
+                "NSHTTPCookieStorage",
+                "sharedCookieStorageForGroupContainerIdentifier:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+
+        let mut rt2 = FoundationRuntime::new();
+        rt2.set_sandbox_root(root.clone());
+        let shared2 = obj(send_class(
+            &mut rt2,
+            "NSHTTPCookieStorage",
+            "sharedHTTPCookieStorage",
+            &[],
+        ));
+        let reloaded = obj(send(
+            &mut rt2,
+            "NSHTTPCookieStorage",
+            "cookies",
+            shared2,
+            &[],
+        ));
+        let reloaded_names = names(&mut rt2, reloaded);
+        assert!(reloaded_names.contains(&"kept".to_string()));
+        assert!(!reloaded_names.contains(&"sess".to_string()));
+
+        // removeCookiesSinceDate and nil descriptors.
+        let since = rt.alloc(FoundationObject::Date(future - 7200.0));
+        send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "removeCookiesSinceDate:",
+            storage,
+            &[ov(since)],
+        );
+        let all = obj(send(&mut rt, "NSHTTPCookieStorage", "cookies", storage, &[]));
+        assert_eq!(count(&rt, all), 0);
+        let sorted = obj(send(
+            &mut rt,
+            "NSHTTPCookieStorage",
+            "sortedCookiesUsingDescriptors:",
+            storage,
+            &[FoundationValue::Null],
+        ));
+        assert_eq!(count(&rt, sorted), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn net_service_publish_browse_resolve_and_edges() {
+        use crate::wave1::NetArg;
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(foundation_superclass("NSNetService"), Some("NSObject"));
+        assert_eq!(
+            foundation_superclass("NSNetServiceBrowser"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let selectors = |rt: &mut FoundationRuntime| -> Vec<String> {
+            rt.take_pending_net_events()
+                .into_iter()
+                .map(|event| event.selector)
+                .collect()
+        };
+        let make_service = |rt: &mut FoundationRuntime,
+                            domain: &str,
+                            kind: &str,
+                            name: &str,
+                            port: i64| {
+            let service = rt.alloc_default("NSNetService").unwrap();
+            let (d, t, n) = (rt.nsstring(domain), rt.nsstring(kind), rt.nsstring(name));
+            obj(send(
+                rt,
+                "NSNetService",
+                "initWithDomain:type:name:port:",
+                service,
+                &[ov(d), ov(t), ov(n), FoundationValue::Int(port)],
+            ))
+        };
+        let schedule = |rt: &mut FoundationRuntime, class: &str, object: ObjectId| {
+            let delegate = rt.nsstring("delegate");
+            send(rt, class, "setDelegate:", object, &[ov(delegate)]);
+            let run_loop = rt.nsstring("runloop");
+            let mode = rt.nsstring("kCFRunLoopDefaultMode");
+            send(
+                rt,
+                class,
+                "scheduleInRunLoop:forMode:",
+                object,
+                &[ov(run_loop), ov(mode)],
+            );
+        };
+
+        // Init normalization: empty domain is local., type
+        // lowercased with trailing dot, empty name is the
+        // computer name. Nothing resolved yet.
+        let service = make_service(&mut rt, "", "_Gate._TCP", "", 8123);
+        assert_eq!(rt.class_name_of(service).unwrap(), "NSNetService");
+        let domain = obj(send(&mut rt, "NSNetService", "domain", service, &[]));
+        assert_eq!(text(&rt, domain), "local.");
+        let kind = obj(send(&mut rt, "NSNetService", "type", service, &[]));
+        assert_eq!(text(&rt, kind), "_gate._tcp.");
+        let name = obj(send(&mut rt, "NSNetService", "name", service, &[]));
+        assert_eq!(text(&rt, name), "iphone");
+        assert_eq!(
+            send(&mut rt, "NSNetService", "port", service, &[]),
+            FoundationValue::Int(8123)
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "hostName", service, &[]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "TXTRecordData", service, &[]),
+            FoundationValue::Null
+        );
+        assert!(rt.object_description(service).contains("_gate._tcp."));
+
+        // TXT dictionary round-trip: sorted keys, NSData
+        // and NSString values, a valueless key is NSNull.
+        let (k1, v1) = (rt.nsstring("path"), rt.nsstring("/gate"));
+        let k2 = rt.nsstring("flag");
+        let null = rt.alloc(FoundationObject::Null);
+        let dict = rt.nsdictionary(&[(k1, v1), (k2, null)]).unwrap();
+        let txt = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dataFromTXTRecordDictionary:",
+            &[ov(dict)],
+        ));
+        let bytes = rt.data_value(txt).unwrap();
+        assert_eq!(bytes, b"\x04flag\x0apath=/gate".to_vec());
+        let back = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dictionaryFromTXTRecordData:",
+            &[ov(txt)],
+        ));
+        let entries = rt.nsdictionary_entries(back).unwrap();
+        assert_eq!(entries.len(), 2);
+        let path_value = entries
+            .iter()
+            .find(|(k, _)| text(&rt, *k) == "path")
+            .map(|(_, v)| rt.data_value(*v).unwrap())
+            .unwrap();
+        assert_eq!(path_value, b"/gate".to_vec());
+        let flag_value = entries
+            .iter()
+            .find(|(k, _)| text(&rt, *k) == "flag")
+            .map(|(_, v)| *v)
+            .unwrap();
+        assert!(matches!(
+            rt.objects.get(&flag_value),
+            Some(FoundationObject::Null)
+        ));
+        // Malformed TXT data answers nil; setting it is NO.
+        let bad = rt.alloc(FoundationObject::Data(vec![9, b'a']));
+        assert_eq!(
+            send_class(
+                &mut rt,
+                "NSNetService",
+                "dictionaryFromTXTRecordData:",
+                &[ov(bad)]
+            ),
+            FoundationValue::Null
+        );
+        assert!(!boolean(send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(bad)]
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(txt)]
+        )));
+
+        // Unscheduled publish registers silently; a second
+        // scheduled publish of the same identity collides.
+        send(&mut rt, "NSNetService", "publish", service, &[]);
+        assert!(selectors(&mut rt).is_empty());
+        let host = obj(send(&mut rt, "NSNetService", "hostName", service, &[]));
+        assert_eq!(text(&rt, host), "iphone.local.");
+        let addresses = obj(send(&mut rt, "NSNetService", "addresses", service, &[]));
+        let items = match rt.objects.get(&addresses) {
+            Some(FoundationObject::Array(items)) => items.clone(),
+            other => panic!("expected array, got {other:?}"),
+        };
+        assert_eq!(items.len(), 2);
+        let v4 = rt.data_value(items[0]).unwrap();
+        assert_eq!(&v4[..8], &[16, 2, 0x1f, 0xbb, 127, 0, 0, 1]);
+        let rival = make_service(&mut rt, "local.", "_gate._tcp.", "iphone", 9000);
+        schedule(&mut rt, "NSNetService", rival);
+        send(&mut rt, "NSNetService", "publish", rival, &[]);
+        let events = rt.take_pending_net_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "netServiceWillPublish:");
+        assert_eq!(events[1].selector, "netService:didNotPublish:");
+        let dict = match &events[1].args[1] {
+            NetArg::Object(id) => *id,
+            other => panic!("expected error dict, got {other:?}"),
+        };
+        let code = rt
+            .nsdictionary_entries(dict)
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| text(&rt, *k) == "NSNetServicesErrorCode")
+            .map(|(_, v)| rt.nsnumber_int_value(v).unwrap())
+            .unwrap();
+        assert_eq!(code, -72002);
+
+        // Browser finds the published service, moreComing
+        // NO on the last; a second search is an activity
+        // error; stop reports didStopSearch.
+        let browser = rt.alloc_default("NSNetServiceBrowser").unwrap();
+        obj(send(&mut rt, "NSNetServiceBrowser", "init", browser, &[]));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "includesPeerToPeer",
+            browser,
+            &[]
+        )));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "setIncludesPeerToPeer:",
+            browser,
+            &[FoundationValue::Bool(true)],
+        );
+        assert!(boolean(send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "includesPeerToPeer",
+            browser,
+            &[]
+        )));
+        schedule(&mut rt, "NSNetServiceBrowser", browser);
+        let (t, d) = (rt.nsstring("_gate._tcp."), rt.nsstring("local."));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForServicesOfType:inDomain:",
+            browser,
+            &[ov(t), ov(d)],
+        );
+        let events = rt.take_pending_net_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "netServiceBrowserWillSearch:");
+        assert_eq!(
+            events[1].selector,
+            "netServiceBrowser:didFindService:moreComing:"
+        );
+        assert_eq!(events[1].args[2], NetArg::Int(0));
+        let found = match &events[1].args[1] {
+            NetArg::Object(id) => *id,
+            other => panic!("expected found service, got {other:?}"),
+        };
+        assert_ne!(found, service);
+        assert_eq!(
+            send(&mut rt, "NSNetService", "port", found, &[]),
+            FoundationValue::Int(8123)
+        );
+        assert_eq!(
+            send(&mut rt, "NSNetService", "hostName", found, &[]),
+            FoundationValue::Null
+        );
+        let (t, d) = (rt.nsstring("_gate._tcp."), rt.nsstring("local."));
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForServicesOfType:inDomain:",
+            browser,
+            &[ov(t), ov(d)],
+        );
+        assert_eq!(selectors(&mut rt), vec!["netServiceBrowser:didNotSearch:"]);
+
+        // Resolve the found copy: host, addresses, TXT and
+        // port arrive; monitoring reports the TXT record.
+        schedule(&mut rt, "NSNetService", found);
+        send(
+            &mut rt,
+            "NSNetService",
+            "resolveWithTimeout:",
+            found,
+            &[FoundationValue::Double(5.0)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceWillResolve:", "netServiceDidResolveAddress:"]
+        );
+        let host = obj(send(&mut rt, "NSNetService", "hostName", found, &[]));
+        assert_eq!(text(&rt, host), "iphone.local.");
+        let found_txt = obj(send(&mut rt, "NSNetService", "TXTRecordData", found, &[]));
+        assert_eq!(rt.data_value(found_txt).unwrap(), bytes);
+        send(&mut rt, "NSNetService", "startMonitoring", found, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netService:didUpdateTXTRecordData:"]
+        );
+        // A TXT change on the published service reaches
+        // the monitor.
+        let (k, v) = (rt.nsstring("path"), rt.nsstring("/new"));
+        let dict = rt.nsdictionary(&[(k, v)]).unwrap();
+        let new_txt = obj(send_class(
+            &mut rt,
+            "NSNetService",
+            "dataFromTXTRecordDictionary:",
+            &[ov(dict)],
+        ));
+        send(
+            &mut rt,
+            "NSNetService",
+            "setTXTRecordData:",
+            service,
+            &[ov(new_txt)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netService:didUpdateTXTRecordData:"]
+        );
+
+        // Stopping the published service removes it from
+        // the searching browser; resolving after that is
+        // not-found. Browser stop ends the search.
+        send(&mut rt, "NSNetService", "stop", service, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceBrowser:didRemoveService:moreComing:"]
+        );
+        let ghost = make_service(&mut rt, "local.", "_gate._tcp.", "iphone", 0);
+        schedule(&mut rt, "NSNetService", ghost);
+        send(
+            &mut rt,
+            "NSNetService",
+            "resolveWithTimeout:",
+            ghost,
+            &[FoundationValue::Double(1.0)],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceWillResolve:", "netService:didNotResolve:"]
+        );
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        assert_eq!(
+            selectors(&mut rt),
+            vec!["netServiceBrowserDidStopSearch:"]
+        );
+        // Domain search finds local. only.
+        send(
+            &mut rt,
+            "NSNetServiceBrowser",
+            "searchForBrowsableDomains",
+            browser,
+            &[],
+        );
+        assert_eq!(
+            selectors(&mut rt),
+            vec![
+                "netServiceBrowserWillSearch:",
+                "netServiceBrowser:didFindDomain:moreComing:"
+            ]
+        );
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        let _ = selectors(&mut rt);
+        // Idle stop is silent.
+        send(&mut rt, "NSNetServiceBrowser", "stop", browser, &[]);
+        assert!(selectors(&mut rt).is_empty());
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException; invalid domain, type,
+        // name and port raise too.
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let fresh = rt.alloc_default("NSNetService").unwrap();
+        for (d, t, n, p) in [
+            ("bad domain!", "_gate._tcp.", "x", 1),
+            ("local.", "gate", "x", 1),
+            ("local.", "_gate._sctp.", "x", 1),
+            ("local.", "_gate._tcp.", "bad\tname", 1),
+            ("local.", "_gate._tcp.", "x", 70000),
+            ("local.", "_gate._tcp.", "x", -1),
+        ] {
+            let (d, t, n) = (rt.nsstring(d), rt.nsstring(t), rt.nsstring(n));
+            let err = rt
+                .send_message(
+                    "NSNetService",
+                    "initWithDomain:type:name:port:",
+                    fresh,
+                    &[ov(d), ov(t), ov(n), FoundationValue::Int(p)],
+                )
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException");
+        }
+        let number = rt.nsnumber_int(7);
+        let (t, n) = (rt.nsstring("_gate._tcp."), rt.nsstring("x"));
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "initWithDomain:type:name:",
+                fresh,
+                &[FoundationValue::Null, ov(t), ov(n)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let (d, n) = (rt.nsstring("local."), rt.nsstring("x"));
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "initWithDomain:type:name:",
+                fresh,
+                &[ov(d), ov(number), ov(n)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "setTXTRecordData:",
+                service,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_message(
+                "NSNetService",
+                "resolveWithTimeout:",
+                service,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSNetService",
+                "dataFromTXTRecordDictionary:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let (t, d) = (rt.nsstring("bogus"), rt.nsstring("local."));
+        let err = rt
+            .send_message(
+                "NSNetServiceBrowser",
+                "searchForServicesOfType:inDomain:",
+                browser,
+                &[ov(t), ov(d)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+    }
+
+    #[test]
+    fn ubiquitous_kv_store_local_persistence_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-kvstore-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSUbiquitousKeyValueStore"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSUbiquitousKeyValueStore";
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let key = |rt: &mut FoundationRuntime, name: &str| rt.nsstring(name);
+
+        // defaultStore identity; a plain alloc/init handle
+        // shares the same local store.
+        let store = obj(send_class(&mut rt, cls, "defaultStore", &[]));
+        assert_eq!(obj(send_class(&mut rt, cls, "defaultStore", &[])), store);
+        assert_eq!(rt.class_name_of(store).unwrap(), cls);
+        let plain = rt.alloc_default(cls).unwrap();
+        let plain = obj(send(&mut rt, cls, "init", plain, &[]));
+        assert_ne!(plain, store);
+
+        // Typed round-trips through every setter/getter.
+        let (v, k) = (rt.nsstring("hello"), key(&mut rt, "greeting"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        let got = obj(send(&mut rt, cls, "stringForKey:", plain, &[ov(k)]));
+        assert_eq!(text(&rt, got), "hello");
+        let k = key(&mut rt, "flag");
+        send(&mut rt, cls, "setBool:forKey:", store, &[FoundationValue::Bool(true), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(k)]),
+            FoundationValue::Bool(true)
+        );
+        let k = key(&mut rt, "count");
+        send(&mut rt, cls, "setLongLong:forKey:", store, &[FoundationValue::Int(-42), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(k)]),
+            FoundationValue::Int(-42)
+        );
+        let k = key(&mut rt, "ratio");
+        send(&mut rt, cls, "setDouble:forKey:", store, &[FoundationValue::Double(2.5), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "doubleForKey:", store, &[ov(k)]),
+            FoundationValue::Double(2.5)
+        );
+        let (a, b) = (rt.nsstring("a"), rt.nsstring("b"));
+        let array = rt.nsarray(&[a, b]);
+        let k = key(&mut rt, "list");
+        send(&mut rt, cls, "setArray:forKey:", store, &[ov(array), ov(k)]);
+        let got = obj(send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsarray_count(got).unwrap(), 2);
+        let (dk, dv) = (rt.nsstring("inner"), rt.nsstring("x"));
+        let dict = rt.nsdictionary(&[(dk, dv)]).unwrap();
+        let k = key(&mut rt, "map");
+        send(&mut rt, cls, "setDictionary:forKey:", store, &[ov(dict), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dictionaryForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdictionary_count(got).unwrap(), 1);
+        let data = rt.nsdata(&[1, 2, 3]);
+        let k = key(&mut rt, "blob");
+        send(&mut rt, cls, "setData:forKey:", store, &[ov(data), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dataForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdata_bytes(got).unwrap(), vec![1, 2, 3]);
+        let number = rt.nsnumber_int(7);
+        let k = key(&mut rt, "num");
+        send(&mut rt, cls, "setObject:forKey:", store, &[ov(number), ov(k)]);
+        assert_eq!(
+            int(send(&mut rt, cls, "longLongForKey:", store, &[ov(k)])),
+            7
+        );
+
+        // Coercion: number answers its string form, strings
+        // parse for numeric/bool, exact-type getters nil.
+        let got = obj(send(&mut rt, cls, "stringForKey:", store, &[ov(k)]));
+        assert_eq!(text(&rt, got), "7");
+        let (v, k) = (rt.nsstring("12.5"), key(&mut rt, "textnum"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "doubleForKey:", store, &[ov(k)]),
+            FoundationValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(k)]),
+            FoundationValue::Int(12)
+        );
+        let (v, k) = (rt.nsstring("yes"), key(&mut rt, "textbool"));
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(k)]),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, cls, "dataForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        let missing = key(&mut rt, "absent");
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(missing)]),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            send(&mut rt, cls, "boolForKey:", store, &[ov(missing)]),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, cls, "longLongForKey:", store, &[ov(missing)]),
+            FoundationValue::Int(0)
+        );
+
+        // Copies: mutating the original after set, or a
+        // returned dictionaryRepresentation, never rewrites
+        // the store.
+        let mutable = rt.alloc(FoundationObject::MutableArray(vec![a]));
+        let k = key(&mut rt, "copied");
+        send(&mut rt, cls, "setArray:forKey:", store, &[ov(mutable), ov(k)]);
+        if let Some(FoundationObject::MutableArray(items)) =
+            rt.objects.get_mut(&mutable)
+        {
+            items.push(b);
+        }
+        let got = obj(send(&mut rt, cls, "arrayForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsarray_count(got).unwrap(), 1);
+        let rep = obj(send(&mut rt, cls, "dictionaryRepresentation", store, &[]));
+        let before = rt.nsdictionary_count(rep).unwrap();
+        assert!(before >= 10);
+        let got = obj(send(&mut rt, cls, "objectForKey:", store, &[ov(k)]));
+        assert_ne!(got, mutable);
+
+        // Nil value removes; removeObjectForKey: removes;
+        // removing an absent key is a no-op.
+        let k = key(&mut rt, "greeting");
+        send(&mut rt, cls, "setString:forKey:", store, &[FoundationValue::Null, ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+        let k = key(&mut rt, "flag");
+        send(&mut rt, cls, "removeObjectForKey:", store, &[ov(k)]);
+        send(&mut rt, cls, "removeObjectForKey:", store, &[ov(k)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(k)]),
+            FoundationValue::Null
+        );
+
+        // Notifications: first synchronize is InitialSync
+        // (1) with every key, the second is silent.
+        let center = obj(send_class(
+            &mut rt,
+            "NSNotificationCenter",
+            "defaultCenter",
+            &[],
+        ));
+        let note_name =
+            rt.nsstring("NSUbiquitousKeyValueStoreDidChangeExternallyNotification");
+        send(
+            &mut rt,
+            "NSNotificationCenter",
+            "addObserverForName:object:queue:usingBlock:",
+            center,
+            &[
+                ov(note_name),
+                FoundationValue::Null,
+                FoundationValue::Null,
+                FoundationValue::GuestAddr(7777),
+            ],
+        );
+        let reason_of = |rt: &FoundationRuntime, note: ObjectId| -> i64 {
+            let user_info = match rt.objects.get(&note) {
+                Some(FoundationObject::Notification { user_info, .. }) => {
+                    user_info.unwrap()
+                }
+                other => panic!("expected notification, got {other:?}"),
+            };
+            let reason_key =
+                rt.nsdictionary_entries(user_info)
+                    .unwrap()
+                    .into_iter()
+                    .find(|(k, _)| {
+                        rt.string_value(*k).as_deref()
+                            == Some("NSUbiquitousKeyValueStoreChangeReasonKey")
+                    })
+                    .map(|(_, v)| v)
+                    .unwrap();
+            rt.nsnumber_int_value(reason_key).unwrap()
+        };
+        assert_eq!(
+            send(&mut rt, cls, "synchronize", store, &[]),
+            FoundationValue::Bool(true)
+        );
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 1);
+        assert_eq!(
+            send(&mut rt, cls, "synchronize", store, &[]),
+            FoundationValue::Bool(true)
+        );
+        assert!(rt.take_pending_notifications().is_empty());
+
+        // Quota: an over-long key and an over-size value
+        // store nothing, keep the old value, and post
+        // QuotaViolationChange (2).
+        let long_key = rt.nsstring(&"k".repeat(65));
+        let v = rt.nsstring("nope");
+        send(&mut rt, cls, "setString:forKey:", store, &[ov(v), ov(long_key)]);
+        assert_eq!(
+            send(&mut rt, cls, "objectForKey:", store, &[ov(long_key)]),
+            FoundationValue::Null
+        );
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 2);
+        let big = rt.nsdata(&vec![7u8; 1024 * 1024 + 1]);
+        let k = key(&mut rt, "blob");
+        send(&mut rt, cls, "setData:forKey:", store, &[ov(big), ov(k)]);
+        let got = obj(send(&mut rt, cls, "dataForKey:", store, &[ov(k)]));
+        assert_eq!(rt.nsdata_bytes(got).unwrap(), vec![1, 2, 3]);
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(reason_of(&rt, pending[0].notification), 2);
+
+        // Local persistence: a fresh runtime on the same
+        // sandbox reloads the store. No iCloud involved.
+        let mut rt2 = FoundationRuntime::new();
+        rt2.set_sandbox_root(root.clone());
+        let store2 = obj(send_class(&mut rt2, cls, "defaultStore", &[]));
+        let k = rt2.nsstring("count");
+        assert_eq!(
+            send(&mut rt2, cls, "longLongForKey:", store2, &[ov(k)]),
+            FoundationValue::Int(-42)
+        );
+        let k = rt2.nsstring("map");
+        let got = obj(send(&mut rt2, cls, "dictionaryForKey:", store2, &[ov(k)]));
+        assert_eq!(rt2.nsdictionary_count(got).unwrap(), 1);
+
+        // Nil and wrong-type arguments raise.
+        let k = key(&mut rt, "x");
+        let number = rt.nsnumber_int(3);
+        for (selector, args) in [
+            ("objectForKey:", vec![FoundationValue::Null]),
+            ("objectForKey:", vec![ov(number)]),
+            ("removeObjectForKey:", vec![FoundationValue::Null]),
+            ("setString:forKey:", vec![ov(number), ov(k)]),
+            ("setArray:forKey:", vec![ov(number), ov(k)]),
+            ("setDictionary:forKey:", vec![ov(number), ov(k)]),
+            ("setData:forKey:", vec![ov(number), ov(k)]),
+            ("setObject:forKey:", vec![ov(store), ov(k)]),
+            ("setBool:forKey:", vec![ov(k), ov(k)]),
+            ("setLongLong:forKey:", vec![ov(k), ov(k)]),
+            ("setDouble:forKey:", vec![ov(k), ov(k)]),
+            ("setString:forKey:", vec![ov(k), FoundationValue::Null]),
+        ] {
+            let err = rt
+                .send_message(cls, selector, store, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn file_coordinator_single_process_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-coordinator-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Documents")).unwrap();
+        std::fs::write(root.join("Documents/note.txt"), b"hello").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            root.join("Documents/note.txt"),
+            root.join("Documents/link.txt"),
+        )
+        .unwrap();
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSFileCoordinator"),
+            Some("NSObject")
+        );
+        assert_eq!(
+            foundation_superclass("NSFileAccessIntent"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let code = |e: &FoundationError| match e {
+            FoundationError::Cocoa { code, .. } => *code,
+            other => panic!("expected cocoa error, got {other:?}"),
+        };
+        let file_url = |rt: &mut FoundationRuntime, path: &str| {
+            let arg = rt.nsstring(path);
+            obj(send_class(rt, "NSURL", "fileURLWithPath:", &[ov(arg)]))
+        };
+        let url_path = |rt: &mut FoundationRuntime, url: ObjectId| {
+            let value = send(rt, "NSURL", "path", url, &[]);
+            strval(rt, value)
+        };
+        let note = file_url(&mut rt, "/Documents/note.txt");
+        let link = file_url(&mut rt, "/Documents/link.txt");
+        let coord = rt.alloc_default("NSFileCoordinator").unwrap();
+        let coord = obj(send(&mut rt, "NSFileCoordinator", "init", coord, &[]));
+        assert_eq!(rt.class_name_of(coord).unwrap(), "NSFileCoordinator");
+
+        // Presenter registry: add is idempotent, order is
+        // registration order, remove drops only that one.
+        let presenter_a = rt.external(0xA000, "GatePresenter");
+        let presenter_b = rt.external(0xB000, "GatePresenter");
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_a)],
+        );
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_a)],
+        );
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "addFilePresenter:",
+            &[ov(presenter_b)],
+        );
+        let presenters = obj(send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "filePresenters",
+            &[],
+        ));
+        match rt.objects.get(&presenters) {
+            Some(FoundationObject::Array(items)) => {
+                assert_eq!(*items, vec![presenter_a, presenter_b])
+            }
+            other => panic!("expected presenter array, got {other:?}"),
+        }
+
+        // purposeIdentifier round-trips and clears with nil.
+        assert_eq!(
+            send(&mut rt, "NSFileCoordinator", "purposeIdentifier", coord, &[]),
+            FoundationValue::Null
+        );
+        let purpose = rt.nsstring("gate-purpose");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "setPurposeIdentifier:",
+            coord,
+            &[ov(purpose)],
+        );
+        let got = obj(send(
+            &mut rt,
+            "NSFileCoordinator",
+            "purposeIdentifier",
+            coord,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "gate-purpose");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "setPurposeIdentifier:",
+            coord,
+            &[FoundationValue::Null],
+        );
+        assert_eq!(
+            send(&mut rt, "NSFileCoordinator", "purposeIdentifier", coord, &[]),
+            FoundationValue::Null
+        );
+
+        // Coordinated read queues the accessor with the URL
+        // itself and notifies nobody.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1000),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1000);
+        assert_eq!(blocks[0].objects, vec![note]);
+        assert!(rt.take_pending_presenter_events().is_empty());
+
+        // ResolvesSymbolicLink hands the accessor the target.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(link),
+                FoundationValue::Int(2),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1001),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(url_path(&mut rt, blocks[0].objects[0]), "/Documents/note.txt");
+
+        // ForUploading hands over a snapshot copy whose
+        // bytes match, under tmp, never the original.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(8),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1002),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        let snapshot = url_path(&mut rt, blocks[0].objects[0]);
+        assert!(snapshot.starts_with("/tmp/coordinated-upload-"), "{snapshot}");
+        assert!(snapshot.ends_with("/note.txt"), "{snapshot}");
+        let host_snapshot = root.join(snapshot.trim_start_matches('/'));
+        assert_eq!(std::fs::read(host_snapshot).unwrap(), b"hello");
+
+        // Coordinated write queues the accessor, then a
+        // didChange for every presenter except the
+        // coordinator's own.
+        let own_coord = rt.alloc_default("NSFileCoordinator").unwrap();
+        let own_coord = obj(send(
+            &mut rt,
+            "NSFileCoordinator",
+            "initWithFilePresenter:",
+            own_coord,
+            &[ov(presenter_a)],
+        ));
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateWritingItemAtURL:options:error:byAccessor:",
+            own_coord,
+            &[
+                ov(note),
+                FoundationValue::Int(1),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1003),
+            ],
+        );
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].delegate, presenter_b);
+        assert_eq!(events[0].selector, "presentedItemDidChange");
+
+        // Two-item read+write queues both URLs in order.
+        let other = file_url(&mut rt, "/Documents/other.txt");
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                ov(other),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1004),
+            ],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks[0].objects, vec![note, other]);
+        assert_eq!(rt.take_pending_presenter_events().len(), 2);
+
+        // Move notices: willMove is silent, didMove tells
+        // presenters the new URL.
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:willMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        assert!(rt.take_pending_presenter_events().is_empty());
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:didMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].selector, "presentedItemDidMoveToURL:");
+
+        // Intents carry URL and options; coordinateAccess
+        // grants with a nil error and notifies on writing.
+        let read_intent = obj(send_class(
+            &mut rt,
+            "NSFileAccessIntent",
+            "readingIntentWithURL:options:",
+            &[ov(note), FoundationValue::Int(1)],
+        ));
+        assert_eq!(rt.class_name_of(read_intent).unwrap(), "NSFileAccessIntent");
+        let intent_url = obj(send(
+            &mut rt,
+            "NSFileAccessIntent",
+            "URL",
+            read_intent,
+            &[],
+        ));
+        assert_eq!(intent_url, note);
+        assert_eq!(
+            send(&mut rt, "NSFileAccessIntent", "options", read_intent, &[]),
+            FoundationValue::Int(1)
+        );
+        let write_intent = obj(send_class(
+            &mut rt,
+            "NSFileAccessIntent",
+            "writingIntentWithURL:options:",
+            &[ov(other), FoundationValue::Int(2)],
+        ));
+        let intents = rt.nsarray(&[read_intent, write_intent]);
+        let queue = obj(send_class(&mut rt, "NSOperationQueue", "mainQueue", &[]));
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateAccessWithIntents:queue:byAccessor:",
+            coord,
+            &[ov(intents), ov(queue), FoundationValue::GuestAddr(0x1005)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 0x1005);
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        assert_eq!(rt.take_pending_presenter_events().len(), 2);
+
+        // Cancel fails the next coordination with
+        // NSUserCancelledError and queues no accessor;
+        // the coordinator then works again.
+        send(&mut rt, "NSFileCoordinator", "cancel", coord, &[]);
+        let err = rt
+            .send_message(
+                "NSFileCoordinator",
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                coord,
+                &[
+                    ov(note),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x1006),
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSCocoaErrorDomain");
+        assert_eq!(code(&err), 3072);
+        assert!(rt.take_pending_blocks().is_empty());
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateReadingItemAtURL:options:error:byAccessor:",
+            coord,
+            &[
+                ov(note),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(0),
+                FoundationValue::GuestAddr(0x1007),
+            ],
+        );
+        assert_eq!(rt.take_pending_blocks().len(), 1);
+
+        // Cancelled intent access answers the accessor an
+        // NSError instead of granting.
+        send(&mut rt, "NSFileCoordinator", "cancel", coord, &[]);
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "coordinateAccessWithIntents:queue:byAccessor:",
+            coord,
+            &[ov(intents), ov(queue), FoundationValue::GuestAddr(0x1008)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSError");
+        assert!(rt.take_pending_presenter_events().is_empty());
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        let not_url = rt.nsstring("not a url");
+        let web = {
+            let arg = rt.nsstring("https://example.com/note.txt");
+            obj(send_class(&mut rt, "NSURL", "URLWithString:", &[ov(arg)]))
+        };
+        for (selector, args) in [
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    FoundationValue::Null,
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(not_url),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(web),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateReadingItemAtURL:options:error:byAccessor:",
+                vec![
+                    ov(note),
+                    FoundationValue::Int(0),
+                    FoundationValue::GuestAddr(0),
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            (
+                "coordinateAccessWithIntents:queue:byAccessor:",
+                vec![
+                    FoundationValue::Null,
+                    ov(queue),
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "coordinateAccessWithIntents:queue:byAccessor:",
+                vec![
+                    ov(intents),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0x2000),
+                ],
+            ),
+            (
+                "setPurposeIdentifier:",
+                vec![ov(note)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSFileCoordinator", selector, coord, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        for (selector, args) in [
+            ("addFilePresenter:", vec![FoundationValue::Null]),
+            ("removeFilePresenter:", vec![FoundationValue::Null]),
+            (
+                "readingIntentWithURL:options:",
+                vec![FoundationValue::Null, FoundationValue::Int(0)],
+            ),
+            (
+                "writingIntentWithURL:options:",
+                vec![ov(web), FoundationValue::Int(0)],
+            ),
+        ] {
+            let class = if selector.contains("Intent") {
+                "NSFileAccessIntent"
+            } else {
+                "NSFileCoordinator"
+            };
+            let err = rt.send_class_message(class, selector, &args).unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        assert!(rt.take_pending_blocks().is_empty());
+
+        // Removing a presenter stops its callbacks.
+        send_class(
+            &mut rt,
+            "NSFileCoordinator",
+            "removeFilePresenter:",
+            &[ov(presenter_b)],
+        );
+        send(
+            &mut rt,
+            "NSFileCoordinator",
+            "itemAtURL:didMoveToURL:",
+            coord,
+            &[ov(note), ov(other)],
+        );
+        let events = rt.take_pending_presenter_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].delegate, presenter_a);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn item_provider_single_process_and_edges() {
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-itemprovider-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Documents")).unwrap();
+        std::fs::write(root.join("Documents/note.txt"), b"file bytes").unwrap();
+        let mut rt = FoundationRuntime::new();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSItemProvider"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let types_of = |rt: &mut FoundationRuntime, provider: ObjectId| -> Vec<String> {
+            let array = obj(send(
+                rt,
+                "NSItemProvider",
+                "registeredTypeIdentifiers",
+                provider,
+                &[],
+            ));
+            let count = match send(rt, "NSArray", "count", array, &[]) {
+                FoundationValue::Int(n) => n,
+                other => panic!("count {other:?}"),
+            };
+            (0..count)
+                .map(|i| {
+                    let id = obj(send(
+                        rt,
+                        "NSArray",
+                        "objectAtIndex:",
+                        array,
+                        &[FoundationValue::Int(i)],
+                    ));
+                    text(rt, id)
+                })
+                .collect()
+        };
+        let bool_of = |v: FoundationValue| match v {
+            FoundationValue::Bool(b) => b,
+            other => panic!("expected bool, got {other:?}"),
+        };
+        // One pending completion: (value text or None,
+        // error domain/code or None).
+        let completion = |rt: &mut FoundationRuntime| {
+            let blocks = rt.take_pending_blocks();
+            assert_eq!(blocks.len(), 1);
+            let objects = if blocks[0].ordered.is_empty() {
+                blocks[0].objects.clone()
+            } else {
+                blocks[0]
+                    .ordered
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        crate::wave1::PendingBlockArg::Object(id) => Some(*id),
+                        crate::wave1::PendingBlockArg::Int(_) => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(objects.len(), 2);
+            let value = if rt.class_name_of(objects[0]).unwrap() == "NSNull" {
+                None
+            } else {
+                Some(objects[0])
+            };
+            let error = if rt.class_name_of(objects[1]).unwrap() == "NSNull" {
+                None
+            } else {
+                let d = obj(send(rt, "NSError", "domain", objects[1], &[]));
+                let c = match send(rt, "NSError", "code", objects[1], &[]) {
+                    FoundationValue::Int(n) => n,
+                    other => panic!("code {other:?}"),
+                };
+                Some((text(rt, d), c))
+            };
+            (value, error, blocks[0].ordered.clone())
+        };
+
+        // A string object registers plain-text; conformance
+        // walks up the UTI chain only.
+        let hello = rt.nsstring("hello provider");
+        let provider = rt.alloc_default("NSItemProvider").unwrap();
+        let provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "initWithObject:",
+            provider,
+            &[ov(hello)],
+        ));
+        assert_eq!(rt.class_name_of(provider).unwrap(), "NSItemProvider");
+        assert_eq!(types_of(&mut rt, provider), vec!["public.plain-text"]);
+        for query in ["public.plain-text", "public.text", "public.data"] {
+            let q = rt.nsstring(query);
+            assert!(bool_of(send(
+                &mut rt,
+                "NSItemProvider",
+                "hasItemConformingToTypeIdentifier:",
+                provider,
+                &[ov(q)],
+            )));
+        }
+        let image = rt.nsstring("public.image");
+        assert!(!bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "hasItemConformingToTypeIdentifier:",
+            provider,
+            &[ov(image)],
+        )));
+        let string_class = rt.external(0xC001, "NSString");
+        let url_class = rt.external(0xC002, "NSURL");
+        assert!(bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "canLoadObjectOfClass:",
+            provider,
+            &[ov(string_class)],
+        )));
+        assert!(!bool_of(send(
+            &mut rt,
+            "NSItemProvider",
+            "canLoadObjectOfClass:",
+            provider,
+            &[ov(url_class)],
+        )));
+
+        // loadData through public.text, loadObject NSString.
+        let text_type = rt.nsstring("public.text");
+        let progress = send(
+            &mut rt,
+            "NSItemProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(text_type), FoundationValue::GuestAddr(11)],
+        );
+        assert_eq!(
+            rt.class_name_of(obj(progress)).unwrap(),
+            "NSProgress"
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(error.is_none());
+        assert_eq!(
+            rt.data_value(value.unwrap()).unwrap(),
+            b"hello provider".to_vec()
+        );
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadObjectOfClass:completionHandler:",
+            provider,
+            &[ov(string_class), FoundationValue::GuestAddr(12)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(error.is_none());
+        assert_eq!(text(&rt, value.unwrap()), "hello provider");
+
+        // File load is a copy under tmp, openInPlace NO in
+        // the ordered middle argument.
+        let plain = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadFileRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(plain), FoundationValue::GuestAddr(13)],
+        );
+        let (value, error, ordered) = completion(&mut rt);
+        assert!(error.is_none());
+        assert!(matches!(
+            ordered[1],
+            crate::wave1::PendingBlockArg::Int(0)
+        ));
+        let copy_url = value.unwrap();
+        let copy_path_value = send(&mut rt, "NSURL", "path", copy_url, &[]);
+        let copy_path = strval(&rt, copy_path_value);
+        assert!(copy_path.contains("itemprovider-"), "{copy_path}");
+        assert_eq!(
+            std::fs::read(root.join(copy_path.trim_start_matches('/'))).unwrap(),
+            b"hello provider".to_vec()
+        );
+
+        // A file URL registers open-in-place, suggestedName
+        // from the path, type from the extension.
+        let note_arg = rt.nsstring("/Documents/note.txt");
+        let note_url = obj(send_class(
+            &mut rt,
+            "NSURL",
+            "fileURLWithPath:",
+            &[ov(note_arg)],
+        ));
+        let file_provider = rt.alloc_default("NSItemProvider").unwrap();
+        let file_provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "initWithContentsOfURL:",
+            file_provider,
+            &[ov(note_url)],
+        ));
+        assert_eq!(types_of(&mut rt, file_provider), vec!["public.plain-text"]);
+        let suggested = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "suggestedName",
+            file_provider,
+            &[],
+        ));
+        assert_eq!(text(&rt, suggested), "note.txt");
+        let in_place_types = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "registeredTypeIdentifiersWithFileOptions:",
+            file_provider,
+            &[FoundationValue::Int(1)],
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSArray", "count", in_place_types, &[]),
+            FoundationValue::Int(1)
+        ));
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:",
+            file_provider,
+            &[ov(plain), FoundationValue::GuestAddr(14)],
+        );
+        let (value, error, ordered) = completion(&mut rt);
+        assert!(error.is_none());
+        assert!(matches!(
+            ordered[1],
+            crate::wave1::PendingBlockArg::Int(1)
+        ));
+        let in_place_url = value.unwrap();
+        let in_place_value = send(&mut rt, "NSURL", "path", in_place_url, &[]);
+        assert_eq!(strval(&rt, in_place_value), "/Documents/note.txt");
+
+        // Block handlers list but cannot load; missing
+        // types and previews answer item-unavailable.
+        let block_provider = rt.alloc_default("NSItemProvider").unwrap();
+        let block_provider = obj(send(
+            &mut rt,
+            "NSItemProvider",
+            "init",
+            block_provider,
+            &[],
+        ));
+        let blob = rt.nsstring("com.example.blob");
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:",
+            block_provider,
+            &[
+                ov(blob),
+                FoundationValue::Int(0),
+                FoundationValue::GuestAddr(99),
+            ],
+        );
+        assert_eq!(types_of(&mut rt, block_provider), vec!["com.example.blob"]);
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            block_provider,
+            &[ov(blob), FoundationValue::GuestAddr(15)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(value.is_none());
+        assert_eq!(
+            error.unwrap(),
+            ("NSItemProviderErrorDomain".to_string(), -1000)
+        );
+        send(
+            &mut rt,
+            "NSItemProvider",
+            "loadPreviewImageWithOptions:completionHandler:",
+            provider,
+            &[FoundationValue::Null, FoundationValue::GuestAddr(16)],
+        );
+        let (value, error, _) = completion(&mut rt);
+        assert!(value.is_none());
+        assert_eq!(error.unwrap().1, -1000);
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        let empty = rt.alloc_default("NSItemProvider").unwrap();
+        for (selector, args) in [
+            (
+                "initWithObject:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "initWithItem:typeIdentifier:",
+                vec![ov(hello), FoundationValue::Null],
+            ),
+            (
+                "hasItemConformingToTypeIdentifier:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "loadItemForTypeIdentifier:options:completionHandler:",
+                vec![
+                    ov(plain),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0),
+                ],
+            ),
+            (
+                "registerObject:visibility:",
+                vec![ov(hello), FoundationValue::Int(9)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSItemProvider", selector, empty, &args)
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        // A non-writing object raises instead of registering
+        // as public.data.
+        let number = obj(send_class(
+            &mut rt,
+            "NSNumber",
+            "numberWithInt:",
+            &[FoundationValue::Int(3)],
+        ));
+        let err = rt
+            .send_message(
+                "NSItemProvider",
+                "initWithObject:",
+                empty,
+                &[ov(number)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    #[test]
+    fn file_provider_manager_domain_registry_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFileProviderManager"),
+            Some("NSObject")
+        );
+        assert_eq!(
+            foundation_superclass("NSFileProviderDomain"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let block = FoundationValue::GuestAddr(4242);
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let make_domain = |rt: &mut FoundationRuntime, id: &str, name: &str| {
+            let domain = rt.alloc_default("NSFileProviderDomain").unwrap();
+            let identifier = rt.nsstring(id);
+            let display = rt.nsstring(name);
+            send(
+                rt,
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                domain,
+                &[ov(identifier), ov(display)],
+            );
+            domain
+        };
+        let alpha = make_domain(&mut rt, "com.example.alpha", "Alpha");
+        assert_eq!(rt.class_name_of(alpha).unwrap(), "NSFileProviderDomain");
+        let got = obj(send(
+            &mut rt,
+            "NSFileProviderDomain",
+            "identifier",
+            alpha,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "com.example.alpha");
+        let got = obj(send(
+            &mut rt,
+            "NSFileProviderDomain",
+            "displayName",
+            alpha,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "Alpha");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderDomain",
+                "pathRelativeToDocumentStorage",
+                alpha,
+                &[]
+            ),
+            FoundationValue::Null
+        ));
+        // Equal by identifier, hash agrees, copy is equal.
+        let alpha2 = make_domain(&mut rt, "com.example.alpha", "Alpha Again");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderDomain",
+                "isEqual:",
+                alpha,
+                &[ov(alpha2)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSFileProviderDomain", "hash", alpha, &[])),
+            int(send(&mut rt, "NSFileProviderDomain", "hash", alpha2, &[]))
+        );
+        // Default manager is a singleton with no domain.
+        let manager = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "defaultManager",
+            &[],
+        ));
+        let again = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "defaultManager",
+            &[],
+        ));
+        assert_eq!(manager, again);
+        assert!(matches!(
+            send(&mut rt, "NSFileProviderManager", "domain", manager, &[]),
+            FoundationValue::Null
+        ));
+        let url = obj(send(
+            &mut rt,
+            "NSFileProviderManager",
+            "documentStorageURL",
+            manager,
+            &[],
+        ));
+        let path_value = send(&mut rt, "NSURL", "path", url, &[]);
+        let path = strval(&rt, path_value);
+        assert_eq!(path, "/tmp/fileprovider/default");
+        // Registry: empty, add two, re-add replaces in
+        // place, list in order, remove, remove-missing
+        // answers noSuchItem -1000.
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "getDomainsWithCompletionHandler:",
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(rt.bridge_array_items(blocks[0].objects[0]).len(), 0);
+        for domain in [alpha] {
+            send_class(
+                &mut rt,
+                "NSFileProviderManager",
+                "addDomain:completionHandler:",
+                &[ov(domain), block.clone()],
+            );
+            let blocks = rt.take_pending_blocks();
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(
+                rt.class_name_of(blocks[0].objects[0]).unwrap(),
+                "NSNull"
+            );
+        }
+        let beta = make_domain(&mut rt, "com.example.beta", "Beta");
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "addDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        rt.take_pending_blocks();
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "addDomain:completionHandler:",
+            &[ov(alpha2), block.clone()],
+        );
+        rt.take_pending_blocks();
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "getDomainsWithCompletionHandler:",
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        let listed = rt.bridge_array_items(blocks[0].objects[0]);
+        assert_eq!(listed, vec![alpha2, beta]);
+        // Manager for a domain carries it and stores
+        // under its identifier.
+        let scoped = obj(send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "managerForDomain:",
+            &[ov(beta)],
+        ));
+        match send(&mut rt, "NSFileProviderManager", "domain", scoped, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, beta),
+            other => panic!("domain {other:?}"),
+        }
+        let url = obj(send(
+            &mut rt,
+            "NSFileProviderManager",
+            "documentStorageURL",
+            scoped,
+            &[],
+        ));
+        let path_value = send(&mut rt, "NSURL", "path", url, &[]);
+        let path = strval(&rt, path_value);
+        assert_eq!(path, "/tmp/fileprovider/com.example.beta");
+        // Signaling needs the daemon that is not here:
+        // server-unreachable -1003, never fake success.
+        let container = rt.nsstring("NSFileProviderRootContainerItemIdentifier");
+        send(
+            &mut rt,
+            "NSFileProviderManager",
+            "signalEnumeratorForContainerItemIdentifier:completionHandler:",
+            scoped,
+            &[ov(container), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        let error = blocks[0].objects[0];
+        let got = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, got), "NSFileProviderErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1003);
+        // Remove beta, then removing it again errors.
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "removeDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        send_class(
+            &mut rt,
+            "NSFileProviderManager",
+            "removeDomain:completionHandler:",
+            &[ov(beta), block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        let error = blocks[0].objects[0];
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1000);
+        // Validation raises NSInvalidArgumentException.
+        let bare = rt.alloc_default("NSFileProviderDomain").unwrap();
+        let empty = rt.nsstring("");
+        let name = rt.nsstring("Name");
+        for (class, selector, receiver, args) in [
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![FoundationValue::Null, ov(name)],
+            ),
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![ov(empty), ov(name)],
+            ),
+            (
+                "NSFileProviderDomain",
+                "initWithIdentifier:displayName:",
+                Some(bare),
+                vec![ov(name), FoundationValue::Null],
+            ),
+            (
+                "NSFileProviderManager",
+                "managerForDomain:",
+                None,
+                vec![FoundationValue::Null],
+            ),
+            (
+                "NSFileProviderManager",
+                "managerForDomain:",
+                None,
+                vec![ov(name)],
+            ),
+            (
+                "NSFileProviderManager",
+                "addDomain:completionHandler:",
+                None,
+                vec![ov(alpha), FoundationValue::GuestAddr(0)],
+            ),
+            (
+                "NSFileProviderManager",
+                "getDomainsWithCompletionHandler:",
+                None,
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+        ] {
+            let result = match receiver {
+                Some(id) => rt.send_message(class, selector, id, &args),
+                None => rt.send_class_message(class, selector, &args),
+            };
+            let err = result.expect_err("validation must raise");
+            assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
+        }
+    }
+
+    #[test]
+    fn metadata_item_file_attributes_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir()
+            .join(format!("metadata-item-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(root.join("tmp/note.txt"), b"hello").unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(
+            foundation_superclass("NSMetadataItem"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSMetadataItem";
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///tmp/note.txt",
+        )));
+        let item = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithURL:", item, &[ov(url)]);
+        assert_eq!(rt.class_name_of(item).unwrap(), cls);
+        // Filesystem attributes are real, read at access.
+        let value = |rt: &mut FoundationRuntime, key: &str| {
+            let key = rt.nsstring(key);
+            send(rt, cls, "valueForAttribute:", item, &[ov(key)])
+        };
+        let v = value(&mut rt, "kMDItemPath");
+        assert_eq!(strval(&rt, v), "/tmp/note.txt");
+        let v = value(&mut rt, "kMDItemFSName");
+        assert_eq!(strval(&rt, v), "note.txt");
+        let v = value(&mut rt, "kMDItemDisplayName");
+        assert_eq!(strval(&rt, v), "note.txt");
+        let size = obj(value(&mut rt, "kMDItemFSSize"));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", size, &[])), 5);
+        let v = value(&mut rt, "kMDItemContentType");
+        assert_eq!(strval(&rt, v), "public.plain-text");
+        let tree = obj(value(&mut rt, "kMDItemContentTypeTree"));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", tree, &[])), 4);
+        let modified = obj(value(&mut rt, "kMDItemContentModificationDate"));
+        assert_eq!(rt.class_name_of(modified).unwrap(), "NSDate");
+        // Indexed and unknown attributes answer nil: no
+        // Spotlight index here, none faked.
+        for key in ["kMDItemAuthors", "kMDItemKeywords", "bogus"] {
+            assert!(
+                matches!(value(&mut rt, key), FoundationValue::Null),
+                "{key}"
+            );
+        }
+        // attributes lists only keys that have values.
+        let attrs = obj(send(&mut rt, cls, "attributes", item, &[]));
+        let count = int(send(&mut rt, "NSArray", "count", attrs, &[]));
+        assert!(count >= 6, "attributes count {count}");
+        // valuesForAttributes keeps present keys only.
+        let k1 = rt.nsstring("kMDItemFSName");
+        let k2 = rt.nsstring("kMDItemAuthors");
+        let wanted = rt.alloc(FoundationObject::Array(vec![k1, k2]));
+        let values = obj(send(
+            &mut rt,
+            cls,
+            "valuesForAttributes:",
+            item,
+            &[ov(wanted)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSDictionary", "count", values, &[])), 1);
+        // Equality, hash and copy by path.
+        let twin = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithUrl:", twin, &[ov(url)]);
+        assert!(matches!(
+            send(&mut rt, cls, "isEqual:", item, &[ov(twin)]),
+            FoundationValue::Bool(true)
+        ));
+        assert_eq!(
+            int(send(&mut rt, cls, "hash", item, &[])),
+            int(send(&mut rt, cls, "hash", twin, &[]))
+        );
+        let copy = obj(send(&mut rt, cls, "copy", item, &[]));
+        assert!(matches!(
+            send(&mut rt, cls, "isEqual:", item, &[ov(copy)]),
+            FoundationValue::Bool(true)
+        ));
+        // Missing file: path-derived values only.
+        let gone_url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///tmp/gone.png",
+        )));
+        let gone = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "initWithURL:", gone, &[ov(gone_url)]);
+        let key = rt.nsstring("kMDItemFSSize");
+        assert!(matches!(
+            send(&mut rt, cls, "valueForAttribute:", gone, &[ov(key)]),
+            FoundationValue::Null
+        ));
+        let key = rt.nsstring("kMDItemContentType");
+        let v = send(&mut rt, cls, "valueForAttribute:", gone, &[ov(key)]);
+        assert_eq!(strval(&rt, v), "public.png");
+        // Plain init: no attributes at all.
+        let empty = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "init", empty, &[]);
+        let attrs = obj(send(&mut rt, cls, "attributes", empty, &[]));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", attrs, &[])), 0);
+        // Validation raises NSInvalidArgumentException.
+        let http = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "https://example.com/note.txt",
+        )));
+        let name = rt.nsstring("note.txt");
+        let empty_str = rt.nsstring("");
+        let bad_list = rt.alloc(FoundationObject::Array(vec![url]));
+        for (selector, args) in [
+            ("initWithURL:", vec![FoundationValue::Null]),
+            ("initWithURL:", vec![ov(http)]),
+            ("initWithURL:", vec![ov(name)]),
+            ("valueForAttribute:", vec![FoundationValue::Null]),
+            ("valueForAttribute:", vec![ov(empty_str)]),
+            ("valueForAttribute:", vec![ov(url)]),
+            ("valuesForAttributes:", vec![FoundationValue::Null]),
+            ("valuesForAttributes:", vec![ov(name)]),
+            ("valuesForAttributes:", vec![ov(bad_list)]),
+        ] {
+            let err = rt
+                .send_message(cls, selector, item, &args)
+                .expect_err("validation must raise");
+            match err {
+                FoundationError::Cocoa { domain, .. } => {
+                    assert_eq!(domain, "NSInvalidArgumentException", "{selector}")
+                }
+                other => panic!("{selector}: {other:?}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_query_state_empty_results_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSMetadataQuery"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let cls = "NSMetadataQuery";
+        let query = rt.alloc_default(cls).unwrap();
+        send(&mut rt, cls, "init", query, &[]);
+        assert_eq!(rt.class_name_of(query).unwrap(), cls);
+        // Defaults: nothing set, not started, interval 1.
+        for sel in ["predicate", "delegate", "searchScopes", "operationQueue"] {
+            assert!(matches!(send(&mut rt, cls, sel, query, &[]), FoundationValue::Null), "{sel}");
+        }
+        assert!(matches!(
+            send(&mut rt, cls, "notificationBatchingInterval", query, &[]),
+            FoundationValue::Double(v) if v == 1.0
+        ));
+        assert!(matches!(send(&mut rt, cls, "isStarted", query, &[]), FoundationValue::Bool(false)));
+        // Property round-trips.
+        let predicate = rt.alloc_default("NSPredicate").unwrap();
+        send(&mut rt, cls, "setPredicate:", query, &[ov(predicate)]);
+        assert_eq!(obj(send(&mut rt, cls, "predicate", query, &[])), predicate);
+        let scope = rt.nsstring("NSMetadataQueryUserHomeScope");
+        let scopes = rt.alloc(FoundationObject::Array(vec![scope]));
+        send(&mut rt, cls, "setSearchScopes:", query, &[ov(scopes)]);
+        assert_eq!(obj(send(&mut rt, cls, "searchScopes", query, &[])), scopes);
+        send(&mut rt, cls, "setSearchScopes:", query, &[FoundationValue::Null]);
+        assert!(matches!(send(&mut rt, cls, "searchScopes", query, &[]), FoundationValue::Null));
+        send(&mut rt, cls, "setNotificationBatchingInterval:", query, &[FoundationValue::Double(2.5)]);
+        assert!(matches!(
+            send(&mut rt, cls, "notificationBatchingInterval", query, &[]),
+            FoundationValue::Double(v) if v == 2.5
+        ));
+        send(&mut rt, cls, "disableUpdates", query, &[]);
+        send(&mut rt, cls, "enableUpdates", query, &[]);
+        // Start gathers nothing (no Spotlight daemon here,
+        // none faked) and finishes at once; second start
+        // answers false, stop then restart works.
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "isStarted", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "isGathering", query, &[]), FoundationValue::Bool(false)));
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(false)));
+        assert_eq!(int(send(&mut rt, cls, "resultCount", query, &[])), 0);
+        let results = obj(send(&mut rt, cls, "results", query, &[]));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", results, &[])), 0);
+        let lists = obj(send(&mut rt, cls, "valueLists", query, &[]));
+        assert_eq!(int(send(&mut rt, "NSDictionary", "count", lists, &[])), 0);
+        assert_eq!(
+            int(send(&mut rt, cls, "indexOfResult:", query, &[ov(scope)])),
+            i64::MAX
+        );
+        // Enumeration never calls its block: no results.
+        send(&mut rt, cls, "enumerateResultsUsingBlock:", query, &[FoundationValue::GuestAddr(4242)]);
+        assert!(rt.take_pending_blocks().is_empty());
+        send(&mut rt, cls, "stopQuery", query, &[]);
+        assert!(matches!(send(&mut rt, cls, "isStopped", query, &[]), FoundationValue::Bool(true)));
+        assert!(matches!(send(&mut rt, cls, "startQuery", query, &[]), FoundationValue::Bool(true)));
+        // Validation raises NSInvalidArgumentException;
+        // result access raises NSRangeException.
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        for (selector, args, want) in [
+            ("setPredicate:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setSearchScopes:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setOperationQueue:", vec![ov(scope)], "NSInvalidArgumentException"),
+            ("setNotificationBatchingInterval:", vec![FoundationValue::Double(-1.0)], "NSInvalidArgumentException"),
+            ("enumerateResultsUsingBlock:", vec![FoundationValue::GuestAddr(0)], "NSInvalidArgumentException"),
+            ("indexOfResult:", vec![FoundationValue::Null], "NSInvalidArgumentException"),
+            ("resultAtIndex:", vec![FoundationValue::Int(0)], "NSRangeException"),
+        ] {
+            let err = rt.send_message(cls, selector, query, &args)
+                .expect_err("validation must raise");
+            assert_eq!(domain_of(&err), want, "{selector}");
+        }
+        let attr = rt.nsstring("kMDItemDisplayName");
+        let err = rt.send_message(cls, "valueOfAttribute:forResultAtIndex:", query,
+            &[ov(attr), FoundationValue::Int(0)]).expect_err("range must raise");
+        assert_eq!(domain_of(&err), "NSRangeException");
+    }
+
+    #[test]
+    fn file_provider_service_name_connection_unavailable_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFileProviderService"),
+            Some("NSObject")
+        );
+        let ov = FoundationValue::Object;
+        let block = FoundationValue::GuestAddr(4242);
+        let domain_of = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let make = |rt: &mut FoundationRuntime, name: &str| {
+            let svc = rt.alloc_default("NSFileProviderService").unwrap();
+            let label = rt.nsstring(name);
+            send(
+                rt,
+                "NSFileProviderService",
+                "initWithName:",
+                svc,
+                &[ov(label)],
+            );
+            svc
+        };
+        let svc = make(&mut rt, "com.example.service");
+        assert_eq!(rt.class_name_of(svc).unwrap(), "NSFileProviderService");
+        let got = obj(send(&mut rt, "NSFileProviderService", "name", svc, &[]));
+        assert_eq!(text(&rt, got), "com.example.service");
+        // Plain init carries no name.
+        let bare = rt.alloc_default("NSFileProviderService").unwrap();
+        send(&mut rt, "NSFileProviderService", "init", bare, &[]);
+        assert!(matches!(
+            send(&mut rt, "NSFileProviderService", "name", bare, &[]),
+            FoundationValue::Null
+        ));
+        // Equal by name, hash agrees, copy is equal.
+        let again = make(&mut rt, "com.example.service");
+        let other = make(&mut rt, "com.example.other");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(again)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(other)]
+            ),
+            FoundationValue::Bool(false)
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSFileProviderService", "hash", svc, &[])),
+            int(send(&mut rt, "NSFileProviderService", "hash", again, &[]))
+        );
+        let copy = obj(send(&mut rt, "NSFileProviderService", "copy", svc, &[]));
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileProviderService",
+                "isEqual:",
+                svc,
+                &[ov(copy)]
+            ),
+            FoundationValue::Bool(true)
+        ));
+        // No daemon or extension host here: the connection
+        // request answers nil plus server-unreachable
+        // -1003, never a fake connection.
+        send(
+            &mut rt,
+            "NSFileProviderService",
+            "getFileProviderConnectionWithCompletionHandler:",
+            svc,
+            &[block.clone()],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].objects.len(), 2);
+        assert_eq!(rt.class_name_of(blocks[0].objects[0]).unwrap(), "NSNull");
+        let error = blocks[0].objects[1];
+        let got = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, got), "NSFileProviderErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), -1003);
+        // Validation raises NSInvalidArgumentException.
+        let empty = rt.nsstring("");
+        for (selector, args) in [
+            ("initWithName:", vec![FoundationValue::Null]),
+            ("initWithName:", vec![ov(empty)]),
+            (
+                "getFileProviderConnectionWithCompletionHandler:",
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+        ] {
+            let err = rt
+                .send_message("NSFileProviderService", selector, bare, &args)
+                .expect_err("validation must raise");
+            assert_eq!(domain_of(&err), "NSInvalidArgumentException", "{selector}");
+        }
+    }
+
+    #[test]
+    fn file_promise_provider_listed_load_unavailable_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(
+            foundation_superclass("NSFilePromiseProvider"),
+            Some("NSItemProvider")
+        );
+        let ov = FoundationValue::Object;
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let provider = rt.alloc_default("NSFilePromiseProvider").unwrap();
+        assert_eq!(
+            rt.class_name_of(provider).unwrap(),
+            "NSFilePromiseProvider"
+        );
+        let file_type = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "initWithFileType:delegate:",
+            provider,
+            &[ov(file_type), ov(delegate)],
+        );
+        let got_type = obj(send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "fileType",
+            provider,
+            &[],
+        ));
+        assert_eq!(text(&rt, got_type), "public.plain-text");
+        match send(&mut rt, "NSFilePromiseProvider", "delegate", provider, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, delegate),
+            other => panic!("delegate {other:?}"),
+        }
+        let types = obj(send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "registeredTypeIdentifiers",
+            provider,
+            &[],
+        ));
+        assert_eq!(int(send(&mut rt, "NSArray", "count", types, &[])), 1);
+        for (query, want) in [
+            ("public.plain-text", true),
+            ("public.text", true),
+            ("public.data", true),
+            ("public.image", false),
+        ] {
+            let q = rt.nsstring(query);
+            match send(
+                &mut rt,
+                "NSFilePromiseProvider",
+                "hasItemConformingToTypeIdentifier:",
+                provider,
+                &[ov(q)],
+            ) {
+                FoundationValue::Bool(b) => assert_eq!(b, want, "{query}"),
+                other => panic!("hasItem {other:?}"),
+            }
+        }
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]),
+            FoundationValue::Null
+        ));
+        let info = rt.alloc_default("NSDictionary").unwrap();
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setUserInfo:",
+            provider,
+            &[ov(info)],
+        );
+        match send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]) {
+            FoundationValue::Object(id) => assert_eq!(id, info),
+            other => panic!("userInfo {other:?}"),
+        }
+        let err = rt
+            .send_message(
+                "NSFilePromiseProvider",
+                "setUserInfo:",
+                provider,
+                &[ov(file_type)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setUserInfo:",
+            provider,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "userInfo", provider, &[]),
+            FoundationValue::Null
+        ));
+        // Loading the promised type answers
+        // item-unavailable: the delegate completion block
+        // cannot be minted here, and none is faked.
+        let query = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "loadFileRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(query), FoundationValue::GuestAddr(4242)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, 4242);
+        let objects: Vec<ObjectId> = blocks[0]
+            .ordered
+            .iter()
+            .filter_map(|arg| match arg {
+                crate::wave1::PendingBlockArg::Object(id) => Some(*id),
+                crate::wave1::PendingBlockArg::Int(_) => None,
+            })
+            .collect();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(rt.class_name_of(objects[0]).unwrap(), "NSNull");
+        assert_eq!(rt.class_name_of(objects[1]).unwrap(), "NSError");
+        // A normally registered representation still loads,
+        // preferred over the promise for the same type.
+        let note = rt.nsstring("plain note");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "registerObject:visibility:",
+            provider,
+            &[ov(note), FoundationValue::Int(0)],
+        );
+        let query = rt.nsstring("public.plain-text");
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "loadDataRepresentationForTypeIdentifier:completionHandler:",
+            provider,
+            &[ov(query), FoundationValue::GuestAddr(4243)],
+        );
+        let blocks = rt.take_pending_blocks();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].objects.len(), 2);
+        assert_eq!(
+            rt.class_name_of(blocks[0].objects[0]).unwrap(),
+            "NSData"
+        );
+        send(
+            &mut rt,
+            "NSFilePromiseProvider",
+            "setDelegate:",
+            provider,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFilePromiseProvider", "delegate", provider, &[]),
+            FoundationValue::GuestAddr(0)
+        ));
+        let empty = rt.nsstring("");
+        for args in [
+            vec![FoundationValue::Null, ov(delegate)],
+            vec![ov(empty), ov(delegate)],
+            vec![ov(file_type), FoundationValue::Null],
+            vec![ov(delegate), ov(delegate)],
+        ] {
+            let fresh = rt.alloc_default("NSFilePromiseProvider").unwrap();
+            let err = rt
+                .send_message(
+                    "NSFilePromiseProvider",
+                    "initWithFileType:delegate:",
+                    fresh,
+                    &args,
+                )
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException");
+        }
+    }
+
+    #[test]
+    fn host_current_resolution_cache_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        assert_eq!(foundation_superclass("NSHost"), Some("NSObject"));
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain.clone(),
+            other => format!("{other:?}"),
+        };
+        let strings = |rt: &FoundationRuntime, array: ObjectId| -> Vec<String> {
+            match rt.objects.get(&array) {
+                Some(FoundationObject::Array(items)) => items
+                    .iter()
+                    .map(|id| rt.string_value(*id).unwrap_or_default())
+                    .collect(),
+                other => panic!("expected array, got {other:?}"),
+            }
+        };
+        let by_name = |rt: &mut FoundationRuntime, name: &str| {
+            let arg = rt.nsstring(name);
+            send_class(rt, "NSHost", "hostWithName:", &[ov(arg)])
+        };
+        let by_address = |rt: &mut FoundationRuntime, address: &str| {
+            let arg = rt.nsstring(address);
+            send_class(rt, "NSHost", "hostWithAddress:", &[ov(arg)])
+        };
+
+        // Current host: localhost / iphone on both
+        // loopbacks, cache on by default.
+        assert!(boolean(send_class(
+            &mut rt,
+            "NSHost",
+            "isHostCacheEnabled",
+            &[]
+        )));
+        let current = obj(send_class(&mut rt, "NSHost", "currentHost", &[]));
+        assert_eq!(rt.class_name_of(current).unwrap(), "NSHost");
+        let name = obj(send(&mut rt, "NSHost", "name", current, &[]));
+        assert_eq!(text(&rt, name), "localhost");
+        let names = obj(send(&mut rt, "NSHost", "names", current, &[]));
+        assert_eq!(strings(&rt, names), vec!["localhost", "iphone"]);
+        let address = obj(send(&mut rt, "NSHost", "address", current, &[]));
+        assert_eq!(text(&rt, address), "127.0.0.1");
+        let addresses = obj(send(&mut rt, "NSHost", "addresses", current, &[]));
+        assert_eq!(strings(&rt, addresses), vec!["127.0.0.1", "::1"]);
+        let localized = obj(send(&mut rt, "NSHost", "localizedName", current, &[]));
+        assert_eq!(text(&rt, localized), "localhost");
+        assert!(rt.object_description(current).contains("localhost"));
+
+        // Cached identity by any name or address; case and
+        // a trailing dot do not matter.
+        assert_eq!(obj(by_name(&mut rt, "localhost")), current);
+        assert_eq!(obj(by_name(&mut rt, "LOCALHOST.")), current);
+        assert_eq!(obj(by_name(&mut rt, "iphone")), current);
+        assert_eq!(obj(by_name(&mut rt, "127.1")), current);
+        assert_eq!(obj(by_address(&mut rt, "127.0.0.1")), current);
+        assert_eq!(obj(by_address(&mut rt, "::1")), current);
+        assert_eq!(obj(by_address(&mut rt, "127.0.0.2")), current);
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            current,
+            &[ov(current)]
+        )));
+
+        // Unknown names and invalid addresses answer nil.
+        for name in ["gate-unknown.invalid", "bad name!", "", "999.1.1.1", "-bad", "a..b"] {
+            assert_eq!(by_name(&mut rt, name), FoundationValue::Null, "{name}");
+        }
+        for address in ["999.1.1.1", "example.com", "", "1.2.3.4.5", "gg::1"] {
+            assert_eq!(
+                by_address(&mut rt, address),
+                FoundationValue::Null,
+                "{address}"
+            );
+        }
+
+        // A valid address with no local name has no names
+        // and a nil localizedName.
+        let remote = obj(by_address(&mut rt, "192.0.2.10"));
+        assert_eq!(
+            send(&mut rt, "NSHost", "name", remote, &[]),
+            FoundationValue::Null
+        );
+        let names = obj(send(&mut rt, "NSHost", "names", remote, &[]));
+        assert!(strings(&rt, names).is_empty());
+        let address = obj(send(&mut rt, "NSHost", "address", remote, &[]));
+        assert_eq!(text(&rt, address), "192.0.2.10");
+        assert_eq!(
+            send(&mut rt, "NSHost", "localizedName", remote, &[]),
+            FoundationValue::Null
+        );
+        assert!(!boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            remote,
+            &[ov(current)]
+        )));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            remote,
+            &[FoundationValue::Null]
+        )));
+
+        // Canonical forms: IPv6 compression, dropped zone,
+        // octal and hex inet_aton parts.
+        let v6 = obj(by_address(&mut rt, "2001:0db8:0:0:0:0:0:1"));
+        let address = obj(send(&mut rt, "NSHost", "address", v6, &[]));
+        assert_eq!(text(&rt, address), "2001:db8::1");
+        let zoned = obj(by_address(&mut rt, "fe80::1%en0"));
+        let address = obj(send(&mut rt, "NSHost", "address", zoned, &[]));
+        assert_eq!(text(&rt, address), "fe80::1");
+        let octal = obj(by_address(&mut rt, "0300.0250.0002.0012"));
+        let address = obj(send(&mut rt, "NSHost", "address", octal, &[]));
+        assert_eq!(text(&rt, address), "192.168.2.10");
+        let hex = obj(by_address(&mut rt, "0xc000020a"));
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            hex,
+            &[ov(remote)]
+        )));
+
+        // Flush: a fresh instance, still equal with the
+        // same hash.
+        send_class(&mut rt, "NSHost", "flushHostCache", &[]);
+        let after = obj(send_class(&mut rt, "NSHost", "currentHost", &[]));
+        assert_ne!(after, current);
+        assert!(rt.objects_equal(after, current));
+        assert_eq!(rt.object_hash(after), rt.object_hash(current));
+        assert_eq!(obj(by_address(&mut rt, "::1")), after);
+
+        // Cache off: fresh instances every lookup. Back
+        // on: identity holds again.
+        send_class(
+            &mut rt,
+            "NSHost",
+            "setHostCacheEnabled:",
+            &[FoundationValue::Bool(false)],
+        );
+        assert!(!boolean(send_class(
+            &mut rt,
+            "NSHost",
+            "isHostCacheEnabled",
+            &[]
+        )));
+        let one = obj(by_name(&mut rt, "localhost"));
+        let two = obj(by_name(&mut rt, "localhost"));
+        assert_ne!(one, two);
+        assert!(boolean(send(
+            &mut rt,
+            "NSHost",
+            "isEqualToHost:",
+            one,
+            &[ov(two)]
+        )));
+        send_class(
+            &mut rt,
+            "NSHost",
+            "setHostCacheEnabled:",
+            &[FoundationValue::Bool(true)],
+        );
+        assert_eq!(
+            obj(by_name(&mut rt, "localhost")),
+            obj(send_class(&mut rt, "NSHost", "currentHost", &[]))
+        );
+
+        // Plain alloc/init is the current host.
+        let plain = rt.alloc_default("NSHost").unwrap();
+        let plain = obj(send(&mut rt, "NSHost", "init", plain, &[]));
+        let name = obj(send(&mut rt, "NSHost", "name", plain, &[]));
+        assert_eq!(text(&rt, name), "localhost");
+
+        // Nil and wrong-type arguments raise
+        // NSInvalidArgumentException.
+        for selector in ["hostWithName:", "hostWithAddress:"] {
+            let err = rt
+                .send_class_message("NSHost", selector, &[FoundationValue::Null])
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+            let number = rt.nsnumber_int(7);
+            let err = rt
+                .send_class_message("NSHost", selector, &[ov(number)])
+                .unwrap_err();
+            assert_eq!(domain(&err), "NSInvalidArgumentException", "{selector}");
+        }
+        let not_host = rt.nsstring("localhost");
+        let err = rt
+            .send_message("NSHost", "isEqualToHost:", current, &[ov(not_host)])
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSHost",
+                "setHostCacheEnabled:",
+                &[ov(not_host)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), "NSInvalidArgumentException");
+    }
+
+    #[test]
+    fn stream_data_file_memory_buffer_bound_and_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-stream-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSStream"), Some("NSObject"));
+        assert_eq!(foundation_superclass("NSInputStream"), Some("NSStream"));
+        assert_eq!(foundation_superclass("NSOutputStream"), Some("NSStream"));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, code, .. } => (domain.clone(), *code),
+            other => (format!("{other:?}"), -1),
+        };
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+        let status = |rt: &mut FoundationRuntime, class: &str, id: ObjectId| {
+            int(send(rt, class, "streamStatus", id, &[]))
+        };
+
+        // Data input: not open reads fail, open reads in
+        // chunks, EOF ends, getBuffer sees the remainder.
+        let data = rt.make_data(b"hello stream".to_vec());
+        let input = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        assert_eq!(rt.class_name_of(input).unwrap(), "NSInputStream");
+        assert_eq!(status(&mut rt, "NSInputStream", input), 0);
+        assert!(!boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            input,
+            &[]
+        )));
+        assert!(rt.stream_read_bytes(input, 5).is_err());
+        assert!(!matches!(
+            send(&mut rt, "NSInputStream", "streamError", input, &[]),
+            FoundationValue::Null
+        ));
+        send(&mut rt, "NSInputStream", "open", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 2);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            input,
+            &[]
+        )));
+        assert_eq!(rt.stream_buffer_bytes(input).unwrap(), b"hello stream");
+        assert_eq!(rt.stream_read_bytes(input, 5).unwrap(), b"hello");
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b" stream");
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", input), 5);
+        assert_eq!(rt.stream_read_bytes(input, 100).unwrap(), b"");
+        assert!(rt.stream_buffer_bytes(input).is_none());
+        send(&mut rt, "NSInputStream", "close", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 6);
+        assert!(rt.stream_read_bytes(input, 1).is_err());
+        // A closed stream does not reopen.
+        send(&mut rt, "NSInputStream", "open", input, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", input), 6);
+
+        // Seek through NSStreamFileCurrentOffsetKey on a
+        // data stream reopens the end state.
+        let data = rt.make_data(b"abcdef".to_vec());
+        let seekable = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "open", seekable, &[]);
+        assert_eq!(rt.stream_read_bytes(seekable, 6).unwrap(), b"abcdef");
+        assert_eq!(rt.stream_read_bytes(seekable, 6).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", seekable), 5);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let two = rt.nsnumber_int(2);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            seekable,
+            &[ov(two), ov(offset_key)],
+        )));
+        assert_eq!(status(&mut rt, "NSInputStream", seekable), 2);
+        assert_eq!(rt.stream_read_bytes(seekable, 2).unwrap(), b"cd");
+        let negative = rt.nsnumber_int(-1);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            seekable,
+            &[ov(negative), ov(offset_key)],
+        )));
+
+        // Memory output: writes accumulate, the data key
+        // answers a copy, setting it fails, custom
+        // properties round-trip and clear with nil.
+        let memory = obj(send_class(&mut rt, "NSOutputStream", "outputStreamToMemory", &[]));
+        assert!(rt.stream_write_bytes(memory, b"early").is_err());
+        send(&mut rt, "NSOutputStream", "open", memory, &[]);
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            memory,
+            &[]
+        )));
+        assert_eq!(rt.stream_write_bytes(memory, b"hello ").unwrap(), 6);
+        assert_eq!(rt.stream_write_bytes(memory, b"memory").unwrap(), 6);
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let written = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(written_key)],
+        ));
+        assert_eq!(rt.data_value(written).unwrap(), b"hello memory");
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let junk = rt.nsstring("junk");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[ov(junk), ov(written_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        let service = rt.nsstring("NSStreamNetworkServiceTypeVoIP");
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[ov(service), ov(service_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        let got = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(service_key)],
+        ));
+        assert_eq!(text(&rt, got), "NSStreamNetworkServiceTypeVoIP");
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        assert!(boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "setProperty:forKey:",
+            memory,
+            &[FoundationValue::Null, ov(service_key)],
+        )));
+        let service_key = rt.nsstring("NSStreamNetworkServiceType");
+        assert!(matches!(
+            send(&mut rt, "NSOutputStream", "propertyForKey:", memory, &[ov(service_key)]),
+            FoundationValue::Null
+        ));
+        send(&mut rt, "NSOutputStream", "close", memory, &[]);
+        assert!(rt.stream_write_bytes(memory, b"late").is_err());
+        let written_key = rt.nsstring("NSStreamDataWrittenToMemoryStreamKey");
+        let written = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            memory,
+            &[ov(written_key)],
+        ));
+        assert_eq!(rt.data_value(written).unwrap(), b"hello memory");
+
+        // Buffer output: short writes at capacity, then
+        // no space.
+        let buffer = rt.alloc_default("NSOutputStream").unwrap();
+        let buffer = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "initToBuffer:capacity:",
+            buffer,
+            &[FoundationValue::GuestAddr(0x1000), FoundationValue::Int(5)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", buffer, &[]);
+        assert_eq!(rt.stream_write_bytes(buffer, b"hello!").unwrap(), 5);
+        assert_eq!(rt.stream_buffer_info(buffer), Some((0x1000, 5, 5)));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            buffer,
+            &[]
+        )));
+        assert_eq!(rt.stream_write_bytes(buffer, b"x").unwrap(), 0);
+        let err = rt
+            .send_class_message(
+                "NSOutputStream",
+                "outputStreamToBuffer:capacity:",
+                &[FoundationValue::GuestAddr(0), FoundationValue::Int(5)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+
+        // File output truncates once at open and appends
+        // each write; append mode keeps existing bytes;
+        // the URL spellings work; file input reads back
+        // with offset property and seek.
+        std::fs::write(root.join("docs/out.txt"), b"old contents here").unwrap();
+        let path = rt.nsstring("/docs/out.txt");
+        let file_out = obj(send_class(
+            &mut rt,
+            "NSOutputStream",
+            "outputStreamToFileAtPath:append:",
+            &[ov(path), FoundationValue::Bool(false)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", file_out, &[]);
+        assert_eq!(rt.stream_write_bytes(file_out, b"first ").unwrap(), 6);
+        assert_eq!(rt.stream_write_bytes(file_out, b"second").unwrap(), 6);
+        send(&mut rt, "NSOutputStream", "close", file_out, &[]);
+        assert_eq!(
+            std::fs::read(root.join("docs/out.txt")).unwrap(),
+            b"first second"
+        );
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/out.txt",
+        )));
+        let append_out = obj(send_class(
+            &mut rt,
+            "NSOutputStream",
+            "outputStreamWithURL:append:",
+            &[ov(url), FoundationValue::Bool(true)],
+        ));
+        send(&mut rt, "NSOutputStream", "open", append_out, &[]);
+        assert_eq!(rt.stream_write_bytes(append_out, b"!").unwrap(), 1);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let offset = obj(send(
+            &mut rt,
+            "NSOutputStream",
+            "propertyForKey:",
+            append_out,
+            &[ov(offset_key)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", offset, &[])), 13);
+        send(&mut rt, "NSOutputStream", "close", append_out, &[]);
+
+        let path = rt.nsstring("/docs/out.txt");
+        let file_in = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithFileAtPath:",
+            &[ov(path)],
+        ));
+        send(&mut rt, "NSInputStream", "open", file_in, &[]);
+        assert_eq!(rt.stream_read_bytes(file_in, 5).unwrap(), b"first");
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let offset = obj(send(
+            &mut rt,
+            "NSInputStream",
+            "propertyForKey:",
+            file_in,
+            &[ov(offset_key)],
+        ));
+        assert_eq!(int(send(&mut rt, "NSNumber", "longLongValue", offset, &[])), 5);
+        let offset_key = rt.nsstring("NSStreamFileCurrentOffsetKey");
+        let zero = rt.nsnumber_int(0);
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "setProperty:forKey:",
+            file_in,
+            &[ov(zero), ov(offset_key)],
+        )));
+        assert_eq!(rt.stream_read_bytes(file_in, 13).unwrap(), b"first second!");
+        send(&mut rt, "NSInputStream", "close", file_in, &[]);
+
+        // Missing file: creation succeeds, open errors
+        // with NSCocoaErrorDomain 260 and status Error.
+        let path = rt.nsstring("/docs/absent.txt");
+        let missing = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithFileAtPath:",
+            &[ov(path)],
+        ));
+        send(&mut rt, "NSInputStream", "open", missing, &[]);
+        assert_eq!(status(&mut rt, "NSInputStream", missing), 7);
+        let error = obj(send(&mut rt, "NSInputStream", "streamError", missing, &[]));
+        let error_domain = obj(send(&mut rt, "NSError", "domain", error, &[]));
+        assert_eq!(text(&rt, error_domain), "NSCocoaErrorDomain");
+        assert_eq!(int(send(&mut rt, "NSError", "code", error, &[])), 260);
+        assert!(rt.stream_read_bytes(missing, 1).is_err());
+
+        // Bound pair: capacity bounds unread bytes, reads
+        // free space, closing the output ends the input
+        // after the drain.
+        let (bound_in, bound_out) = rt.make_bound_streams(4);
+        send(&mut rt, "NSInputStream", "open", bound_in, &[]);
+        send(&mut rt, "NSOutputStream", "open", bound_out, &[]);
+        assert_eq!(rt.stream_read_bytes(bound_in, 4).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", bound_in), 2);
+        assert_eq!(rt.stream_write_bytes(bound_out, b"abcdef").unwrap(), 4);
+        assert!(!boolean(send(
+            &mut rt,
+            "NSOutputStream",
+            "hasSpaceAvailable",
+            bound_out,
+            &[]
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSInputStream",
+            "hasBytesAvailable",
+            bound_in,
+            &[]
+        )));
+        assert_eq!(rt.stream_read_bytes(bound_in, 2).unwrap(), b"ab");
+        assert_eq!(rt.stream_write_bytes(bound_out, b"ef").unwrap(), 2);
+        send(&mut rt, "NSOutputStream", "close", bound_out, &[]);
+        assert_eq!(rt.stream_read_bytes(bound_in, 10).unwrap(), b"cdef");
+        assert_eq!(rt.stream_read_bytes(bound_in, 10).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", bound_in), 5);
+
+        // Delegate events queue only for a scheduled
+        // stream: open completed, bytes available, end.
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        let data = rt.make_data(b"xy".to_vec());
+        let watched = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "setDelegate:", watched, &[ov(delegate)]);
+        let run_loop = rt.alloc_default("NSRunLoop").unwrap();
+        let mode = rt.nsstring("kCFRunLoopDefaultMode");
+        send(
+            &mut rt,
+            "NSInputStream",
+            "scheduleInRunLoop:forMode:",
+            watched,
+            &[ov(run_loop), ov(mode)],
+        );
+        let _ = rt.take_pending_stream_events();
+        send(&mut rt, "NSInputStream", "open", watched, &[]);
+        let events: Vec<i64> = rt
+            .take_pending_stream_events()
+            .iter()
+            .map(|e| e.event)
+            .collect();
+        assert_eq!(events, vec![1, 2]);
+        assert_eq!(rt.stream_read_bytes(watched, 2).unwrap(), b"xy");
+        assert_eq!(rt.stream_read_bytes(watched, 2).unwrap(), b"");
+        let events: Vec<i64> = rt
+            .take_pending_stream_events()
+            .iter()
+            .map(|e| e.event)
+            .collect();
+        assert_eq!(events, vec![16]);
+        // Unscheduled: no events.
+        let data = rt.make_data(b"z".to_vec());
+        let quiet = obj(send_class(
+            &mut rt,
+            "NSInputStream",
+            "inputStreamWithData:",
+            &[ov(data)],
+        ));
+        send(&mut rt, "NSInputStream", "setDelegate:", quiet, &[ov(delegate)]);
+        send(&mut rt, "NSInputStream", "open", quiet, &[]);
+        assert!(rt.take_pending_stream_events().is_empty());
+
+        // Nil and wrong-type arguments raise; a non-file
+        // URL answers nil; plain init keeps direction.
+        let err = rt
+            .send_class_message(
+                "NSInputStream",
+                "inputStreamWithData:",
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let not_data = rt.nsstring("nope");
+        let err = rt
+            .send_class_message("NSInputStream", "inputStreamWithData:", &[ov(not_data)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let err = rt
+            .send_class_message(
+                "NSOutputStream",
+                "outputStreamToFileAtPath:append:",
+                &[FoundationValue::Null, FoundationValue::Bool(false)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let http = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "https://example.com/file.txt",
+        )));
+        assert!(matches!(
+            send_class(&mut rt, "NSInputStream", "inputStreamWithURL:", &[ov(http)]),
+            FoundationValue::Null
+        ));
+        let plain_in = rt.alloc_default("NSInputStream").unwrap();
+        let plain_in = obj(send(&mut rt, "NSInputStream", "init", plain_in, &[]));
+        send(&mut rt, "NSInputStream", "open", plain_in, &[]);
+        assert_eq!(rt.stream_read_bytes(plain_in, 1).unwrap(), b"");
+        assert_eq!(status(&mut rt, "NSInputStream", plain_in), 5);
+        let plain_out = rt.alloc_default("NSOutputStream").unwrap();
+        let plain_out = obj(send(&mut rt, "NSOutputStream", "init", plain_out, &[]));
+        send(&mut rt, "NSOutputStream", "open", plain_out, &[]);
+        assert_eq!(rt.stream_write_bytes(plain_out, b"m").unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn file_wrapper_tree_disk_and_serialized_edges() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fw-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        rt.set_sandbox_root(root.clone());
+        assert_eq!(foundation_superclass("NSFileWrapper"), Some("NSObject"));
+        let domain = |e: &FoundationError| match e {
+            FoundationError::Cocoa { domain, code, .. } => (domain.clone(), *code),
+            other => (format!("{other:?}"), -1),
+        };
+        let alloc = |rt: &mut FoundationRuntime| rt.alloc_default("NSFileWrapper").unwrap();
+        let ov = FoundationValue::Object;
+        let boolean = |v: FoundationValue| matches!(v, FoundationValue::Bool(true));
+
+        // Regular file: kind, contents, synthesized
+        // attributes, nil children and link destination.
+        let data = rt.make_data(b"hello wrapper".to_vec());
+        let file = alloc(&mut rt);
+        let file = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initRegularFileWithContents:",
+            file,
+            &[ov(data)],
+        ));
+        assert_eq!(rt.class_name_of(file).unwrap(), "NSFileWrapper");
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "isRegularFile", file, &[])));
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "regularFile", file, &[])));
+        assert!(!boolean(send(&mut rt, "NSFileWrapper", "isDirectory", file, &[])));
+        let contents = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "regularFileContents",
+            file,
+            &[],
+        ));
+        assert_eq!(rt.data_value(contents).unwrap(), b"hello wrapper");
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "fileWrappers", file, &[]),
+            FoundationValue::Null
+        ));
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "symbolicLinkDestination", file, &[]),
+            FoundationValue::Null
+        ));
+        let attrs = obj(send(&mut rt, "NSFileWrapper", "fileAttributes", file, &[]));
+        let type_key = rt.nsstring("NSFileType");
+        let file_type = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            attrs,
+            &[ov(type_key)],
+        ));
+        assert_eq!(text(&rt, file_type), "NSFileTypeRegular");
+        let size_key = rt.nsstring("NSFileSize");
+        let size = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            attrs,
+            &[ov(size_key)],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSNumber", "longLongValue", size, &[])),
+            13
+        );
+
+        // Directory: add with uniquified keys, key lookup,
+        // removal, nested directory, symlink child.
+        let dir = alloc(&mut rt);
+        let dir = obj(send(&mut rt, "NSFileWrapper", "init", dir, &[]));
+        assert!(boolean(send(&mut rt, "NSFileWrapper", "isDirectory", dir, &[])));
+        let note = rt.make_data(b"note".to_vec());
+        let name = rt.nsstring("note.txt");
+        let key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addRegularFileWithContents:preferredFilename:",
+            dir,
+            &[ov(note), ov(name)],
+        ));
+        assert_eq!(text(&rt, key), "note.txt");
+        let note2 = rt.make_data(b"second".to_vec());
+        let name2 = rt.nsstring("note.txt");
+        let key2 = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addRegularFileWithContents:preferredFilename:",
+            dir,
+            &[ov(note2), ov(name2)],
+        ));
+        assert_eq!(text(&rt, key2), "note 2.txt");
+        let dest = rt.nsstring("/docs/note.txt");
+        let link_name = rt.nsstring("link");
+        let link_key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "addSymbolicLinkWithDestination:preferredFilename:",
+            dir,
+            &[ov(dest), ov(link_name)],
+        ));
+        assert_eq!(text(&rt, link_key), "link");
+        let wrappers = obj(send(&mut rt, "NSFileWrapper", "fileWrappers", dir, &[]));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", wrappers, &[])),
+            3
+        );
+        let link_key_id = rt.nsstring("link");
+        let link = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            wrappers,
+            &[ov(link_key_id)],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isSymbolicLink",
+            link,
+            &[]
+        )));
+        let link_dest = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "symbolicLinkDestination",
+            link,
+            &[],
+        ));
+        assert_eq!(text(&rt, link_dest), "/docs/note.txt");
+        let link_url = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "symbolicLinkDestinationURL",
+            link,
+            &[],
+        ));
+        let link_url_text =
+            send(&mut rt, "NSURL", "absoluteString", link_url, &[]);
+        assert_eq!(strval(&rt, link_url_text), "file:///docs/note.txt");
+        let found_key = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "keyForFileWrapper:",
+            dir,
+            &[ov(link)],
+        ));
+        assert_eq!(text(&rt, found_key), "link");
+        // A fresh wrapper is not a child.
+        let stray = alloc(&mut rt);
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "keyForFileWrapper:", dir, &[ov(stray)]),
+            FoundationValue::Null
+        ));
+        // Adding the directory to itself is a cycle.
+        let err = rt
+            .send_message("NSFileWrapper", "addFileWrapper:", dir, &[ov(dir)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        // Adding a child to a regular file raises.
+        let err = rt
+            .send_message("NSFileWrapper", "addFileWrapper:", file, &[ov(link)])
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+
+        // Names: preferred and filename round-trip, nil
+        // clears.
+        let preferred = rt.nsstring("bundle.pkg");
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setPreferredFilename:",
+            dir,
+            &[ov(preferred)],
+        );
+        let got = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "preferredFilename",
+            dir,
+            &[],
+        ));
+        assert_eq!(text(&rt, got), "bundle.pkg");
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setFilename:",
+            dir,
+            &[FoundationValue::Null],
+        );
+        assert!(matches!(
+            send(&mut rt, "NSFileWrapper", "filename", dir, &[]),
+            FoundationValue::Null
+        ));
+
+        // Serialized representation round-trips the tree,
+        // names and custom attributes; garbage answers nil.
+        let custom_key = rt.nsstring("custom");
+        let custom_value = rt.nsstring("kept");
+        let custom = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(custom_key, custom_value)],
+            mutable: false,
+        });
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "setFileAttributes:",
+            dir,
+            &[ov(custom)],
+        );
+        let serialized = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "serializedRepresentation",
+            dir,
+            &[],
+        ));
+        let restored = alloc(&mut rt);
+        let restored = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initWithSerializedRepresentation:",
+            restored,
+            &[ov(serialized)],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isDirectory",
+            restored,
+            &[]
+        )));
+        let restored_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            restored,
+            &[],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDictionary",
+                "count",
+                restored_wrappers,
+                &[]
+            )),
+            3
+        );
+        let restored_attrs = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileAttributes",
+            restored,
+            &[],
+        ));
+        let custom_key2 = rt.nsstring("custom");
+        let kept = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            restored_attrs,
+            &[ov(custom_key2)],
+        ));
+        assert_eq!(text(&rt, kept), "kept");
+        let garbage = rt.make_data(b"not a wrapper".to_vec());
+        let bad = alloc(&mut rt);
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileWrapper",
+                "initWithSerializedRepresentation:",
+                bad,
+                &[ov(garbage)]
+            ),
+            FoundationValue::Null
+        ));
+
+        // Copy is deep: removing a child from the copy
+        // leaves the original whole.
+        let copied = obj(send(&mut rt, "NSFileWrapper", "copy", dir, &[]));
+        assert_ne!(copied, dir);
+        let copied_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            copied,
+            &[],
+        ));
+        let note_key = rt.nsstring("note.txt");
+        let copied_note = obj(send(
+            &mut rt,
+            "NSDictionary",
+            "objectForKey:",
+            copied_wrappers,
+            &[ov(note_key)],
+        ));
+        send(
+            &mut rt,
+            "NSFileWrapper",
+            "removeFileWrapper:",
+            copied,
+            &[ov(copied_note)],
+        );
+        let copied_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            copied,
+            &[],
+        ));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", copied_wrappers, &[])),
+            2
+        );
+        let wrappers = obj(send(&mut rt, "NSFileWrapper", "fileWrappers", dir, &[]));
+        assert_eq!(
+            int(send(&mut rt, "NSDictionary", "count", wrappers, &[])),
+            3
+        );
+
+        // Disk: write the tree atomically with name
+        // updating, read it back, match, then drift.
+        let url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "writeToURL:options:originalContentsURL:error:",
+            dir,
+            &[
+                ov(url),
+                FoundationValue::Int(3),
+                FoundationValue::Null,
+                FoundationValue::Null,
+            ],
+        )));
+        let filename = obj(send(&mut rt, "NSFileWrapper", "filename", dir, &[]));
+        assert_eq!(text(&rt, filename), "bundle.pkg");
+        assert_eq!(
+            std::fs::read(root.join("docs/bundle.pkg/note.txt")).unwrap(),
+            b"note"
+        );
+        assert_eq!(
+            std::fs::read(root.join("docs/bundle.pkg/note 2.txt")).unwrap(),
+            b"second"
+        );
+        assert_eq!(
+            std::fs::read_link(root.join("docs/bundle.pkg/link"))
+                .unwrap()
+                .to_string_lossy(),
+            "/docs/note.txt"
+        );
+        let url2 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "matchesContentsOfURL:",
+            dir,
+            &[ov(url2)],
+        )));
+        let reread = alloc(&mut rt);
+        let url3 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        let reread = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "initWithURL:options:error:",
+            reread,
+            &[ov(url3), FoundationValue::Int(0), FoundationValue::Null],
+        ));
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "isDirectory",
+            reread,
+            &[]
+        )));
+        let reread_wrappers = obj(send(
+            &mut rt,
+            "NSFileWrapper",
+            "fileWrappers",
+            reread,
+            &[],
+        ));
+        assert_eq!(
+            int(send(
+                &mut rt,
+                "NSDictionary",
+                "count",
+                reread_wrappers,
+                &[]
+            )),
+            3
+        );
+        // Drift on disk: matches answers NO and
+        // needsToBeUpdatedFromPath: answers YES.
+        std::fs::write(root.join("docs/bundle.pkg/note.txt"), b"changed").unwrap();
+        let url4 = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/bundle.pkg",
+        )));
+        assert!(!boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "matchesContentsOfURL:",
+            dir,
+            &[ov(url4)],
+        )));
+        let path = rt.nsstring("/docs/bundle.pkg");
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "needsToBeUpdatedFromPath:",
+            dir,
+            &[ov(path)],
+        )));
+        let path2 = rt.nsstring("/docs/bundle.pkg");
+        assert!(boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "updateFromPath:",
+            dir,
+            &[ov(path2)],
+        )));
+        let path3 = rt.nsstring("/docs/bundle.pkg");
+        assert!(!boolean(send(
+            &mut rt,
+            "NSFileWrapper",
+            "needsToBeUpdatedFromPath:",
+            dir,
+            &[ov(path3)],
+        )));
+
+        // Missing URL: init raises the Cocoa 260 error the
+        // bridge writes to the error out-parameter.
+        let missing = alloc(&mut rt);
+        let missing_url = rt.alloc(FoundationObject::Url(crate::parse_url(
+            "file:///docs/absent.pkg",
+        )));
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initWithURL:options:error:",
+                missing,
+                &[
+                    ov(missing_url),
+                    FoundationValue::Int(0),
+                    FoundationValue::Null,
+                ],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err), ("NSCocoaErrorDomain".to_string(), 260));
+        // Deprecated path init answers nil instead.
+        let missing2 = alloc(&mut rt);
+        let missing_path = rt.nsstring("/docs/absent.pkg");
+        assert!(matches!(
+            send(
+                &mut rt,
+                "NSFileWrapper",
+                "initWithPath:",
+                missing2,
+                &[ov(missing_path)]
+            ),
+            FoundationValue::Null
+        ));
+        // Nil and wrong-type arguments raise.
+        let bad2 = alloc(&mut rt);
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initRegularFileWithContents:",
+                bad2,
+                &[FoundationValue::Null],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        let bad3 = alloc(&mut rt);
+        let not_data = rt.nsstring("text");
+        let err = rt
+            .send_message(
+                "NSFileWrapper",
+                "initRegularFileWithContents:",
+                bad3,
+                &[ov(not_data)],
+            )
+            .unwrap_err();
+        assert_eq!(domain(&err).0, "NSInvalidArgumentException");
+        // Description names the kind and filename.
+        let description = rt.object_description(dir);
+        assert!(description.contains("bundle.pkg"), "{description}");
+        assert!(description.contains("directory"), "{description}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    #[test]
     fn xml_parser_namespaces_dtd_entities_and_edges() {
         use crate::wave1::XmlEventKind as Kind;
         let mut rt = FoundationRuntime::new();
@@ -13284,5 +17693,4601 @@ mod tests {
         let b = rt.nsnumber_int(-129);
         assert_ne!(a, b);
         assert!(rt.objects_equal(a, b));
+    }
+
+    #[test]
+    fn metadata_group_and_tuple_hold_real_values() {
+        let mut rt = FoundationRuntime::new();
+        // Plain init: nil attribute/value, zero counts.
+        let group = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let v = rt.send_message("NSMetadataQueryResultGroup", "init", group, &[]).unwrap();
+        assert_eq!(v.as_object(), Some(group));
+        assert!(matches!(rt.send_message("NSMetadataQueryResultGroup", "attribute", group, &[]).unwrap(), FoundationValue::Null));
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultCount", group, &[]).unwrap(), FoundationValue::Int(0));
+        // Value init with two items and one subgroup.
+        let item = rt.alloc_default("NSMetadataItem").unwrap();
+        let item2 = rt.alloc_default("NSMetadataItem").unwrap();
+        let results = rt.alloc(FoundationObject::Array(vec![item, item2]));
+        let sub = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let subs = rt.alloc(FoundationObject::Array(vec![sub]));
+        let attr = rt.nsstring("kMDItemContentType");
+        let val = rt.nsstring("public.plain-text");
+        rt.send_message("NSMetadataQueryResultGroup", "initWithAttribute:value:results:subgroups:", group,
+            &[FoundationValue::Object(attr), FoundationValue::Object(val), FoundationValue::Object(results), FoundationValue::Object(subs)]).unwrap();
+        let got = rt.send_message("NSMetadataQueryResultGroup", "attribute", group, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsstring_value(got).unwrap(), "kMDItemContentType");
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultCount", group, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message("NSMetadataQueryResultGroup", "resultAtIndex:", group, &[FoundationValue::Int(1)]).unwrap().as_object(), Some(item2));
+        assert!(rt.send_message("NSMetadataQueryResultGroup", "resultAtIndex:", group, &[FoundationValue::Int(2)]).is_err());
+        // Wrong-type results raise.
+        let bad = rt.alloc_default("NSMetadataQueryResultGroup").unwrap();
+        let wrong = rt.alloc(FoundationObject::Array(vec![val]));
+        assert!(rt.send_message("NSMetadataQueryResultGroup", "initWithAttribute:value:results:subgroups:", bad,
+            &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Object(wrong), FoundationValue::Null]).is_err());
+        // Tuple round-trip and negative count.
+        let tuple = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
+        rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", tuple,
+            &[FoundationValue::Object(attr), FoundationValue::Object(val), FoundationValue::Int(7)]).unwrap();
+        assert_eq!(rt.send_message("NSMetadataQueryAttributeValueTuple", "count", tuple, &[]).unwrap(), FoundationValue::Int(7));
+        assert_eq!(rt.send_message("NSMetadataQueryAttributeValueTuple", "value", tuple, &[]).unwrap().as_object(), Some(val));
+        let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
+        assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
+            &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/files/report%20final");
+        let mime = rt.nsstring("application/pdf");
+        let encoding = rt.nsstring("utf-8");
+        let response = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(4096), ov(encoding)]).unwrap();
+        assert_eq!(rt.class_name_of(response).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "URL", response, &[]).unwrap(), ov(url));
+        let value = rt.send_message(cls, "MIMEType", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "application/pdf");
+        assert_eq!(rt.send_message(cls, "expectedContentLength", response, &[]).unwrap(),
+            FoundationValue::Int(4096));
+        let value = rt.send_message(cls, "textEncodingName", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "utf-8");
+        // Percent-decoded last component, MIME extension
+        // appended because it carries none.
+        let value = rt.send_message(cls, "suggestedFilename", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "report final.pdf");
+        // A component with an extension is left alone.
+        let url2 = rt.nsurl("https://example.com/a/archive.zip?dl=1");
+        let named = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            named, &[ov(url2), FoundationValue::Null, FoundationValue::Int(-1),
+            FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "MIMEType", named, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", named, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        let value = rt.send_message(cls, "suggestedFilename", named, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "archive.zip");
+        // Equality, hash and copy by held values; a twin
+        // with a distinct NSURL of the same string matches.
+        let twin_url = rt.nsurl("https://example.com/files/report%20final");
+        let twin = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            twin, &[ov(twin_url), ov(mime), FoundationValue::Int(4096), ov(encoding)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(twin)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(named)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", response, &[]).unwrap(),
+            rt.send_message(cls, "hash", twin, &[]).unwrap());
+        let copy = rt.send_message(cls, "copy", response, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, response);
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        let desc = rt.send_message(cls, "description", response, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSURLResponse"));
+        assert!(rt.string_value(desc).unwrap().contains("application/pdf"));
+        // Plain init: nil URL/MIME/encoding, unknown length.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "URL", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "MIMEType", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "textEncodingName", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", plain, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        let value = rt.send_message(cls, "suggestedFilename", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "Unknown");
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let empty = rt.nsstring("");
+        let number = rt.nsnumber_int(3);
+        for args in [
+            vec![ov(mime), ov(mime), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(empty), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(number), FoundationValue::Int(1), FoundationValue::Null],
+            vec![ov(url), ov(mime), FoundationValue::Int(-2), FoundationValue::Null],
+            vec![ov(url), ov(mime), FoundationValue::Int(1), ov(empty)],
+            vec![ov(url), ov(mime), FoundationValue::Int(1), ov(number)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+                bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn cached_url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSCachedURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/data");
+        let mime = rt.nsstring("text/plain");
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        rt.send_message("NSURLResponse",
+            "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(5),
+            FoundationValue::Null]).unwrap();
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let info_key = rt.nsstring("X-Gate");
+        let info_value = rt.nsstring("widen96");
+        let user_info = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(info_key, info_value)],
+            mutable: false,
+        });
+        let cached = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithResponse:data:userInfo:storagePolicy:",
+            cached, &[ov(response), ov(data), ov(user_info),
+            FoundationValue::Int(1)]).unwrap();
+        assert_eq!(rt.class_name_of(cached).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "response", cached, &[]).unwrap(), ov(response));
+        assert_eq!(rt.send_message(cls, "data", cached, &[]).unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "userInfo", cached, &[]).unwrap(), ov(user_info));
+        assert_eq!(rt.send_message(cls, "storagePolicy", cached, &[]).unwrap(),
+            FoundationValue::Int(1));
+        // Copy is distinct and equal with the same hash.
+        let copy = rt.send_message(cls, "copy", cached, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, cached);
+        assert_eq!(rt.send_message(cls, "isEqual:", cached, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cached, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", cached, &[])
+            .unwrap().as_object().unwrap();
+        assert!(rt.string_value(value).unwrap().contains("NSCachedURLResponse"));
+        // Two-argument init: nil userInfo, policy allowed.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithResponse:data:", bare,
+            &[ov(response), ov(data)]).unwrap();
+        assert_eq!(rt.send_message(cls, "userInfo", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "storagePolicy", bare, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", cached, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Plain init: nil response, data and userInfo.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "response", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "data", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "userInfo", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "storagePolicy", plain, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![ov(mime), ov(data), ov(user_info), FoundationValue::Int(0)],
+            vec![FoundationValue::Null, ov(data), ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), ov(mime), ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), FoundationValue::Null, ov(user_info), FoundationValue::Int(0)],
+            vec![ov(response), ov(data), ov(mime), FoundationValue::Int(0)],
+            vec![ov(response), ov(data), ov(user_info), FoundationValue::Int(3)],
+            vec![ov(response), ov(data), ov(user_info), FoundationValue::Int(-1)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithResponse:data:userInfo:storagePolicy:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn url_credential_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCredential";
+        let ov = FoundationValue::Object;
+        let user = rt.nsstring("gate-user");
+        let secret = rt.nsstring("gate-secret");
+        let cred = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithUser:password:persistence:", cred,
+            &[ov(user), ov(secret), FoundationValue::Int(1)]).unwrap();
+        assert_eq!(rt.class_name_of(cred).unwrap(), cls);
+        let value = rt.send_message(cls, "user", cred, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-user");
+        let value = rt.send_message(cls, "password", cred, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-secret");
+        assert_eq!(rt.send_message(cls, "hasPassword", cred, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "persistence", cred, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "identity", cred, &[]).unwrap(),
+            FoundationValue::Null);
+        let certs = rt.send_message(cls, "certificates", cred, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", certs, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Copy distinct and equal, same hash; description
+        // names the class and never the password.
+        let copy = rt.send_message(cls, "copy", cred, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, cred);
+        assert_eq!(rt.send_message(cls, "isEqual:", cred, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cred, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", cred, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCredential"));
+        assert!(!text.contains("gate-secret"));
+        // Factory with nil password: no password held.
+        let bare = rt.send_class_message(cls,
+            "credentialWithUser:password:persistence:",
+            &[ov(user), FoundationValue::Null, FoundationValue::Int(0)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "hasPassword", bare, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "password", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", cred, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Empty password is a password.
+        let empty = rt.nsstring("");
+        let blank = rt.send_class_message(cls,
+            "credentialWithUser:password:persistence:",
+            &[ov(user), ov(empty), FoundationValue::Int(3)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "hasPassword", blank, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "persistence", blank, &[]).unwrap(),
+            FoundationValue::Int(3));
+        // Identity form holds certificates, fresh array
+        // each call, empty user, no password.
+        let cert = rt.nsstring("cert-placeholder");
+        let cert_list = rt.alloc(FoundationObject::Array(vec![cert]));
+        let ident = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithIdentity:certificates:persistence:", ident,
+            &[FoundationValue::Null, ov(cert_list), FoundationValue::Int(2)]).unwrap();
+        let certs1 = rt.send_message(cls, "certificates", ident, &[])
+            .unwrap().as_object().unwrap();
+        let certs2 = rt.send_message(cls, "certificates", ident, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(certs1, certs2);
+        assert_eq!(rt.send_message("NSArray", "count", certs1, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "hasPassword", ident, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Plain init and trust form: default credential.
+        for selector in ["init", "initWithTrust:"] {
+            let plain = rt.alloc_default(cls).unwrap();
+            let args: &[FoundationValue] = if selector == "init" {
+                &[]
+            } else {
+                &[FoundationValue::Null]
+            };
+            rt.send_message(cls, selector, plain, args).unwrap();
+            assert_eq!(rt.send_message(cls, "hasPassword", plain, &[]).unwrap(),
+                FoundationValue::Bool(false));
+            assert_eq!(rt.send_message(cls, "persistence", plain, &[]).unwrap(),
+                FoundationValue::Int(0));
+        }
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![FoundationValue::Null, ov(secret), FoundationValue::Int(0)],
+            vec![ov(cert_list), ov(secret), FoundationValue::Int(0)],
+            vec![ov(user), ov(cert_list), FoundationValue::Int(0)],
+            vec![ov(user), ov(secret), FoundationValue::Int(4)],
+            vec![ov(user), ov(secret), FoundationValue::Int(-1)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithUser:password:persistence:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let bad = rt.alloc_default(cls).unwrap();
+        let err = rt.send_message(cls,
+            "initWithIdentity:certificates:persistence:", bad,
+            &[FoundationValue::Null, ov(user), FoundationValue::Int(0)])
+            .unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
+    fn url_protection_space_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLProtectionSpace";
+        let ov = FoundationValue::Object;
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let realm = rt.nsstring("gate-realm");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)]).unwrap();
+        assert_eq!(rt.class_name_of(space).unwrap(), cls);
+        let value = rt.send_message(cls, "host", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "example.com");
+        assert_eq!(rt.send_message(cls, "port", space, &[]).unwrap(),
+            FoundationValue::Int(443));
+        let value = rt.send_message(cls, "protocol", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "https");
+        let value = rt.send_message(cls, "realm", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-realm");
+        let value = rt.send_message(cls, "authenticationMethod", space, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(),
+            "NSURLAuthenticationMethodHTTPBasic");
+        assert_eq!(rt.send_message(cls, "isProxy", space, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "proxyType", space, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely", space, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "serverTrust", space, &[]).unwrap(),
+            FoundationValue::Null);
+        let names = rt.send_message(cls, "distinguishedNames", space, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", names, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Copy distinct and equal, same hash; description
+        // names class, host, port and protocol.
+        let copy = rt.send_message(cls, "copy", space, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, space);
+        assert_eq!(rt.send_message(cls, "isEqual:", space, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", space, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", space, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLProtectionSpace"));
+        assert!(text.contains("example.com"));
+        assert!(text.contains("port: 443"));
+        // Proxy form: protocol nil, proxyType held,
+        // isProxy YES, nil realm is no realm, https
+        // proxy receives credentials securely, http
+        // direct space does not.
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithProxyHost:port:type:realm:authenticationMethod:",
+            proxy, &[ov(host), FoundationValue::Int(8080), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isProxy", proxy, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "protocol", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        let value = rt.send_message(cls, "proxyType", proxy, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "https");
+        assert_eq!(rt.send_message(cls, "realm", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely", proxy, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", space, &[ov(proxy)]).unwrap(),
+            FoundationValue::Bool(false));
+        let http = rt.nsstring("http");
+        let plain_http = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            plain_http, &[ov(host), FoundationValue::Int(80), ov(http),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely",
+            plain_http, &[]).unwrap(), FoundationValue::Bool(false));
+        // Plain init: empty host/protocol/method, port 0,
+        // nil realm, not a proxy.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "port", plain, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isProxy", plain, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "realm", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_string = rt.alloc(FoundationObject::Array(Vec::new()));
+        for args in [
+            vec![FoundationValue::Null, FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(not_string), FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(-1), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(65536), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), FoundationValue::Null,
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), ov(https),
+                ov(not_string), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), ov(https),
+                ov(realm), FoundationValue::Null],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithHost:port:protocol:realm:authenticationMethod:",
+                bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let bad = rt.alloc_default(cls).unwrap();
+        let err = rt.send_message(cls,
+            "initWithProxyHost:port:type:realm:authenticationMethod:",
+            bad, &[ov(host), FoundationValue::Int(8080),
+                ov(not_string), FoundationValue::Null, ov(basic)])
+            .unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
+    fn url_cache_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCache";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/data");
+        let request = rt.alloc_default("NSURLRequest").unwrap();
+        rt.send_message("NSURLRequest", "initWithURL:",
+            request, &[ov(url)]).unwrap();
+        let mime = rt.nsstring("text/plain");
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        rt.send_message("NSURLResponse",
+            "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(5),
+            FoundationValue::Null]).unwrap();
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let cached = rt.alloc_default("NSCachedURLResponse").unwrap();
+        rt.send_message("NSCachedURLResponse",
+            "initWithResponse:data:", cached,
+            &[ov(response), ov(data)]).unwrap();
+        let path = rt.nsstring("/tmp/gate-cache");
+        let cache = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithMemoryCapacity:diskCapacity:diskPath:",
+            cache, &[FoundationValue::Int(1024),
+            FoundationValue::Int(4096), ov(path)]).unwrap();
+        assert_eq!(rt.class_name_of(cache).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(1024));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(4096));
+        // Empty at first; store then look up by request.
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls, "storeCachedResponse:forRequest:",
+            cache, &[ov(cached), ov(request)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), ov(cached));
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(5));
+        assert_eq!(rt.send_message(cls, "currentDiskUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        // Capacity setters hold real values.
+        rt.send_message(cls, "setMemoryCapacity:", cache,
+            &[FoundationValue::Int(2048)]).unwrap();
+        rt.send_message(cls, "setDiskCapacity:", cache,
+            &[FoundationValue::Int(8192)]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(2048));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(8192));
+        // Copy distinct and equal, same hash; description
+        // names class, capacities and entry count.
+        let copy = rt.send_message(cls, "copy", cache, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, cache);
+        assert_eq!(rt.send_message(cls, "isEqual:", cache,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cache, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            cache, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCache"));
+        assert!(text.contains("entries: 1"));
+        // Remove drops the entry; remove-all empties.
+        rt.send_message(cls, "removeCachedResponseForRequest:",
+            cache, &[ov(request)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", cache,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message(cls, "storeCachedResponse:forRequest:",
+            cache, &[ov(cached), ov(request)]).unwrap();
+        rt.send_message(cls, "removeAllCachedResponses",
+            cache, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        // Plain init: default capacities, no entries.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            plain, &[]).unwrap(),
+            FoundationValue::Int(4 * 1024 * 1024));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            plain, &[]).unwrap(),
+            FoundationValue::Int(20 * 1024 * 1024));
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", plain,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        // Nil disk path held as none.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithMemoryCapacity:diskCapacity:diskPath:",
+            bare, &[FoundationValue::Int(0),
+            FoundationValue::Int(0),
+            FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            bare, &[]).unwrap(), FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(-1),
+                FoundationValue::Int(0), FoundationValue::Null]),
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(-1), FoundationValue::Null]),
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(0), ov(not_typed)]),
+            ("initWithMemoryCapacity:diskCapacity:directoryURL:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(0), ov(path)]),
+            ("setMemoryCapacity:",
+                vec![FoundationValue::Int(-1)]),
+            ("setDiskCapacity:",
+                vec![FoundationValue::Int(-1)]),
+            ("cachedResponseForRequest:",
+                vec![FoundationValue::Null]),
+            ("cachedResponseForRequest:", vec![ov(not_typed)]),
+            ("storeCachedResponse:forRequest:",
+                vec![FoundationValue::Null, ov(request)]),
+            ("storeCachedResponse:forRequest:",
+                vec![ov(not_typed), ov(request)]),
+            ("storeCachedResponse:forRequest:",
+                vec![ov(cached), ov(not_typed)]),
+            ("removeCachedResponseForRequest:",
+                vec![ov(not_typed)]),
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn mach_bootstrap_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMachBootstrapServer";
+        let ov = FoundationValue::Object;
+        // sharedInstance is one shared server.
+        let server = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        let again = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, again);
+        assert!(rt.send_class_message(cls,
+            "systemDefaultPortNameServer", &[]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMachBootstrapServer"));
+        assert!(desc.contains("registeredNames: 0"));
+        // Register, look up, list, remove for real.
+        let port = rt.alloc_default("NSMachPort").unwrap();
+        rt.send_message("NSMachPort", "init", port, &[])
+            .unwrap();
+        let name = rt.nsstring("gate.bootstrap");
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(port), ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        let names = rt.send_message(cls, "names", server,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            names, &[]).unwrap(), FoundationValue::Int(1));
+        // Duplicate name refused, old port stays.
+        let other = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(other), ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        // Remote host lookup answers nil.
+        let host = rt.nsstring("elsewhere");
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), ov(host)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), FoundationValue::Null]).unwrap(),
+            ov(port));
+        // Remove is real; absent answers false.
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Invalid values raise, registry stays.
+        let empty = rt.nsstring("");
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(date), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(server), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(port), ov(empty)]).is_err());
+        assert!(rt.send_message(cls, "portForName:",
+            server, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "portForName:host:",
+            server, &[ov(name), ov(date)]).is_err());
+        assert!(rt.send_message(cls, "removePortForName:",
+            server, &[ov(empty)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("registeredNames: 0"));
+        // Port selectors do not leak onto it.
+        assert!(rt.send_message(cls, "isValid", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "machPort", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "delegate", server,
+            &[]).is_err());
+        // Identity equality and hash.
+        let fresh = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", fresh, &[]).unwrap();
+        assert_ne!(fresh, server);
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(server)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(fresh)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", server,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
+    }
+    #[test]
+    fn socket_port_name_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSocketPortNameServer";
+        let ov = FoundationValue::Object;
+        // sharedInstance is one shared server;
+        // systemDefaultPortNameServer is not a
+        // socket-server selector.
+        let server = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        let again = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, again);
+        assert!(rt.send_class_message(cls,
+            "systemDefaultPortNameServer", &[])
+            .is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSSocketPortNameServer"));
+        assert!(desc.contains("registeredNames: 0"));
+        assert!(desc.contains(
+            "defaultNameServerPortNumber: 0"));
+        // Default port number held as a real
+        // uint16; out of range raises, old stays.
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(4493)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(4493));
+        assert!(rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(65536)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDefaultNameServerPortNumber:", server,
+            &[FoundationValue::Int(-1)]).is_err());
+        assert_eq!(rt.send_message(cls,
+            "defaultNameServerPortNumber", server,
+            &[]).unwrap(), FoundationValue::Int(4493));
+        // Register, look up, list, remove for
+        // real, including the port-number forms
+        // (number validated, then ignored).
+        let port = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", port, &[])
+            .unwrap();
+        let name = rt.nsstring("gate.socketport");
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:nameServerPortNumber:",
+            server, &[ov(port), ov(name),
+                      FoundationValue::Int(4493)])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:nameServerPortNumber:",
+            server, &[ov(name), FoundationValue::Null,
+                      FoundationValue::Int(0)]).unwrap(),
+            ov(port));
+        let names = rt.send_message(cls, "names", server,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            names, &[]).unwrap(), FoundationValue::Int(1));
+        // Duplicate name refused, old port stays.
+        let other = rt.alloc_default("NSMachPort").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(other), ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        // Its registry is its own: the message
+        // and bootstrap servers do not see it.
+        let message = rt.send_class_message(
+            "NSMessagePortNameServer", "sharedInstance",
+            &[]).unwrap().as_object().unwrap();
+        assert_ne!(message, server);
+        assert_eq!(rt.send_message(
+            "NSMessagePortNameServer", "portForName:",
+            message, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Remote host lookup answers nil.
+        let host = rt.nsstring("elsewhere");
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), ov(host)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:nameServerPortNumber:",
+            server, &[ov(name), ov(host),
+                      FoundationValue::Int(4493)])
+            .unwrap(), FoundationValue::Null);
+        // Socket selectors do not leak onto the
+        // message server.
+        assert!(rt.send_message(
+            "NSMessagePortNameServer",
+            "defaultNameServerPortNumber", message,
+            &[]).is_err());
+        assert!(rt.send_message(
+            "NSMessagePortNameServer",
+            "portForName:host:nameServerPortNumber:",
+            message, &[ov(name), FoundationValue::Null,
+                       FoundationValue::Int(0)])
+            .is_err());
+        // Remove is real; absent answers false.
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, registry stays.
+        let empty = rt.nsstring("");
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(date), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(server), ov(name)]).is_err());
+        assert!(rt.send_message(cls,
+            "registerPort:name:nameServerPortNumber:",
+            server, &[ov(port), ov(name),
+                      FoundationValue::Int(70000)])
+            .is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(port), ov(empty)]).is_err());
+        assert!(rt.send_message(cls, "portForName:",
+            server, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "portForName:host:",
+            server, &[ov(name), ov(date)]).is_err());
+        assert!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(empty)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("registeredNames: 0"));
+        // Port selectors do not leak onto it.
+        assert!(rt.send_message(cls, "isValid", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "machPort", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "delegate", server,
+            &[]).is_err());
+        // Identity equality and hash.
+        let fresh = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", fresh, &[]).unwrap();
+        assert_ne!(fresh, server);
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(server)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(fresh)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", server,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
+    }
+    #[test]
+    fn message_port_name_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMessagePortNameServer";
+        let ov = FoundationValue::Object;
+        // sharedInstance is one shared server
+        // and the system default in-process.
+        let server = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        let again = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, again);
+        let system_default = rt.send_class_message(cls,
+            "systemDefaultPortNameServer", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, system_default);
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMessagePortNameServer"));
+        assert!(desc.contains("registeredNames: 0"));
+        // Register, look up, list, remove for real.
+        let port = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", port, &[])
+            .unwrap();
+        let name = rt.nsstring("gate.messageport");
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(port), ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        let names = rt.send_message(cls, "names", server,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            names, &[]).unwrap(), FoundationValue::Int(1));
+        // Duplicate name refused, old port stays.
+        let other = rt.alloc_default("NSMachPort").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(other), ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        // Its registry is its own: the bootstrap
+        // server does not see the name.
+        let bootstrap = rt.send_class_message(
+            "NSMachBootstrapServer", "sharedInstance", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(bootstrap, server);
+        assert_eq!(rt.send_message("NSMachBootstrapServer",
+            "portForName:", bootstrap, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Remote host lookup answers nil.
+        let host = rt.nsstring("elsewhere");
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), ov(host)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), FoundationValue::Null]).unwrap(),
+            ov(port));
+        // Remove is real; absent answers false.
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Invalid values raise, registry stays.
+        let empty = rt.nsstring("");
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(date), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(server), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(bootstrap), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(port), ov(empty)]).is_err());
+        assert!(rt.send_message(cls, "portForName:",
+            server, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "portForName:host:",
+            server, &[ov(name), ov(date)]).is_err());
+        assert!(rt.send_message(cls, "removePortForName:",
+            server, &[ov(empty)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("registeredNames: 0"));
+        // Port selectors do not leak onto it.
+        assert!(rt.send_message(cls, "isValid", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "machPort", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "delegate", server,
+            &[]).is_err());
+        // Identity equality and hash.
+        let fresh = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", fresh, &[]).unwrap();
+        assert_ne!(fresh, server);
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(server)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(fresh)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", server,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
+    }
+    #[test]
+    fn socket_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSocketPort";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        // Plain init: valid TCP-shaped defaults,
+        // no descriptor, no address.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(2));
+        assert_eq!(rt.send_message(cls, "socketType",
+            port, &[]).unwrap(), iv(1));
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(-1));
+        assert_eq!(rt.send_message(cls, "address", port,
+            &[]).unwrap(), FoundationValue::Null);
+        // TCP init holds family/type/protocol and
+        // the sockaddr_in bytes for the port.
+        rt.send_message(cls, "initWithTCPPort:", port,
+            &[iv(8080)]).unwrap();
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(6));
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        let bytes = rt.nsdata_bytes(addr).unwrap();
+        assert_eq!(bytes.len(), 16);
+        assert_eq!(&bytes[..4], &[16, 2, 31, 144]);
+        // Out-of-range port raises, old stays.
+        assert!(rt.send_message(cls, "initWithTCPPort:",
+            port, &[iv(65536)]).is_err());
+        assert!(rt.send_message(cls, "initWithTCPPort:",
+            port, &[iv(-1)]).is_err());
+        assert_eq!(rt.send_message(cls, "protocol", port,
+            &[]).unwrap(), iv(6));
+        // Remote TCP init needs a real host.
+        let host = rt.nsstring("example.invalid");
+        rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), ov(host)]).unwrap();
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(&rt.nsdata_bytes(addr).unwrap()[..4],
+            &[16, 2, 1, 187]);
+        assert!(rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "initRemoteWithTCPPort:host:", port,
+            &[iv(443), ov(empty)]).is_err());
+        // Family/type/protocol/address held as
+        // real values; address bytes are copied.
+        let raw = rt.nsdata(&[1, 2, 3, 4]);
+        rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(1), iv(2), iv(0), ov(raw)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(1));
+        assert_eq!(rt.send_message(cls, "socketType",
+            port, &[]).unwrap(), iv(2));
+        let addr = rt.send_message(cls, "address", port,
+            &[]).unwrap().as_object().unwrap();
+        assert_ne!(addr, raw);
+        assert_eq!(rt.nsdata_bytes(addr).unwrap(),
+            vec![1, 2, 3, 4]);
+        // Nil address holds none; bad values raise
+        // with old values staying.
+        rt.send_message(cls,
+            "initRemoteWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(2), iv(1), iv(6),
+                   FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "address", port,
+            &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(256), iv(1), iv(6),
+                   FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:address:",
+            port, &[iv(2), iv(1), iv(6), ov(host)])
+            .is_err());
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", port, &[]).unwrap(), iv(2));
+        // Socket descriptor held as a value only.
+        rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:socket:",
+            port, &[iv(2), iv(1), iv(6), iv(42)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(42));
+        assert!(rt.send_message(cls,
+            "initWithProtocolFamily:socketType:protocol:socket:",
+            port, &[iv(2), iv(1), iv(6), iv(-1)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "socket", port,
+            &[]).unwrap(), iv(42));
+        // Description by held values.
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSSocketPort"));
+        assert!(desc.contains("protocolFamily: 2"));
+        assert!(desc.contains("socket: 42"));
+        // Factory holds a fresh valid socket port.
+        let other = rt.send_class_message(cls, "port", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, port);
+        assert_eq!(rt.send_message(cls,
+            "protocolFamily", other, &[]).unwrap(), iv(2));
+        // Socket selectors do not leak onto other
+        // ports; mach and name-server selectors
+        // do not leak onto a socket port.
+        let mach = rt.alloc_default("NSMachPort").unwrap();
+        assert!(rt.send_message("NSMachPort", "socket",
+            mach, &[]).is_err());
+        assert!(rt.send_message("NSMachPort",
+            "initWithTCPPort:", mach, &[iv(80)]).is_err());
+        assert!(rt.send_message(cls, "machPort", port,
+            &[]).is_err());
+        let name = rt.nsstring("gate.socket");
+        assert!(rt.send_message(cls, "portForName:", port,
+            &[ov(name)]).is_err());
+        // Invalidate is real; identity equality.
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn port_coder_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPortCoder";
+        let ov = FoundationValue::Object;
+        // Plain init: no ports, no components, no
+        // connection, nothing to decode.
+        let coder = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", coder, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "connection",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isBycopy", coder,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isByref", coder,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSPortCoder"));
+        assert!(desc.contains("components: 0"));
+        assert!(desc.contains("encodedPorts: 0"));
+        // Ports and components held as real values.
+        let recv = rt.alloc_default("NSPort").unwrap();
+        rt.send_message("NSPort", "init", recv, &[])
+            .unwrap();
+        let send = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", send,
+            &[]).unwrap();
+        let data = rt.nsdata(&[1, 2, 3]);
+        let comps = rt.nsarray(&[data, recv]);
+        rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(comps)])
+            .unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("components: 2"));
+        // Bad ports or components raise, old stay.
+        let number = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(number), ov(send), ov(comps)])
+            .is_err());
+        let bad_comps = rt.nsarray(&[number]);
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(bad_comps)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:components:",
+            coder, &[ov(recv), ov(send), ov(number)])
+            .is_err());
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("components: 2"));
+        // encodePortObject holds ports in order;
+        // decodePortObject answers them back FIFO.
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(recv)]).unwrap();
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(send)]).unwrap();
+        assert!(rt.send_message(cls, "encodePortObject:",
+            coder, &[ov(number)]).is_err());
+        assert!(rt.send_message(cls, "encodePortObject:",
+            coder, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), ov(recv));
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), ov(send));
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        // Factory holds a fresh coder; nil ports and
+        // nil components hold none.
+        let other = rt.send_class_message(cls,
+            "portCoderWithReceivePort:sendPort:components:",
+            &[FoundationValue::Null,
+              FoundationValue::Null,
+              FoundationValue::Null])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, coder);
+        assert_eq!(rt.send_message(cls, "connection",
+            other, &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_class_message(cls,
+            "portCoderWithReceivePort:sendPort:components:",
+            &[ov(number), FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        // dispatch hands the held components off:
+        // nothing is sent in-process and the held
+        // components and encoded ports clear.
+        rt.send_message(cls, "encodePortObject:", coder,
+            &[ov(recv)]).unwrap();
+        rt.send_message(cls, "dispatch", coder, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "decodePortObject",
+            coder, &[]).unwrap(), FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            coder, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("components: 0"));
+        assert!(desc.contains("encodedPorts: 0"));
+        // Coder selectors do not leak onto a port;
+        // port selectors do not leak onto a coder.
+        assert!(rt.send_message("NSPort",
+            "encodePortObject:", recv, &[ov(recv)])
+            .is_err());
+        assert!(rt.send_message(cls, "isValid", coder,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", coder,
+            &[ov(coder)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", coder,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", coder, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn distant_object_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistantObject";
+        let ov = FoundationValue::Object;
+        // Plain init: no target, no protocol, no
+        // connection.
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "connectionForProxy", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistantObject"));
+        assert!(desc.contains("target: none"));
+        assert!(desc.contains("local: false"));
+        assert!(desc.contains("protocol: none"));
+        // Target init holds the object; nil target,
+        // non-nil connection, and non-object values
+        // raise with old values staying.
+        let target = rt.alloc_default("NSNumber").unwrap();
+        let conn = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "initWithTarget:connection:",
+            proxy, &[ov(target), FoundationValue::Null])
+            .unwrap();
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[ov(target), ov(conn)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:connection:", proxy,
+            &[FoundationValue::Int(3),
+              FoundationValue::Null]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("target: held"));
+        assert!(desc.contains("local: false"));
+        // Local init and factories hold real values.
+        let local = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithLocal:connection:",
+            local, &[ov(target), FoundationValue::Null])
+            .unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            local, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("local: true"));
+        let made = rt.send_class_message(cls,
+            "proxyWithTarget:connection:",
+            &[ov(target), FoundationValue::Null])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, proxy);
+        assert!(rt.send_class_message(cls,
+            "proxyWithLocal:connection:",
+            &[FoundationValue::Null,
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "proxyWithTarget:connection:",
+            &[ov(target), ov(conn)]).is_err());
+        // setProtocolForProxy holds and clears;
+        // non-object raises with old value staying.
+        let proto = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "setProtocolForProxy:",
+            proxy, &[ov(proto)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("protocol: held"));
+        assert!(rt.send_message(cls,
+            "setProtocolForProxy:", proxy,
+            &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "setProtocolForProxy:",
+            proxy, &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("protocol: none"));
+        // initWithCoder clears to no target; a
+        // non-object coder raises.
+        assert!(rt.send_message(cls, "initWithCoder:",
+            proxy, &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "initWithCoder:", proxy,
+            &[ov(proto)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            proxy, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("target: none"));
+        // Proxy selectors do not leak onto a number;
+        // number selectors do not leak onto a proxy.
+        assert!(rt.send_message("NSNumber",
+            "connectionForProxy", target, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", proxy,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            proxy, &[ov(proxy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            proxy, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", proxy,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
+    fn distant_object_request_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistantObjectRequest";
+        let ov = FoundationValue::Object;
+        // Plain init: no connection, no
+        // conversation, no invocation, not
+        // replied, no exception.
+        let req = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        for sel in ["connection", "conversation",
+            "invocation"] {
+            assert_eq!(rt.send_message(cls, sel, req,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistantObjectRequest"));
+        assert!(desc.contains("connection: none"));
+        assert!(desc.contains("conversation: none"));
+        assert!(desc.contains("invocation: none"));
+        assert!(desc.contains("replied: false"));
+        assert!(desc.contains("exception: none"));
+        // Reply with an object exception holds
+        // it and marks replied; a non-object
+        // exception raises with old values
+        // staying.
+        let exc = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "replyWithException:", req,
+            &[ov(exc)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: held"));
+        assert!(rt.send_message(cls,
+            "replyWithException:", req,
+            &[FoundationValue::Int(1)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: held"));
+        // Reply with nil clears the exception
+        // and stays replied.
+        rt.send_message(cls, "replyWithException:", req,
+            &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: true"));
+        assert!(desc.contains("exception: none"));
+        // Re-init clears the reply state.
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("replied: false"));
+        // Request selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the request.
+        assert!(rt.send_message("NSNumber",
+            "replyWithException:", exc,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "intValue", req,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            req, &[ov(req)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            req, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", req,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn markdown_parsing_options_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls =
+            "NSAttributedStringMarkdownParsingOptions";
+        let ov = FoundationValue::Object;
+        // Plain init: Apple defaults, flags
+        // off, policy 0, syntax 0, no language.
+        let opts = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", opts, &[]).unwrap();
+        for sel in ["allowsExtendedAttributes",
+            "appliesSourcePositionAttributes"] {
+            assert_eq!(rt.send_message(cls, sel, opts,
+                &[]).unwrap(),
+                FoundationValue::Bool(false));
+        }
+        for sel in ["failurePolicy",
+            "interpretedSyntax"] {
+            assert_eq!(rt.send_message(cls, sel, opts,
+                &[]).unwrap(),
+                FoundationValue::Int(0));
+        }
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            opts, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains(
+            "NSAttributedStringMarkdownParsingOptions"));
+        assert!(desc.contains(
+            "allowsExtendedAttributes: false"));
+        assert!(desc.contains("failurePolicy: 0"));
+        assert!(desc.contains("interpretedSyntax: 0"));
+        assert!(desc.contains("languageCode: none"));
+        // Setters hold validated real values.
+        rt.send_message(cls,
+            "setAllowsExtendedAttributes:", opts,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls,
+            "setAppliesSourcePositionAttributes:", opts,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls, "setFailurePolicy:", opts,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setInterpretedSyntax:",
+            opts, &[FoundationValue::Int(2)]).unwrap();
+        let lang = rt.nsstring("en");
+        rt.send_message(cls, "setLanguageCode:", opts,
+            &[ov(lang)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "allowsExtendedAttributes", opts, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "failurePolicy",
+            opts, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls,
+            "interpretedSyntax", opts, &[]).unwrap(),
+            FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(), ov(lang));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_message(cls,
+            "setFailurePolicy:", opts,
+            &[FoundationValue::Int(2)]).is_err());
+        assert!(rt.send_message(cls,
+            "setInterpretedSyntax:", opts,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setAllowsExtendedAttributes:", opts,
+            &[ov(lang)]).is_err());
+        let num = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls,
+            "setLanguageCode:", opts,
+            &[ov(num)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "setLanguageCode:", opts,
+            &[ov(empty)]).is_err());
+        assert_eq!(rt.send_message(cls, "failurePolicy",
+            opts, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(), ov(lang));
+        // Nil language code clears; re-init
+        // restores defaults.
+        rt.send_message(cls, "setLanguageCode:", opts,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "languageCode",
+            opts, &[]).unwrap(),
+            FoundationValue::Null);
+        rt.send_message(cls, "init", opts, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "allowsExtendedAttributes", opts, &[])
+            .unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "interpretedSyntax", opts, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Option selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the options.
+        assert!(rt.send_message("NSNumber",
+            "setFailurePolicy:", num,
+            &[FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "intValue", opts,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            opts, &[ov(opts)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            opts, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", opts,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn class_description_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSClassDescription";
+        let ov = FoundationValue::Object;
+        // Plain init: no described class, no
+        // registration, empty key arrays.
+        let desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        for sel in ["attributeKeys",
+            "toOneRelationshipKeys",
+            "toManyRelationshipKeys"] {
+            let keys = rt.send_message(cls, sel, desc,
+                &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.nsarray_count(keys).unwrap(), 0);
+        }
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("NSClassDescription"));
+        assert!(text.contains("described: none"));
+        assert!(text.contains("registered: none"));
+        assert!(text.contains("attributeKeys: 0"));
+        // initWithForClass: holds the described
+        // class; inverse key answers nil.
+        let described = rt.alloc_default("NSNumber")
+            .unwrap();
+        rt.send_message(cls, "initWithForClass:", desc,
+            &[ov(described)]).unwrap();
+        let key = rt.nsstring("owner");
+        assert_eq!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(key)]).unwrap(),
+            FoundationValue::Null);
+        // register:for: holds the pair;
+        // invalidate clears the registration.
+        let other_desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other_desc, &[])
+            .unwrap();
+        rt.send_message(cls, "register:for:", desc,
+            &[ov(other_desc), ov(described)]).unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: held"));
+        assert!(text.contains("registeredFor: held"));
+        rt.send_message(cls,
+            "invalidateClassDescriptionCache", desc, &[])
+            .unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: none"));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_message(cls, "initWithFor:",
+            desc, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithForClass:", desc,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls, "register:for:",
+            desc,
+            &[FoundationValue::Null, ov(described)])
+            .is_err());
+        assert!(rt.send_message(cls, "register:for:",
+            desc,
+            &[ov(other_desc), FoundationValue::Null])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(described)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "inverseForRelationshipKey:", desc,
+            &[ov(empty)]).is_err());
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: held"));
+        assert!(text.contains("registered: none"));
+        // initWithFor: also holds; re-init
+        // clears described and registration.
+        rt.send_message(cls, "initWithFor:", desc,
+            &[ov(described)]).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        let text_id = rt.send_message(cls, "description",
+            desc, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(text_id).unwrap();
+        assert!(text.contains("described: none"));
+        // Description selectors do not leak
+        // onto a number; number selectors do
+        // not leak onto the description.
+        assert!(rt.send_message("NSNumber",
+            "attributeKeys", described, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", desc,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(desc)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(other_desc)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", desc,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other_desc, &[])
+                .unwrap());
+    }
+    #[test]
+    fn protocol_checker_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProtocolChecker";
+        let ov = FoundationValue::Object;
+        // Plain init: no target, no protocol.
+        let checker = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", checker, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            checker, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSProtocolChecker"));
+        assert!(desc.contains("target: none"));
+        assert!(desc.contains("protocol: none"));
+        // Target init holds both values; nil or
+        // non-object values raise with old
+        // values staying.
+        let target = rt.alloc_default("NSNumber").unwrap();
+        let proto = rt.alloc_default("NSNumber").unwrap();
+        rt.send_message(cls, "initWithTarget:protocol:",
+            checker, &[ov(target), ov(proto)]).unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(), ov(target));
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(), ov(proto));
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[FoundationValue::Null, ov(proto)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[ov(target), FoundationValue::Null])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[FoundationValue::Int(1), ov(proto)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithTarget:protocol:", checker,
+            &[ov(target), FoundationValue::Int(1)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(), ov(target));
+        assert_eq!(rt.send_message(cls, "protocol",
+            checker, &[]).unwrap(), ov(proto));
+        let desc_id = rt.send_message(cls, "description",
+            checker, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("target: held"));
+        assert!(desc.contains("protocol: held"));
+        // Factory holds its values; bad values
+        // raise.
+        let made = rt.send_class_message(cls,
+            "protocolCheckerWithTarget:protocol:",
+            &[ov(proto), ov(target)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, checker);
+        assert_eq!(rt.send_message(cls, "target",
+            made, &[]).unwrap(), ov(proto));
+        assert_eq!(rt.send_message(cls, "protocol",
+            made, &[]).unwrap(), ov(target));
+        assert!(rt.send_class_message(cls,
+            "protocolCheckerWithTarget:protocol:",
+            &[FoundationValue::Null, ov(proto)])
+            .is_err());
+        // Re-init clears both values.
+        rt.send_message(cls, "init", checker, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "target",
+            checker, &[]).unwrap(),
+            FoundationValue::Null);
+        // Checker selectors do not leak onto a
+        // number; number selectors do not leak
+        // onto the checker.
+        assert!(rt.send_message("NSNumber", "target",
+            target, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue",
+            checker, &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            checker, &[ov(checker)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            checker, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", checker,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
+    fn connection_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSConnection";
+        let ov = FoundationValue::Object;
+        // Plain init: no ports, no root object,
+        // no delegate, default mode, zero
+        // timeouts, valid.
+        let conn = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "sendPort",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "delegate",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message(cls, "replyTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 1);
+        let first = rt.nsarray_object_at(modes, 0)
+            .unwrap();
+        assert_eq!(rt.string_value(first).unwrap(),
+            "NSDefaultRunLoopMode");
+        let desc_id = rt.send_message(cls, "description",
+            conn, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSConnection"));
+        assert!(desc.contains("receivePort: none"));
+        assert!(desc.contains("valid: true"));
+        // Port init holds validated ports; bad
+        // ports raise with old values staying.
+        let recv = rt.alloc_default("NSPort").unwrap();
+        rt.send_message("NSPort", "init", recv, &[])
+            .unwrap();
+        let send = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        rt.send_message("NSMessagePort", "init", send,
+            &[]).unwrap();
+        let number = rt.alloc_default("NSNumber")
+            .unwrap();
+        rt.send_message(cls,
+            "initWithReceivePort:sendPort:", conn,
+            &[ov(recv), ov(send)]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), ov(recv));
+        assert_eq!(rt.send_message(cls, "sendPort",
+            conn, &[]).unwrap(), ov(send));
+        assert!(rt.send_message(cls,
+            "initWithReceivePort:sendPort:", conn,
+            &[ov(number), ov(send)]).is_err());
+        assert_eq!(rt.send_message(cls, "receivePort",
+            conn, &[]).unwrap(), ov(recv));
+        // Factory holds its ports; bad port raises.
+        let made = rt.send_class_message(cls,
+            "connectionWithReceivePort:sendPort:",
+            &[ov(send), ov(recv)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, conn);
+        assert_eq!(rt.send_message(cls, "receivePort",
+            made, &[]).unwrap(), ov(send));
+        assert!(rt.send_class_message(cls,
+            "connectionWithReceivePort:sendPort:",
+            &[ov(number), ov(recv)]).is_err());
+        // Root object and delegate hold and clear;
+        // non-object raises.
+        rt.send_message(cls, "setRootObject:", conn,
+            &[ov(number)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), ov(number));
+        assert!(rt.send_message(cls, "setRootObject:",
+            conn, &[FoundationValue::Int(1)]).is_err());
+        rt.send_message(cls, "setDelegate:", conn,
+            &[ov(recv)]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate",
+            conn, &[]).unwrap(), ov(recv));
+        rt.send_message(cls, "setRootObject:", conn,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "rootObject",
+            conn, &[]).unwrap(), FoundationValue::Null);
+        // Timeouts hold; negative or non-number
+        // raises with old value staying.
+        rt.send_message(cls, "setRequestTimeout:", conn,
+            &[FoundationValue::Double(2.5)]).unwrap();
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        assert!(rt.send_message(cls,
+            "setRequestTimeout:", conn,
+            &[FoundationValue::Double(-1.0)]).is_err());
+        assert!(rt.send_message(cls, "setReplyTimeout:",
+            conn, &[ov(number)]).is_err());
+        assert_eq!(rt.send_message(cls, "requestTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        rt.send_message(cls, "setReplyTimeout:", conn,
+            &[FoundationValue::Int(3)]).unwrap();
+        assert_eq!(rt.send_message(cls, "replyTimeout",
+            conn, &[]).unwrap(),
+            FoundationValue::Double(3.0));
+        // Request modes add without duplicates
+        // and remove; bad modes raise.
+        let mode = rt.nsstring("NSConnectionReplyMode");
+        rt.send_message(cls, "addRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        rt.send_message(cls, "addRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 2);
+        assert!(rt.send_message(cls, "addRequestMode:",
+            conn, &[ov(number)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls, "addRequestMode:",
+            conn, &[ov(empty)]).is_err());
+        rt.send_message(cls, "removeRequestMode:", conn,
+            &[ov(mode)]).unwrap();
+        let modes = rt.send_message(cls, "requestModes",
+            conn, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(modes).unwrap(), 1);
+        // Invalidate is real; re-init restores.
+        rt.send_message(cls, "invalidate", conn, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            conn, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Connection selectors do not leak onto a
+        // port; port selectors do not leak onto
+        // a connection.
+        assert!(rt.send_message("NSPort", "rootObject",
+            recv, &[]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[ov(recv), ov(mode)]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            conn, &[ov(conn)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            conn, &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", conn,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
+    fn distributed_lock_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistributedLock";
+        let ov = FoundationValue::Object;
+        // Plain init: no path, no lock, no date;
+        // lock operations raise.
+        let lock = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_message(cls, "tryLock", lock,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "unlock", lock,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "breakLock", lock,
+            &[]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            lock, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistributedLock"));
+        assert!(desc.contains("path: none"));
+        assert!(desc.contains("locked: false"));
+        // Path init holds the path unlocked; bad
+        // paths raise with old values staying.
+        let path = rt.nsstring("/tmp/gate.distlock");
+        rt.send_message(cls, "initWithPath:", lock,
+            &[ov(path)]).unwrap();
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[ov(empty)]).is_err());
+        let number = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[ov(number)]).is_err());
+        // tryLock holds for real with a date; a
+        // second lock at the same path contends.
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let date = rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(date).unwrap(), "NSDate");
+        let other = rt.send_class_message(cls,
+            "lockWithPath:", &[ov(path)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, lock);
+        assert_eq!(rt.send_message(cls, "tryLock", other,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let other_date = rt.send_message(cls, "lockDate",
+            other, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(other_date).unwrap(),
+            "NSDate");
+        // A different path does not contend.
+        let path2 = rt.nsstring("/tmp/gate.distlock2");
+        let free = rt.send_class_message(cls,
+            "lockWithPath:", &[ov(path2)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "tryLock", free,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert!(rt.send_class_message(cls, "lockWithPath:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls, "lockWithPath:",
+            &[ov(empty)]).is_err());
+        // unlock releases; the contender then wins.
+        rt.send_message(cls, "unlock", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "tryLock", other,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // breakLock breaks every hold at the path.
+        rt.send_message(cls, "breakLock", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", other,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Lock selectors do not leak onto a port;
+        // port selectors do not leak onto a lock.
+        let port = rt.alloc_default("NSPort").unwrap();
+        assert!(rt.send_message("NSPort", "tryLock", port,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "isValid", lock,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", lock,
+            &[ov(lock)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", lock,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", lock, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn message_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMessagePort";
+        let ov = FoundationValue::Object;
+        // Plain init: valid, no delegate, no modes.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0));
+        assert_eq!(rt.send_message(cls,
+            "reservedSpaceLength", port, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMessagePort"));
+        assert!(desc.contains("valid: true"));
+        assert!(desc.contains("scheduledModes: 0"));
+        // Factory holds a fresh valid port.
+        let other = rt.send_class_message(cls, "port", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, port);
+        assert_eq!(rt.send_message(cls, "isValid", other,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Delegate is a real held value, nil clears.
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::GuestAddr(0x42)]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0x42));
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0));
+        // Scheduled modes are real and deduplicated.
+        let run_loop = rt.alloc_default("NSRunLoop").unwrap();
+        let mode = rt.nsstring("NSDefaultRunLoopMode");
+        for _ in 0..2 {
+            rt.send_message(cls,
+                "scheduleInRunLoop:forMode:", port,
+                &[ov(run_loop), ov(mode)]).unwrap();
+        }
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 1"));
+        rt.send_message(cls, "removeFromRunLoop:forMode:",
+            port, &[ov(run_loop), ov(mode)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 0"));
+        // No transport: a valid send delivers nothing.
+        let date = rt.alloc_default("NSDate").unwrap();
+        let components = rt.alloc_default("NSArray").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(0)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalidate is real and idempotent.
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        // Invalid values raise, old values stay.
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[FoundationValue::Null, ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(date), ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(run_loop), ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[FoundationValue::Null,
+                    FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(date), ov(other),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(date),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(-1)]).is_err());
+        // Mach and name-server selectors are not
+        // NSMessagePort selectors.
+        assert!(rt.send_message(cls, "machPort", port,
+            &[]).is_err());
+        let name = rt.nsstring("gate");
+        assert!(rt.send_message(cls, "portForName:", port,
+            &[ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            port, &[ov(other), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "names", port,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn mach_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMachPort";
+        let ov = FoundationValue::Object;
+        // Plain init: valid, no mach name held.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "reservedSpaceLength", port, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMachPort"));
+        assert!(desc.contains("machPort: 0"));
+        // initWithMachPort holds the real name.
+        rt.send_message(cls, "initWithMachPort:", port,
+            &[FoundationValue::Int(12345)]).unwrap();
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(12345));
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Factory with options holds name too.
+        let made = rt.send_class_message(cls,
+            "portWithMachPort:options:",
+            &[FoundationValue::Int(777),
+              FoundationValue::Int(3)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(made, port);
+        assert_eq!(rt.send_message(cls, "machPort", made,
+            &[]).unwrap(), FoundationValue::Int(777));
+        // Null name holds invalid; invalidate
+        // is idempotent and keeps the name.
+        let null_port = rt.send_class_message(cls,
+            "portWithMachPort:",
+            &[FoundationValue::Int(0)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isValid",
+            null_port, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        rt.send_message(cls, "invalidate", made, &[])
+            .unwrap();
+        rt.send_message(cls, "invalidate", made, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", made,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "machPort", made,
+            &[]).unwrap(), FoundationValue::Int(777));
+        // Invalid values raise, old values stay.
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[FoundationValue::Int(-1)]).is_err());
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[FoundationValue::Int(4294967296)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "initWithMachPort:options:", port,
+            &[FoundationValue::Int(9),
+              FoundationValue::Int(4)]).is_err());
+        assert!(rt.send_message(cls, "initWithMachPort:",
+            port, &[ov(date)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "portWithMachPort:",
+            &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "machPort", port,
+            &[]).unwrap(), FoundationValue::Int(12345));
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(made)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", made, &[])
+                .unwrap());
+    }
+    #[test]
+    fn file_version_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSFileVersion";
+        let ov = FoundationValue::Object;
+        // Plain init: no item, unresolved, idle.
+        let version = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", version, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "URL", version, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isResolved", version,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            version, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isConflict", version,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "persistentIdentifier",
+            version, &[]).unwrap(), FoundationValue::Null);
+        let desc_id = rt.send_message(cls, "description",
+            version, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSFileVersion"));
+        assert!(desc.contains("url: none"));
+        assert!(desc.contains("removed: false"));
+        // Current version holds the real item URL.
+        let url = rt.nsurl("file:///tmp/doc.txt");
+        let current = rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(current, version);
+        assert_eq!(rt.send_message(cls, "URL", current, &[])
+            .unwrap(), ov(url));
+        assert_eq!(rt.send_message(cls, "isResolved", current,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        let name_id = rt.send_message(cls, "localizedName",
+            current, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name_id).unwrap(),
+            "doc.txt");
+        // Resolved and discardable are real values.
+        rt.send_message(cls, "setResolved:", current,
+            &[FoundationValue::Bool(false)]).unwrap();
+        rt.send_message(cls, "setDiscardable:", current,
+            &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isResolved", current,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            current, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // No version store: other versions empty,
+        // persistent lookup nil, remove-other true.
+        let others = rt.send_class_message(cls,
+            "otherVersionsOfItemAtURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        assert!(matches!(rt.objects.get(&others),
+            Some(FoundationObject::Array(items))
+                if items.is_empty()));
+        let pid = rt.nsstring("pid-1");
+        assert_eq!(rt.send_class_message(cls,
+            "versionOfItemAtURL:forPersistentIdentifier:",
+            &[ov(url), ov(pid)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_class_message(cls,
+            "removeOtherVersionsOfItemAtURL:error:",
+            &[ov(url), FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        // Remove marks removed, idempotent.
+        assert_eq!(rt.send_message(cls,
+            "removeAndReturnError:", current,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removeAndReturnError:", current,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(true));
+        let desc_id = rt.send_message(cls, "description",
+            current, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("removed: true"));
+        // Invalid values raise, old values stay.
+        let date = rt.alloc_default("NSDate").unwrap();
+        let web = rt.nsurl("https://example.com/doc.txt");
+        assert!(rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "currentVersionOfItemAtURL:", &[ov(date)])
+            .is_err());
+        assert!(rt.send_class_message(cls,
+            "otherVersionsOfItemAtURL:", &[ov(web)])
+            .is_err());
+        assert!(rt.send_class_message(cls,
+            "versionOfItemAtURL:forPersistentIdentifier:",
+            &[ov(url), FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "setResolved:", current,
+            &[ov(date)]).is_err());
+        assert!(rt.send_message(cls, "setDiscardable:",
+            current, &[]).is_err());
+        assert!(rt.send_message(cls,
+            "replaceItemAtURL:options:error:", current,
+            &[FoundationValue::Null,
+              FoundationValue::Int(0),
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "replaceItemAtURL:options:error:", current,
+            &[ov(url), FoundationValue::Int(7),
+              FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "isDiscardable",
+            current, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", version,
+            &[ov(version)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", version,
+            &[ov(current)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", version, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", current, &[])
+                .unwrap());
+    }
+    #[test]
+    fn bundle_resource_request_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSBundleResourceRequest";
+        let ov = FoundationValue::Object;
+        // Plain init: no tags, priority 0.5, idle.
+        let req = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", req, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            req, &[]).unwrap(),
+            FoundationValue::Double(0.5));
+        let tags_id = rt.send_message(cls, "tags", req, &[])
+            .unwrap().as_object().unwrap();
+        assert!(matches!(rt.objects.get(&tags_id),
+            Some(FoundationObject::Set(items))
+                if items.is_empty()));
+        let desc_id = rt.send_message(cls, "description",
+            req, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSBundleResourceRequest"));
+        assert!(desc.contains("tags: []"));
+        assert!(desc.contains("accessing: false"));
+        assert!(desc.contains("bundle: none"));
+        // Tags init holds real deduplicated tags.
+        let level = rt.nsstring("level1");
+        let level_again = rt.nsstring("level1");
+        let music = rt.nsstring("music");
+        let tag_set = rt.alloc(FoundationObject::Set(
+            vec![level, level_again, music]));
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithTags:", other,
+            &[ov(tag_set)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("tags: [level1, music]"));
+        // Bundle init holds the real bundle.
+        let bundle = rt.alloc_default("NSBundle").unwrap();
+        rt.send_message(cls, "initWithTags:bundle:", other,
+            &[ov(tag_set), ov(bundle)]).unwrap();
+        assert_eq!(rt.send_message(cls, "bundle", other, &[])
+            .unwrap(), ov(bundle));
+        // Priority is a real held value.
+        rt.send_message(cls, "setLoadingPriority:", other,
+            &[FoundationValue::Double(0.9)]).unwrap();
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            other, &[]).unwrap(),
+            FoundationValue::Double(0.9));
+        // Accessing state moves and ends.
+        rt.send_message(cls,
+            "beginAccessingResourcesWithCompletionHandler:",
+            other, &[FoundationValue::Null]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("accessing: true"));
+        let progress = rt.send_message(cls, "progress",
+            other, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "progress", other,
+            &[]).unwrap(), ov(progress));
+        rt.send_message(cls, "endAccessingResources", other,
+            &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("accessing: false"));
+        // Invalid values raise, old values stay.
+        let empty = rt.nsstring("");
+        let bad_set = rt.alloc(FoundationObject::Set(
+            vec![empty]));
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[ov(date)]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:", other,
+            &[ov(bad_set)]).is_err());
+        assert!(rt.send_message(cls, "initWithTags:bundle:",
+            other, &[ov(tag_set), ov(date)]).is_err());
+        assert!(rt.send_message(cls, "setLoadingPriority:",
+            other, &[FoundationValue::Double(1.5)]).is_err());
+        assert!(rt.send_message(cls, "setLoadingPriority:",
+            other, &[FoundationValue::Double(f64::NAN)])
+            .is_err());
+        assert_eq!(rt.send_message(cls, "loadingPriority",
+            other, &[]).unwrap(),
+            FoundationValue::Double(0.9));
+        assert_eq!(rt.send_message(cls, "bundle", other, &[])
+            .unwrap(), ov(bundle));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", req,
+            &[ov(req)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", req,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", req, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+    }
+    #[test]
+    fn port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPort";
+        let ov = FoundationValue::Object;
+        // Plain init: valid, no delegate, no modes.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "delegate", port, &[])
+            .unwrap(), FoundationValue::GuestAddr(0));
+        assert_eq!(rt.send_message(cls,
+            "reservedSpaceLength", port, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSPort"));
+        assert!(desc.contains("valid: true"));
+        assert!(desc.contains("scheduledModes: 0"));
+        // Factory holds a fresh valid port.
+        let other = rt.send_class_message(cls, "port", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, port);
+        assert_eq!(rt.send_message(cls, "isValid", other, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        // Delegate is a real held value, nil clears.
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::GuestAddr(0x42)]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port, &[])
+            .unwrap(), FoundationValue::GuestAddr(0x42));
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port, &[])
+            .unwrap(), FoundationValue::GuestAddr(0));
+        // Scheduled modes are real and deduplicated.
+        let run_loop = rt.alloc_default("NSRunLoop").unwrap();
+        let mode = rt.nsstring("NSDefaultRunLoopMode");
+        for _ in 0..2 {
+            rt.send_message(cls, "scheduleInRunLoop:forMode:",
+                port, &[ov(run_loop), ov(mode)]).unwrap();
+        }
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 1"));
+        rt.send_message(cls, "removeFromRunLoop:forMode:",
+            port, &[ov(run_loop), ov(mode)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 0"));
+        // No transport: a valid send delivers nothing.
+        let date = rt.alloc_default("NSDate").unwrap();
+        let components = rt.alloc_default("NSArray").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(0)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalidate is real and idempotent.
+        rt.send_message(cls, "invalidate", port, &[]).unwrap();
+        rt.send_message(cls, "invalidate", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port, &[])
+            .unwrap(), FoundationValue::Bool(false));
+        // Invalid values raise, old values stay.
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[FoundationValue::Null, ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(date), ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(run_loop), ov(date)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(run_loop), ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[FoundationValue::Null,
+                    FoundationValue::Int(7),
+                    FoundationValue::Null,
+                    FoundationValue::Null,
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(date), FoundationValue::Null,
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    FoundationValue::Null, ov(date),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    FoundationValue::Null,
+                    FoundationValue::Null,
+                    FoundationValue::Int(-1)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 0"));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+    }
+    #[test]
+    fn url_download_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLDownload";
+        let ov = FoundationValue::Object;
+        // Plain init: no request, resume data or
+        // destination; deletes file upon failure.
+        let dl = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", dl, &[]).unwrap();
+        for selector in ["request", "resumeData"] {
+            assert_eq!(rt.send_message(cls, selector, dl, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        assert_eq!(rt.send_message(cls,
+            "deletesFileUponFailure", dl, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let url_text = rt.nsstring("https://example.com/f.zip");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        // No decoded resume in-process.
+        let mime = rt.nsstring("application/gzip");
+        assert_eq!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[ov(mime)]).unwrap(), FoundationValue::Bool(false));
+        // Request init holds the request.
+        rt.send_message(cls, "initWithRequest:delegate:", dl,
+            &[ov(request), FoundationValue::GuestAddr(0x42)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "request", dl, &[])
+            .unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "resumeData", dl, &[])
+            .unwrap(), FoundationValue::Null);
+        // Destination and flags are real values.
+        let dest = rt.nsstring("/tmp/f.zip");
+        rt.send_message(cls, "setDestination:allowOverwrite:",
+            dl, &[ov(dest), FoundationValue::Bool(true)])
+            .unwrap();
+        rt.send_message(cls, "setDeletesFileUponFailure:", dl,
+            &[FoundationValue::Bool(false)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "deletesFileUponFailure", dl, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let desc_id = rt.send_message(cls, "description", dl,
+            &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLDownload"));
+        assert!(desc.contains("destination: /tmp/f.zip"));
+        assert!(desc.contains("allowOverwrite: true"));
+        // Resume init holds data and path, no request.
+        let data = rt.nsdata(b"resume");
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithResumeData:delegate:path:", other,
+            &[ov(data), FoundationValue::GuestAddr(0), ov(dest)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "resumeData", other,
+            &[]).unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "request", other, &[])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "cancel", other, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            other, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("cancelled: true"));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[ov(url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "canResumeDownloadDecodedWithEncodingMIMEType:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:delegate:", dl,
+            &[ov(url), FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithResumeData:delegate:path:", dl,
+            &[ov(url), FoundationValue::GuestAddr(0),
+              ov(dest)]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "initWithResumeData:delegate:path:", dl,
+            &[ov(data), FoundationValue::GuestAddr(0),
+              ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDestination:allowOverwrite:", dl,
+            &[FoundationValue::Null,
+              FoundationValue::Bool(true)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDestination:allowOverwrite:", dl,
+            &[ov(empty), FoundationValue::Bool(true)]).is_err());
+        assert_eq!(rt.send_message(cls, "request", dl, &[])
+            .unwrap(), ov(request));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", dl,
+            &[ov(dl)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", dl,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", dl, &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+    }
+    #[test]
+    fn url_connection_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLConnection";
+        let ov = FoundationValue::Object;
+        // Plain init: no request, not started.
+        let conn = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", conn, &[]).unwrap();
+        for selector in ["originalRequest", "currentRequest"] {
+            assert_eq!(rt.send_message(cls, selector, conn, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        // canHandleRequest by scheme.
+        assert_eq!(rt.send_class_message(cls,
+            "canHandleRequest:", &[ov(request)]).unwrap(),
+            FoundationValue::Bool(true));
+        let file_text = rt.nsstring("file:///tmp/x");
+        let file_url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(file_text)])
+            .unwrap().as_object().unwrap();
+        let file_req = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(file_url)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "canHandleRequest:", &[ov(file_req)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Init holds request and delegate, started
+        // only when asked; factory starts.
+        rt.send_message(cls,
+            "initWithRequest:delegate:startImmediately:", conn,
+            &[ov(request), FoundationValue::GuestAddr(0x42),
+              FoundationValue::Bool(false)]).unwrap();
+        assert_eq!(rt.send_message(cls, "originalRequest",
+            conn, &[]).unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "currentRequest",
+            conn, &[]).unwrap(), ov(request));
+        let made = rt.send_class_message(cls,
+            "connectionWithRequest:delegate:",
+            &[ov(request), FoundationValue::GuestAddr(0)])
+            .unwrap().as_object().unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            made, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("started: true"));
+        // Start, cancel, modes, delegate queue.
+        rt.send_message(cls, "start", conn, &[]).unwrap();
+        let mode = rt.nsstring("NSDefaultRunLoopMode");
+        let loop_id = rt.alloc_default("NSRunLoop").unwrap();
+        rt.send_message(cls, "scheduleInRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        rt.send_message(cls, "scheduleInRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        let queue = rt.alloc_default("NSOperationQueue").unwrap();
+        rt.send_message(cls, "setDelegateQueue:", conn,
+            &[ov(queue)]).unwrap();
+        rt.send_message(cls, "setDelegateQueue:", conn,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "unscheduleFromRunLoop:forMode:",
+            conn, &[ov(loop_id), ov(mode)]).unwrap();
+        rt.send_message(cls, "cancel", conn, &[]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            conn, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLConnection"));
+        assert!(desc.contains("cancelled: true"));
+        assert!(desc.contains("modes: 0"));
+        // Synchronous send loads nothing: no data.
+        assert_eq!(rt.send_class_message(cls,
+            "sendSynchronousRequest:returningResponse:error:",
+            &[ov(request), FoundationValue::Null,
+              FoundationValue::Null]).unwrap(),
+            FoundationValue::Null);
+        rt.send_class_message(cls,
+            "sendAsynchronousRequest:queue:completionHandler:",
+            &[ov(request), ov(queue),
+              FoundationValue::GuestAddr(0)]).unwrap();
+        // Invalid values raise, old values stay.
+        for (selector, arg) in [
+            ("canHandleRequest:", ov(url)),
+            ("canHandleRequest:", FoundationValue::Null),
+            ("connectionWithRequest:delegate:", ov(url)),
+        ] {
+            assert!(rt.send_class_message(cls, selector,
+                &[arg, FoundationValue::GuestAddr(0)]).is_err(),
+                "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "initWithRequest:delegate:", conn,
+            &[ov(url), FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls, "setDelegateQueue:",
+            conn, &[ov(url)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[FoundationValue::Null, ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", conn,
+            &[ov(loop_id), ov(url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "sendAsynchronousRequest:queue:completionHandler:",
+            &[ov(request), FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert_eq!(rt.send_message(cls, "originalRequest",
+            conn, &[]).unwrap(), ov(request));
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", conn,
+            &[ov(conn)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", conn,
+            &[ov(made)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", conn, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", made, &[]).unwrap());
+    }
+    #[test]
+    fn url_protocol_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLProtocol";
+        let ov = FoundationValue::Object;
+        // Plain init holds no request, cached
+        // response, client or task.
+        let proto = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proto, &[]).unwrap();
+        for selector in ["request", "cachedResponse", "task"] {
+            assert_eq!(rt.send_message(cls, selector, proto, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        // Request, cached response and client held.
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let request = rt.send_class_message("NSURLRequest",
+            "requestWithURL:", &[ov(url)])
+            .unwrap().as_object().unwrap();
+        let cached = rt.alloc_default("NSCachedURLResponse").unwrap();
+        rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(request), ov(cached),
+              FoundationValue::GuestAddr(0x1234)]).unwrap();
+        assert_eq!(rt.send_message(cls, "request", proto, &[])
+            .unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "cachedResponse", proto, &[])
+            .unwrap(), ov(cached));
+        assert_eq!(rt.send_message(cls, "client", proto, &[])
+            .unwrap(), FoundationValue::GuestAddr(0x1234));
+        // Base class claims nothing; canonical is
+        // the request; cache equivalence by URL.
+        assert_eq!(rt.send_class_message(cls,
+            "canInitWithRequest:", &[ov(request)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_class_message(cls,
+            "canonicalRequestForRequest:", &[ov(request)]).unwrap(),
+            ov(request));
+        assert_eq!(rt.send_class_message(cls,
+            "requestIsCacheEquivalent:toRequest:",
+            &[ov(request), ov(request)]).unwrap(),
+            FoundationValue::Bool(true));
+        // Properties are real per request and key.
+        let key = rt.nsstring("gate-108");
+        let value = rt.nsstring("held");
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), FoundationValue::Null);
+        rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[ov(value), ov(key), ov(request)]).unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), ov(value));
+        rt.send_class_message(cls,
+            "removePropertyForKey:inRequest:",
+            &[ov(key), ov(request)]).unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:", &[ov(key), ov(request)])
+            .unwrap(), FoundationValue::Null);
+        // Task init holds task and its request.
+        let task = rt.alloc_default("NSURLSessionDataTask").unwrap();
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithTask:cachedResponse:client:", other,
+            &[ov(task), FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).unwrap();
+        assert_eq!(rt.send_message(cls, "task", other, &[])
+            .unwrap(), ov(task));
+        assert_eq!(rt.send_message(cls, "cachedResponse", other, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_class_message(cls,
+            "canInitWithTask:", &[ov(task)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, nothing stored, old
+        // values stay.
+        for (selector, arg) in [
+            ("canInitWithRequest:", ov(url)),
+            ("canInitWithRequest:", FoundationValue::Null),
+            ("canonicalRequestForRequest:", ov(url)),
+            ("canInitWithTask:", ov(request)),
+        ] {
+            assert!(rt.send_class_message(cls, selector, &[arg])
+                .is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[FoundationValue::Null, ov(key), ov(request)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "setProperty:forKey:inRequest:",
+            &[ov(value), ov(url), ov(request)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "propertyForKey:inRequest:",
+            &[ov(key), ov(url)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(url), ov(cached),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithRequest:cachedResponse:client:", proto,
+            &[ov(request), ov(url),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert_eq!(rt.send_message(cls, "request", proto, &[])
+            .unwrap(), ov(request));
+        // Identity equality and hash; description
+        // names the class and held values.
+        assert_eq!(rt.send_message(cls, "isEqual:", proto,
+            &[ov(proto)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", proto,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", proto, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+        let desc_id = rt.send_message(cls, "description", proto, &[])
+            .unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSURLProtocol"));
+        assert!(desc.contains("request: set"));
+    }
+    #[test]
+    fn url_session_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSession";
+        let ov = FoundationValue::Object;
+        // Plain init: default configuration, the
+        // same object each call, no description.
+        let session = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", session, &[]).unwrap();
+        let config = rt.send_message(cls, "configuration",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "configuration",
+            session, &[]).unwrap(), ov(config));
+        assert_eq!(rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap(), FoundationValue::Null);
+        // Description setter holds; nil clears.
+        let label = rt.nsstring("gate-107");
+        rt.send_message(cls, "setSessionDescription:",
+            session, &[ov(label)]).unwrap();
+        let held = rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-107");
+        // Shared session is one object; a session
+        // with a configuration holds that object.
+        let shared = rt.send_class_message(cls,
+            "sharedSession", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "sharedSession", &[]).unwrap(), ov(shared));
+        let made = rt.send_class_message(cls,
+            "sessionWithConfiguration:", &[ov(config)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "configuration",
+            made, &[]).unwrap(), ov(config));
+        // Task factories record tasks with requests.
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let task = rt.send_message(cls, "dataTaskWithURL:",
+            session, &[ov(url)]).unwrap().as_object().unwrap();
+        assert!(rt.send_message("NSURLSessionTask",
+            "originalRequest", task, &[])
+            .unwrap().as_object().is_some());
+        let stream = rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(label), FoundationValue::Int(443)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(task, stream);
+        // Invalid values raise, nothing coerced,
+        // no task recorded for the failures.
+        let not_url = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setSessionDescription:", ov(not_url)),
+            ("dataTaskWithURL:", ov(not_url)),
+            ("dataTaskWithURL:", FoundationValue::Null),
+            ("dataTaskWithRequest:", ov(url)),
+            ("downloadTaskWithResumeData:", ov(url)),
+            ("webSocketTaskWithURL:", FoundationValue::Null),
+        ] {
+            assert!(rt.send_message(cls, selector, session,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(label), FoundationValue::Int(65536)]).is_err());
+        assert!(rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(not_url), FoundationValue::Int(443)]).is_err());
+        assert!(rt.send_message(cls,
+            "webSocketTaskWithURL:protocols:", session,
+            &[ov(url), ov(not_url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "sessionWithConfiguration:", &[ov(url)]).is_err());
+        // Failed description setter held the old value.
+        let held = rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-107");
+        rt.send_message(cls, "setSessionDescription:",
+            session, &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap(), FoundationValue::Null);
+        // Identity equality and hash; description
+        // names the class and the task count.
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[ov(session)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[ov(shared)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", session, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", shared, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            session, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSession"));
+        assert!(desc.contains("tasks: 2"));
+    }
+    #[test]
+    fn session_task_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTask";
+        let ov = FoundationValue::Object;
+        // Plain init: suspended, no request, response
+        // or error, zero counts, unknown expected,
+        // priority 0.5, no description or begin date.
+        let task = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", task, &[]).unwrap();
+        for selector in ["originalRequest", "currentRequest",
+            "response", "error", "taskDescription",
+            "earliestBeginDate"] {
+            assert_eq!(rt.send_message(cls, selector, task, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        assert_eq!(rt.send_message(cls, "taskIdentifier",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "countOfBytesSent",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "countOfBytesReceived",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "countOfBytesExpectedToSend", task, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls,
+            "countOfBytesExpectedToReceive", task, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.5));
+        assert!(rt.send_message(cls, "progress", task, &[])
+            .unwrap().as_object().is_some());
+        // Setters hold real values; nil clears.
+        let label = rt.nsstring("gate-106");
+        rt.send_message(cls, "setTaskDescription:", task,
+            &[ov(label)]).unwrap();
+        let held = rt.send_message(cls, "taskDescription",
+            task, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-106");
+        rt.send_message(cls, "setPriority:", task,
+            &[FoundationValue::Double(0.25)]).unwrap();
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.25));
+        let date = rt.nsdate(1700000000.0);
+        rt.send_message(cls, "setEarliestBeginDate:", task,
+            &[ov(date)]).unwrap();
+        assert!(rt.send_message(cls, "earliestBeginDate",
+            task, &[]).unwrap().as_object().is_some());
+        rt.send_message(cls, "setTaskDescription:", task,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setEarliestBeginDate:", task,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "taskDescription",
+            task, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "earliestBeginDate",
+            task, &[]).unwrap(), FoundationValue::Null);
+        // Resume and suspend move state; cancel
+        // completes with an error.
+        rt.send_message(cls, "resume", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls, "suspend", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        // Invalid values raise, nothing coerced.
+        let not_string = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setTaskDescription:", ov(not_string)),
+            ("setPriority:", FoundationValue::Double(-0.1)),
+            ("setPriority:", FoundationValue::Double(1.1)),
+            ("setPriority:", FoundationValue::Double(f64::NAN)),
+            ("setEarliestBeginDate:", ov(not_string)),
+            ("setMaximumMessageSize:", FoundationValue::Int(-1)),
+        ] {
+            assert!(rt.send_message(cls, selector, task,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "cancelWithCloseCode:reason:", task,
+            &[FoundationValue::Int(999),
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "cancelWithCloseCode:reason:", task,
+            &[FoundationValue::Int(1000),
+              ov(not_string)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendMessage:completionHandler:", task,
+            &[ov(not_string),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendMessage:completionHandler:", task,
+            &[FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).is_err());
+        // Failed setters held nothing new.
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.25));
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        // Identity equality and hash; description
+        // names the concrete class and identifier.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[ov(task)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", task, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            task, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionDataTask"));
+        assert!(desc.contains("taskIdentifier: 0"));
+        assert!(desc.contains("state: 1"));
+        // Cancel completes the task with an error.
+        rt.send_message(cls, "cancel", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(3));
+        assert!(rt.send_message(cls, "error", task, &[])
+            .unwrap().as_object().is_some());
+    }
+    #[test]
+    fn session_configuration_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionConfiguration";
+        let ov = FoundationValue::Object;
+        // Default factory holds the default values.
+        let config = rt.send_class_message(cls,
+            "defaultSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(config).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "identifier",
+            config, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "allowsCellularAccess",
+            config, &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "waitsForConnectivity",
+            config, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForRequest",
+            config, &[]).unwrap(), FoundationValue::Double(60.0));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForResource",
+            config, &[]).unwrap(), FoundationValue::Double(604800.0));
+        assert_eq!(rt.send_message(cls, "HTTPMaximumConnectionsPerHost",
+            config, &[]).unwrap(), FoundationValue::Int(6));
+        assert_eq!(rt.send_message(cls, "TLSMinimumSupportedProtocolVersion",
+            config, &[]).unwrap(), FoundationValue::Int(771));
+        assert_eq!(rt.send_message(cls, "TLSMaximumSupportedProtocolVersion",
+            config, &[]).unwrap(), FoundationValue::Int(772));
+        // Setters hold real values.
+        rt.send_message(cls, "setAllowsCellularAccess:", config,
+            &[FoundationValue::Bool(false)]).unwrap();
+        rt.send_message(cls, "setWaitsForConnectivity:", config,
+            &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message(cls, "setTimeoutIntervalForRequest:", config,
+            &[FoundationValue::Double(15.0)]).unwrap();
+        rt.send_message(cls, "setTimeoutIntervalForResource:", config,
+            &[FoundationValue::Double(120.0)]).unwrap();
+        rt.send_message(cls, "setHTTPMaximumConnectionsPerHost:", config,
+            &[FoundationValue::Int(2)]).unwrap();
+        rt.send_message(cls, "setHTTPCookieAcceptPolicy:", config,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setRequestCachePolicy:", config,
+            &[FoundationValue::Int(2)]).unwrap();
+        rt.send_message(cls, "setNetworkServiceType:", config,
+            &[FoundationValue::Int(3)]).unwrap();
+        rt.send_message(cls, "setMultipathServiceType:", config,
+            &[FoundationValue::Int(1)]).unwrap();
+        rt.send_message(cls, "setTLSMinimumSupportedProtocolVersion:",
+            config, &[FoundationValue::Int(772)]).unwrap();
+        let container = rt.nsstring("group.example");
+        rt.send_message(cls, "setSharedContainerIdentifier:", config,
+            &[ov(container)]).unwrap();
+        let header_name = rt.nsstring("X-Gate");
+        let header_value = rt.nsstring("on");
+        let headers = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(header_name, header_value)],
+            mutable: false,
+        });
+        rt.send_message(cls, "setHTTPAdditionalHeaders:", config,
+            &[ov(headers)]).unwrap();
+        let proxy = rt.alloc(FoundationObject::Dictionary {
+            entries: Vec::new(),
+            mutable: false,
+        });
+        rt.send_message(cls, "setConnectionProxyDictionary:", config,
+            &[ov(proxy)]).unwrap();
+        let classes = rt.alloc(FoundationObject::Array(Vec::new()));
+        rt.send_message(cls, "setProtocolClasses:", config,
+            &[ov(classes)]).unwrap();
+        assert_eq!(rt.send_message(cls, "allowsCellularAccess",
+            config, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "timeoutIntervalForRequest",
+            config, &[]).unwrap(), FoundationValue::Double(15.0));
+        assert_eq!(rt.send_message(cls, "HTTPMaximumConnectionsPerHost",
+            config, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "HTTPCookieAcceptPolicy",
+            config, &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "requestCachePolicy",
+            config, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "networkServiceType",
+            config, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "multipathServiceType",
+            config, &[]).unwrap(), FoundationValue::Int(1));
+        let held = rt.send_message(cls, "sharedContainerIdentifier",
+            config, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "group.example");
+        assert_eq!(rt.send_message(cls, "connectionProxyDictionary",
+            config, &[]).unwrap(), ov(proxy));
+        // Nil clears headers, proxy and protocol classes.
+        rt.send_message(cls, "setHTTPAdditionalHeaders:", config,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setConnectionProxyDictionary:", config,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setProtocolClasses:", config,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "connectionProxyDictionary",
+            config, &[]).unwrap(), FoundationValue::Null);
+        // Background factory holds the identifier;
+        // ephemeral holds its own storages.
+        let ident = rt.nsstring("gate.background");
+        let background = rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[ov(ident)]).unwrap().as_object().unwrap();
+        let held = rt.send_message(cls, "identifier",
+            background, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate.background");
+        let ephemeral = rt.send_class_message(cls,
+            "ephemeralSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        for selector in ["HTTPCookieStorage", "URLCache",
+            "URLCredentialStorage"] {
+            assert!(rt.send_message(cls, selector,
+                ephemeral, &[]).unwrap().as_object().is_some());
+        }
+        // Invalid values raise, nothing coerced.
+        let not_string = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setTimeoutIntervalForRequest:",
+                FoundationValue::Double(-1.0)),
+            ("setTimeoutIntervalForResource:",
+                FoundationValue::Double(f64::NAN)),
+            ("setHTTPMaximumConnectionsPerHost:",
+                FoundationValue::Int(-1)),
+            ("setHTTPCookieAcceptPolicy:", FoundationValue::Int(3)),
+            ("setRequestCachePolicy:", FoundationValue::Int(6)),
+            ("setNetworkServiceType:", FoundationValue::Int(9)),
+            ("setMultipathServiceType:", FoundationValue::Int(4)),
+            ("setTLSMinimumSupportedProtocolVersion:",
+                FoundationValue::Int(768)),
+            ("setTLSMaximumSupportedProtocolVersion:",
+                FoundationValue::Int(773)),
+            ("setSharedContainerIdentifier:", ov(not_string)),
+            ("setHTTPAdditionalHeaders:", ov(not_string)),
+            ("setConnectionProxyDictionary:", ov(not_string)),
+            ("setProtocolClasses:", ov(not_string)),
+            ("setURLCache:", ov(not_string)),
+            ("setHTTPCookieStorage:", ov(not_string)),
+            ("setURLCredentialStorage:", ov(not_string)),
+        ] {
+            assert!(rt.send_message(cls, selector, config,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "backgroundSessionConfigurationWithIdentifier:",
+            &[ov(not_string)]).is_err());
+        // Copy distinct and equal, same hash;
+        // description names class and identifier.
+        let copy = rt.send_message(cls, "copy", background, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, background);
+        assert_eq!(rt.send_message(cls, "isEqual:", background,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", background, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", background,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            background, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionConfiguration"));
+        assert!(desc.contains("identifier: gate.background"));
+        // Plain init holds the default configuration,
+        // equal to a fresh default, same hash.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        let fresh = rt.send_class_message(cls,
+            "defaultSessionConfiguration", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(fresh)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", fresh, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(background)]).unwrap(),
+            FoundationValue::Bool(false));
+    }
+    #[test]
+    fn transaction_metrics_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTaskTransactionMetrics";
+        let ov = FoundationValue::Object;
+        // Recorded values held: request, response,
+        // protocol, phase dates, fetch type, flags,
+        // byte counts.
+        let request = rt.alloc_default("NSURLRequest").unwrap();
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        let metrics = rt.alloc(FoundationObject::TransactionMetrics(
+            crate::wave1::TransactionMetricsState {
+                request: Some(request),
+                response: Some(response),
+                protocol_name: Some("h2".to_string()),
+                fetch_start: Some(1000.0),
+                domain_lookup_start: Some(1000.1),
+                domain_lookup_end: Some(1000.2),
+                connect_start: Some(1000.3),
+                connect_end: Some(1000.4),
+                secure_start: Some(1000.5),
+                secure_end: Some(1000.6),
+                request_start: Some(1000.7),
+                request_end: Some(1000.8),
+                response_start: Some(1000.9),
+                response_end: Some(1001.0),
+                resource_fetch_type: 1,
+                is_proxy: false,
+                is_reused: true,
+                is_multipath: false,
+                is_cellular: true,
+                is_expensive: false,
+                is_constrained: false,
+                request_header_bytes_sent: 100,
+                request_body_bytes_sent: 200,
+                request_body_bytes_before_encoding: 300,
+                response_header_bytes_received: 400,
+                response_body_bytes_received: 500,
+                response_body_bytes_after_decoding: 600,
+            },
+        ));
+        assert_eq!(rt.class_name_of(metrics).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "request", metrics,
+            &[]).unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "response", metrics,
+            &[]).unwrap(), ov(response));
+        let proto = rt.send_message(cls, "networkProtocolName",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(proto).unwrap(), "h2");
+        for (selector, want) in [
+            ("fetchStartDate", 1000.0),
+            ("domainLookupStartDate", 1000.1),
+            ("domainLookupEndDate", 1000.2),
+            ("connectStartDate", 1000.3),
+            ("connectEndDate", 1000.4),
+            ("secureConnectionStartDate", 1000.5),
+            ("secureConnectionEndDate", 1000.6),
+            ("requestStartDate", 1000.7),
+            ("requestEndDate", 1000.8),
+            ("responseStartDate", 1000.9),
+            ("responseEndDate", 1001.0),
+        ] {
+            let date = rt.send_message(cls, selector, metrics,
+                &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.date_value(date).unwrap(), want);
+        }
+        // Phase dates are fresh objects each call.
+        let d1 = rt.send_message(cls, "fetchStartDate",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let d2 = rt.send_message(cls, "fetchStartDate",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_ne!(d1, d2);
+        assert_eq!(rt.send_message(cls, "resourceFetchType",
+            metrics, &[]).unwrap(), FoundationValue::Int(1));
+        for (selector, want) in [
+            ("isProxyConnection", false),
+            ("isReusedConnection", true),
+            ("isMultipath", false),
+            ("isCellular", true),
+            ("isExpensive", false),
+            ("isConstrained", false),
+        ] {
+            assert_eq!(rt.send_message(cls, selector, metrics,
+                &[]).unwrap(), FoundationValue::Bool(want));
+        }
+        for (selector, want) in [
+            ("requestHeaderBytesSent", 100),
+            ("requestBodyBytesSent", 200),
+            ("requestBodyBytesBeforeEncoding", 300),
+            ("responseHeaderBytesReceived", 400),
+            ("responseBodyBytesReceived", 500),
+            ("responseBodyBytesAfterDecoding", 600),
+        ] {
+            assert_eq!(rt.send_message(cls, selector, metrics,
+                &[]).unwrap(), FoundationValue::Int(want));
+        }
+        // Copy distinct and equal, same hash;
+        // description names class, protocol, type.
+        let copy = rt.send_message(cls, "copy", metrics, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, metrics);
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", metrics, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionTaskTransactionMetrics"));
+        assert!(desc.contains("protocol: h2"));
+        assert!(desc.contains("fetchType: 1"));
+        // Plain init: no request/response/protocol,
+        // no phase dates, type 0, flags false, zero
+        // byte counts; not equal to recorded.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        for selector in ["request", "response",
+            "networkProtocolName", "fetchStartDate",
+            "responseEndDate"] {
+            assert_eq!(rt.send_message(cls, selector, plain,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls, "resourceFetchType",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isCellular", plain,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "requestBodyBytesSent",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(plain)]).unwrap(), FoundationValue::Bool(false));
+        let plain2 = rt.alloc_default(cls).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(plain2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", plain2, &[]).unwrap());
+    }
+    #[test]
+    fn task_metrics_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTaskMetrics";
+        let ov = FoundationValue::Object;
+        // Recorded values held: interval start and
+        // duration, redirect count, transactions.
+        let tx = rt.alloc_default(
+            "NSURLSessionTaskTransactionMetrics").unwrap();
+        let metrics = rt.alloc(FoundationObject::TaskMetrics(
+            crate::wave1::TaskMetricsState {
+                task_interval_start: 1000.0,
+                task_interval_duration: 2.5,
+                redirect_count: 2,
+                transactions: vec![tx],
+            },
+        ));
+        assert_eq!(rt.class_name_of(metrics).unwrap(), cls);
+        let interval = rt.send_message(cls, "taskInterval",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(interval).unwrap(),
+            "NSDateInterval");
+        let start = rt.send_message("NSDateInterval",
+            "startDate", interval, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.date_value(start).unwrap(), 1000.0);
+        assert_eq!(rt.send_message("NSDateInterval",
+            "duration", interval, &[]).unwrap(),
+            FoundationValue::Double(2.5));
+        // Interval is a fresh object each call.
+        let interval2 = rt.send_message(cls, "taskInterval",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_ne!(interval, interval2);
+        assert_eq!(rt.send_message(cls, "redirectCount",
+            metrics, &[]).unwrap(), FoundationValue::Int(2));
+        let txs = rt.send_message(cls, "transactionMetrics",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", txs,
+            &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message("NSArray",
+            "objectAtIndex:", txs,
+            &[FoundationValue::Int(0)]).unwrap(), ov(tx));
+        // Copy distinct and equal, same hash; description
+        // names class, redirects and transaction count.
+        let copy = rt.send_message(cls, "copy", metrics, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, metrics);
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", metrics, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionTaskMetrics"));
+        assert!(desc.contains("redirectCount: 2"));
+        assert!(desc.contains("transactions: 1"));
+        // Plain init: zero interval, zero redirects,
+        // no transactions; not equal to recorded.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "redirectCount",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        let plain_interval = rt.send_message(cls,
+            "taskInterval", plain, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSDateInterval",
+            "duration", plain_interval, &[]).unwrap(),
+            FoundationValue::Double(0.0));
+        let plain_txs = rt.send_message(cls,
+            "transactionMetrics", plain, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            plain_txs, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(plain)]).unwrap(), FoundationValue::Bool(false));
+        let plain2 = rt.alloc_default(cls).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(plain2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", plain2, &[]).unwrap());
+    }
+    #[test]
+    fn websocket_message_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionWebSocketMessage";
+        let ov = FoundationValue::Object;
+        // Data message: type 0, data held, string nil.
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let msg = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithData:", msg,
+            &[ov(data)]).unwrap();
+        assert_eq!(rt.class_name_of(msg).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "type", msg, &[])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "data", msg, &[])
+            .unwrap(), ov(data));
+        assert_eq!(rt.send_message(cls, "string", msg, &[])
+            .unwrap(), FoundationValue::Null);
+        // String message: type 1, string held, data nil.
+        let text = rt.nsstring("gate-102");
+        let smsg = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithString:", smsg,
+            &[ov(text)]).unwrap();
+        assert_eq!(rt.send_message(cls, "type", smsg, &[])
+            .unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "data", smsg, &[])
+            .unwrap(), FoundationValue::Null);
+        let held = rt.send_message(cls, "string", smsg, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-102");
+        assert_eq!(rt.send_message(cls, "isEqual:", msg,
+            &[ov(smsg)]).unwrap(), FoundationValue::Bool(false));
+        // Copy distinct and equal, same hash; description
+        // names class and type.
+        let copy = rt.send_message(cls, "copy", smsg, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, smsg);
+        assert_eq!(rt.send_message(cls, "isEqual:", smsg,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", smsg, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", smsg,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            smsg, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionWebSocketMessage"));
+        assert!(desc.contains("type: 1"));
+        // Same bytes in a fresh NSData are equal.
+        let data2 = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let msg2 = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithData:", msg2,
+            &[ov(data2)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", msg,
+            &[ov(msg2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", msg, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", msg2, &[]).unwrap());
+        // Plain init: data type, no payload.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "type", plain, &[])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "data", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "string", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("initWithData:", vec![FoundationValue::Null]),
+            ("initWithData:", vec![ov(not_typed)]),
+            ("initWithData:", vec![ov(text)]),
+            ("initWithString:", vec![FoundationValue::Null]),
+            ("initWithString:", vec![ov(not_typed)]),
+            ("initWithString:", vec![ov(data)]),
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn url_credential_storage_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCredentialStorage";
+        let ov = FoundationValue::Object;
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default("NSURLProtectionSpace").unwrap();
+        rt.send_message("NSURLProtectionSpace",
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        let user = rt.nsstring("gate-user");
+        let cred = rt.alloc_default("NSURLCredential").unwrap();
+        rt.send_message("NSURLCredential",
+            "initWithUser:password:persistence:", cred,
+            &[ov(user), FoundationValue::Null,
+                FoundationValue::Int(1)]).unwrap();
+        let storage = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", storage, &[]).unwrap();
+        assert_eq!(rt.class_name_of(storage).unwrap(), cls);
+        // Empty at first: no credentials, no default,
+        // empty allCredentials.
+        let empty = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            empty, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), FoundationValue::Null);
+        // Set credential and default; held by user key.
+        rt.send_message(cls, "setCredential:forProtectionSpace:",
+            storage, &[ov(cred), ov(space)]).unwrap();
+        rt.send_message(cls,
+            "setDefaultCredential:forProtectionSpace:",
+            storage, &[ov(cred), ov(space)]).unwrap();
+        let held = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            held, &[]).unwrap(), FoundationValue::Int(1));
+        let key = rt.nsstring("gate-user");
+        assert_eq!(rt.send_message("NSDictionary",
+            "objectForKey:", held, &[ov(key)]).unwrap(),
+            ov(cred));
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), ov(cred));
+        let all = rt.send_message(cls, "allCredentials",
+            storage, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            all, &[]).unwrap(), FoundationValue::Int(1));
+        // Copy distinct and equal, same hash; description
+        // names class and counts.
+        let copy = rt.send_message(cls, "copy", storage, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, storage);
+        assert_eq!(rt.send_message(cls, "isEqual:", storage,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", storage, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            storage, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCredentialStorage"));
+        assert!(text.contains("credentials: 1"));
+        // Nil default clears; remove drops the credential.
+        rt.send_message(cls,
+            "setDefaultCredential:forProtectionSpace:",
+            storage, &[FoundationValue::Null, ov(space)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "defaultCredentialForProtectionSpace:", storage,
+            &[ov(space)]).unwrap(), FoundationValue::Null);
+        rt.send_message(cls,
+            "removeCredential:forProtectionSpace:options:",
+            storage, &[ov(cred), ov(space),
+                FoundationValue::Null]).unwrap();
+        let after = rt.send_message(cls,
+            "credentialsForProtectionSpace:", storage,
+            &[ov(space)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary", "count",
+            after, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", storage,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(false));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("credentialsForProtectionSpace:",
+                vec![FoundationValue::Null]),
+            ("credentialsForProtectionSpace:",
+                vec![ov(not_typed)]),
+            ("setCredential:forProtectionSpace:",
+                vec![FoundationValue::Null, ov(space)]),
+            ("setCredential:forProtectionSpace:",
+                vec![ov(not_typed), ov(space)]),
+            ("setCredential:forProtectionSpace:",
+                vec![ov(cred), ov(not_typed)]),
+            ("removeCredential:forProtectionSpace:options:",
+                vec![ov(cred), ov(space), ov(not_typed)]),
+            ("defaultCredentialForProtectionSpace:",
+                vec![ov(not_typed)]),
+            ("setDefaultCredential:forProtectionSpace:",
+                vec![ov(not_typed), ov(space)]),
+        ] {
+            let err = rt.send_message(cls, sel, storage, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn url_authentication_challenge_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLAuthenticationChallenge";
+        let ov = FoundationValue::Object;
+        let sel = "initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:";
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default("NSURLProtectionSpace").unwrap();
+        rt.send_message("NSURLProtectionSpace",
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        let user = rt.nsstring("gate-user");
+        let cred = rt.alloc_default("NSURLCredential").unwrap();
+        rt.send_message("NSURLCredential",
+            "initWithUser:password:persistence:", cred,
+            &[ov(user), FoundationValue::Null,
+                FoundationValue::Int(1)]).unwrap();
+        let response = rt.alloc_default("NSHTTPURLResponse").unwrap();
+        let error = rt.alloc_default("NSError").unwrap();
+        let challenge = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, sel, challenge,
+            &[ov(space), ov(cred), FoundationValue::Int(2),
+                ov(response), ov(error), FoundationValue::Null]).unwrap();
+        assert_eq!(rt.class_name_of(challenge).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "protectionSpace", challenge, &[])
+            .unwrap(), ov(space));
+        assert_eq!(rt.send_message(cls, "proposedCredential", challenge, &[])
+            .unwrap(), ov(cred));
+        assert_eq!(rt.send_message(cls, "previousFailureCount", challenge, &[])
+            .unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "failureResponse", challenge, &[])
+            .unwrap(), ov(response));
+        assert_eq!(rt.send_message(cls, "error", challenge, &[])
+            .unwrap(), ov(error));
+        let sender = rt.send_message(cls, "sender", challenge, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(sender, challenge);
+        // Copy distinct and equal, same hash; description
+        // names class and failure count.
+        let copy = rt.send_message(cls, "copy", challenge, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, challenge);
+        assert_eq!(rt.send_message(cls, "isEqual:", challenge, &[ov(copy)])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", challenge, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", challenge, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLAuthenticationChallenge"));
+        assert!(text.contains("previousFailureCount: 2"));
+        // Nil proposed credential, response and error
+        // held as none; zero failures.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, sel, bare,
+            &[ov(space), FoundationValue::Null, FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "proposedCredential", bare, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "failureResponse", bare, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "error", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", challenge, &[ov(bare)])
+            .unwrap(), FoundationValue::Bool(false));
+        // Plain init: no space, credential, response or
+        // error, zero failures.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "protectionSpace", plain, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "previousFailureCount", plain, &[])
+            .unwrap(), FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for args in [
+            vec![FoundationValue::Null, ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(not_typed), ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(not_typed), FoundationValue::Int(0),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(-1),
+                FoundationValue::Null, FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(0),
+                ov(not_typed), FoundationValue::Null,
+                FoundationValue::Null],
+            vec![ov(space), ov(cred), FoundationValue::Int(0),
+                FoundationValue::Null, ov(not_typed),
+                FoundationValue::Null],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+    }
+    #[test]
+    fn http_url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSHTTPURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/files/report%20final");
+        let version = rt.nsstring("HTTP/1.1");
+        let header = |rt: &mut FoundationRuntime, pairs: &[(&str, &str)]| {
+            let entries = pairs
+                .iter()
+                .map(|(k, v)| (rt.nsstring(k), rt.nsstring(v)))
+                .collect();
+            rt.alloc(FoundationObject::Dictionary { entries, mutable: false })
+        };
+        let fields = header(&mut rt, &[
+            ("Content-Type", "application/pdf; charset=utf-8"),
+            ("Content-Length", "4096"),
+            ("X-Gate", "widen95"),
+        ]);
+        let response = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:statusCode:HTTPVersion:headerFields:",
+            response, &[ov(url), FoundationValue::Int(200), ov(version), ov(fields)]).unwrap();
+        assert_eq!(rt.class_name_of(response).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "URL", response, &[]).unwrap(), ov(url));
+        assert_eq!(rt.send_message(cls, "statusCode", response, &[]).unwrap(),
+            FoundationValue::Int(200));
+        // MIME type, encoding and length derive from the
+        // Content-Type and Content-Length headers.
+        let value = rt.send_message(cls, "MIMEType", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "application/pdf");
+        let value = rt.send_message(cls, "textEncodingName", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "utf-8");
+        assert_eq!(rt.send_message(cls, "expectedContentLength", response, &[]).unwrap(),
+            FoundationValue::Int(4096));
+        let value = rt.send_message(cls, "suggestedFilename", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "report final.pdf");
+        // Header lookup is case-insensitive, nil when absent.
+        let key = rt.nsstring("x-gate");
+        let value = rt.send_message(cls, "valueForHTTPHeaderField:", response, &[ov(key)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "widen95");
+        let missing_key = rt.nsstring("X-Absent");
+        assert_eq!(rt.send_message(cls, "valueForHTTPHeaderField:", response, &[ov(missing_key)])
+            .unwrap(), FoundationValue::Null);
+        // allHeaderFields is a fresh dictionary each call.
+        let all1 = rt.send_message(cls, "allHeaderFields", response, &[]).unwrap().as_object().unwrap();
+        let all2 = rt.send_message(cls, "allHeaderFields", response, &[]).unwrap().as_object().unwrap();
+        assert_ne!(all1, all2);
+        let gate_key = rt.nsstring("X-Gate");
+        let value = rt.send_message("NSDictionary", "objectForKey:", all1, &[ov(gate_key)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "widen95");
+        // Localized status text, unknown code included.
+        for (code, want) in [(200, "OK"), (404, "Not Found"), (599, "Unknown")] {
+            let value = rt.send_class_message(cls, "localizedStringForStatusCode:",
+                &[FoundationValue::Int(code)]).unwrap().as_object().unwrap();
+            assert_eq!(rt.string_value(value).unwrap(), want);
+        }
+        // No headers: nil MIME/encoding, unknown length,
+        // empty header dictionary; bad Content-Length too.
+        let bare_fields = header(&mut rt, &[("Content-Length", "soon")]);
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:statusCode:HTTPVersion:headerFields:",
+            bare, &[ov(url), FoundationValue::Int(404), FoundationValue::Null,
+            ov(bare_fields)]).unwrap();
+        assert_eq!(rt.send_message(cls, "MIMEType", bare, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "textEncodingName", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", bare, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let number = rt.nsnumber_int(3);
+        let gate_name = rt.nsstring("X-Gate");
+        let bad_value = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(gate_name, number)],
+            mutable: false,
+        });
+        let gate_value = rt.nsstring("widen95");
+        let bad_name = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(number, gate_value)],
+            mutable: false,
+        });
+        for args in [
+            vec![ov(version), FoundationValue::Int(200), ov(version), ov(fields)],
+            vec![ov(url), FoundationValue::Int(200), ov(number), ov(fields)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(version)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(bad_value)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(bad_name)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithURL:statusCode:HTTPVersion:headerFields:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let err = rt.send_message(cls, "valueForHTTPHeaderField:", response,
+            &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        let err = rt.send_message(cls, "valueForHTTPHeaderField:", response,
+            &[ov(number)]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
+    fn process_info_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProcessInfo";
+        let mut env = std::collections::HashMap::new();
+        env.insert("USER".to_string(), "gateuser".to_string());
+        env.insert("GATE_KEY".to_string(), "gate-value".to_string());
+        rt.set_process_info(
+            vec!["/var/containers/GateProcessApp".to_string(), "--gate".to_string()],
+            env,
+        );
+        // Singleton identity; plain init is distinct but
+        // shares the same process state.
+        let info = rt.send_class_message(cls, "processInfo", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls, "processInfo", &[]).unwrap(), FoundationValue::Object(info));
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_ne!(plain, info);
+        assert_eq!(rt.send_message(cls, "isEqual:", info, &[FoundationValue::Object(info)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", info, &[FoundationValue::Object(plain)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", info, &[]).unwrap(), FoundationValue::Int(info.0 as i64));
+        let desc = rt.send_message(cls, "description", info, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSProcessInfo"));
+        // Held process name: argv[0] basename, then the
+        // setProcessName: override, seen through plain too.
+        let name = rt.send_message(cls, "processName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "GateProcessApp");
+        let renamed = rt.nsstring("RenamedGate");
+        rt.send_message(cls, "setProcessName:", info, &[FoundationValue::Object(renamed)]).unwrap();
+        let name = rt.send_message(cls, "processName", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "RenamedGate");
+        // Arguments and environment are fresh copies.
+        let args1 = rt.send_message(cls, "arguments", info, &[]).unwrap().as_object().unwrap();
+        let args2 = rt.send_message(cls, "arguments", info, &[]).unwrap().as_object().unwrap();
+        assert_ne!(args1, args2);
+        assert_eq!(rt.send_message("NSArray", "count", args1, &[]).unwrap(), FoundationValue::Int(2));
+        let first = rt.send_message("NSArray", "objectAtIndex:", args1, &[FoundationValue::Int(1)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(first).unwrap(), "--gate");
+        let environment = rt.send_message(cls, "environment", info, &[]).unwrap().as_object().unwrap();
+        let key = rt.nsstring("GATE_KEY");
+        let value = rt.send_message("NSDictionary", "objectForKey:", environment, &[FoundationValue::Object(key)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-value");
+        let user = rt.send_message(cls, "userName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(user).unwrap(), "gateuser");
+        // Identity and host readings.
+        let pid = rt.send_message(cls, "processIdentifier", info, &[]).unwrap();
+        assert_eq!(pid, FoundationValue::Int(std::process::id() as i64));
+        let host = rt.send_message(cls, "hostName", info, &[]).unwrap().as_object().unwrap();
+        assert!(!rt.string_value(host).unwrap().is_empty());
+        match rt.send_message(cls, "systemUptime", info, &[]).unwrap() {
+            FoundationValue::Double(v) => assert!(v > 0.0),
+            other => panic!("systemUptime must be double, got {other:?}"),
+        }
+        match rt.send_message(cls, "physicalMemory", info, &[]).unwrap() {
+            FoundationValue::Int(v) => assert!(v > 0),
+            other => panic!("physicalMemory must be int, got {other:?}"),
+        }
+        match rt.send_message(cls, "processorCount", info, &[]).unwrap() {
+            FoundationValue::Int(v) => assert!(v >= 1),
+            other => panic!("processorCount must be int, got {other:?}"),
+        }
+        assert_eq!(rt.send_message(cls, "activeProcessorCount", info, &[]).unwrap(),
+            rt.send_message(cls, "processorCount", info, &[]).unwrap());
+        // Guest OS version, held at 18.0.0.
+        let version_string = rt.send_message(cls, "operatingSystemVersionString", info, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(version_string).unwrap().contains("18.0"));
+        let struct_bytes = |major: i64, minor: i64, patch: i64| {
+            let mut bytes = Vec::new();
+            for v in [major, minor, patch] { bytes.extend_from_slice(&v.to_le_bytes()); }
+            FoundationValue::StructBytes(bytes)
+        };
+        assert_eq!(rt.send_message(cls, "operatingSystemVersion", info, &[]).unwrap(), struct_bytes(18, 0, 0));
+        for (version, want) in [((17, 9, 9), true), ((18, 0, 0), true), ((18, 0, 1), false), ((19, 0, 0), false)] {
+            assert_eq!(rt.send_message(cls, "isOperatingSystemAtLeastVersion:", info,
+                &[struct_bytes(version.0, version.1, version.2)]).unwrap(), FoundationValue::Bool(want));
+        }
+        assert_eq!(rt.send_message(cls, "operatingSystem", info, &[]).unwrap(), FoundationValue::Int(5));
+        let os_name = rt.send_message(cls, "operatingSystemName", info, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(os_name).unwrap(), "NSMACHOperatingSystem");
+        assert_eq!(rt.send_message(cls, "isMacCatalystApp", info, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isiOSAppOnMac", info, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "thermalState", info, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isLowPowerModeEnabled", info, &[]).unwrap(), FoundationValue::Bool(false));
+        // globallyUniqueString differs per call.
+        let unique1 = rt.send_message(cls, "globallyUniqueString", info, &[]).unwrap().as_object().unwrap();
+        let unique2 = rt.send_message(cls, "globallyUniqueString", info, &[]).unwrap().as_object().unwrap();
+        assert_ne!(rt.string_value(unique1).unwrap(), rt.string_value(unique2).unwrap());
+        // Activity tokens are live until ended exactly once.
+        let reason = rt.nsstring("gate activity");
+        let token = rt.send_message(cls, "beginActivityWithOptions:reason:", info,
+            &[FoundationValue::Int(0x00FFFFFF), FoundationValue::Object(reason)]).unwrap().as_object().unwrap();
+        let token2 = rt.send_message(cls, "beginActivityWithOptions:reason:", info,
+            &[FoundationValue::Int(1), FoundationValue::Object(reason)]).unwrap().as_object().unwrap();
+        assert_ne!(token, token2);
+        rt.send_message(cls, "endActivity:", info, &[FoundationValue::Object(token)]).unwrap();
+        rt.send_message(cls, "endActivity:", info, &[FoundationValue::Object(token2)]).unwrap();
+        // Termination holds and the support flag round-trip.
+        rt.send_message(cls, "disableSuddenTermination", info, &[]).unwrap();
+        rt.send_message(cls, "enableSuddenTermination", info, &[]).unwrap();
+        rt.send_message(cls, "disableAutomaticTermination:", info, &[FoundationValue::Object(reason)]).unwrap();
+        rt.send_message(cls, "enableAutomaticTermination:", info, &[FoundationValue::Object(reason)]).unwrap();
+        assert_eq!(rt.send_message(cls, "automaticTerminationSupportEnabled", info, &[]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message(cls, "setAutomaticTerminationSupportEnabled:", info, &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "automaticTerminationSupportEnabled", plain, &[]).unwrap(), FoundationValue::Bool(true));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let empty = rt.nsstring("");
+        let number = rt.nsnumber_int(3);
+        for (selector, args) in [
+            ("setProcessName:", vec![FoundationValue::Null]),
+            ("setProcessName:", vec![FoundationValue::Object(empty)]),
+            ("setProcessName:", vec![FoundationValue::Object(number)]),
+            ("beginActivityWithOptions:reason:", vec![FoundationValue::Int(1), FoundationValue::Null]),
+            ("beginActivityWithOptions:reason:", vec![FoundationValue::Int(1), FoundationValue::Object(empty)]),
+            ("endActivity:", vec![FoundationValue::Null]),
+            ("endActivity:", vec![FoundationValue::Object(reason)]),
+            ("endActivity:", vec![FoundationValue::Object(token)]),
+            ("performActivityWithOptions:reason:usingBlock:", vec![FoundationValue::Int(1), FoundationValue::Object(reason), FoundationValue::Int(0)]),
+            ("performExpiringActivityWithReason:usingBlock:", vec![FoundationValue::Object(reason), FoundationValue::Int(0)]),
+            ("disableAutomaticTermination:", vec![FoundationValue::Null]),
+            ("enableAutomaticTermination:", vec![FoundationValue::Object(empty)]),
+            ("isOperatingSystemAtLeastVersion:", vec![FoundationValue::Null]),
+            ("isOperatingSystemAtLeastVersion:", vec![struct_bytes(-1, 0, 0)]),
+        ] {
+            let err = rt.send_message(cls, selector, info, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException", "{selector}");
+        }
+    }
+    #[test]
+    fn assertion_handler_current_and_failure() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAssertionHandler";
+        // currentHandler is stable and held in the current
+        // thread's threadDictionary under the handler key.
+        let current = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        let again = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        assert_eq!(current, again);
+        let thread = rt.send_class_message("NSThread", "currentThread", &[]).unwrap().as_object().unwrap();
+        let dict = rt.send_message("NSThread", "threadDictionary", thread, &[]).unwrap().as_object().unwrap();
+        let key = rt.nsstring("NSAssertionHandler");
+        let held = rt.send_message("NSDictionary", "objectForKey:", dict, &[FoundationValue::Object(key)]).unwrap();
+        assert_eq!(held, FoundationValue::Object(current));
+        // A guest-installed custom handler is returned as-is.
+        let custom = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", custom, &[]).unwrap();
+        assert_ne!(custom, current);
+        rt.send_message("NSMutableDictionary", "setObject:forKey:", dict, &[FoundationValue::Object(custom), FoundationValue::Object(key)]).unwrap();
+        assert_eq!(rt.send_class_message(cls, "currentHandler", &[]).unwrap(), FoundationValue::Object(custom));
+        // Removing it makes the next call create a fresh one.
+        rt.send_message("NSMutableDictionary", "removeObjectForKey:", dict, &[FoundationValue::Object(key)]).unwrap();
+        let fresh = rt.send_class_message(cls, "currentHandler", &[]).unwrap().as_object().unwrap();
+        assert_ne!(fresh, custom);
+        assert_eq!(rt.send_class_message(cls, "currentHandler", &[]).unwrap(), FoundationValue::Object(fresh));
+        // Identity equality/hash and description.
+        assert_eq!(rt.send_message(cls, "isEqual:", fresh, &[FoundationValue::Object(fresh)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", fresh, &[FoundationValue::Object(custom)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "hash", fresh, &[]).unwrap(), FoundationValue::Int(fresh.0 as i64));
+        let desc = rt.send_message(cls, "description", fresh, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSAssertionHandler"));
+        // Method failure: composed reason, format expanded.
+        let file = rt.nsstring("/tmp/Gate.m");
+        let fmt = rt.nsstring("bad row %d for %@");
+        let what = rt.nsstring("index");
+        let object = rt.nsstring("receiver");
+        match rt.send_message(cls, "handleFailureInMethod:object:file:lineNumber:description:", fresh, &[FoundationValue::String("runTapped:".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(42), FoundationValue::Object(fmt), FoundationValue::Int(7), FoundationValue::Object(what)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSInternalInconsistencyException");
+                assert_eq!(description, "*** Assertion failure in -[NSString runTapped:], /tmp/Gate.m:42: bad row 7 for index");
+            }
+            other => panic!("handleFailureInMethod must err, got {other:?}"),
+        }
+        // Function failure: literal description, no extras.
+        let function = rt.nsstring("gateCheck");
+        let plain = rt.nsstring("plain failure");
+        match rt.send_message(cls, "handleFailureInFunction:file:lineNumber:description:", fresh, &[FoundationValue::Object(function), FoundationValue::Object(file), FoundationValue::Int(9), FoundationValue::Object(plain)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSInternalInconsistencyException");
+                assert_eq!(description, "*** Assertion failure in gateCheck(), /tmp/Gate.m:9: plain failure");
+            }
+            other => panic!("handleFailureInFunction must err, got {other:?}"),
+        }
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let number = rt.nsnumber_int(3);
+        for args in [
+            vec![FoundationValue::String(String::new()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Null, FoundationValue::Int(1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(-1), FoundationValue::Object(plain)],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Null],
+            vec![FoundationValue::String("run".to_string()), FoundationValue::Object(object), FoundationValue::Object(number), FoundationValue::Int(1), FoundationValue::Object(plain)],
+        ] {
+            let err = rt.send_message(cls, "handleFailureInMethod:object:file:lineNumber:description:", fresh, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let err = rt.send_message(cls, "handleFailureInFunction:file:lineNumber:description:", fresh, &[FoundationValue::Null, FoundationValue::Object(file), FoundationValue::Int(1), FoundationValue::Object(plain)]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
+    fn exception_holds_real_values_and_raises() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSException";
+        let key = rt.nsstring("index");
+        let value = rt.nsnumber_int(7);
+        let info = rt.nsdictionary(&[(key, value)]).unwrap();
+        let name = rt.nsstring("NSRangeException");
+        let reason = rt.nsstring("index 7 out of bounds");
+        let exc = rt.send_class_message(cls, "exceptionWithName:reason:userInfo:", &[FoundationValue::Object(name), FoundationValue::Object(reason), FoundationValue::Object(info)]).unwrap().as_object().unwrap();
+        let got_name = rt.send_message(cls, "name", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got_name).unwrap(), "NSRangeException");
+        let got_reason = rt.send_message(cls, "reason", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got_reason).unwrap(), "index 7 out of bounds");
+        assert_eq!(rt.send_message(cls, "userInfo", exc, &[]).unwrap(), FoundationValue::Object(info));
+        // No guest stack is captured: empty, not fabricated.
+        for sel in ["callStackReturnAddresses", "callStackSymbols"] {
+            let stack = rt.send_message(cls, sel, exc, &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.send_message("NSArray", "count", stack, &[]).unwrap(), FoundationValue::Int(0));
+        }
+        // Copy/equality/hash by held values.
+        let copy = rt.send_message(cls, "copy", exc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", exc, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", exc, &[]).unwrap(), rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let desc = rt.send_message(cls, "description", exc, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap().contains("NSRangeException"));
+        // raise: Cocoa error named by the exception.
+        match rt.send_message(cls, "raise", exc, &[]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSRangeException");
+                assert_eq!(description, "index 7 out of bounds");
+            }
+            other => panic!("raise must err, got {other:?}"),
+        }
+        // Class raise:format: expands expanded values.
+        let fmt = rt.nsstring("bad index %d for %@");
+        let what = rt.nsstring("row");
+        match rt.send_class_message(cls, "raise:format:", &[FoundationValue::Object(name), FoundationValue::Object(fmt), FoundationValue::Int(3), FoundationValue::Object(what)]) {
+            Err(FoundationError::Cocoa { domain, description, .. }) => {
+                assert_eq!(domain, "NSRangeException");
+                assert_eq!(description, "bad index 3 for row");
+            }
+            other => panic!("raise:format: must err, got {other:?}"),
+        }
+        // Plain init: empty name, nil reason and userInfo.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        let plain_name = rt.send_message(cls, "name", plain, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(plain_name).unwrap(), "");
+        assert_eq!(rt.send_message(cls, "reason", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "userInfo", plain, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", plain, &[FoundationValue::Object(exc)]).unwrap(), FoundationValue::Bool(false));
+        // initWithName: on a plain instance holds values.
+        rt.send_message(cls, "initWithName:reason:userInfo:", plain, &[FoundationValue::Object(name), FoundationValue::Null, FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "reason", plain, &[]).unwrap(), FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![FoundationValue::Null, FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(rt.nsstring("")), FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(value), FoundationValue::Null, FoundationValue::Null],
+            vec![FoundationValue::Object(name), FoundationValue::Object(value), FoundationValue::Null],
+            vec![FoundationValue::Object(name), FoundationValue::Null, FoundationValue::Object(value)],
+        ] {
+            let err = rt.send_class_message(cls, "exceptionWithName:reason:userInfo:", &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        assert!(rt.send_message(cls, "initWithCoder:", plain, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls, "raise:format:", &[FoundationValue::Null, FoundationValue::Object(fmt)]).is_err());
+    }
+    #[test]
+    fn decimal_number_handler_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDecimalNumberHandler";
+        let factory = "decimalNumberHandlerWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:";
+        let init = "initWithRoundingMode:scale:raiseOnExactness:raiseOnOverflow:raiseOnUnderflow:raiseOnDivideByZero:";
+        // Default and plain init: plain, NSDecimalNoScale.
+        let stock = rt.send_class_message(cls, "defaultDecimalNumberHandler", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "roundingMode", stock, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "scale", stock, &[]).unwrap(), FoundationValue::Int(32767));
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain, &[FoundationValue::Object(stock)]).unwrap(), FoundationValue::Bool(true));
+        // Bankers scale 0 rounds 2.5 to 2 through real
+        // NSDecimalNumber arithmetic.
+        let bankers = rt.send_class_message(cls, factory, &[FoundationValue::Int(3), FoundationValue::Int(0), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "roundingMode", bankers, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "scale", bankers, &[]).unwrap(), FoundationValue::Int(0));
+        let text = rt.nsstring("2.5");
+        let num = rt.send_class_message("NSDecimalNumber", "decimalNumberWithString:", &[FoundationValue::Object(text)]).unwrap().as_object().unwrap();
+        let rounded = rt.send_message("NSDecimalNumber", "decimalNumberByRoundingAccordingToBehavior:", num, &[FoundationValue::Object(bankers)]).unwrap().as_object().unwrap();
+        let rendered = rt.send_message("NSDecimalNumber", "stringValue", rounded, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(rendered).unwrap(), "2");
+        // Copy/equality/hash by held values, flags included.
+        let copy = rt.send_message(cls, "copy", bankers, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", bankers, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", bankers, &[]).unwrap(), rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", bankers, &[FoundationValue::Object(stock)]).unwrap(), FoundationValue::Bool(false));
+        // exceptionDuringOperation: honours raise flags.
+        let lax = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, init, lax, &[FoundationValue::Int(0), FoundationValue::Int(2), FoundationValue::Bool(false), FoundationValue::Bool(false), FoundationValue::Bool(false), FoundationValue::Bool(false)]).unwrap();
+        let exc = "exceptionDuringOperation:error:leftOperand:rightOperand:";
+        let answered = rt.send_message(cls, exc, lax, &[FoundationValue::Null, FoundationValue::Int(4), FoundationValue::Object(num), FoundationValue::Object(num)]).unwrap();
+        assert_eq!(answered.as_object(), Some(num));
+        assert!(rt.send_message(cls, exc, stock, &[FoundationValue::Null, FoundationValue::Int(4), FoundationValue::Object(num), FoundationValue::Object(num)]).is_err());
+        assert!(rt.send_message(cls, exc, lax, &[FoundationValue::Null, FoundationValue::Int(9), FoundationValue::Object(num), FoundationValue::Object(num)]).is_err());
+        // Unknown mode and out-of-range scale raise.
+        assert!(rt.send_class_message(cls, factory, &[FoundationValue::Int(4), FoundationValue::Int(0), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).is_err());
+        assert!(rt.send_class_message(cls, factory, &[FoundationValue::Int(0), FoundationValue::Int(40000), FoundationValue::Bool(false), FoundationValue::Bool(true), FoundationValue::Bool(true), FoundationValue::Bool(true)]).is_err());
+    }
+    #[test]
+    fn markdown_source_position_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAttributedStringMarkdownSourcePosition";
+        let pos = rt.alloc_default(cls).unwrap();
+        let v = rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(3), FoundationValue::Int(1)]).unwrap();
+        assert_eq!(v.as_object(), Some(pos));
+        assert_eq!(rt.send_message(cls, "startLine", pos, &[]).unwrap(), FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "startColumn", pos, &[]).unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "endLine", pos, &[]).unwrap(), FoundationValue::Int(3));
+        assert_eq!(rt.send_message(cls, "endColumn", pos, &[]).unwrap(), FoundationValue::Int(1));
+        // "ab\ncdef\ngh": line 2 col 1 to line 3 col 1
+        // is offset 3 length 5 ("cdef\n").
+        let text = rt.nsstring("ab\ncdef\ngh");
+        assert_eq!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: 3, length: 5 });
+        // Same-line span and copy/equality by values.
+        let one = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", one, &[FoundationValue::Int(1), FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(3)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rangeInString:", one, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: 1, length: 1 });
+        let copy = rt.send_message(cls, "copy", pos, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", pos, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", pos, &[FoundationValue::Object(one)]).unwrap(), FoundationValue::Bool(false));
+        // Outside the string: NSNotFound, zero length.
+        let far = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", far, &[FoundationValue::Int(9), FoundationValue::Int(1), FoundationValue::Int(9), FoundationValue::Int(2)]).unwrap();
+        assert_eq!(rt.send_message(cls, "rangeInString:", far, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: i64::MAX as u64, length: 0 });
+        // Plain init is zeroes, outside any string.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "startLine", plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "rangeInString:", plain, &[FoundationValue::Object(text)]).unwrap(), FoundationValue::Range { location: i64::MAX as u64, length: 0 });
+        // Invalid input raises.
+        assert!(rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(-1), FoundationValue::Int(1), FoundationValue::Int(1), FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "initWithStartLine:startColumn:endLine:endColumn:", pos, &[FoundationValue::Int(2), FoundationValue::Int(1), FoundationValue::Int(1), FoundationValue::Int(1)]).is_err());
+        assert!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Null]).is_err());
+        let not_string = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "rangeInString:", pos, &[FoundationValue::Object(not_string)]).is_err());
+    }
+    #[test]
+    fn background_activity_scheduler_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let sched = rt.alloc_default("NSBackgroundActivityScheduler").unwrap();
+        let ident = rt.nsstring("com.example.gate.activity");
+        let v = rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Object(ident)]).unwrap();
+        assert_eq!(v.as_object(), Some(sched));
+        let got = rt.send_message("NSBackgroundActivityScheduler", "identifier", sched, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).as_deref(), Some("com.example.gate.activity"));
+        // Defaults: no repeat, zero interval/tolerance,
+        // background QoS (9), nothing pending to defer.
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "repeats", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "interval", sched, &[]).unwrap(), FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "tolerance", sched, &[]).unwrap(), FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "qualityOfService", sched, &[]).unwrap(), FoundationValue::Int(9));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "finished", sched, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "deferred", sched, &[]).unwrap(), FoundationValue::Int(1));
+        // Round-trip setters.
+        rt.send_message("NSBackgroundActivityScheduler", "setRepeats:", sched, &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setInterval:", sched, &[FoundationValue::Double(3600.0)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setTolerance:", sched, &[FoundationValue::Double(600.0)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setQualityOfService:", sched, &[FoundationValue::Int(17)]).unwrap();
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "repeats", sched, &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "interval", sched, &[]).unwrap(), FoundationValue::Double(3600.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "tolerance", sched, &[]).unwrap(), FoundationValue::Double(600.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "qualityOfService", sched, &[]).unwrap(), FoundationValue::Int(17));
+        // Invalid values raise.
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setInterval:", sched, &[FoundationValue::Double(-1.0)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setTolerance:", sched, &[FoundationValue::Double(f64::NAN)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setQualityOfService:", sched, &[FoundationValue::Int(42)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Object(empty)]).is_err());
+        // Schedule records the block; no daemon grants it,
+        // so it is never invoked and shouldDefer is true
+        // while pending. Invalidate drops it.
+        rt.send_message("NSBackgroundActivityScheduler", "scheduleWithBlock:", sched, &[FoundationValue::GuestAddr(0x1234)]).unwrap();
+        assert!(rt.take_pending_blocks().is_empty());
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(true));
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "schedule:", sched, &[FoundationValue::GuestAddr(0)]).is_err());
+        rt.send_message("NSBackgroundActivityScheduler", "invalidate", sched, &[]).unwrap();
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message("NSBackgroundActivityScheduler", "invalidate", sched, &[]).unwrap();
+        // Plain init has no identifier and cannot schedule.
+        let plain = rt.alloc_default("NSBackgroundActivityScheduler").unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "init", plain, &[]).unwrap();
+        assert!(matches!(rt.send_message("NSBackgroundActivityScheduler", "identifier", plain, &[]).unwrap(), FoundationValue::Null));
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "schedule:", plain, &[FoundationValue::GuestAddr(0x1234)]).is_err());
+    }
+    #[test]
+    fn extension_item_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let item = rt.alloc_default("NSExtensionItem").unwrap();
+        let v = rt.send_message("NSExtensionItem", "init", item, &[]).unwrap();
+        assert_eq!(v.as_object(), Some(item));
+        for sel in ["attributedTitle", "attributedContentText", "attachments", "userInfo"] {
+            assert!(matches!(rt.send_message("NSExtensionItem", sel, item, &[]).unwrap(), FoundationValue::Null), "{sel}");
+        }
+        assert_eq!(rt.send_class_message("NSExtensionItem", "supportsSecureCoding", &[]).unwrap(), FoundationValue::Bool(true));
+        let title_text = rt.nsstring("Gate Title");
+        let title = rt.send_class_message("NSAttributedString", "attributedStringWithString:", &[FoundationValue::Object(title_text)]).unwrap().as_object().unwrap();
+        rt.send_message("NSExtensionItem", "setAttributedTitle:", item, &[FoundationValue::Object(title)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "attributedTitle", item, &[]).unwrap().as_object(), Some(title));
+        // Plain string is not an attributed string.
+        assert!(rt.send_message("NSExtensionItem", "setAttributedContentText:", item, &[FoundationValue::Object(title_text)]).is_err());
+        let provider = rt.alloc_default("NSItemProvider").unwrap();
+        let attachments = rt.alloc(FoundationObject::Array(vec![provider]));
+        rt.send_message("NSExtensionItem", "setAttachments:", item, &[FoundationValue::Object(attachments)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "attachments", item, &[]).unwrap().as_object(), Some(attachments));
+        let bad_attachments = rt.alloc(FoundationObject::Array(vec![title_text]));
+        assert!(rt.send_message("NSExtensionItem", "setAttachments:", item, &[FoundationValue::Object(bad_attachments)]).is_err());
+        let key = rt.nsstring("source");
+        let val = rt.nsstring("gate");
+        let info = rt.nsdictionary(&[(key, val)]).unwrap();
+        rt.send_message("NSExtensionItem", "setUserInfo:", item, &[FoundationValue::Object(info)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "userInfo", item, &[]).unwrap().as_object(), Some(info));
+        assert!(rt.send_message("NSExtensionItem", "setUserInfo:", item, &[FoundationValue::Object(attachments)]).is_err());
+        // Copy carries the held values; nil clears.
+        let copy = rt.send_message("NSExtensionItem", "copy", item, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "isEqual:", item, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        rt.send_message("NSExtensionItem", "setAttributedTitle:", item, &[FoundationValue::Null]).unwrap();
+        assert!(matches!(rt.send_message("NSExtensionItem", "attributedTitle", item, &[]).unwrap(), FoundationValue::Null));
+        // Coder must be a real NSCoder.
+        assert!(rt.send_message("NSExtensionItem", "initWithCoder:", item, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSExtensionItem", "initWithCoder:", item, &[FoundationValue::Object(title_text)]).is_err());
+    }
+    #[test]
+    fn notification_queue_posts_coalesces_and_dequeues() {
+        let mut rt = FoundationRuntime::new();
+        let center = rt
+            .send_class_message("NSNotificationCenter", "defaultCenter", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let queue = rt
+            .send_class_message("NSNotificationQueue", "defaultQueue", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let queue2 = rt
+            .send_class_message("NSNotificationQueue", "defaultQueue", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(queue, queue2);
+        // Block observer on the default center; deliveries
+        // land in pending_notifications.
+        let any = rt.nsstring("GateQueueNote");
+        rt.send_message(
+            "NSNotificationCenter",
+            "addObserverForName:object:queue:usingBlock:",
+            center,
+            &[
+                FoundationValue::Object(any),
+                FoundationValue::Null,
+                FoundationValue::Null,
+                FoundationValue::GuestAddr(4242),
+            ],
+        )
+        .unwrap();
+        let note = |rt: &mut FoundationRuntime, name: &str| {
+            let n = rt.nsstring(name);
+            rt.send_class_message(
+                "NSNotification",
+                "notificationWithName:object:",
+                &[FoundationValue::Object(n), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap()
+        };
+        // ASAP waits for the run-loop pass; coalescing on
+        // name+sender (two-arg form) keeps only the last.
+        let first = note(&mut rt, "GateQueueNote");
+        let second = note(&mut rt, "GateQueueNote");
+        for n in [first, second] {
+            rt.send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Object(n), FoundationValue::Int(2)],
+            )
+            .unwrap();
+        }
+        assert!(rt.take_pending_notifications().is_empty());
+        assert!(rt.run_due_work(1.0e9, true));
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, second);
+        // PostNow posts at once.
+        let now = note(&mut rt, "GateQueueNote");
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:",
+            queue,
+            &[FoundationValue::Object(now), FoundationValue::Int(3)],
+        )
+        .unwrap();
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, now);
+        // Dequeue by name drops the queued idle entry.
+        let idle = note(&mut rt, "GateQueueNote");
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:coalesceMask:forModes:",
+            queue,
+            &[
+                FoundationValue::Object(idle),
+                FoundationValue::Int(1),
+                FoundationValue::Int(0),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        rt.send_message(
+            "NSNotificationQueue",
+            "dequeueNotificationsMatching:coalesceMask:",
+            queue,
+            &[FoundationValue::Object(idle), FoundationValue::Int(1)],
+        )
+        .unwrap();
+        rt.run_due_work(1.0e9, true);
+        assert!(rt.take_pending_notifications().is_empty());
+        // A custom-mode entry waits for that mode.
+        let custom = note(&mut rt, "GateQueueNote");
+        let mode = rt.nsstring("GateQueueMode");
+        let modes = rt.alloc(FoundationObject::Array(vec![mode]));
+        rt.send_message(
+            "NSNotificationQueue",
+            "enqueueNotification:postingStyle:coalesceMask:forModes:",
+            queue,
+            &[
+                FoundationValue::Object(custom),
+                FoundationValue::Int(2),
+                FoundationValue::Int(0),
+                FoundationValue::Object(modes),
+            ],
+        )
+        .unwrap();
+        rt.run_due_work(1.0e9, true);
+        assert!(rt.take_pending_notifications().is_empty());
+        let run_loop = rt
+            .send_class_message("NSRunLoop", "mainRunLoop", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let mode = rt.nsstring("GateQueueMode");
+        let date = rt.alloc(FoundationObject::Date(1.0e9));
+        rt.send_message(
+            "NSRunLoop",
+            "runMode:beforeDate:",
+            run_loop,
+            &[FoundationValue::Object(mode), FoundationValue::Object(date)],
+        )
+        .unwrap();
+        let pending = rt.take_pending_notifications();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].notification, custom);
+        // Edges raise.
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Null, FoundationValue::Int(2)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "enqueueNotification:postingStyle:",
+                queue,
+                &[FoundationValue::Object(now), FoundationValue::Int(9)],
+            )
+            .is_err());
+        let bare = rt.alloc_default("NSNotificationQueue").unwrap();
+        assert!(rt
+            .send_message(
+                "NSNotificationQueue",
+                "initWithNotificationCenter:",
+                bare,
+                &[FoundationValue::Null],
+            )
+            .is_err());
     }
 }

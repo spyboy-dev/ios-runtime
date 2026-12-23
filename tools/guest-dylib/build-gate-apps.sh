@@ -113,9 +113,101 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSXMLParser, "
          "_OBJC_CLASS_$_NSInputStream, "
          "_OBJC_METACLASS_$_NSInputStream, "
+         "_OBJC_CLASS_$_NSFileWrapper, "
+         "_OBJC_METACLASS_$_NSFileWrapper, "
+         "_OBJC_CLASS_$_NSStream, _OBJC_METACLASS_$_NSStream, "
+         "_OBJC_CLASS_$_NSOutputStream, "
+         "_OBJC_METACLASS_$_NSOutputStream, "
+         "_OBJC_CLASS_$_NSRunLoop, _OBJC_METACLASS_$_NSRunLoop, "
+         "_OBJC_CLASS_$_NSHTTPCookie, "
+         "_OBJC_METACLASS_$_NSHTTPCookie, "
+         "_OBJC_CLASS_$_NSHTTPCookieStorage, "
+         "_OBJC_METACLASS_$_NSHTTPCookieStorage, "
+         "_OBJC_CLASS_$_NSHost, _OBJC_METACLASS_$_NSHost, "
+         "_OBJC_CLASS_$_NSNetService, _OBJC_METACLASS_$_NSNetService, "
+         "_OBJC_CLASS_$_NSNetServiceBrowser, "
+         "_OBJC_METACLASS_$_NSNetServiceBrowser, "
+         "_OBJC_CLASS_$_NSUbiquitousKeyValueStore, "
+         "_OBJC_METACLASS_$_NSUbiquitousKeyValueStore, "
+         "_OBJC_CLASS_$_NSFileCoordinator, "
+         "_OBJC_METACLASS_$_NSFileCoordinator, "
+         "_OBJC_CLASS_$_NSFileAccessIntent, "
+         "_OBJC_METACLASS_$_NSFileAccessIntent, "
+         "_OBJC_CLASS_$_NSItemProvider, "
+         "_OBJC_METACLASS_$_NSItemProvider, "
+         "_OBJC_CLASS_$_NSFilePromiseProvider, "
+         "_OBJC_METACLASS_$_NSFilePromiseProvider, "
+         "_OBJC_CLASS_$_NSFileProviderDomain, "
+         "_OBJC_METACLASS_$_NSFileProviderDomain, "
+         "_OBJC_CLASS_$_NSFileProviderManager, "
+         "_OBJC_METACLASS_$_NSFileProviderManager, "
+         "_OBJC_CLASS_$_NSFileProviderService, "
+         "_OBJC_METACLASS_$_NSFileProviderService, "
+         "_OBJC_CLASS_$_NSMetadataItem, "
+         "_OBJC_CLASS_$_NSMetadataQueryResultGroup, "
+         "_OBJC_METACLASS_$_NSMetadataQueryResultGroup, "
+         "_OBJC_CLASS_$_NSMetadataQueryAttributeValueTuple, "
+         "_OBJC_METACLASS_$_NSMetadataQueryAttributeValueTuple, "
+         "_OBJC_METACLASS_$_NSMetadataItem, "
+         "_OBJC_CLASS_$_NSNotificationQueue, "
+         "_OBJC_METACLASS_$_NSNotificationQueue, "
+         "_OBJC_CLASS_$_NSExtensionItem, "
+         "_OBJC_METACLASS_$_NSExtensionItem, "
+         "_OBJC_CLASS_$_NSBackgroundActivityScheduler, "
+         "_OBJC_METACLASS_$_NSBackgroundActivityScheduler, "
+         "_OBJC_CLASS_$_NSAttributedStringMarkdownSourcePosition, "
+         "_OBJC_METACLASS_$_NSAttributedStringMarkdownSourcePosition, "
+         "_OBJC_CLASS_$_NSMetadataQuery, "
+         "_OBJC_METACLASS_$_NSMetadataQuery, "
+         "_OBJC_CLASS_$_NSSortDescriptor, "
+         "_OBJC_METACLASS_$_NSSortDescriptor, "
          "_OBJC_CLASS_$_NSMutableCharacterSet, _OBJC_METACLASS_$_NSMutableCharacterSet, "
          "_OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber, "
          "_OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler, "
+         "_OBJC_CLASS_$_NSException, _OBJC_METACLASS_$_NSException, "
+         "_OBJC_CLASS_$_NSAssertionHandler, _OBJC_METACLASS_$_NSAssertionHandler, "
+         "_OBJC_CLASS_$_NSProcessInfo, _OBJC_METACLASS_$_NSProcessInfo, "
+         "_OBJC_CLASS_$_NSURLResponse, _OBJC_METACLASS_$_NSURLResponse, "
+         "_OBJC_CLASS_$_NSHTTPURLResponse, _OBJC_METACLASS_$_NSHTTPURLResponse, "
+         "_OBJC_CLASS_$_NSCachedURLResponse, _OBJC_METACLASS_$_NSCachedURLResponse, "
+         "_OBJC_CLASS_$_NSURLCredential, _OBJC_METACLASS_$_NSURLCredential, "
+         "_OBJC_CLASS_$_NSURLProtectionSpace, _OBJC_METACLASS_$_NSURLProtectionSpace, "
+         "_OBJC_CLASS_$_NSURLAuthenticationChallenge, _OBJC_METACLASS_$_NSURLAuthenticationChallenge, "
+         "_OBJC_CLASS_$_NSURLCredentialStorage, _OBJC_METACLASS_$_NSURLCredentialStorage, "
+         "_OBJC_CLASS_$_NSURLCache, _OBJC_METACLASS_$_NSURLCache, "
+         "_OBJC_CLASS_$_NSURLSessionTaskMetrics, _OBJC_METACLASS_$_NSURLSessionTaskMetrics, "
+         "_OBJC_CLASS_$_NSURLSessionTaskTransactionMetrics, _OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics, "
+         "_OBJC_CLASS_$_NSURLSessionConfiguration, _OBJC_METACLASS_$_NSURLSessionConfiguration, "
+         "_OBJC_CLASS_$_NSURLSession, _OBJC_METACLASS_$_NSURLSession, "
+         "_OBJC_CLASS_$_NSURLProtocol, _OBJC_METACLASS_$_NSURLProtocol, "
+         "_OBJC_CLASS_$_NSURLConnection, _OBJC_METACLASS_$_NSURLConnection, "
+         "_OBJC_CLASS_$_NSURLDownload, _OBJC_METACLASS_$_NSURLDownload, "
+         "_OBJC_CLASS_$_NSBundleResourceRequest, _OBJC_METACLASS_$_NSBundleResourceRequest, "
+         "_OBJC_CLASS_$_NSFileVersion, _OBJC_METACLASS_$_NSFileVersion, "
+         "_OBJC_CLASS_$_NSMachPort, _OBJC_METACLASS_$_NSMachPort, "
+         "_OBJC_CLASS_$_NSMessagePort, _OBJC_METACLASS_$_NSMessagePort, "
+         "_OBJC_CLASS_$_NSMachBootstrapServer, _OBJC_METACLASS_$_NSMachBootstrapServer, "
+         "_OBJC_CLASS_$_NSMessagePortNameServer, _OBJC_METACLASS_$_NSMessagePortNameServer, "
+         "_OBJC_CLASS_$_NSSocketPort, _OBJC_METACLASS_$_NSSocketPort, "
+         "_OBJC_CLASS_$_NSDistributedLock, _OBJC_METACLASS_$_NSDistributedLock, "
+         "_OBJC_CLASS_$_NSPortCoder, _OBJC_METACLASS_$_NSPortCoder, "
+         "_OBJC_CLASS_$_NSDistantObject, _OBJC_METACLASS_$_NSDistantObject, "
+         "_OBJC_CLASS_$_NSConnection, _OBJC_METACLASS_$_NSConnection, "
+         "_OBJC_CLASS_$_NSProtocolChecker, _OBJC_METACLASS_$_NSProtocolChecker, "
+         "_OBJC_CLASS_$_NSDistantObjectRequest, _OBJC_METACLASS_$_NSDistantObjectRequest, "
+         "_OBJC_CLASS_$_NSAttributedStringMarkdownParsingOptions, _OBJC_METACLASS_$_NSAttributedStringMarkdownParsingOptions, "
+         "_OBJC_CLASS_$_NSClassDescription, _OBJC_METACLASS_$_NSClassDescription, "
+         "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
+         "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
+         "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
+         "_OBJC_CLASS_$_NSURLSessionTask, _OBJC_METACLASS_$_NSURLSessionTask, "
+         "_OBJC_CLASS_$_NSURLSessionDataTask, _OBJC_METACLASS_$_NSURLSessionDataTask, "
+         "_OBJC_CLASS_$_NSURLSessionDownloadTask, _OBJC_METACLASS_$_NSURLSessionDownloadTask, "
+         "_OBJC_CLASS_$_NSURLSessionUploadTask, _OBJC_METACLASS_$_NSURLSessionUploadTask, "
+         "_OBJC_CLASS_$_NSURLSessionStreamTask, _OBJC_METACLASS_$_NSURLSessionStreamTask, "
+         "_OBJC_CLASS_$_NSURLSessionWebSocketTask, _OBJC_METACLASS_$_NSURLSessionWebSocketTask, "
+         "_OBJC_CLASS_$_NSURLSessionWebSocketMessage, _OBJC_METACLASS_$_NSURLSessionWebSocketMessage, "
+         "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
          "_OBJC_CLASS_$_NSMutableOrderedSet, _OBJC_METACLASS_$_NSMutableOrderedSet, "
          "_OBJC_CLASS_$_NSCountedSet, _OBJC_METACLASS_$_NSCountedSet, "
@@ -259,3 +351,59 @@ build_one datadetector GateDataDetectorApp com.example.gate.datadetector
 build_one orthography GateOrthographyApp com.example.gate.orthography
 build_one linguistictagger GateLinguisticTaggerApp com.example.gate.linguistictagger
 build_one xmlparser GateXMLParserApp com.example.gate.xmlparser
+build_one filewrapper GateFileWrapperApp com.example.gate.filewrapper
+build_one stream GateStreamApp com.example.gate.stream
+build_one cookie GateCookieApp com.example.gate.cookie
+build_one host GateHostApp com.example.gate.host
+build_one netservice GateNetServiceApp com.example.gate.netservice
+build_one kvstore GateKVStoreApp com.example.gate.kvstore
+build_one coordinator GateCoordinatorApp com.example.gate.coordinator
+build_one itemprovider GateItemProviderApp com.example.gate.itemprovider
+build_one filepromise GateFilePromiseApp com.example.gate.filepromise
+build_one fileprovider GateFileProviderApp com.example.gate.fileprovider
+build_one fileservice GateFileServiceApp com.example.gate.fileservice
+build_one metadataquery GateMetadataQueryApp com.example.gate.metadataquery
+build_one metadataitem GateMetadataItemApp com.example.gate.metadataitem
+build_one metadatagroup GateMetadataGroupApp com.example.gate.metadatagroup
+build_one notifyqueue GateNotifyQueueApp com.example.gate.notifyqueue
+build_one extensionitem GateExtensionItemApp com.example.gate.extensionitem
+build_one bgactivity GateBGActivityApp com.example.gate.bgactivity
+build_one mdposition GateMDPositionApp com.example.gate.mdposition
+build_one decimalhandler GateDecimalHandlerApp com.example.gate.decimalhandler
+build_one exception GateExceptionApp com.example.gate.exception
+build_one assertion GateAssertionApp com.example.gate.assertion
+build_one processinfo GateProcessInfoApp com.example.gate.processinfo
+build_one urlresponse GateURLResponseApp com.example.gate.urlresponse
+build_one httpresponse GateHTTPResponseApp com.example.gate.httpresponse
+build_one cachedresponse GateCachedResponseApp com.example.gate.cachedresponse
+build_one credential GateCredentialApp com.example.gate.credential
+build_one protectionspace GateProtectionSpaceApp com.example.gate.protectionspace
+build_one authchallenge GateAuthChallengeApp com.example.gate.authchallenge
+build_one credentialstorage GateCredentialStorageApp com.example.gate.credentialstorage
+build_one urlcache GateURLCacheApp com.example.gate.urlcache
+build_one websocketmessage GateWebSocketMessageApp com.example.gate.websocketmessage
+build_one taskmetrics GateTaskMetricsApp com.example.gate.taskmetrics
+build_one transactionmetrics GateTransactionMetricsApp com.example.gate.transactionmetrics
+build_one sessionconfiguration GateSessionConfigurationApp com.example.gate.sessionconfiguration
+build_one sessiontask GateSessionTaskApp com.example.gate.sessiontask
+build_one urlsession GateURLSessionApp com.example.gate.urlsession
+build_one urlprotocol GateURLProtocolApp com.example.gate.urlprotocol
+build_one urlconnection GateURLConnectionApp com.example.gate.urlconnection
+build_one urldownload GateURLDownloadApp com.example.gate.urldownload
+build_one port GatePortApp com.example.gate.port
+build_one bundleresourcerequest GateBundleResourceRequestApp com.example.gate.bundleresourcerequest
+build_one fileversion GateFileVersionApp com.example.gate.fileversion
+build_one machport GateMachPortApp com.example.gate.machport
+build_one messageport GateMessagePortApp com.example.gate.messageport
+build_one machbootstrap GateMachBootstrapApp com.example.gate.machbootstrap
+build_one messageportnameserver GateMessagePortNameServerApp com.example.gate.messageportnameserver
+build_one socketportnameserver GateSocketPortNameServerApp com.example.gate.socketportnameserver
+build_one socketport GateSocketPortApp com.example.gate.socketport
+build_one distributedlock GateDistributedLockApp com.example.gate.distributedlock
+build_one portcoder GatePortCoderApp com.example.gate.portcoder
+build_one distantobject GateDistantObjectApp com.example.gate.distantobject
+build_one connection GateConnectionApp com.example.gate.connection
+build_one protocolchecker GateProtocolCheckerApp com.example.gate.protocolchecker
+build_one distantobjectrequest GateDistantObjectRequestApp com.example.gate.distantobjectrequest
+build_one markdownparsingoptions GateMarkdownParsingOptionsApp com.example.gate.markdownparsingoptions
+build_one classdescription GateClassDescriptionApp com.example.gate.classdescription
