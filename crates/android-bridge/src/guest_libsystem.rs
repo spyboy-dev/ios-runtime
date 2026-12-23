@@ -2250,7 +2250,7 @@ pub mod libsys_fn {
     // basename contract). inet_makeaddr/lnaof/netof
     // are the classful split: makeaddr packs net and
     // host by net width, lnaof/netof read them back
-    // by address class. inet_network stays unwired.
+    // by address class.
     pub const INET_PTON: u32 = 1497;
     pub const INET_NTOP: u32 = 1498;
     pub const INET_ATON: u32 = 1499;
@@ -2259,7 +2259,24 @@ pub mod libsys_fn {
     pub const INET_MAKEADDR: u32 = 1502;
     pub const INET_LNAOF: u32 = 1503;
     pub const INET_NETOF: u32 = 1504;
-    pub const LAST: u32 = 1504;
+    // reallocf/putenv/clearenv/inet_network past inet
+    // conversion so no existing index moves: none had
+    // a symbol alias and all answered ENOSYS, while
+    // realloc and getenv/setenv/unsetenv already run
+    // the same heap and environment. reallocf is
+    // realloc that frees the original block when the
+    // grow allocation fails (NULL/ENOMEM). putenv
+    // takes "name=value" (a bare name removes it, the
+    // BSD form; null or empty name is -1/EINVAL) and
+    // clearenv empties the environment. inet_network
+    // folds 1-4 byte parts (legacy radix forms) into
+    // a host-order network number, INADDR_NONE on a
+    // malformed string.
+    pub const REALLOCF: u32 = 1505;
+    pub const PUTENV: u32 = 1506;
+    pub const CLEARENV: u32 = 1507;
+    pub const INET_NETWORK: u32 = 1508;
+    pub const LAST: u32 = 1508;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2293,6 +2310,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_malloc" | "_malloc_type_malloc" => f::MALLOC,
         "_calloc" | "_malloc_type_calloc" => f::CALLOC,
         "_realloc" | "_malloc_type_realloc" => f::REALLOC,
+        "_reallocf" => f::REALLOCF,
         "_free" | "_malloc_type_free" => f::FREE,
         "_posix_memalign" => f::POSIX_MEMALIGN,
         "_aligned_alloc" => f::ALIGNED_ALLOC,
@@ -2390,6 +2408,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_inet_makeaddr" => f::INET_MAKEADDR,
         "_inet_lnaof" => f::INET_LNAOF,
         "_inet_netof" => f::INET_NETOF,
+        "_inet_network" => f::INET_NETWORK,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -2442,6 +2461,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getenv" => f::GETENV,
         "_setenv" => f::SETENV,
         "_unsetenv" => f::UNSETENV,
+        "_putenv" => f::PUTENV,
+        "_clearenv" => f::CLEARENV,
         "__NSGetEnviron" | "___NSGetEnviron" => f::NS_GET_ENVIRON,
         "_getprogname" => f::GETPROGNAME,
         "_setprogname" => f::SETPROGNAME,
@@ -5452,6 +5473,44 @@ fn parse_inet4_legacy(text: &str) -> Option<[u8; 4]> {
         addr |= (v as u32) << (24 - 8 * i);
     }
     Some(addr.to_be_bytes())
+}
+
+/// inet_network parse: 1-4 dot parts in the legacy
+/// radix forms, every part a byte, folded left to
+/// right into a host-order network number ("10" is
+/// 10, "172.16" is 0xac10, "192.168.1" is 0xc0a801).
+fn parse_inet_network(text: &str) -> Option<u32> {
+    let raw: Vec<&str> = text.split('.').collect();
+    if raw.is_empty() || raw.len() > 4 {
+        return None;
+    }
+    let mut value: u32 = 0;
+    for part in &raw {
+        if part.is_empty() {
+            return None;
+        }
+        let (digits, radix) =
+            if let Some(hex) = part.strip_prefix("0x")
+                .or_else(|| part.strip_prefix("0X"))
+            {
+                (hex, 16)
+            } else if part.len() > 1 && part.starts_with('0') {
+                (&part[1..], 8)
+            } else {
+                (*part, 10)
+            };
+        if digits.is_empty()
+            || !digits.chars().all(|c| c.is_digit(radix))
+        {
+            return None;
+        }
+        let part_value = u64::from_str_radix(digits, radix).ok()?;
+        if part_value > 0xff {
+            return None;
+        }
+        value = (value << 8) | part_value as u32;
+    }
+    Some(value)
 }
 
 fn format_inet4(bytes: &[u8]) -> String {
@@ -10365,6 +10424,27 @@ pub fn call_libsys_fn(
             state.libsys.heap_free_block(ptr);
             ret(gate, addr);
         }
+        f::REALLOCF => {
+            // reallocf(ptr, size): realloc, except a
+            // failed grow frees the original block.
+            let (ptr, size) = (x[0], x[1]);
+            let old_size = cell.borrow().libsys.heap_size_of(ptr);
+            if ptr == 0 || size == 0 || size <= old_size {
+                return call_libsys_fn(cell, core, f::REALLOC, gate);
+            }
+            let mut state = cell.borrow_mut();
+            let addr = state.libsys.heap_alloc(core, size, 16);
+            if addr == 0 {
+                state.libsys.heap_free_block(ptr);
+                fail(core, &mut state, gate, ENOMEM);
+                gate.x[0] = 0;
+                return Ok(());
+            }
+            let bytes = guest_bytes(core, ptr, old_size as usize);
+            put_bytes(core, addr, &bytes);
+            state.libsys.heap_free_block(ptr);
+            ret(gate, addr);
+        }
         f::FREE => {
             let mut state = cell.borrow_mut();
             if x[0] != 0 {
@@ -11333,6 +11413,18 @@ pub fn call_libsys_fn(
             };
             ret(gate, value as u64);
         }
+        f::INET_NETWORK => {
+            let parsed = if x[0] == 0 {
+                None
+            } else {
+                core.read_cstr(x[0]).ok()
+                    .and_then(|t| parse_inet_network(&t))
+            };
+            match parsed {
+                Some(value) => ret(gate, value as u64),
+                None => ret(gate, 0xffff_ffff),
+            }
+        }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
             let mut state = cell.borrow_mut();
@@ -11659,6 +11751,44 @@ pub fn call_libsys_fn(
             let name = read_cstr_lossy(core, x[0]);
             let mut state = cell.borrow_mut();
             state.libsys.env.remove(&name);
+            state.libsys.environ_slot = 0;
+            state.libsys.envp_addr = 0;
+            ret(gate, 0);
+        }
+        f::PUTENV => {
+            // putenv("name=value"); a bare name removes
+            // it. Null/unreadable or an empty name is
+            // -1/EINVAL, never a silent success.
+            let text = if x[0] == 0 {
+                None
+            } else {
+                core.read_cstr(x[0]).ok()
+            };
+            let mut state = cell.borrow_mut();
+            match text.as_deref() {
+                Some(text) if !text.is_empty()
+                    && !text.starts_with('=') =>
+                {
+                    match text.split_once('=') {
+                        Some((name, value)) => {
+                            state.libsys.env.insert(
+                                name.to_string(),
+                                value.to_string());
+                        }
+                        None => {
+                            state.libsys.env.remove(text);
+                        }
+                    }
+                    state.libsys.environ_slot = 0;
+                    state.libsys.envp_addr = 0;
+                    ret(gate, 0);
+                }
+                _ => fail(core, &mut state, gate, EINVAL),
+            }
+        }
+        f::CLEARENV => {
+            let mut state = cell.borrow_mut();
+            state.libsys.env.clear();
             state.libsys.environ_slot = 0;
             state.libsys.envp_addr = 0;
             ret(gate, 0);
@@ -32150,7 +32280,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -32200,7 +32330,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32276,7 +32406,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32356,7 +32486,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32441,7 +32571,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32498,7 +32628,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32542,7 +32672,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32582,7 +32712,7 @@ mod tests {
                    Some(libsys_fn::MINHERIT));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::MINHERIT));
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32643,7 +32773,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32707,7 +32837,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32792,7 +32922,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -32855,7 +32985,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETOF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::INET_NETWORK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
