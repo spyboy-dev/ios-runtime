@@ -940,6 +940,28 @@ enum FoundationObject {
         range_container_object: Option<ObjectId>,
         range_container_object_addr: u64,
     },
+    /// NSScriptObjectSpecifier (gate
+    /// widening 133). Container class
+    /// description, container specifier,
+    /// key, descriptor and child held as
+    /// real values in-process. No Apple
+    /// Event is built or sent and no
+    /// script object graph is evaluated.
+    ScriptObjectSpecifier {
+        container_class_description: Option<ObjectId>,
+        container_class_description_addr: u64,
+        container_specifier: Option<ObjectId>,
+        container_specifier_addr: u64,
+        key: Option<ObjectId>,
+        key_addr: u64,
+        key_text: Option<String>,
+        descriptor: Option<ObjectId>,
+        descriptor_addr: u64,
+        child: Option<ObjectId>,
+        child_addr: u64,
+        evaluation_error: Option<ObjectId>,
+        evaluation_error_number: i64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2018,6 +2040,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptExecutionContext {
                 ..
             } => "NSScriptExecutionContext".to_string(),
+            FoundationObject::ScriptObjectSpecifier {
+                ..
+            } => "NSScriptObjectSpecifier".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

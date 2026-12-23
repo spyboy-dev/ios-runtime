@@ -4322,6 +4322,29 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptObjectSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22656,6 +22679,23 @@ impl FoundationRuntime {
                     range_container_object_addr: 0,
                 }
             }
+            "NSScriptObjectSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22995,6 +23035,10 @@ impl FoundationRuntime {
             }
             "NSScriptExecutionContext" => {
                 self.script_execution_context_send(
+                    selector, receiver, args)
+            }
+            "NSScriptObjectSpecifier" => {
+                self.script_object_specifier_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -52823,6 +52867,439 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptExecutionContext",
+                selector)),
+        }
+    }
+
+    fn script_object_specifier_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 133. Container
+        // class description, container
+        // specifier, key, descriptor and
+        // child held as real values
+        // in-process. Plain init holds
+        // none of them.
+        // initWithContainerClassDescription:
+        // containerSpecifier:key: and
+        // initWithContainerSpecifier:key:
+        // hold the validated values and
+        // link this specifier as the
+        // container specifier's child when
+        // the container is a host
+        // specifier. initWithDescriptor:
+        // holds the descriptor opaque.
+        // container answers the container
+        // specifier; containerIsObjectBeing
+        // Tested and containerIsRange
+        // ContainerObject read the held
+        // execution-context values for
+        // real. keyClassDescription and a
+        // descriptor that was never held
+        // answer nil: no scripting suite
+        // registry resolves the key and no
+        // Apple Event descriptor is
+        // synthesized. Evaluation answers
+        // nil and holds an evaluation
+        // error text (error number stays
+        // 0, no Apple Event error code is
+        // claimed): there is no container
+        // object graph to evaluate
+        // in-process, no script is executed
+        // and no Apple Event is sent
+        // anywhere. Nil or non-object
+        // class description, descriptor,
+        // coder or containers, a non-object
+        // container, or a nil, non-string
+        // or empty key raise
+        // NSInvalidArgumentException with
+        // old values staying. Specifier
+        // selectors do not leak onto other
+        // objects and their selectors do
+        // not leak onto the specifier.
+        // Identity equality and hash, no
+        // copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description,
+                    container_class_description_addr,
+                    container_specifier,
+                    container_specifier_addr,
+                    key,
+                    key_addr,
+                    key_text,
+                    descriptor,
+                    descriptor_addr,
+                    child,
+                    child_addr,
+                    evaluation_error,
+                    evaluation_error_number,
+                },
+            ) => (
+                *container_class_description,
+                *container_class_description_addr,
+                *container_specifier,
+                *container_specifier_addr,
+                *key,
+                *key_addr,
+                key_text.clone(),
+                *descriptor,
+                *descriptor_addr,
+                *child,
+                *child_addr,
+                *evaluation_error,
+                *evaluation_error_number,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptObjectSpecifier",
+                ))
+            }
+        };
+        let (container_class_description,
+            container_class_description_addr,
+            container_specifier,
+            container_specifier_addr,
+            key, key_addr, key_text,
+            descriptor, descriptor_addr,
+            child, child_addr,
+            evaluation_error,
+            evaluation_error_number) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Key: host NSString must be
+        // non-empty; a guest key is held
+        // opaque by address.
+        let key_arg = |this: &Self,
+                       args: &[FoundationValue],
+                       i: usize|
+         -> Result<(Option<ObjectId>, u64,
+            Option<String>), FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptObjectSpecifier key must be a non-empty NSString",
+                            )
+                        })?;
+                    Ok((Some(*id), 0, Some(text)))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok((None, 0, Some(text.clone())))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => {
+                    Ok((None, *addr, None))
+                }
+                _ => Err(provider_invalid(
+                    "NSScriptObjectSpecifier key must be a non-empty NSString",
+                )),
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:"
+            | "initWithDescriptor:"
+            | "initWithContainerSpecifier:key:"
+            | "initWithContainerClassDescription:containerSpecifier:key:" => {
+                let (mut class_desc, mut class_addr) =
+                    (None, 0u64);
+                let (mut container, mut cont_addr) =
+                    (None, 0u64);
+                let (mut new_key, mut new_key_addr,
+                    mut new_key_text) =
+                    (None, 0u64, None);
+                let (mut desc, mut desc_addr) =
+                    (None, 0u64);
+                match selector {
+                    "init" => {}
+                    "initWithCoder:" => {
+                        object_arg(args, 0, true,
+                            "NSScriptObjectSpecifier coder must be an object")?;
+                    }
+                    "initWithDescriptor:" => {
+                        let v = object_arg(args, 0,
+                            true,
+                            "NSScriptObjectSpecifier descriptor must be an object")?;
+                        desc = v.0;
+                        desc_addr = v.1;
+                    }
+                    "initWithContainerSpecifier:key:" => {
+                        let v = object_arg(args, 0,
+                            false,
+                            "NSScriptObjectSpecifier container specifier must be an object")?;
+                        container = v.0;
+                        cont_addr = v.1;
+                        let k = key_arg(self, args, 1)?;
+                        new_key = k.0;
+                        new_key_addr = k.1;
+                        new_key_text = k.2;
+                    }
+                    _ => {
+                        let v = object_arg(args, 0,
+                            true,
+                            "NSScriptObjectSpecifier container class description must be an object")?;
+                        class_desc = v.0;
+                        class_addr = v.1;
+                        let v = object_arg(args, 1,
+                            false,
+                            "NSScriptObjectSpecifier container specifier must be an object")?;
+                        container = v.0;
+                        cont_addr = v.1;
+                        let k = key_arg(self, args, 2)?;
+                        new_key = k.0;
+                        new_key_addr = k.1;
+                        new_key_text = k.2;
+                    }
+                }
+                if new_key.is_none()
+                    && new_key_addr == 0
+                {
+                    if let Some(text) =
+                        new_key_text.clone()
+                    {
+                        new_key =
+                            Some(self.nsstring(&text));
+                    }
+                }
+                // Unlink from the old
+                // container specifier.
+                if let Some(old) = container_specifier {
+                    if old != receiver {
+                        if let Some(
+                            FoundationObject::ScriptObjectSpecifier {
+                                child: old_child,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&old)
+                        {
+                            if *old_child
+                                == Some(receiver)
+                            {
+                                *old_child = None;
+                            }
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptObjectSpecifier {
+                        container_class_description:
+                            class_desc,
+                        container_class_description_addr:
+                            class_addr,
+                        container_specifier: container,
+                        container_specifier_addr:
+                            cont_addr,
+                        key: new_key,
+                        key_addr: new_key_addr,
+                        key_text: new_key_text,
+                        descriptor: desc,
+                        descriptor_addr: desc_addr,
+                        child: None,
+                        child_addr: 0,
+                        evaluation_error: None,
+                        evaluation_error_number: 0,
+                    };
+                }
+                // Link as the new container
+                // specifier's child.
+                if let Some(parent) = container {
+                    if parent != receiver {
+                        if let Some(
+                            FoundationObject::ScriptObjectSpecifier {
+                                child: parent_child,
+                                child_addr:
+                                    parent_child_addr,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&parent)
+                        {
+                            *parent_child =
+                                Some(receiver);
+                            *parent_child_addr = 0;
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "containerClassDescription" => Ok(held(
+                container_class_description,
+                container_class_description_addr,
+            )),
+            "container" => Ok(held(
+                container_specifier,
+                container_specifier_addr,
+            )),
+            "child" => Ok(held(child, child_addr)),
+            "key" => Ok(held(key, key_addr)),
+            "keyClassDescription" => {
+                Ok(FoundationValue::Null)
+            }
+            "descriptor" => {
+                Ok(held(descriptor, descriptor_addr))
+            }
+            "containerIsObjectBeingTested"
+            | "containerIsRangeContainerObject" => {
+                let want_tested = selector
+                    == "containerIsObjectBeingTested";
+                let found = self.objects.values().any(
+                    |obj| match obj {
+                        FoundationObject::ScriptExecutionContext {
+                            object_being_tested,
+                            object_being_tested_addr,
+                            range_container_object,
+                            range_container_object_addr,
+                            ..
+                        } => {
+                            let (id, addr) =
+                                if want_tested {
+                                    (*object_being_tested,
+                                     *object_being_tested_addr)
+                                } else {
+                                    (*range_container_object,
+                                     *range_container_object_addr)
+                                };
+                            (id.is_some()
+                                && id
+                                    == container_specifier)
+                                || (addr != 0
+                                    && addr
+                                        == container_specifier_addr)
+                        }
+                        _ => false,
+                    },
+                );
+                Ok(FoundationValue::Bool(found))
+            }
+            "evaluationError" => Ok(held(
+                evaluation_error, 0)),
+            "evaluationErrorNumber" => {
+                Ok(FoundationValue::Int(
+                    evaluation_error_number))
+            }
+            "objectsByEvaluatingSpecifier"
+            | "objectsByEvaluatingWithContainers:"
+            | "indicesOfObjectsByEvaluatingWithContainer:count:" => {
+                if selector
+                    == "objectsByEvaluatingWithContainers:"
+                {
+                    object_arg(args, 0, true,
+                        "NSScriptObjectSpecifier containers must be an object")?;
+                }
+                if selector
+                    == "indicesOfObjectsByEvaluatingWithContainer:count:"
+                {
+                    object_arg(args, 0, false,
+                        "NSScriptObjectSpecifier container must be an object")?;
+                    match args.get(1) {
+                        Some(FoundationValue::GuestAddr(_))
+                        | Some(FoundationValue::Int(_))
+                        | Some(FoundationValue::Null)
+                        | None => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptObjectSpecifier count must be a pointer",
+                            ))
+                        }
+                    }
+                }
+                let error = self.nsstring(
+                    "NSScriptObjectSpecifier evaluation unavailable in-process: no container object graph",
+                );
+                if let Some(
+                    FoundationObject::ScriptObjectSpecifier {
+                        evaluation_error: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(error);
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptObjectSpecifier: {:#x}> {{ key: {}, container: {}, descriptor: {} }}",
+                    receiver.0,
+                    key_text.as_deref().unwrap_or(
+                        if key.is_some()
+                            || key_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    ),
+                    if container_specifier.is_some()
+                        || container_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if descriptor.is_some()
+                        || descriptor_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptObjectSpecifier",
                 selector)),
         }
     }
