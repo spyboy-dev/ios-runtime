@@ -1083,7 +1083,30 @@ pub mod libsys_fn {
     pub const HOST_PAGE_SIZE: u32 = 1334;
     pub const CLOCK_GETCPUCLOCKID: u32 = 1335;
     pub const PTHREAD_GETCPUCLOCKID: u32 = 1336;
-    pub const LAST: u32 = 1336;
+    // Scheduling policy/priority past cpuclockid so
+    // no existing index moves: the sched_* family
+    // had no symbol alias and answered ENOSYS,
+    // while sched_yield already answers. Darwin
+    // policies are SCHED_OTHER 1, SCHED_RR 2, and
+    // SCHED_FIFO 4; the POSIX priority band is
+    // 15..=47 with 31 the normal user priority
+    // (the proc_info model), and Darwin's
+    // sched_get_priority_max/min answer that band
+    // without validating the policy argument.
+    // Policy and priority are guest-owned state
+    // starting at OTHER/31: setscheduler returns
+    // the previous policy, realtime policies need
+    // privilege uid 501 does not hold (EPERM),
+    // and no host scheduler is touched, so the
+    // stored pair is the contract guest code
+    // reads back, like the nice value.
+    pub const SCHED_GET_PRIORITY_MAX: u32 = 1337;
+    pub const SCHED_GET_PRIORITY_MIN: u32 = 1338;
+    pub const SCHED_GETSCHEDULER: u32 = 1339;
+    pub const SCHED_SETSCHEDULER: u32 = 1340;
+    pub const SCHED_GETPARAM: u32 = 1341;
+    pub const SCHED_SETPARAM: u32 = 1342;
+    pub const LAST: u32 = 1342;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1590,6 +1613,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_host_page_size" => f::HOST_PAGE_SIZE,
         "_clock_getcpuclockid" => f::CLOCK_GETCPUCLOCKID,
         "_pthread_getcpuclockid" => f::PTHREAD_GETCPUCLOCKID,
+        "_sched_get_priority_max" => f::SCHED_GET_PRIORITY_MAX,
+        "_sched_get_priority_min" => f::SCHED_GET_PRIORITY_MIN,
+        "_sched_getscheduler" => f::SCHED_GETSCHEDULER,
+        "_sched_setscheduler" => f::SCHED_SETSCHEDULER,
+        "_sched_getparam" => f::SCHED_GETPARAM,
+        "_sched_setparam" => f::SCHED_SETPARAM,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2471,6 +2500,11 @@ pub struct LibSysState {
     rand48_c: u64,
     /// seed48's static old-seed return buffer.
     rand48_seed_buf: u64,
+    /// Guest scheduling policy/priority (sched_*):
+    /// SCHED_OTHER (1) at the normal user priority
+    /// 31 until setscheduler/setparam move them.
+    sched_policy: i32,
+    sched_priority: i32,
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -2738,6 +2772,8 @@ impl LibSysState {
             rand48_a: 0x5deece66d,
             rand48_c: 0xb,
             rand48_seed_buf: 0,
+            sched_policy: 1,
+            sched_priority: 31,
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -13732,6 +13768,100 @@ fn call_libsys_fn_tail(
                 ret(gate, 0);
             }
         }
+        f::SCHED_GET_PRIORITY_MAX => ret_i64(gate, 47),
+        f::SCHED_GET_PRIORITY_MIN => ret_i64(gate, 15),
+        f::SCHED_GETSCHEDULER | f::SCHED_SETSCHEDULER | f::SCHED_GETPARAM
+        | f::SCHED_SETPARAM => {
+            // pid 0/self is the guest, pid 1 exists
+            // but is not the guest's to move, any
+            // other pid is ESRCH. sched_param's
+            // first field is sched_priority (i32).
+            let mut state = cell.borrow_mut();
+            let pid = x[0] as i32;
+            let self_pid = std::process::id() as i32;
+            let own = pid == 0 || pid == self_pid;
+            let result: Result<i64, i32> = match index {
+                f::SCHED_GETSCHEDULER => {
+                    if own {
+                        Ok(i64::from(state.libsys.sched_policy))
+                    } else if pid == 1 {
+                        Ok(1)
+                    } else {
+                        Err(ESRCH)
+                    }
+                }
+                f::SCHED_GETPARAM => {
+                    if x[1] == 0 {
+                        Err(EFAULT)
+                    } else if own || pid == 1 {
+                        let prio = if own {
+                            state.libsys.sched_priority
+                        } else {
+                            31
+                        };
+                        put_bytes(core, x[1], &prio.to_le_bytes());
+                        Ok(0)
+                    } else {
+                        Err(ESRCH)
+                    }
+                }
+                f::SCHED_SETPARAM => {
+                    if x[1] == 0 {
+                        Err(EFAULT)
+                    } else if pid == 1 {
+                        Err(EPERM)
+                    } else if !own {
+                        Err(ESRCH)
+                    } else {
+                        let b = guest_bytes(core, x[1], 4);
+                        let prio = i32::from_le_bytes(
+                            b.try_into().unwrap_or([0; 4]),
+                        );
+                        if (15..=47).contains(&prio) {
+                            state.libsys.sched_priority = prio;
+                            Ok(0)
+                        } else {
+                            Err(EINVAL)
+                        }
+                    }
+                }
+                _ => {
+                    // setscheduler(pid, policy, param)
+                    // returns the previous policy.
+                    let policy = x[1] as i32;
+                    if pid == 1 {
+                        Err(EPERM)
+                    } else if !own {
+                        Err(ESRCH)
+                    } else if ![1, 2, 4].contains(&policy) {
+                        Err(EINVAL)
+                    } else if x[2] == 0 {
+                        Err(EFAULT)
+                    } else {
+                        let b = guest_bytes(core, x[2], 4);
+                        let prio = i32::from_le_bytes(
+                            b.try_into().unwrap_or([0; 4]),
+                        );
+                        if !(15..=47).contains(&prio) {
+                            Err(EINVAL)
+                        } else if policy != 1 {
+                            // Realtime RR/FIFO needs
+                            // privilege uid 501 lacks.
+                            Err(EPERM)
+                        } else {
+                            let prev = state.libsys.sched_policy;
+                            state.libsys.sched_policy = policy;
+                            state.libsys.sched_priority = prio;
+                            Ok(i64::from(prev))
+                        }
+                    }
+                }
+            };
+            match result {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -22570,5 +22700,145 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn sched_priority_scheduler_symbols_and_guest_round_trip() {
+        for (symbol, index) in [
+            ("_sched_get_priority_max", libsys_fn::SCHED_GET_PRIORITY_MAX),
+            ("_sched_get_priority_min", libsys_fn::SCHED_GET_PRIORITY_MIN),
+            ("_sched_getscheduler", libsys_fn::SCHED_GETSCHEDULER),
+            ("_sched_setscheduler", libsys_fn::SCHED_SETSCHEDULER),
+            ("_sched_getparam", libsys_fn::SCHED_GETPARAM),
+            ("_sched_setparam", libsys_fn::SCHED_SETPARAM),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        // Neighbors stay ENOSYS, never guessed.
+        for name in ["sched_rr_get_interval", "pthread_getschedparam"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let param = core.data_alloc(4, 4);
+        let prio_at = |core: &BridgeCore| -> i32 {
+            let b = guest_bytes(core, param, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+
+        // Darwin band 15..=47, policy unvalidated.
+        for policy in [1u64, 2, 4, 99] {
+            assert_eq!(
+                call(&mut core, libsys_fn::SCHED_GET_PRIORITY_MAX, [policy, 0, 0, 0, 0, 0, 0, 0, 0]),
+                47
+            );
+            assert_eq!(
+                call(&mut core, libsys_fn::SCHED_GET_PRIORITY_MIN, [policy, 0, 0, 0, 0, 0, 0, 0, 0]),
+                15
+            );
+        }
+        // Default OTHER/31 for self and pid 1.
+        assert_eq!(call(&mut core, libsys_fn::SCHED_GETSCHEDULER, [0; 9]), 1);
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETSCHEDULER, [1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETPARAM, [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(prio_at(&core), 31);
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETSCHEDULER, [999_999, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ESRCH);
+
+        // setparam moves priority inside the band only.
+        core.write_bytes(param, &40i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_SETPARAM, [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETPARAM, [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(prio_at(&core), 40);
+        for bad in [14i32, 48] {
+            core.write_bytes(param, &bad.to_le_bytes()).unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::SCHED_SETPARAM, [0, param, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_SETPARAM, [1, param, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETPARAM, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // setscheduler OTHER returns previous policy
+        // and stores priority; RR/FIFO are EPERM and
+        // change nothing; unknown policy is EINVAL.
+        core.write_bytes(param, &20i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_SETSCHEDULER, [0, 1, param, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_GETPARAM, [0, param, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(prio_at(&core), 20);
+        for policy in [2u64, 4] {
+            core.write_bytes(param, &47i32.to_le_bytes()).unwrap();
+            assert_eq!(
+                call(&mut core, libsys_fn::SCHED_SETSCHEDULER, [0, policy, param, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EPERM);
+        }
+        assert_eq!(call(&mut core, libsys_fn::SCHED_GETSCHEDULER, [0; 9]), 1);
+        core.write_bytes(param, &31i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_SETSCHEDULER, [0, 3, param, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::SCHED_SETSCHEDULER, [0, 1, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
     }
 }
