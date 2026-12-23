@@ -33369,4 +33369,151 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::INET_NETOF,
                         [made, 0, 0, 0, 0, 0, 0, 0, 0]), net);
     }
+
+    #[test]
+    fn legacy_strings_family_guest_round_trip() {
+        for (name, index) in [
+            ("_index", libsys_fn::INDEX),
+            ("_rindex", libsys_fn::RINDEX),
+            ("_strcasecmp", libsys_fn::STRCASECMP),
+            ("_strcasecmp_l", libsys_fn::STRCASECMP),
+            ("_bcopy", libsys_fn::BCOPY),
+            ("_bcmp", libsys_fn::BCMP),
+            ("_swab", libsys_fn::SWAB),
+            ("_memccpy", libsys_fn::MEMCCPY),
+            ("_stpncpy", libsys_fn::STPNCPY),
+            ("_strsep", libsys_fn::STRSEP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::STRSEP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // index/rindex find first/last, the NUL, and
+        // answer NULL on a miss.
+        let s = write_cstr(&mut core, "abca");
+        assert_eq!(call(&mut core, libsys_fn::INDEX,
+                        [s, b'c' as u64, 0, 0, 0, 0, 0, 0, 0]), s + 2);
+        assert_eq!(call(&mut core, libsys_fn::INDEX,
+                        [s, b'a' as u64, 0, 0, 0, 0, 0, 0, 0]), s);
+        assert_eq!(call(&mut core, libsys_fn::RINDEX,
+                        [s, b'a' as u64, 0, 0, 0, 0, 0, 0, 0]), s + 3);
+        assert_eq!(call(&mut core, libsys_fn::INDEX,
+                        [s, 0, 0, 0, 0, 0, 0, 0, 0]), s + 4);
+        assert_eq!(call(&mut core, libsys_fn::RINDEX,
+                        [s, 0, 0, 0, 0, 0, 0, 0, 0]), s + 4);
+        assert_eq!(call(&mut core, libsys_fn::INDEX,
+                        [s, b'z' as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // strcasecmp folds ASCII case, sign follows the
+        // first differing folded byte.
+        let abc = write_cstr(&mut core, "AbC");
+        let abc2 = write_cstr(&mut core, "aBc");
+        let abd = write_cstr(&mut core, "ABD");
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core, libsys_fn::STRCASECMP,
+                        [abc, abc2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::STRCASECMP,
+                        [abc, abd, 0, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::STRCASECMP,
+                        [abd, abc, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::STRCASECMP,
+                        [empty, abc, 0, 0, 0, 0, 0, 0, 0]),
+                   (-97i64) as u64);
+        // bcopy(src, dst, n) reversed vs memcpy, overlap
+        // safe; bcmp 0 when equal.
+        let src = write_raw(&mut core, b"xyz\0");
+        let dst = core.data_alloc(8, 1);
+        core.write_bytes(dst, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::BCOPY,
+                        [src, dst, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(), b"xyz\0####");
+        let over = write_raw(&mut core, b"abcdef\0");
+        call(&mut core, libsys_fn::BCOPY,
+             [over, over + 2, 4, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(over, 7).unwrap(), b"ababcd\0");
+        let ab = write_raw(&mut core, b"ab");
+        let ac = write_raw(&mut core, b"ac");
+        assert_eq!(call(&mut core, libsys_fn::BCMP,
+                        [ab, ab, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::BCMP,
+                        [ab, ac, 2, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::BCMP,
+                        [ab, ac, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // swab swaps pairs; odd trailing byte untouched,
+        // n <= 0 copies nothing.
+        let sw_src = write_raw(&mut core, b"ABCDEFG");
+        let sw_dst = core.data_alloc(8, 1);
+        core.write_bytes(sw_dst, b"########").unwrap();
+        call(&mut core, libsys_fn::SWAB,
+             [sw_src, sw_dst, 7, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(sw_dst, 8).unwrap(), b"BADCFE##");
+        call(&mut core, libsys_fn::SWAB,
+             [sw_src, sw_dst, u64::MAX, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(sw_dst, 8).unwrap(), b"BADCFE##");
+        // memccpy stops after the stop byte or answers
+        // NULL after copying all n.
+        let mc_src = write_raw(&mut core, b"abxcd");
+        let mc_dst = core.data_alloc(8, 1);
+        core.write_bytes(mc_dst, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MEMCCPY,
+                        [mc_dst, mc_src, b'x' as u64, 5, 0, 0, 0, 0, 0]),
+                   mc_dst + 3);
+        assert_eq!(core.read_bytes(mc_dst, 8).unwrap(), b"abx#####");
+        assert_eq!(call(&mut core, libsys_fn::MEMCCPY,
+                        [mc_dst, mc_src, b'z' as u64, 3, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(mc_dst, 8).unwrap(), b"abx#####");
+        // stpncpy pads to n and answers the NUL, or
+        // dst + n when the source fills the span.
+        let st_src = write_cstr(&mut core, "ab");
+        let st_dst = core.data_alloc(8, 1);
+        core.write_bytes(st_dst, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::STPNCPY,
+                        [st_dst, st_src, 6, 0, 0, 0, 0, 0, 0]),
+                   st_dst + 2);
+        assert_eq!(core.read_bytes(st_dst, 8).unwrap(),
+                   b"ab\0\0\0\0##");
+        let long = write_cstr(&mut core, "abcdef");
+        core.write_bytes(st_dst, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::STPNCPY,
+                        [st_dst, long, 3, 0, 0, 0, 0, 0, 0]),
+                   st_dst + 3);
+        assert_eq!(core.read_bytes(st_dst, 8).unwrap(), b"abc#####");
+        // strsep keeps empty fields and ends with
+        // *stringp NULL; NULL input answers NULL.
+        let buf = write_cstr(&mut core, "a,,b;c");
+        let slot = core.data_alloc(8, 8);
+        core.write_u64(slot, buf);
+        let delims = write_cstr(&mut core, ",;");
+        let mut tokens = Vec::new();
+        loop {
+            let tok = call(&mut core, libsys_fn::STRSEP,
+                           [slot, delims, 0, 0, 0, 0, 0, 0, 0]);
+            if tok == 0 {
+                break;
+            }
+            tokens.push(core.read_cstr(tok).unwrap());
+        }
+        assert_eq!(tokens, ["a", "", "b", "c"]);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(call(&mut core, libsys_fn::STRSEP,
+                        [slot, delims, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let whole = write_cstr(&mut core, "abc");
+        core.write_u64(slot, whole);
+        let no_delim = write_cstr(&mut core, "");
+        let tok = call(&mut core, libsys_fn::STRSEP,
+                       [slot, no_delim, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_cstr(tok).unwrap(), "abc");
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+    }
 }
