@@ -713,7 +713,15 @@ pub mod libsys_fn {
     pub const SETSID: u32 = 1242;
     pub const GETPGID: u32 = 1243;
     pub const GETSID: u32 = 1244;
-    pub const LAST: u32 = 1244;
+    // Interval timers (syscalls.master setitimer 83,
+    // getitimer 86) past the process groups so no
+    // existing index moves: both had no symbol alias
+    // and answered ENOSYS on the svc route, despite
+    // the clock-injected ItimerCore existing host-side
+    // in darwin-kernel.
+    pub const SETITIMER: u32 = 1245;
+    pub const GETITIMER: u32 = 1246;
+    pub const LAST: u32 = 1246;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -823,6 +831,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setsid" => f::SETSID,
         "_getpgid" => f::GETPGID,
         "_getsid" => f::GETSID,
+        "_setitimer" => f::SETITIMER,
+        "_getitimer" => f::GETITIMER,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -1850,6 +1860,20 @@ pub struct LibSysState {
     /// guest identity 501 is not the superuser).
     session_table: darwin_kernel::round10::SessionTable10,
     guest_groups: Vec<u32>,
+    /// Interval timers (setitimer/getitimer): the
+    /// darwin-kernel ItimerCore driven by the session
+    /// mach clock, so all three selectors track the
+    /// same monotonic elapsed time the guest reads
+    /// through clock_gettime(CLOCK_MONOTONIC). Expiry
+    /// is polled at each itimer call and reschedules
+    /// or disarms truthfully, but the due signal
+    /// (SIGALRM/SIGVTALRM/SIGPROF) is not delivered:
+    /// signal/sigaction on this bridge record no
+    /// handler to run, so there is no delivery model
+    /// to fire into. A guest polling getitimer sees
+    /// the real countdown; a guest waiting only for
+    /// the signal waits forever, stated plainly.
+    itimers: darwin_kernel::itimer::ItimerCore,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -2103,6 +2127,7 @@ impl LibSysState {
             guest_groups: darwin_kernel::round2::Identity::default()
                 .groups
                 .to_vec(),
+            itimers: darwin_kernel::itimer::ItimerCore::new(),
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -5004,6 +5029,102 @@ fn procgroup_guest(
             .setsid10(self_pid)
             .map(|sid| sid as i64)
             .map_err(errno_of_kernel),
+        _ => Err(ENOSYS),
+    }
+}
+
+/// Interval timers: setitimer (83), getitimer (86),
+/// over the darwin-kernel ItimerCore on the session
+/// mach clock. `struct itimerval` is interval then
+/// value, each an arm64 timeval (i64 sec, i32 usec,
+/// i32 padding), 32 bytes; padding is ignored on the
+/// way in and zeroed on the way out. Selector is
+/// unsigned (REAL 0, VIRTUAL 1, PROF 2; a negative
+/// int is EINVAL) and checked before any copy, so
+/// getitimer(bad, NULL) is EINVAL, not EFAULT.
+/// setitimer keeps XNU copy order through the core:
+/// copy new in (fault EFAULT, old untouched), copy
+/// old out (fault EFAULT, timer unchanged), validate
+/// (tv_sec 0..=100_000_000, tv_usec 0..<1_000_000;
+/// invalid EINVAL, timer unchanged, old already
+/// returned), then arm; a zero it_value disarms and
+/// a NULL new value is a pure query. Expiry is
+/// polled here first so the old/remaining value is
+/// truthful past a deadline: one-shots disarm,
+/// periodic timers reschedule past missed periods.
+/// Honest limits: VIRTUAL and PROF track the same
+/// monotonic clock as REAL, not guest CPU time, and
+/// the due signal is never delivered (no handler
+/// model on this bridge; see the state field), so
+/// only the countdown and rescheduling are real.
+fn itimer_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::itimer::{ItimerError, Itimerval, ITIMERVAL_SIZE};
+    use libsys_fn as f;
+    fn errno_of(e: ItimerError) -> i32 {
+        match e {
+            ItimerError::Invalid => EINVAL,
+            ItimerError::Fault => EFAULT,
+        }
+    }
+    let now_us = state.libsys.clock.elapsed_ns() / 1_000;
+    // Collect due timers so snapshots past a deadline
+    // show the rescheduled/disarmed state. The due
+    // signal numbers are dropped: nothing here can
+    // deliver them (documented above).
+    let _due = state.libsys.itimers.poll(now_us);
+    let which = x[0] as u32;
+    match index {
+        f::GETITIMER => {
+            let out = x[1];
+            let copy_out = (out != 0).then(|| {
+                |value: Itimerval| {
+                    core.write_bytes(out, &value.to_bytes())
+                        .map_err(|_| ItimerError::Fault)
+                }
+            });
+            state
+                .libsys
+                .itimers
+                .getitimer_opt(which, now_us, copy_out)
+                .map(|()| 0)
+                .map_err(errno_of)
+        }
+        f::SETITIMER => {
+            // Pre-read the new value without returning
+            // early: the core still checks the selector
+            // first, so a bad selector with a bad new
+            // pointer is EINVAL, and only then does the
+            // stored copy-in result fault.
+            let new_bytes = (x[1] != 0)
+                .then(|| guest_bytes(core, x[1], ITIMERVAL_SIZE));
+            let copy_in = new_bytes.map(|bytes| {
+                move || {
+                    let raw: [u8; ITIMERVAL_SIZE] = bytes
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| ItimerError::Fault)?;
+                    Ok(Itimerval::from_bytes(&raw))
+                }
+            });
+            let old = x[2];
+            let copy_out = (old != 0).then(|| {
+                |value: Itimerval| {
+                    core.write_bytes(old, &value.to_bytes())
+                        .map_err(|_| ItimerError::Fault)
+                }
+            });
+            state
+                .libsys
+                .itimers
+                .setitimer(which, now_us, copy_in, copy_out)
+                .map(|()| 0)
+                .map_err(errno_of)
+        }
         _ => Err(ENOSYS),
     }
 }
@@ -11066,6 +11187,13 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::SETITIMER | f::GETITIMER => {
+            let mut state = cell.borrow_mut();
+            match itimer_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -16725,6 +16853,251 @@ mod tests {
             call(&mut core, libsys_fn::GETGROUPS, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
             3
         );
+    }
+
+    #[test]
+    fn itimer_family_symbols_and_guest_round_trip() {
+        // setitimer/getitimer (83/86) had no alias and
+        // answered ENOSYS; both now resolve inside the
+        // libSystem range.
+        for (symbol, index) in [
+            ("_setitimer", libsys_fn::SETITIMER),
+            ("_getitimer", libsys_fn::GETITIMER),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Deliberately still ENOSYS, never guessed.
+        for name in ["kevent64", "mach_vm_map", "getattrlistat", "fstatat64"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // itimerval helpers: interval then value, each
+        // (i64 sec, i32 usec, i32 padding).
+        let put_ival = |core: &mut BridgeCore,
+                        addr: u64,
+                        interval: (i64, i32),
+                        value: (i64, i32),
+                        padding: i32| {
+            let mut b = [0u8; 32];
+            b[0..8].copy_from_slice(&interval.0.to_le_bytes());
+            b[8..12].copy_from_slice(&interval.1.to_le_bytes());
+            b[12..16].copy_from_slice(&padding.to_le_bytes());
+            b[16..24].copy_from_slice(&value.0.to_le_bytes());
+            b[24..28].copy_from_slice(&value.1.to_le_bytes());
+            b[28..32].copy_from_slice(&padding.to_le_bytes());
+            put_bytes(core, addr, &b);
+        };
+        let get_ival = |core: &BridgeCore, addr: u64| -> ((i64, i32), (i64, i32)) {
+            let b = guest_bytes(core, addr, 32);
+            assert_eq!(b.len(), 32);
+            assert_eq!(&b[12..16], &[0, 0, 0, 0], "interval padding zeroed");
+            assert_eq!(&b[28..32], &[0, 0, 0, 0], "value padding zeroed");
+            (
+                (
+                    i64::from_le_bytes(b[0..8].try_into().unwrap()),
+                    i32::from_le_bytes(b[8..12].try_into().unwrap()),
+                ),
+                (
+                    i64::from_le_bytes(b[16..24].try_into().unwrap()),
+                    i32::from_le_bytes(b[24..28].try_into().unwrap()),
+                ),
+            )
+        };
+        let buf = core.data_alloc(256, 8);
+        let (new, old, out) = (buf, buf + 64, buf + 128);
+        const REAL: u64 = 0;
+        const VIRTUAL: u64 = 1;
+        const PROF: u64 = 2;
+
+        // Fresh timers read back disarmed and zero.
+        for which in [REAL, VIRTUAL, PROF] {
+            assert_eq!(
+                call(&mut core, libsys_fn::GETITIMER, [which, out, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(get_ival(&core, out), ((0, 0), (0, 0)));
+        }
+        // Selector checked before any copy: bad and
+        // negative selectors are EINVAL even with a
+        // NULL out pointer; a good selector with NULL
+        // is EFAULT.
+        for which in [3u64, u64::MAX] {
+            assert_eq!(
+                call(&mut core, libsys_fn::GETITIMER, [which, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::SETITIMER,
+                    [which, new, old, 0, 0, 0, 0, 0, 0]
+                ),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [REAL, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // Arm REAL: interval 2.5s, value 5.25s, padding
+        // garbage ignored. Old value is the disarmed
+        // zero; getitimer shows the exact interval and
+        // a remaining value just under 5.25s.
+        put_ival(&mut core, new, (2, 500_000), (5, 250_000), -1);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [REAL, new, old, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(get_ival(&core, old), ((0, 0), (0, 0)));
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [REAL, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let (interval, value) = get_ival(&core, out);
+        assert_eq!(interval, (2, 500_000));
+        let remaining_us = value.0 * 1_000_000 + value.1 as i64;
+        assert!(
+            (5_000_000..=5_250_000).contains(&remaining_us),
+            "remaining {remaining_us}us"
+        );
+        // NULL new value is a pure query: old returned,
+        // timer not disarmed.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [REAL, 0, old, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(get_ival(&core, old).0, (2, 500_000));
+        assert!(get_ival(&core, old).1 .0 >= 5);
+        // Invalid new value (usec at the bound) is
+        // EINVAL, old already returned, timer unchanged.
+        put_ival(&mut core, new, (9, 0), (9, 1_000_000), 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [REAL, new, old, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(get_ival(&core, old).0, (2, 500_000));
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [REAL, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_ival(&core, out).0, (2, 500_000));
+        // Unmapped new pointer faults before the old
+        // buffer is touched: sentinel survives.
+        put_bytes(&mut core, old, &[0x5a; 32]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [REAL, 0xdead_0000, old, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(guest_bytes(&core, old, 32), vec![0x5a; 32]);
+
+        // Expiry past the deadline reschedules the
+        // periodic timer: armed 5.25s with a 2.5s
+        // interval, advancing the session clock 6s
+        // leaves roughly 1.75s to the next period, not
+        // a stale zero. (Signal delivery is the
+        // documented limit; the state is real.)
+        cell.borrow_mut()
+            .libsys
+            .clock
+            .advance_virtual_ns(6_000_000_000);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [REAL, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let (interval, value) = get_ival(&core, out);
+        assert_eq!(interval, (2, 500_000));
+        let remaining_us = value.0 * 1_000_000 + value.1 as i64;
+        assert!(
+            (1_500_000..=1_750_000).contains(&remaining_us),
+            "rescheduled remaining {remaining_us}us"
+        );
+        // One-shot VIRTUAL disarms at expiry.
+        put_ival(&mut core, new, (0, 0), (1, 0), 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [VIRTUAL, new, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        cell.borrow_mut()
+            .libsys
+            .clock
+            .advance_virtual_ns(2_000_000_000);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETITIMER,
+                [VIRTUAL, out, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(get_ival(&core, out), ((0, 0), (0, 0)));
+        // Zero it_value disarms REAL whatever the
+        // interval says.
+        put_ival(&mut core, new, (7, 0), (0, 0), 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETITIMER,
+                [REAL, new, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [REAL, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_ival(&core, out).1, (0, 0));
     }
 
 }
