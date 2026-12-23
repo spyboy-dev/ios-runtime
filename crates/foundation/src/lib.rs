@@ -17679,6 +17679,135 @@ mod tests {
         assert_eq!(domain_of(err), "NSInvalidArgumentException");
     }
     #[test]
+    fn url_protection_space_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLProtectionSpace";
+        let ov = FoundationValue::Object;
+        let host = rt.nsstring("example.com");
+        let https = rt.nsstring("https");
+        let realm = rt.nsstring("gate-realm");
+        let basic = rt.nsstring("NSURLAuthenticationMethodHTTPBasic");
+        let space = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            space, &[ov(host), FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)]).unwrap();
+        assert_eq!(rt.class_name_of(space).unwrap(), cls);
+        let value = rt.send_message(cls, "host", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "example.com");
+        assert_eq!(rt.send_message(cls, "port", space, &[]).unwrap(),
+            FoundationValue::Int(443));
+        let value = rt.send_message(cls, "protocol", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "https");
+        let value = rt.send_message(cls, "realm", space, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-realm");
+        let value = rt.send_message(cls, "authenticationMethod", space, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(),
+            "NSURLAuthenticationMethodHTTPBasic");
+        assert_eq!(rt.send_message(cls, "isProxy", space, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "proxyType", space, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely", space, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "serverTrust", space, &[]).unwrap(),
+            FoundationValue::Null);
+        let names = rt.send_message(cls, "distinguishedNames", space, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", names, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Copy distinct and equal, same hash; description
+        // names class, host, port and protocol.
+        let copy = rt.send_message(cls, "copy", space, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, space);
+        assert_eq!(rt.send_message(cls, "isEqual:", space, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", space, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", space, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLProtectionSpace"));
+        assert!(text.contains("example.com"));
+        assert!(text.contains("port: 443"));
+        // Proxy form: protocol nil, proxyType held,
+        // isProxy YES, nil realm is no realm, https
+        // proxy receives credentials securely, http
+        // direct space does not.
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithProxyHost:port:type:realm:authenticationMethod:",
+            proxy, &[ov(host), FoundationValue::Int(8080), ov(https),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isProxy", proxy, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "protocol", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        let value = rt.send_message(cls, "proxyType", proxy, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "https");
+        assert_eq!(rt.send_message(cls, "realm", proxy, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely", proxy, &[])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", space, &[ov(proxy)]).unwrap(),
+            FoundationValue::Bool(false));
+        let http = rt.nsstring("http");
+        let plain_http = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithHost:port:protocol:realm:authenticationMethod:",
+            plain_http, &[ov(host), FoundationValue::Int(80), ov(http),
+                FoundationValue::Null, ov(basic)]).unwrap();
+        assert_eq!(rt.send_message(cls, "receivesCredentialSecurely",
+            plain_http, &[]).unwrap(), FoundationValue::Bool(false));
+        // Plain init: empty host/protocol/method, port 0,
+        // nil realm, not a proxy.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "port", plain, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isProxy", plain, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "realm", plain, &[]).unwrap(),
+            FoundationValue::Null);
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_string = rt.alloc(FoundationObject::Array(Vec::new()));
+        for args in [
+            vec![FoundationValue::Null, FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(not_string), FoundationValue::Int(443), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(-1), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(65536), ov(https),
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), FoundationValue::Null,
+                ov(realm), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), ov(https),
+                ov(not_string), ov(basic)],
+            vec![ov(host), FoundationValue::Int(443), ov(https),
+                ov(realm), FoundationValue::Null],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithHost:port:protocol:realm:authenticationMethod:",
+                bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let bad = rt.alloc_default(cls).unwrap();
+        let err = rt.send_message(cls,
+            "initWithProxyHost:port:type:realm:authenticationMethod:",
+            bad, &[ov(host), FoundationValue::Int(8080),
+                ov(not_string), FoundationValue::Null, ov(basic)])
+            .unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
     fn http_url_response_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSHTTPURLResponse";

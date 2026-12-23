@@ -5511,6 +5511,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("receivesCredentialSecurely", "c@:"),
             ("serverTrust", "^{__SecTrust=}@:"),
             ("distinguishedNames", "@@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLAuthenticationChallenge", &[
             ("initWithProtectionSpace:proposedCredential:previousFailureCount:failureResponse:error:sender:", "@@:@ @q@@@"),
@@ -54380,6 +54386,70 @@ impl FoundationRuntime {
         }
     }
 
+    fn protection_space_string(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        selector: &str,
+        what: &str,
+    ) -> Result<String, FoundationError> {
+        let id = a_opt_obj(args, index).ok_or_else(|| {
+            provider_invalid(&format!(
+                "NSURLProtectionSpace {what} must be an NSString"
+            ))
+        })?;
+        self.string_of(id, selector).map_err(|_| {
+            provider_invalid(&format!(
+                "NSURLProtectionSpace {what} must be an NSString"
+            ))
+        })
+    }
+
+    fn protection_space_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+        proxy: bool,
+    ) -> Result<UrlProtectionSpaceState, FoundationError> {
+        // Gate widening 98. Host, port, protocol or
+        // proxy type, realm and authentication method
+        // are real values held in-process. A nil or
+        // non-string host, protocol, proxy type or
+        // authentication method, a non-string realm,
+        // or a port outside 0-65535 raises
+        // NSInvalidArgumentException; nothing is
+        // coerced. A nil realm is no realm.
+        let host = self.protection_space_string(args, 0, selector, "host")?;
+        let port = a_int(args, 1, selector)?;
+        if !(0..=65535).contains(&port) {
+            return Err(provider_invalid(
+                "NSURLProtectionSpace port is not a valid port",
+            ));
+        }
+        let kind = self.protection_space_string(
+            args,
+            2,
+            selector,
+            if proxy { "proxy type" } else { "protocol" },
+        )?;
+        let realm = match a_opt_obj(args, 3) {
+            Some(_) => Some(
+                self.protection_space_string(args, 3, selector, "realm")?,
+            ),
+            None => None,
+        };
+        let method =
+            self.protection_space_string(args, 4, selector, "authenticationMethod")?;
+        Ok(UrlProtectionSpaceState {
+            host,
+            port,
+            protocol: if proxy { String::new() } else { kind.clone() },
+            realm,
+            method,
+            proxy_type: if proxy { Some(kind) } else { None },
+        })
+    }
+
     fn protection_space_send(
         &mut self,
         selector: &str,
@@ -54391,43 +54461,18 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLProtectionSpace")),
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithHost:port:protocol:realm:authenticationMethod:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let port = a_int(args, 1, selector)?;
-                let protocol = self.string_of(a_obj(args, 2, selector)?, selector)?;
-                let realm = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let method = self.string_of(a_obj(args, 4, selector)?, selector)?;
+                let next = self.protection_space_state(args, selector, false)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlProtectionSpace(UrlProtectionSpaceState {
-                        host,
-                        port,
-                        protocol,
-                        realm,
-                        method,
-                        proxy_type: None,
-                    });
+                    *slot = FoundationObject::UrlProtectionSpace(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithProxyHost:port:type:realm:authenticationMethod:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let port = a_int(args, 1, selector)?;
-                let proxy_type = self.string_of(a_obj(args, 2, selector)?, selector)?;
-                let realm = a_opt_obj(args, 3)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
-                let method = self.string_of(a_obj(args, 4, selector)?, selector)?;
+                let next = self.protection_space_state(args, selector, true)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlProtectionSpace(UrlProtectionSpaceState {
-                        host,
-                        port,
-                        protocol: String::new(),
-                        realm,
-                        method,
-                        proxy_type: Some(proxy_type),
-                    });
+                    *slot = FoundationObject::UrlProtectionSpace(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
@@ -54444,13 +54489,58 @@ impl FoundationRuntime {
             }
             "isProxy" => Ok(FoundationValue::Bool(state.proxy_type.is_some())),
             "proxyType" => Ok(opt_string_value(self, state.proxy_type)),
-            "receivesCredentialSecurely" => {
-                Ok(FoundationValue::Bool(state.protocol == "https"))
-            }
+            // Secure only over https (direct or proxy);
+            // plain http/ftp/socks spaces are not.
+            "receivesCredentialSecurely" => Ok(FoundationValue::Bool(
+                state.protocol == "https"
+                    || state.proxy_type.as_deref() == Some("https"),
+            )),
+            // No SecTrust model: serverTrust is nil and
+            // distinguishedNames is a fresh empty array.
             "serverTrust" => Ok(FoundationValue::Null),
             "distinguishedNames" => {
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new()))))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlProtectionSpace(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [
+                    state.host.as_str(),
+                    state.protocol.as_str(),
+                    state.realm.as_deref().unwrap_or(""),
+                    state.method.as_str(),
+                    state.proxy_type.as_deref().unwrap_or(""),
+                ] {
+                    for byte in part.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                    hash = (hash ^ 0xff).wrapping_mul(1099511628211);
+                }
+                hash = (hash ^ state.port).wrapping_mul(1099511628211);
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlProtectionSpace(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLProtectionSpace: {:#x}> {{ host: {}, port: {}, protocol: {}, realm: {}, authenticationMethod: {}, isProxy: {} }}",
+                receiver.0,
+                state.host,
+                state.port,
+                if state.proxy_type.is_some() { "(null)".to_string() } else { state.protocol.clone() },
+                state.realm.as_deref().unwrap_or("(null)"),
+                state.method,
+                state.proxy_type.is_some()
+            )))),
             _ => Err(no_method("NSURLProtectionSpace", selector)),
         }
     }

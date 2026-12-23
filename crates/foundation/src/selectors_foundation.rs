@@ -3422,6 +3422,7 @@ impl FoundationRuntime {
             | "NSHTTPURLResponse"
             | "NSCachedURLResponse"
             | "NSURLCredential"
+            | "NSURLProtectionSpace"
         ) {
             return None;
         }
@@ -3506,6 +3507,7 @@ impl FoundationRuntime {
             | "NSHTTPURLResponse"
             | "NSCachedURLResponse"
             | "NSURLCredential"
+            | "NSURLProtectionSpace"
         ) {
             return None;
         }
