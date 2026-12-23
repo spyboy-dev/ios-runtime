@@ -26039,12 +26039,56 @@ fn run_layout_cycle(
     }
 }
 
+/// Recursive layer-tree facts for TAPDIAG, capped: name,
+/// frame, hidden/opacity, text paint (string, size, color)
+/// and contents presence. SwiftUI content renders through
+/// this tree, so a missing Button shows here as an absent
+/// text layer, a zero frame, or a hidden/transparent one.
+fn layer_diag(layer: &coreanimation::CALayer, depth: usize, out: &mut Vec<String>) {
+    if out.len() >= 96 {
+        return;
+    }
+    let text = layer.text.as_ref().map(|t| {
+        format!(
+            " text={:?} font={:.0} rgba=({:.2},{:.2},{:.2},{:.2})",
+            t.string, t.font_size, t.color.r, t.color.g, t.color.b, t.color.a
+        )
+    });
+    out.push(format!(
+        "{}{:?} id={} frame={:.0},{:.0},{:.0}x{:.0} pos={:.0},{:.0} anchor={:.2},{:.2} hidden={} opacity={:.2} contents={} sublayers={}{}",
+        "  ".repeat(depth),
+        layer.name,
+        layer.id.0,
+        layer.frame.x(),
+        layer.frame.y(),
+        layer.frame.width(),
+        layer.frame.height(),
+        layer.position.x,
+        layer.position.y,
+        layer.anchor_point.x,
+        layer.anchor_point.y,
+        layer.hidden,
+        layer.opacity,
+        layer.contents.is_some(),
+        layer.sublayers.len(),
+        text.unwrap_or_default()
+    ));
+    for sub in &layer.sublayers {
+        layer_diag(sub, depth + 1, out);
+    }
+}
+
 fn prepare_guest_draw(
     cell: &HleCell,
     core: &mut BridgeCore,
     window_handle: u64,
 ) {
     let mut skipped_cached = 0usize;
+    // Per-view rejection reasons for TAPDIAG: targets=0 alone
+    // cannot tell a hosting view with no guest drawRect:
+    // (layer/graph rendering, expected) from a lost guest
+    // mapping or a zero frame (real defects).
+    let mut reasons: Vec<String> = Vec::new();
     let targets: Vec<(u64, uikit::ViewId, f32, f32)> = {
         let state = cell.borrow();
         let backing = uikit::ViewId(window_handle as u32);
@@ -26062,11 +26106,16 @@ fn prepare_guest_draw(
                 .find(|(_, h)| **h == id.0 as u64)
                 .map(|(addr, _)| *addr)
             else {
+                reasons.push(format!(
+                    "view{}:{}:no-guest-addr frame={:.0}x{:.0}",
+                    id.0, view.class_name, view.frame.width(), view.frame.height()
+                ));
                 continue;
             };
             let ext = state.uikit.view_ext(id);
             if ext.draw_cache.is_some() && !ext.needs_display {
                 skipped_cached += 1;
+                reasons.push(format!("view{}:{addr:#x}:cached", id.0));
                 continue;
             }
             // The guest UIKit dylib defines an empty
@@ -26074,10 +26123,11 @@ fn prepare_guest_draw(
             // overriding it draws custom content. A system
             // class definition means the host mirror renders
             // the view natively, so no draw cache is taken.
-            let implements = match core.resolve_receiver(addr) {
+            let (implements, why) = match core.resolve_receiver(addr) {
                 Ok(objc_runtime::direct::ResolvedReceiver::GuestObject { class, .. }) => {
-                    let mut current = Some(class);
+                    let mut current = Some(class.clone());
                     let mut app_draws = false;
+                    let mut defined_in = String::from("none");
                     while let Some(name) = current {
                         if core.guest_imp_in_class(&name, "drawRect:", false).is_some() {
                             app_draws = !matches!(
@@ -26090,20 +26140,52 @@ fn prepare_guest_draw(
                                     | "UIWindow"
                                     | "UIResponder"
                             );
+                            defined_in = name;
                             break;
                         }
                         current = core.superclass_name(&name).map(|s| s.to_string());
                     }
-                    app_draws
+                    (app_draws, format!("guest:{class} drawRect-in:{defined_in}"))
                 }
-                _ => false,
+                Ok(other) => (
+                    false,
+                    format!(
+                        "resolve:{}",
+                        match other {
+                            objc_runtime::direct::ResolvedReceiver::Class { name, .. } =>
+                                format!("Class({name})"),
+                            objc_runtime::direct::ResolvedReceiver::Object { class, .. } =>
+                                format!("Object({class})"),
+                            objc_runtime::direct::ResolvedReceiver::CFString { .. } =>
+                                "CFString".to_string(),
+                            objc_runtime::direct::ResolvedReceiver::GuestObject { .. } =>
+                                unreachable!(),
+                        }
+                    ),
+                ),
+                Err(e) => (false, format!("resolve-err:{e:?}")),
             };
+            let frame = frames.get(&id).copied().unwrap_or(view.frame);
             if !implements {
+                reasons.push(format!(
+                    "view{}:{addr:#x}:{why} frame={:.0},{:.0},{:.0}x{:.0} needs_display={} cache={}",
+                    id.0,
+                    frame.origin.x,
+                    frame.origin.y,
+                    frame.size.width,
+                    frame.size.height,
+                    ext.needs_display,
+                    ext.draw_cache.is_some()
+                ));
                 continue;
             }
-            let frame = frames.get(&id).copied().unwrap_or(view.frame);
             if frame.size.width > 0.0 && frame.size.height > 0.0 {
                 out.push((addr, id, frame.size.width, frame.size.height));
+            } else {
+                reasons.push(format!(
+                    "view{}:{addr:#x}:{why} zero-frame={:.0}x{:.0}",
+                    id.0, frame.size.width, frame.size.height
+                ));
             }
         }
         out
@@ -26117,12 +26199,13 @@ fn prepare_guest_draw(
         let call = DRAW_DIAG_CALLS.fetch_add(1, Ordering::Relaxed);
         if call < 8 || skipped_cached > 0 {
             tap_diag(format!(
-                "draw_probe call={call} targets={} skipped_cached={skipped_cached} target_sizes={:?}",
+                "draw_probe call={call} targets={} skipped_cached={skipped_cached} target_sizes={:?} reasons={:?}",
                 targets.len(),
                 targets
                     .iter()
                     .map(|(_, _, w, h)| format!("{w:.0}x{h:.0}"))
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>(),
+                reasons.iter().take(24).collect::<Vec<_>>()
             ));
         }
     }
@@ -30094,14 +30177,69 @@ impl RealAppSession {
         // draw target means graph/draw, not host hit-test.
         let stats = self.ui_stats();
         tap_diag(format!(
-            "button_probe warmup_done subviews={} host_buttons={} host_labels={:?} button_rects={:?} label_rects={:?} unknown_dispatches={}",
+            "button_probe warmup_done subviews={} host_buttons={} host_labels={:?} button_rects={:?} label_rects={:?} unknown_dispatches={} unknown_pairs={:?}",
             stats.subviews,
             stats.buttons,
             stats.label_texts,
             self.button_rects(),
             self.label_rects(),
-            self.bridge.core.unknown_dispatches.len()
+            self.bridge.core.unknown_dispatches.len(),
+            self.bridge.core.unknown_dispatches
         ));
+        // View + layer trees at first present: pinpoints a
+        // SwiftUI Button that never reaches the screen
+        // (absent node vs zero frame vs hidden layer) and
+        // where the rendered texts actually live.
+        {
+            let state = self.state.borrow();
+            let root = uikit::ViewId(self.window_handle as u32);
+            let mut views: Vec<String> = Vec::new();
+            let mut stack = vec![(root, 0usize)];
+            while let Some((id, depth)) = stack.pop() {
+                let Some(view) = state.uikit.views.get(&id) else {
+                    continue;
+                };
+                if views.len() < 64 {
+                    let guest = state
+                        .guest_views
+                        .iter()
+                        .find(|(_, h)| **h == id.0 as u64)
+                        .map(|(addr, _)| {
+                            let class = state
+                                .guest_object_classes
+                                .get(addr)
+                                .map(String::as_str)
+                                .unwrap_or("?");
+                            format!("{addr:#x}:{class}")
+                        })
+                        .unwrap_or_else(|| "host-only".to_string());
+                    views.push(format!(
+                        "{}view{} {} guest={} frame={:.0},{:.0},{:.0}x{:.0} hidden={} alpha={:.2} interaction={} subviews={}",
+                        "  ".repeat(depth),
+                        id.0,
+                        view.class_name,
+                        guest,
+                        view.frame.x(),
+                        view.frame.y(),
+                        view.frame.width(),
+                        view.frame.height(),
+                        view.hidden,
+                        view.alpha,
+                        view.user_interaction_enabled,
+                        view.subviews.len()
+                    ));
+                }
+                for child in view.subviews.iter().rev() {
+                    stack.push((*child, depth + 1));
+                }
+            }
+            tap_diag(format!("button_probe view_tree\n{}", views.join("\n")));
+            if let Ok(tree) = state.uikit.layer_tree(root) {
+                let mut layers: Vec<String> = Vec::new();
+                layer_diag(&tree, 0, &mut layers);
+                tap_diag(format!("button_probe layer_tree\n{}", layers.join("\n")));
+            }
+        }
     }
 
     /// Advance the touch clock: gesture timers, stepper
