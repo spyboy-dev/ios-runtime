@@ -1777,7 +1777,24 @@ pub mod libsys_fn {
     // KERN_INVALID_ARGUMENT (thread_info rule).
     pub const THREAD_SWITCH: u32 = 1419;
     pub const THREAD_DEPRESS_ABORT: u32 = 1420;
-    pub const LAST: u32 = 1420;
+    // mach_task_is_self/mach_error_string/
+    // mach_error_type past thread_depress_abort:
+    // none had a symbol alias. is_self is the
+    // boolean task == self port test (null and
+    // every other name answer false).
+    // mach_error_type answers the system field
+    // of a mach_error_t, bits 26..32
+    // (err_get_system). mach_error_string
+    // answers the (os/kern) table for system 0,
+    // subsystem 0, codes 0..48 (err_kern.sub);
+    // any other system, subsystem, or code
+    // answers an unknown-error string, no other
+    // subsystem table is carried here (bridge
+    // limit).
+    pub const MACH_TASK_IS_SELF: u32 = 1421;
+    pub const MACH_ERROR_STRING: u32 = 1422;
+    pub const MACH_ERROR_TYPE: u32 = 1423;
+    pub const LAST: u32 = 1423;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2384,6 +2401,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_thread_switch" => f::THREAD_SWITCH,
         "_thread_depress_abort" =>
             f::THREAD_DEPRESS_ABORT,
+        "_mach_task_is_self" => f::MACH_TASK_IS_SELF,
+        "_mach_error_string" => f::MACH_ERROR_STRING,
+        "_mach_error_type" => f::MACH_ERROR_TYPE,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -17211,6 +17231,85 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_TASK_IS_SELF | f::MACH_ERROR_STRING
+        | f::MACH_ERROR_TYPE => {
+            // mach_task_is_self(task);
+            // mach_error_string(error) -> char*;
+            // mach_error_type(error) -> system field.
+            let err = x[0] as u32;
+            if index == f::MACH_TASK_IS_SELF {
+                ret(gate, u64::from(
+                    err == darwin_kernel::mach_ipc::TASK_SELF_PORT,
+                ));
+            } else if index == f::MACH_ERROR_TYPE {
+                ret(gate, u64::from((err >> 26) & 0x3f));
+            } else {
+                const KERN: [&str; 48] = [
+                    "(os/kern) successful",
+                    "(os/kern) invalid address",
+                    "(os/kern) protection failure",
+                    "(os/kern) no space available",
+                    "(os/kern) invalid argument",
+                    "(os/kern) failure",
+                    "(os/kern) resource shortage",
+                    "(os/kern) not receiver",
+                    "(os/kern) no access",
+                    "(os/kern) memory failure",
+                    "(os/kern) memory error",
+                    "(os/kern) already in set",
+                    "(os/kern) not in set",
+                    "(os/kern) name exists",
+                    "(os/kern) aborted",
+                    "(os/kern) invalid name",
+                    "(os/kern) invalid task",
+                    "(os/kern) invalid right",
+                    "(os/kern) invalid value",
+                    "(os/kern) urefs overflow",
+                    "(os/kern) invalid capability",
+                    "(os/kern) right exists",
+                    "(os/kern) invalid host",
+                    "(os/kern) memory present",
+                    "(os/kern) memory data moved",
+                    "(os/kern) memory restart copy",
+                    "(os/kern) invalid processor set",
+                    "(os/kern) policy limit",
+                    "(os/kern) invalid policy",
+                    "(os/kern) invalid object",
+                    "(os/kern) already waiting",
+                    "(os/kern) default set",
+                    "(os/kern) exception protected",
+                    "(os/kern) invalid ledger",
+                    "(os/kern) invalid memory control",
+                    "(os/kern) invalid security",
+                    "(os/kern) not depressed",
+                    "(os/kern) object terminated",
+                    "(os/kern) lock set destroyed",
+                    "(os/kern) lock unstable",
+                    "(os/kern) lock owned by another",
+                    "(os/kern) lock owned by self",
+                    "(os/kern) semaphore destroyed",
+                    "(os/kern) RPC terminated",
+                    "(os/kern) terminate orphan",
+                    "(os/kern) let orphan continue",
+                    "(os/kern) service not supported",
+                    "(os/kern) remote node down",
+                ];
+                let text = if err >> 14 == 0 {
+                    KERN.get((err & 0x3fff) as usize)
+                        .copied()
+                        .unwrap_or("(os/kern) unknown error")
+                } else {
+                    "(os/?) unknown error"
+                };
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(
+                    core, text.len() as u64 + 1, 8);
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.push(0);
+                put_bytes(core, addr, &bytes);
+                ret(gate, addr);
+            }
+        }
         f::THREAD_SWITCH | f::THREAD_DEPRESS_ABORT => {
             // thread_switch(new_thread, option,
             // timeout_ms); thread_depress_abort(thread).
@@ -29336,7 +29435,8 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1420);
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::THREAD_DEPRESS_ABORT));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -29372,6 +29472,57 @@ mod tests {
              [9999, 0, 0, 0, 0, 0, 0, 0, 0], 4),
         ] {
             assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn mach_task_is_self_and_mach_error_string_type() {
+        for (name, index) in [
+            ("_mach_task_is_self", libsys_fn::MACH_TASK_IS_SELF),
+            ("_mach_error_string", libsys_fn::MACH_ERROR_STRING),
+            ("_mach_error_type", libsys_fn::MACH_ERROR_TYPE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1423);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        for (index, arg, want) in [
+            (libsys_fn::MACH_TASK_IS_SELF, 1, 1),
+            (libsys_fn::MACH_TASK_IS_SELF, 0, 0),
+            (libsys_fn::MACH_TASK_IS_SELF, 2, 0),
+            (libsys_fn::MACH_TASK_IS_SELF, 9999, 0),
+            // err_get_system: bits 26..32.
+            (libsys_fn::MACH_ERROR_TYPE, 0, 0),
+            (libsys_fn::MACH_ERROR_TYPE, 4, 0),
+            (libsys_fn::MACH_ERROR_TYPE, 4 << 26, 4),
+            (libsys_fn::MACH_ERROR_TYPE, 0x1000_0012, 4),
+            (libsys_fn::MACH_ERROR_TYPE, 63 << 26, 63),
+        ] {
+            assert_eq!(call(&mut core, index, [arg, 0, 0, 0, 0, 0, 0, 0, 0]), want);
+        }
+        for (arg, want) in [
+            (0, "(os/kern) successful"),
+            (1, "(os/kern) invalid address"),
+            (4, "(os/kern) invalid argument"),
+            (16, "(os/kern) invalid task"),
+            (47, "(os/kern) remote node down"),
+            (48, "(os/kern) unknown error"),
+            (0x1000_0012, "(os/?) unknown error"),
+        ] {
+            let addr = call(&mut core, libsys_fn::MACH_ERROR_STRING,
+                            [arg, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(addr, 0);
+            assert_eq!(core.read_cstr(addr).unwrap(), want);
         }
     }
 }
