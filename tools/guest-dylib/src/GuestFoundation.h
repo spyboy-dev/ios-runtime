@@ -4315,6 +4315,46 @@ enum {
 - (NSScriptObjectSpecifier *)endSpecifier;
 @end
 
+// NSUniqueIDSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and unique
+// ID as real values in-process; a
+// guest unique ID is held opaque by
+// address. Plain init holds no unique
+// ID. The unique ID init holds the
+// validated values and links as the
+// container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, nil or non-object unique ID,
+// or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and unique ID. The uniqueID
+// selector does not leak onto the
+// base, index, name, property or
+// range specifier or other objects
+// and their selectors do not leak
+// onto it. Equality and hash are by
+// identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSUniqueIDSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    uniqueID:(id)uniqueID;
+- (id)uniqueID;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
