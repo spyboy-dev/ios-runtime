@@ -4399,6 +4399,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSIndexSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:index:", "@@:@@@q"),
+            ("index", "q@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22748,6 +22773,29 @@ impl FoundationRuntime {
                     child_addr: 0,
                     evaluation_error: None,
                     evaluation_error_number: 0,
+                    specifier_kind: 0,
+                    index_value: 0,
+                    has_index: false,
+                }
+            }
+            "NSIndexSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 1,
+                    index_value: 0,
+                    has_index: false,
                 }
             }
             "NSScriptSuiteRegistry" => {
@@ -23123,7 +23171,8 @@ impl FoundationRuntime {
                 self.script_execution_context_send(
                     selector, receiver, args)
             }
-            "NSScriptObjectSpecifier" => {
+            "NSScriptObjectSpecifier"
+            | "NSIndexSpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53086,6 +53135,9 @@ impl FoundationRuntime {
                     child_addr,
                     evaluation_error,
                     evaluation_error_number,
+                    specifier_kind,
+                    index_value,
+                    has_index,
                 },
             ) => (
                 *container_class_description,
@@ -53101,6 +53153,9 @@ impl FoundationRuntime {
                 *child_addr,
                 *evaluation_error,
                 *evaluation_error_number,
+                *specifier_kind,
+                *index_value,
+                *has_index,
             ),
             _ => {
                 return Err(missing(
@@ -53116,7 +53171,13 @@ impl FoundationRuntime {
             descriptor, descriptor_addr,
             child, child_addr,
             evaluation_error,
-            evaluation_error_number) = state;
+            evaluation_error_number,
+            specifier_kind, index_value,
+            has_index) = state;
+        let class_name = match specifier_kind {
+            1 => "NSIndexSpecifier",
+            _ => "NSScriptObjectSpecifier",
+        };
         let held = |id: Option<ObjectId>, addr: u64| {
             match (id, addr) {
                 (Some(id), _) => {
@@ -53192,7 +53253,8 @@ impl FoundationRuntime {
             "init" | "initWithCoder:"
             | "initWithDescriptor:"
             | "initWithContainerSpecifier:key:"
-            | "initWithContainerClassDescription:containerSpecifier:key:" => {
+            | "initWithContainerClassDescription:containerSpecifier:key:"
+            | "initWithContainerClassDescription:containerSpecifier:key:index:" => {
                 let (mut class_desc, mut class_addr) =
                     (None, 0u64);
                 let (mut container, mut cont_addr) =
@@ -53202,6 +53264,8 @@ impl FoundationRuntime {
                     (None, 0u64, None);
                 let (mut desc, mut desc_addr) =
                     (None, 0u64);
+                let (mut new_index, mut new_has_index) =
+                    (0i64, false);
                 match selector {
                     "init" => {}
                     "initWithCoder:" => {
@@ -53226,7 +53290,14 @@ impl FoundationRuntime {
                         new_key_addr = k.1;
                         new_key_text = k.2;
                     }
-                    _ => {
+                    "initWithContainerClassDescription:containerSpecifier:key:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:index:" => {
+                        if selector.ends_with(":index:")
+                            && specifier_kind != 1
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
                         let v = object_arg(args, 0,
                             true,
                             "NSScriptObjectSpecifier container class description must be an object")?;
@@ -53241,7 +53312,21 @@ impl FoundationRuntime {
                         new_key = k.0;
                         new_key_addr = k.1;
                         new_key_text = k.2;
+                        if selector.ends_with(":index:") {
+                            match args.get(3) {
+                                Some(FoundationValue::Int(n)) => {
+                                    new_index = *n;
+                                    new_has_index = true;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSIndexSpecifier index must be an integer",
+                                    ))
+                                }
+                            }
+                        }
                     }
+                    _ => unreachable!(),
                 }
                 if new_key.is_none()
                     && new_key_addr == 0
@@ -53292,6 +53377,9 @@ impl FoundationRuntime {
                         child_addr: 0,
                         evaluation_error: None,
                         evaluation_error_number: 0,
+                        specifier_kind,
+                        index_value: new_index,
+                        has_index: new_has_index,
                     };
                 }
                 // Link as the new container
@@ -53325,6 +53413,13 @@ impl FoundationRuntime {
             )),
             "child" => Ok(held(child, child_addr)),
             "key" => Ok(held(key, key_addr)),
+            "index" => {
+                if specifier_kind != 1 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(index_value))
+            }
             "keyClassDescription" => {
                 Ok(FoundationValue::Null)
             }
@@ -53419,7 +53514,8 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<NSScriptObjectSpecifier: {:#x}> {{ key: {}, container: {}, descriptor: {} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {} }}",
+                    class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
                         if key.is_some()
@@ -53444,11 +53540,15 @@ impl FoundationRuntime {
                     } else {
                         "none"
                     },
+                    if has_index {
+                        index_value.to_string()
+                    } else {
+                        "none".to_string()
+                    },
                 )),
             )),
             _ => Err(no_method(
-                "NSScriptObjectSpecifier",
-                selector)),
+                class_name, selector)),
         }
     }
 

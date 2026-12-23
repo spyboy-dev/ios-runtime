@@ -1328,6 +1328,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSIndexSet", "isEqualTo:"),
     ("NSIndexSet", "makeIterator"),
     ("NSIndexSpecifier", "index"),
+    ("NSIndexSpecifier", "initWithCoder:"),
     ("NSIndexSpecifier", "initWithContainerClassDescription:containerSpecifier:key:index:"),
     ("NSInflectionRule", "automaticRule"),
     ("NSInflectionRule", "canInflectLanguage:"),
@@ -3464,6 +3465,7 @@ impl FoundationRuntime {
             | "NSScriptWhoseTest"
             | "NSLogicalTest"
             | "NSSpecifierTest"
+            | "NSIndexSpecifier"
         ) {
             return None;
         }
@@ -3588,6 +3590,7 @@ impl FoundationRuntime {
             | "NSScriptWhoseTest"
             | "NSLogicalTest"
             | "NSSpecifierTest"
+            | "NSIndexSpecifier"
         ) {
             return None;
         }

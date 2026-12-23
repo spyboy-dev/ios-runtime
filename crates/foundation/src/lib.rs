@@ -961,6 +961,11 @@ enum FoundationObject {
         child_addr: u64,
         evaluation_error: Option<ObjectId>,
         evaluation_error_number: i64,
+        /// 0 base, 1 NSIndexSpecifier
+        /// (gate widening 138).
+        specifier_kind: i64,
+        index_value: i64,
+        has_index: bool,
     },
     /// NSScriptSuiteRegistry (gate
     /// widening 134). Loaded suites
@@ -1445,6 +1450,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSNetServiceBrowser" => "NSObject",
         "NSUbiquitousKeyValueStore" => "NSObject",
         "NSFileCoordinator" => "NSObject",
+        "NSIndexSpecifier" => "NSScriptObjectSpecifier",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2126,8 +2132,11 @@ impl FoundationRuntime {
                 ..
             } => "NSScriptExecutionContext".to_string(),
             FoundationObject::ScriptObjectSpecifier {
-                ..
-            } => "NSScriptObjectSpecifier".to_string(),
+                specifier_kind, ..
+            } => match specifier_kind {
+                1 => "NSIndexSpecifier".to_string(),
+                _ => "NSScriptObjectSpecifier".to_string(),
+            },
             FoundationObject::ScriptSuiteRegistry {
                 ..
             } => "NSScriptSuiteRegistry".to_string(),
