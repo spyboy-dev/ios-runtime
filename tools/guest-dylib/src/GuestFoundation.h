@@ -3923,6 +3923,71 @@ enum {
 - (void)setRangeContainerObject:(id)object;
 @end
 
+// NSScriptObjectSpecifier: container
+// class description, container
+// specifier, key, descriptor and child
+// held as real values in-process.
+// Plain init holds none;
+// initWithContainerClassDescription:
+// containerSpecifier:key: and
+// initWithContainerSpecifier:key: hold
+// the validated values and link this
+// specifier as the container
+// specifier's child;
+// initWithDescriptor: holds the
+// descriptor opaque. container answers
+// the container specifier;
+// containerIsObjectBeingTested and
+// containerIsRangeContainerObject read
+// the held execution-context values.
+// keyClassDescription and an unheld
+// descriptor answer nil: no scripting
+// suite registry resolves the key and
+// no Apple Event descriptor is
+// synthesized. Evaluation answers nil
+// and holds an evaluation error text
+// (error number stays 0): there is no
+// container object graph to evaluate
+// in-process, no script is executed
+// and no Apple Event is sent. Nil or
+// non-object class description,
+// descriptor, coder or containers, a
+// non-object container, or a nil,
+// non-string or empty key raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all
+// held values. Specifier selectors do
+// not leak onto other objects and
+// their selectors do not leak onto
+// the specifier. Equality and hash
+// are by identity; no copy.
+@interface NSScriptObjectSpecifier : NSObject
+- (id)initWithContainerClassDescription:
+    (id)containerClassDescription
+    containerSpecifier:
+    (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key;
+- (id)initWithContainerSpecifier:
+    (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key;
+- (id)initWithDescriptor:(id)descriptor;
+- (id)containerClassDescription;
+- (NSScriptObjectSpecifier *)container;
+- (NSScriptObjectSpecifier *)child;
+- (NSString *)key;
+- (id)keyClassDescription;
+- (id)descriptor;
+- (BOOL)containerIsObjectBeingTested;
+- (BOOL)containerIsRangeContainerObject;
+- (NSString *)evaluationError;
+- (NSInteger)evaluationErrorNumber;
+- (id)objectsByEvaluatingSpecifier;
+- (id)objectsByEvaluatingWithContainers:
+    (NSArray *)containers;
+- (id)indicesOfObjectsByEvaluatingWithContainer:
+    (id)container count:(NSUInteger *)count;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
