@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.235.0 (2026-12-23)
+
+SwiftUI Button materialize: the retain _xN cave copied the live saved register into the x0 return before restoring it from the stack, but the _swift_retain_x1 body clobbers x1 with the refcount word, so callers storing that return into an enum or attribute box got the refcount word instead of the tagged object and the Button subtree never materialized. The cave now restores the saved register first, then copies it to x0. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.234.0 (2026-12-23)
 
 SwiftUI Button insertion: the retain/release cave now masks bit 62 only and keeps the bit-63 early return, so tagged enum-box values survive the cave without losing the early-return guard. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
