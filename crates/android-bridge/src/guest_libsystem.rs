@@ -2303,7 +2303,26 @@ pub mod libsys_fn {
     pub const MEMCCPY: u32 = 1515;
     pub const STPNCPY: u32 = 1516;
     pub const STRSEP: u32 = 1517;
-    pub const LAST: u32 = 1517;
+    // Multibyte/wide conversion completion past
+    // strsep so no existing index moves: none of the
+    // seven had a symbol alias and all answered
+    // ENOSYS, while mbrtowc/wcrtomb/mbstowcs/wcstombs
+    // already run the same UTF-8 conversion. The
+    // encoding is stateless, so mblen/mbtowc/wctomb
+    // answer 0 for a NULL string, mbrlen answers 0
+    // for NULL and -2 for an incomplete sequence
+    // (mbtowc/mblen fold incomplete into -1/EILSEQ),
+    // and mbsinit always reports the initial state.
+    // btowc/wctob convert only single-byte (ASCII)
+    // values; anything else is WEOF/EOF.
+    pub const MBLEN: u32 = 1518;
+    pub const MBTOWC: u32 = 1519;
+    pub const WCTOMB: u32 = 1520;
+    pub const MBRLEN: u32 = 1521;
+    pub const MBSINIT: u32 = 1522;
+    pub const BTOWC: u32 = 1523;
+    pub const WCTOB: u32 = 1524;
+    pub const LAST: u32 = 1524;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2445,6 +2464,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_memccpy" => f::MEMCCPY,
         "_stpncpy" => f::STPNCPY,
         "_strsep" => f::STRSEP,
+        "_mblen" => f::MBLEN,
+        "_mbtowc" => f::MBTOWC,
+        "_wctomb" => f::WCTOMB,
+        "_mbrlen" => f::MBRLEN,
+        "_mbsinit" => f::MBSINIT,
+        "_btowc" => f::BTOWC,
+        "_wctob" => f::WCTOB,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -5435,6 +5461,7 @@ const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
 const ECHILD: i32 = 10;
 const ENOSPC: i32 = 28;
+const EILSEQ: i32 = 92;
 
 
 /// Strict dotted-decimal IPv4 for inet_pton: four
@@ -5742,6 +5769,39 @@ fn guest_bytes(core: &BridgeCore, addr: u64, len: usize) -> Vec<u8> {
         return Vec::new();
     }
     core.read_bytes(addr, len).unwrap_or_default()
+}
+
+/// First character of a guest multibyte sequence
+/// under the runtime's UTF-8 encoding: a decoded
+/// char with its byte length, the terminating NUL,
+/// an incomplete sequence (more bytes could finish
+/// it), or an invalid one (no continuation helps).
+enum MbFirst {
+    Char(char, usize),
+    Nul,
+    Incomplete,
+    Invalid,
+}
+
+fn mb_first(bytes: &[u8]) -> MbFirst {
+    match bytes.first() {
+        None => MbFirst::Incomplete,
+        Some(0) => MbFirst::Nul,
+        Some(_) => match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                let c = text.chars().next().unwrap();
+                MbFirst::Char(c, c.len_utf8())
+            }
+            Err(e) if e.valid_up_to() > 0 => {
+                let text =
+                    std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
+                let c = text.chars().next().unwrap();
+                MbFirst::Char(c, c.len_utf8())
+            }
+            Err(e) if e.error_len().is_none() => MbFirst::Incomplete,
+            Err(_) => MbFirst::Invalid,
+        },
+    }
 }
 
 fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
@@ -11565,6 +11625,111 @@ pub fn call_libsys_fn(
                     }
                 }
                 ret(gate, start);
+            }
+        }
+        f::MBLEN => {
+            // mblen(s, n): NULL s reports a stateless
+            // encoding (0); incomplete and invalid
+            // both answer -1.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[0], x[1] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(_, len) => ret(gate, len as u64),
+                    MbFirst::Nul => ret(gate, 0),
+                    MbFirst::Incomplete | MbFirst::Invalid => {
+                        ret_i64(gate, -1)
+                    }
+                }
+            }
+        }
+        f::MBTOWC => {
+            // mbtowc(pwc, s, n)
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[1], x[2] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(c, len) => {
+                        if x[0] != 0 {
+                            put_bytes(core, x[0], &(c as u32).to_le_bytes());
+                        }
+                        ret(gate, len as u64);
+                    }
+                    MbFirst::Nul => {
+                        if x[0] != 0 {
+                            put_bytes(core, x[0], &0u32.to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                    MbFirst::Incomplete | MbFirst::Invalid => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::WCTOMB => {
+            // wctomb(s, wc): NULL s reports a stateless
+            // encoding (0); wc 0 writes the NUL.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                match char::from_u32(x[1] as u32) {
+                    Some(c) => {
+                        let mut buf = [0u8; 4];
+                        let encoded = c.encode_utf8(&mut buf);
+                        put_bytes(core, x[0], encoded.as_bytes());
+                        ret(gate, encoded.len() as u64);
+                    }
+                    None => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::MBRLEN => {
+            // mbrlen(s, n, ps): ps is ignored, the
+            // encoding carries no state. Incomplete
+            // answers -2, invalid -1/EILSEQ.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[0], x[1] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(_, len) => ret(gate, len as u64),
+                    MbFirst::Nul => ret(gate, 0),
+                    MbFirst::Incomplete => ret_i64(gate, -2),
+                    MbFirst::Invalid => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::MBSINIT => {
+            // Stateless encoding: every state, NULL
+            // included, is the initial state.
+            ret(gate, 1);
+        }
+        f::BTOWC => {
+            // btowc(c): only single-byte values convert.
+            let c = x[0] as i32;
+            if (0..=127).contains(&c) {
+                ret(gate, c as u64);
+            } else {
+                ret_i64(gate, -1);
+            }
+        }
+        f::WCTOB => {
+            // wctob(wc): only single-byte values convert.
+            let wc = x[0] as i32;
+            if (0..=127).contains(&wc) {
+                ret(gate, wc as u64);
+            } else {
+                ret_i64(gate, -1);
             }
         }
         f::OPENDIR => {
@@ -33515,5 +33680,140 @@ mod tests {
                        [slot, no_delim, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(core.read_cstr(tok).unwrap(), "abc");
         assert_eq!(core.read_u64(slot).unwrap(), 0);
+    }
+
+    #[test]
+    fn multibyte_conversion_family_guest_round_trip() {
+        for (name, index) in [
+            ("_mblen", libsys_fn::MBLEN),
+            ("_mbtowc", libsys_fn::MBTOWC),
+            ("_wctomb", libsys_fn::WCTOMB),
+            ("_mbrlen", libsys_fn::MBRLEN),
+            ("_mbsinit", libsys_fn::MBSINIT),
+            ("_btowc", libsys_fn::BTOWC),
+            ("_wctob", libsys_fn::WCTOB),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCTOB);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // "a", U+00E9 (2 bytes), U+20AC (3), U+1F600 (4).
+        let text = write_raw(&mut core, "a\u{e9}\u{20ac}\u{1f600}".as_bytes());
+        let lens = [1u64, 2, 3, 4];
+        let mut pos = text;
+        for len in lens {
+            assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                            [pos, 4, 0, 0, 0, 0, 0, 0, 0]), len);
+            assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                            [pos, 4, 0, 0, 0, 0, 0, 0, 0]), len);
+            pos += len;
+        }
+        // mbtowc stores the wide char; wctomb writes
+        // the same bytes back.
+        let wc_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, text + 3, 4, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(wc_slot, 4).unwrap(),
+                   0x20acu32.to_le_bytes());
+        let mb_buf = core.data_alloc(8, 1);
+        core.write_bytes(mb_buf, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                        [mb_buf, 0x20ac, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(mb_buf, 8).unwrap(),
+                   "\u{20ac}#####".as_bytes());
+        // NULL string: stateless encoding, 0 from all
+        // three; mbsinit reports initial state.
+        assert_eq!(call(&mut core, libsys_fn::MBLEN, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBSINIT, [0; 9]), 1);
+        let state = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, libsys_fn::MBSINIT,
+                        [state, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        // NUL: length 0, mbtowc stores 0, wctomb(0)
+        // writes one NUL byte.
+        let nul = write_raw(&mut core, b"\0x");
+        assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                        [nul, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [nul, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_bytes(wc_slot, &0xdeadbeefu32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, nul, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(wc_slot, 4).unwrap(), [0, 0, 0, 0]);
+        core.write_bytes(mb_buf, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                        [mb_buf, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_bytes(mb_buf, 8).unwrap(), b"\0#######");
+        // Incomplete sequence: mbrlen -2, mblen and
+        // mbtowc -1 with EILSEQ.
+        let partial = write_raw(&mut core, &[0xe2, 0x82]);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [partial, 2, 0, 0, 0, 0, 0, 0, 0]),
+                   (-2i64) as u64);
+        assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                        [partial, 2, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, partial, 2, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(errno(&mut core, &mut call), 92);
+        // Truncating a valid sequence with n is also
+        // incomplete, not invalid.
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [text + 1, 1, 0, 0, 0, 0, 0, 0, 0]),
+                   (-2i64) as u64);
+        // Invalid bytes (lone continuation, overlong,
+        // bad continuation) answer -1/EILSEQ.
+        for bad in [&[0x80u8][..], &[0xc0, 0x80][..], &[0xe2, 0x28][..]] {
+            let addr = write_raw(&mut core, bad);
+            let n = bad.len() as u64;
+            assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                            [addr, n, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&mut core, &mut call), 92);
+            assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                            [addr, n, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        }
+        // wctomb rejects surrogates, out-of-range, and
+        // negative wide chars with EILSEQ.
+        for bad_wc in [0xd800u64, 0x110000, u64::MAX] {
+            assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                            [mb_buf, bad_wc, 0, 0, 0, 0, 0, 0, 0]),
+                       u64::MAX);
+            assert_eq!(errno(&mut core, &mut call), 92);
+        }
+        // btowc/wctob convert ASCII only, WEOF/EOF
+        // otherwise, and round-trip.
+        assert_eq!(call(&mut core, libsys_fn::BTOWC,
+                        [b'A' as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 65);
+        assert_eq!(call(&mut core, libsys_fn::BTOWC, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WCTOB,
+                        [65, 0, 0, 0, 0, 0, 0, 0, 0]), 65);
+        assert_eq!(call(&mut core, libsys_fn::WCTOB, [0; 9]), 0);
+        for bad in [128u64, 0xe9, u64::MAX] {
+            assert_eq!(call(&mut core, libsys_fn::BTOWC,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(call(&mut core, libsys_fn::WCTOB,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        }
     }
 }
