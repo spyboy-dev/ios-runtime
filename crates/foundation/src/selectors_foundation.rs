@@ -3452,6 +3452,7 @@ impl FoundationRuntime {
             | "NSDistantObjectRequest"
             | "NSAttributedStringMarkdownParsingOptions"
             | "NSClassDescription"
+            | "NSScriptClassDescription"
         ) {
             return None;
         }
@@ -3566,6 +3567,7 @@ impl FoundationRuntime {
             | "NSDistantObjectRequest"
             | "NSAttributedStringMarkdownParsingOptions"
             | "NSClassDescription"
+            | "NSScriptClassDescription"
         ) {
             return None;
         }

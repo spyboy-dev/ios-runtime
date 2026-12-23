@@ -4208,6 +4208,36 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptClassDescription", &[
+            ("init", "@@:"),
+            ("initWithFor:", "@@:@"),
+            ("initWithSuiteName:className:dictionary:", "@@:@@@"),
+            ("suiteName", "@@:"),
+            ("className", "@@:"),
+            ("implementationClassName", "@@:"),
+            ("appleEventCode", "I@:"),
+            ("matchesAppleEventCode:", "c@:I"),
+            ("keyWithAppleEventCode:", "@@:I"),
+            ("appleEventCodeForKey:", "I@:@"),
+            ("defaultSubcontainerAttributeKey", "@@:"),
+            ("attributeKeys", "@@:"),
+            ("toOneRelationshipKeys", "@@:"),
+            ("toManyRelationshipKeys", "@@:"),
+            ("inverseForRelationshipKey:", "@@:@"),
+            ("forKey:", "@@:@"),
+            ("hasPropertyForKey:", "c@:@"),
+            ("hasReadablePropertyForKey:", "c@:@"),
+            ("hasWritablePropertyForKey:", "c@:@"),
+            ("isReadOnlyKey:", "c@:@"),
+            ("hasOrderedToManyRelationshipForKey:", "c@:@"),
+            ("isLocationRequiredToCreateForKey:", "c@:@"),
+            ("typeForKey:", "@@:@"),
+            ("supportsCommand:", "c@:@"),
+            ("selectorForCommand:", ":@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22486,6 +22516,16 @@ impl FoundationRuntime {
                     registered_for_addr: 0,
                 }
             }
+            "NSScriptClassDescription" => {
+                FoundationObject::ScriptClassDescription {
+                    suite_name: None,
+                    class_name: None,
+                    described: None,
+                    described_addr: 0,
+                    dictionary: None,
+                    dictionary_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22805,6 +22845,10 @@ impl FoundationRuntime {
             }
             "NSClassDescription" => {
                 self.class_description_send(
+                    selector, receiver, args)
+            }
+            "NSScriptClassDescription" => {
+                self.script_class_description_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -50404,6 +50448,646 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSClassDescription",
+                selector)),
+        }
+    }
+
+    fn script_class_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 128. Suite name,
+        // class name, described class and
+        // the suite dictionary held as real
+        // values in-process. Plain init
+        // holds none of them.
+        // initWithSuiteName:className:
+        // dictionary: holds the validated
+        // names and dictionary. Key,
+        // Apple-event-code and command
+        // queries read the held dictionary
+        // for real when it is host-readable
+        // (Attributes, ToOneRelationships,
+        // ToManyRelationships, Commands and
+        // AppleEventCode entries); a guest
+        // dictionary is held opaque and
+        // queries answer empty, false or
+        // nil. No scripting suite is loaded
+        // from disk, no class is
+        // introspected and no Apple Event
+        // is sent anywhere. Nil, non-string
+        // or empty names or keys, a nil or
+        // non-object dictionary or described
+        // class, or a non-integer event
+        // code raise
+        // NSInvalidArgumentException with
+        // old values staying. Script
+        // description selectors do not leak
+        // onto other objects and their
+        // selectors do not leak onto the
+        // description. Identity equality
+        // and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptClassDescription {
+                    suite_name,
+                    class_name,
+                    described,
+                    described_addr,
+                    dictionary,
+                    dictionary_addr,
+                },
+            ) => (
+                suite_name.clone(),
+                class_name.clone(),
+                *described,
+                *described_addr,
+                *dictionary,
+                *dictionary_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptClassDescription",
+                ))
+            }
+        };
+        let (suite_name, class_name, described,
+            described_addr, dictionary,
+            dictionary_addr) = state;
+        // Host-readable held dictionary
+        // entries as (key text, value id).
+        let entries: Vec<(String, ObjectId)> =
+            match dictionary {
+                Some(id) => self
+                    .dict_entries(id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        self.string_value(k)
+                            .map(|t| (t, v))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+        let lookup = |name: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| *v)
+        };
+        let sub_entries = |this: &Self, name: &str| {
+            let mut out: Vec<(String, ObjectId)> =
+                Vec::new();
+            if let Some(id) = lookup(name) {
+                if let Ok(pairs) =
+                    this.dict_entries(id)
+                {
+                    for (k, v) in pairs {
+                        if let Some(t) =
+                            this.string_value(k)
+                        {
+                            out.push((t, v));
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let entry_field = |this: &Self,
+                           entry: ObjectId,
+                           field: &str| {
+            this.dict_entries(entry)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(k, _)| {
+                    this.string_value(*k)
+                        .as_deref()
+                        == Some(field)
+                })
+                .map(|(_, v)| v)
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        let key_arg = |this: &Self,
+                       args: &[FoundationValue]|
+         -> Result<String, FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptClassDescription key must be an NSString",
+                            )
+                        })?;
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription key must not be empty",
+                        ));
+                    }
+                    Ok(text)
+                }
+                Some(FoundationValue::String(text)) => {
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription key must not be empty",
+                        ));
+                    }
+                    Ok(text.clone())
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok(String::new()),
+                _ => Err(provider_invalid(
+                    "NSScriptClassDescription key must be an NSString",
+                )),
+            }
+        };
+        let sections = [
+            "Attributes",
+            "ToOneRelationships",
+            "ToManyRelationships",
+        ];
+        let find_key = |this: &Self, key: &str| {
+            for section in sections {
+                for (name, entry) in
+                    sub_entries(this, section)
+                {
+                    if name == key {
+                        return Some((section, entry));
+                    }
+                }
+            }
+            None
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptClassDescription {
+                        suite_name: None,
+                        class_name: None,
+                        described: None,
+                        described_addr: 0,
+                        dictionary: None,
+                        dictionary_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFor:" => {
+                let (id, addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription described class must be an object",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptClassDescription {
+                        described: slot,
+                        described_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithSuiteName:className:dictionary:" => {
+                let name = |i: usize, what: &str| {
+                    match args.get(i) {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            let text = self
+                                .string_value(*id)
+                                .ok_or_else(|| {
+                                    provider_invalid(what)
+                                })?;
+                            if text.is_empty() {
+                                return Err(
+                                    provider_invalid(what),
+                                );
+                            }
+                            Ok(text)
+                        }
+                        Some(FoundationValue::String(
+                            text,
+                        )) if !text.is_empty() => {
+                            Ok(text.clone())
+                        }
+                        _ => Err(provider_invalid(what)),
+                    }
+                };
+                let suite = name(
+                    0,
+                    "NSScriptClassDescription suite name must be a non-empty NSString",
+                )?;
+                let class = name(
+                    1,
+                    "NSScriptClassDescription class name must be a non-empty NSString",
+                )?;
+                let (dict, dict_addr) =
+                    match args.get(2) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptClassDescription dictionary must be an object",
+                            ))
+                        }
+                    };
+                if let Some(
+                    FoundationObject::ScriptClassDescription {
+                        suite_name: suite_slot,
+                        class_name: class_slot,
+                        dictionary: dict_slot,
+                        dictionary_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *suite_slot = Some(suite);
+                    *class_slot = Some(class);
+                    *dict_slot = dict;
+                    *addr_slot = dict_addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "suiteName" => Ok(match suite_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "className" => Ok(match class_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "implementationClassName" => {
+                let text = lookup("ImplementationClass")
+                    .and_then(|id| {
+                        self.string_value(id)
+                    })
+                    .or_else(|| class_name.clone());
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "defaultSubcontainerAttributeKey" => {
+                let text = lookup(
+                    "DefaultSubcontainerAttributeKey",
+                )
+                .and_then(|id| self.string_value(id));
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCode" => {
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "matchesAppleEventCode:" => {
+                let wanted = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription Apple event code must be an integer",
+                        ))
+                    }
+                };
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Bool(
+                    code != 0 && wanted == code,
+                ))
+            }
+            "keyWithAppleEventCode:" => {
+                let wanted = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription Apple event code must be an integer",
+                        ))
+                    }
+                };
+                let mut found = None;
+                for section in sections {
+                    for (name, entry) in
+                        sub_entries(self, section)
+                    {
+                        let code = entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                        .and_then(|id| {
+                            code_of(self, id)
+                        });
+                        if code == Some(wanted)
+                            && wanted != 0
+                        {
+                            found = Some(name);
+                        }
+                    }
+                }
+                Ok(match found {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCodeForKey:" => {
+                let key = key_arg(self, args)?;
+                let code = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "attributeKeys"
+            | "toOneRelationshipKeys"
+            | "toManyRelationshipKeys" => {
+                let section = match selector {
+                    "attributeKeys" => "Attributes",
+                    "toOneRelationshipKeys" => {
+                        "ToOneRelationships"
+                    }
+                    _ => "ToManyRelationships",
+                };
+                let keys: Vec<ObjectId> =
+                    sub_entries(self, section)
+                        .into_iter()
+                        .map(|(name, _)| {
+                            self.nsstring(&name)
+                        })
+                        .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&keys),
+                ))
+            }
+            "inverseForRelationshipKey:" => {
+                let _ = key_arg(self, args)?;
+                Ok(FoundationValue::Null)
+            }
+            "forKey:" => {
+                let key = key_arg(self, args)?;
+                Ok(match find_key(self, &key) {
+                    Some((_, entry)) => {
+                        FoundationValue::Object(entry)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "hasPropertyForKey:" => {
+                let key = key_arg(self, args)?;
+                Ok(FoundationValue::Bool(
+                    find_key(self, &key).is_some(),
+                ))
+            }
+            "hasReadablePropertyForKey:"
+            | "hasWritablePropertyForKey:"
+            | "isReadOnlyKey:" => {
+                let key = key_arg(self, args)?;
+                let found = find_key(self, &key);
+                let access = found.and_then(
+                    |(_, entry)| {
+                        entry_field(self, entry, "Access")
+                    },
+                )
+                .and_then(|id| self.string_value(id));
+                let answer = match selector {
+                    "hasReadablePropertyForKey:" => {
+                        found.is_some()
+                            && access.as_deref()
+                                != Some("w")
+                    }
+                    "hasWritablePropertyForKey:" => {
+                        found.is_some()
+                            && access.as_deref()
+                                != Some("r")
+                    }
+                    _ => {
+                        found.is_some()
+                            && access.as_deref()
+                                == Some("r")
+                    }
+                };
+                Ok(FoundationValue::Bool(answer))
+            }
+            "hasOrderedToManyRelationshipForKey:" => {
+                let key = key_arg(self, args)?;
+                let ordered = sub_entries(
+                    self,
+                    "ToManyRelationships",
+                )
+                .into_iter()
+                .find(|(name, _)| *name == key)
+                .and_then(|(_, entry)| {
+                    entry_field(self, entry, "Ordered")
+                })
+                .map(|id| {
+                    self.string_value(id)
+                        .map(|t| {
+                            t == "YES" || t == "true"
+                        })
+                        .unwrap_or(matches!(
+                            self.objects.get(&id),
+                            Some(
+                                FoundationObject::Number(
+                                    NumberValue::Bool(true)
+                                )
+                            )
+                        ))
+                })
+                .unwrap_or(false);
+                Ok(FoundationValue::Bool(ordered))
+            }
+            "isLocationRequiredToCreateForKey:" => {
+                let key = key_arg(self, args)?;
+                let required = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "LocationRequired",
+                        )
+                    })
+                    .map(|id| {
+                        self.string_value(id)
+                            .map(|t| {
+                                t == "YES"
+                                    || t == "true"
+                            })
+                            .unwrap_or(matches!(
+                                self.objects.get(&id),
+                                Some(
+                                    FoundationObject::Number(
+                                        NumberValue::Bool(
+                                            true
+                                        )
+                                    )
+                                )
+                            ))
+                    })
+                    .unwrap_or(false);
+                Ok(FoundationValue::Bool(required))
+            }
+            "typeForKey:" => {
+                let key = key_arg(self, args)?;
+                let text = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(self, entry, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "supportsCommand:" => {
+                let key = key_arg(self, args)?;
+                let found = sub_entries(self, "Commands")
+                    .into_iter()
+                    .any(|(name, _)| name == key);
+                Ok(FoundationValue::Bool(found))
+            }
+            "selectorForCommand:" => {
+                let key = key_arg(self, args)?;
+                let text = sub_entries(self, "Commands")
+                    .into_iter()
+                    .find(|(name, _)| *name == key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "Selector",
+                        )
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::String(text)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptClassDescription: {:#x}> {{ suite: {}, class: {}, described: {}, dictionary: {}, attributeKeys: {}, toOneRelationshipKeys: {}, toManyRelationshipKeys: {} }}",
+                    receiver.0,
+                    suite_name.as_deref().unwrap_or("none"),
+                    class_name.as_deref().unwrap_or("none"),
+                    if described.is_some()
+                        || described_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if dictionary.is_some()
+                        || dictionary_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    sub_entries(self, "Attributes").len(),
+                    sub_entries(
+                        self,
+                        "ToOneRelationships"
+                    )
+                    .len(),
+                    sub_entries(
+                        self,
+                        "ToManyRelationships"
+                    )
+                    .len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptClassDescription",
                 selector)),
         }
     }
