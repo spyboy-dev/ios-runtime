@@ -2967,6 +2967,29 @@ typedef NSInteger NSProcessInfoThermalState;
 - (void)setAutomaticTerminationSupportEnabled:(BOOL)enabled;
 @end
 
+// NSURLResponse: URL, MIME type, expected length and
+// text encoding held as real values in-process.
+// suggestedFilename derives from Content-Disposition,
+// else the URL's last path component percent-decoded
+// with a MIME extension appended when it has none,
+// else "Unknown". A non-NSURL URL, empty or non-string
+// MIME type or text encoding, and an expected length
+// below NSURLResponseUnknownLength raise
+// NSInvalidArgumentException. Plain init holds nil
+// URL/MIME/encoding and the unknown length.
+#define NSURLResponseUnknownLength ((NSInteger)-1)
+@interface NSURLResponse : NSObject
+- (id)initWithURL:(NSURL *)url
+         MIMEType:(NSString *)mimeType
+expectedContentLength:(NSInteger)length
+ textEncodingName:(NSString *)name;
+- (NSURL *)URL;
+- (NSString *)MIMEType;
+- (NSInteger)expectedContentLength;
+- (NSString *)textEncodingName;
+- (NSString *)suggestedFilename;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
