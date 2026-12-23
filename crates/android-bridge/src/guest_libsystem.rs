@@ -2054,7 +2054,32 @@ pub mod libsys_fn {
     // to name, pthread_create is EAGAIN here).
     pub const PTHREAD_MACH_THREAD_NP: u32 = 1459;
     pub const PTHREAD_FROM_MACH_THREAD_NP: u32 = 1460;
-    pub const LAST: u32 = 1460;
+    // VM page locking past pthread identity so
+    // no existing index moves: none of the four
+    // had a symbol alias and all answered ENOSYS,
+    // while mmap/mprotect/msync already validate
+    // guest ranges. Semantics follow the
+    // guest-memory model: mlock/munlock need a
+    // page-aligned addr and nonzero len
+    // (EINVAL), mlock additionally needs every
+    // page mapped (ENOMEM; a page counts mapped
+    // when it resolves readable in the core or
+    // sits inside a live bridge mmap of any
+    // prot), munlock does not check mappedness.
+    // Alignment is the bridge mmap granularity
+    // (4096), the guest_mprotect rule, since
+    // bridge mmap bases are only 4096-aligned.
+    // mlockall flags are MCL_CURRENT (1) and/or
+    // MCL_FUTURE (2); zero or any other bit is
+    // EINVAL. munlockall always answers 0.
+    // There is no pager here: guest pages are
+    // resident by construction, so a validated
+    // lock/unlock is complete, the msync rule.
+    pub const MLOCK: u32 = 1461;
+    pub const MUNLOCK: u32 = 1462;
+    pub const MLOCKALL: u32 = 1463;
+    pub const MUNLOCKALL: u32 = 1464;
+    pub const LAST: u32 = 1464;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2190,6 +2215,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_munmap" => f::MUNMAP,
         "_mprotect" => f::MPROTECT,
         "_msync" => f::MSYNC,
+        "_mlock" => f::MLOCK,
+        "_munlock" => f::MUNLOCK,
+        "_mlockall" => f::MLOCKALL,
+        "_munlockall" => f::MUNLOCKALL,
         "_getenv" => f::GETENV,
         "_setenv" => f::SETENV,
         "_unsetenv" => f::UNSETENV,
@@ -4470,6 +4499,63 @@ impl LibSysState {
         // Anonymous and private-snapshot mappings have no
         // file to flush to; a validated range is synced by
         // construction.
+        Ok(())
+    }
+
+    /// Whether the 4096 page at `page` is mapped for the
+    /// guest: resolver-readable in the core (image, heap,
+    /// stack, readable mmaps) or inside a live bridge mmap
+    /// of any prot (PROT_NONE reservations included).
+    fn guest_page_mapped(&self, core: &BridgeCore, page: u64) -> bool {
+        if core.read_bytes(page, 1).is_ok() {
+            return true;
+        }
+        self.mappings.iter().any(|(&base, guest)| {
+            page >= base
+                && page < base.saturating_add(guest.mapping.len() as u64)
+        })
+    }
+
+    /// Shared mlock/munlock/madvise range shape: aligned
+    /// addr, nonzero len, no wrap; returns the end.
+    fn check_lock_range(addr: u64, len: u64) -> Result<u64, i32> {
+        if len == 0 || addr % guest_memory::PAGE_SIZE != 0 {
+            return Err(EINVAL);
+        }
+        addr.checked_add(len).ok_or(EINVAL)
+    }
+
+    fn guest_mlock(
+        &self,
+        core: &BridgeCore,
+        addr: u64,
+        len: u64,
+    ) -> Result<(), i32> {
+        let end = Self::check_lock_range(addr, len)?;
+        let mut page = addr;
+        while page < end {
+            if !self.guest_page_mapped(core, page) {
+                return Err(ENOMEM);
+            }
+            page += guest_memory::PAGE_SIZE;
+        }
+        // No pager: mapped guest pages are resident by
+        // construction, so validation completes the lock.
+        Ok(())
+    }
+
+    fn guest_munlock(&self, addr: u64, len: u64) -> Result<(), i32> {
+        Self::check_lock_range(addr, len)?;
+        // The model does not check mappedness on unlock.
+        Ok(())
+    }
+
+    fn guest_mlockall(&self, flags: i32) -> Result<(), i32> {
+        const MCL_CURRENT: i32 = 0x0001;
+        const MCL_FUTURE: i32 = 0x0002;
+        if flags == 0 || flags & !(MCL_CURRENT | MCL_FUTURE) != 0 {
+            return Err(EINVAL);
+        }
         Ok(())
     }
 
@@ -10760,6 +10846,22 @@ pub fn call_libsys_fn(
         f::MSYNC => {
             let mut state = cell.borrow_mut();
             match state.libsys.guest_msync(x[0], x[1], x[2]) {
+                Ok(()) => ret(gate, 0),
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
+        }
+        f::MLOCK | f::MUNLOCK | f::MLOCKALL | f::MUNLOCKALL => {
+            // mlock/munlock(addr, len); mlockall(flags);
+            // munlockall(). Validated resident-by-
+            // construction, the guest_msync rule.
+            let mut state = cell.borrow_mut();
+            let result = match index {
+                f::MLOCK => state.libsys.guest_mlock(core, x[0], x[1]),
+                f::MUNLOCK => state.libsys.guest_munlock(x[0], x[1]),
+                f::MLOCKALL => state.libsys.guest_mlockall(x[0] as i32),
+                _ => Ok(()),
+            };
+            match result {
                 Ok(()) => ret(gate, 0),
                 Err(errno) => fail(core, &mut state, gate, errno),
             }
@@ -31294,7 +31396,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
         assert_eq!(libsys_fn::LAST,
-                   libsys_fn::PTHREAD_FROM_MACH_THREAD_NP);
+                   libsys_fn::MUNLOCKALL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31331,5 +31433,83 @@ mod tests {
                             libsys_fn::PTHREAD_FROM_MACH_THREAD_NP,
                             [bad, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         }
+    }
+
+    #[test]
+    fn mlock_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_mlock", libsys_fn::MLOCK),
+            ("_munlock", libsys_fn::MUNLOCK),
+            ("_mlockall", libsys_fn::MLOCKALL),
+            ("_munlockall", libsys_fn::MUNLOCKALL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MUNLOCKALL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // RW anon mapping: lock/unlock round-trip, partial
+        // page len covers its page.
+        let addr = call(&mut core, libsys_fn::MMAP,
+                        [0, 8192, 1 | 2, 0x0002 | 0x1000, u64::MAX,
+                         0, 0, 0, 0]);
+        assert_ne!(addr, u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::MLOCK,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MLOCK,
+                        [addr, 1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MUNLOCK,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Misaligned / zero len / wrapping range: EINVAL.
+        for (a, l) in [(addr + 1, 4096), (addr, 0),
+                       (0xffff_ffff_ffff_f000, 8192)] {
+            assert_eq!(call(&mut core, libsys_fn::MLOCK,
+                            [a, l, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+            assert_eq!(call(&mut core, libsys_fn::MUNLOCK,
+                            [a, l, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // PROT_NONE reservation still counts mapped.
+        let none = call(&mut core, libsys_fn::MMAP,
+                        [0, 4096, 0, 0x0002 | 0x1000, u64::MAX,
+                         0, 0, 0, 0]);
+        assert_ne!(none, u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::MLOCK,
+                        [none, 4096, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MUNMAP,
+                        [none, 4096, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // After munmap: mlock ENOMEM, munlock still 0
+        // (unlock does not check mappedness).
+        assert_eq!(call(&mut core, libsys_fn::MUNMAP,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MLOCK,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
+        assert_eq!(call(&mut core, libsys_fn::MUNLOCK,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // mlockall: MCL_CURRENT/MCL_FUTURE only, nonzero.
+        for flags in [1u64, 2, 3] {
+            assert_eq!(call(&mut core, libsys_fn::MLOCKALL,
+                            [flags, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        for flags in [0u64, 4, u64::MAX] {
+            assert_eq!(call(&mut core, libsys_fn::MLOCKALL,
+                            [flags, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        assert_eq!(call(&mut core, libsys_fn::MUNLOCKALL, [0; 9]), 0);
     }
 }
