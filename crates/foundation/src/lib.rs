@@ -19925,6 +19925,189 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn range_specifier_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSRangeSpecifier";
+        let ov = FoundationValue::Object;
+        let spec = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", spec, &[]).unwrap();
+        for sel in ["containerClassDescription",
+            "container", "child", "key", "descriptor",
+            "evaluationError", "startSpecifier",
+            "endSpecifier"] {
+            assert_eq!(rt.send_message(cls, sel, spec,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let desc = rt.send_message(cls, "description",
+            spec, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSRangeSpecifier"));
+        assert!(desc.contains("start: none"));
+        assert!(desc.contains("end: none"));
+        // Range init holds validated values
+        // and start/end specifiers, links
+        // parent child.
+        let parent = rt.alloc_default(
+            "NSScriptObjectSpecifier").unwrap();
+        rt.send_message("NSScriptObjectSpecifier",
+            "init", parent, &[]).unwrap();
+        let class_desc = rt.alloc_default(
+            "NSScriptClassDescription").unwrap();
+        rt.send_message("NSScriptClassDescription",
+            "init", class_desc, &[]).unwrap();
+        let start = rt.alloc_default(
+            "NSIndexSpecifier").unwrap();
+        rt.send_message("NSIndexSpecifier", "init",
+            start, &[]).unwrap();
+        let end = rt.alloc_default(
+            "NSIndexSpecifier").unwrap();
+        rt.send_message("NSIndexSpecifier", "init",
+            end, &[]).unwrap();
+        let key = rt.nsstring("paragraphs");
+        let init_sel = "initWithContainerClassDescription:containerSpecifier:key:start:end:";
+        rt.send_message(cls, init_sel, spec,
+            &[ov(class_desc), ov(parent), ov(key),
+              ov(start), ov(end)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "startSpecifier", spec, &[]).unwrap(),
+            ov(start));
+        assert_eq!(rt.send_message(cls,
+            "endSpecifier", spec, &[]).unwrap(),
+            ov(end));
+        assert_eq!(rt.send_message(cls,
+            "containerClassDescription", spec, &[])
+            .unwrap(), ov(class_desc));
+        assert_eq!(rt.send_message(cls, "container",
+            spec, &[]).unwrap(), ov(parent));
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), ov(key));
+        assert_eq!(rt.send_message(
+            "NSScriptObjectSpecifier", "child", parent,
+            &[]).unwrap(), ov(spec));
+        let desc = rt.send_message(cls, "description",
+            spec, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("start: held"));
+        assert!(desc.contains("end: held"));
+        // startSpecifier/endSpecifier form,
+        // guest values opaque by address.
+        let init2 = "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:";
+        rt.send_message(cls, init2, spec,
+            &[ov(class_desc), ov(parent), ov(key),
+              FoundationValue::GuestAddr(0x1234),
+              FoundationValue::GuestAddr(0x5678)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "startSpecifier", spec, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls,
+            "endSpecifier", spec, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x5678));
+        // Host values again for old-stay.
+        rt.send_message(cls, init2, spec,
+            &[ov(class_desc), ov(parent), ov(key),
+              ov(start), ov(end)]).unwrap();
+        // Evaluation honestly nil, error text.
+        assert_eq!(rt.send_message(cls,
+            "objectsByEvaluatingSpecifier", spec, &[])
+            .unwrap(), FoundationValue::Null);
+        let err = rt.send_message(cls,
+            "evaluationError", spec, &[])
+            .unwrap().as_object().unwrap();
+        assert!(rt.string_value(err).unwrap()
+            .contains("unavailable in-process"));
+        assert_eq!(rt.send_message(cls,
+            "evaluationErrorNumber", spec, &[])
+            .unwrap(), FoundationValue::Int(0));
+        // Usable as NSSpecifierTest specifier.
+        let test = rt.alloc_default("NSSpecifierTest")
+            .unwrap();
+        rt.send_message("NSSpecifierTest",
+            "initWithObjectSpecifier:comparisonOperator:testObject:",
+            test, &[ov(spec), FoundationValue::Int(0),
+                    ov(key)]).unwrap();
+        assert_eq!(rt.send_message("NSSpecifierTest",
+            "isTrue", test, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid values raise, old stay.
+        let empty = rt.nsstring("");
+        for (sel, args) in [
+            (init_sel, vec![FoundationValue::Null,
+                 ov(parent), ov(key), ov(start),
+                 ov(end)]),
+            (init_sel, vec![ov(class_desc),
+                 FoundationValue::Int(3), ov(key),
+                 ov(start), ov(end)]),
+            (init_sel, vec![ov(class_desc), ov(parent),
+                 ov(empty), ov(start), ov(end)]),
+            (init_sel, vec![ov(class_desc), ov(parent),
+                 ov(key), FoundationValue::Null,
+                 ov(end)]),
+            (init_sel, vec![ov(class_desc), ov(parent),
+                 ov(key), ov(start),
+                 FoundationValue::Int(3)]),
+            (init2, vec![ov(class_desc), ov(parent),
+                 ov(key), ov(start),
+                 FoundationValue::Null]),
+        ] {
+            assert!(rt.send_message(cls, sel,
+                spec, &args).is_err());
+        }
+        assert!(rt.send_message(cls, "initWithCoder:",
+            spec, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls,
+            "startSpecifier", spec, &[]).unwrap(),
+            ov(start));
+        assert_eq!(rt.send_message(cls,
+            "endSpecifier", spec, &[]).unwrap(),
+            ov(end));
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), ov(key));
+        // Re-init clears and unlinks child.
+        rt.send_message(cls, "init", spec, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "startSpecifier", spec, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "endSpecifier", spec, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "key", spec,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(
+            "NSScriptObjectSpecifier", "child", parent,
+            &[]).unwrap(), FoundationValue::Null);
+        // Selectors do not leak either way.
+        for other_cls in ["NSScriptObjectSpecifier",
+            "NSIndexSpecifier", "NSNameSpecifier",
+            "NSPropertySpecifier"] {
+            let other = rt.alloc_default(other_cls)
+                .unwrap();
+            rt.send_message(other_cls, "init", other,
+                &[]).unwrap();
+            assert!(rt.send_message(other_cls,
+                "startSpecifier", other, &[]).is_err());
+            assert!(rt.send_message(other_cls,
+                "endSpecifier", other, &[]).is_err());
+        }
+        for sel in ["index", "name", "intValue"] {
+            assert!(rt.send_message(cls, sel, spec,
+                &[]).is_err());
+        }
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(spec)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            spec, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", spec,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn property_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSPropertySpecifier";
