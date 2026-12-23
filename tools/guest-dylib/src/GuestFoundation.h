@@ -3637,6 +3637,38 @@ enum {
 - (void)replyWithException:(NSException *)exception;
 @end
 
+// NSAttributedStringMarkdownParsingOptions:
+// flags, failure policy, interpreted syntax
+// and language code held as real values
+// in-process; no markdown is parsed
+// anywhere. Plain init holds Apple
+// defaults: extended attributes and
+// source-position attributes off, failure
+// policy 0, interpreted syntax 0, no
+// language code. Setters hold validated
+// flags, policy, syntax and an NSString-
+// or-nil language code. Out-of-range
+// policy or syntax, a non-boolean flag,
+// or a non-string or empty language code
+// raises NSInvalidArgumentException with
+// old values staying. Re-init restores
+// defaults. Option selectors do not leak
+// onto other objects and their selectors
+// do not leak onto the options. Equality
+// and hash are by identity; no copy.
+@interface NSAttributedStringMarkdownParsingOptions : NSObject
+- (BOOL)allowsExtendedAttributes;
+- (void)setAllowsExtendedAttributes:(BOOL)flag;
+- (BOOL)appliesSourcePositionAttributes;
+- (void)setAppliesSourcePositionAttributes:(BOOL)flag;
+- (NSInteger)failurePolicy;
+- (void)setFailurePolicy:(NSInteger)policy;
+- (NSInteger)interpretedSyntax;
+- (void)setInterpretedSyntax:(NSInteger)syntax;
+- (NSString *)languageCode;
+- (void)setLanguageCode:(NSString *)code;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
