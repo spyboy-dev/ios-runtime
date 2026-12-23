@@ -2524,7 +2524,49 @@ pub mod libsys_fn {
     // like qsort, not a -1 return.
     pub const FTW: u32 = 1551;
     pub const NFTW: u32 = 1552;
-    pub const LAST: u32 = 1552;
+    // gethostbyname/getservbyname family past nftw
+    // so no existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only; _endhostent is not in the
+    // registry and stays unwired). Same resolver
+    // model as getaddrinfo/getnameinfo, no fake DNS
+    // daemon: the modelled /etc/hosts table
+    // (localhost, broadcasthost, ip6 localhost)
+    // answers first, numeric literals answer
+    // directly, other names go to the host resolver
+    // through guest_sockets::resolve, and reverse
+    // lookups answer localhost/broadcasthost or the
+    // numeric string, never an invented name.
+    // Services are the getaddrinfo service table
+    // with real tcp/udp variants and aliases;
+    // s_port is network byte order. Results live in
+    // one static hostent/servent buffer each,
+    // overwritten by the next call like libSystem;
+    // gethostent/getservent iterate the modelled
+    // tables, sethostent/setservent rewind,
+    // endservent closes (the next getservent
+    // reopens from the top). Failures set the
+    // _h_errno data slot (HOST_NOT_FOUND 1,
+    // TRY_AGAIN 2, NO_RECOVERY 3, NO_DATA 4,
+    // NETDB_INTERNAL -1) and hstrerror names them.
+    // Limits: no NIS/LDAP/mDNS search domains, the
+    // stayopen argument holds no file open, and a
+    // name the host resolver answers with both
+    // families still returns only the requested
+    // family (gethostbyname is IPv4-only, as on
+    // Darwin).
+    pub const GETHOSTBYNAME: u32 = 1553;
+    pub const GETHOSTBYNAME2: u32 = 1554;
+    pub const GETHOSTBYADDR: u32 = 1555;
+    pub const GETHOSTENT: u32 = 1556;
+    pub const SETHOSTENT: u32 = 1557;
+    pub const GETSERVBYNAME: u32 = 1558;
+    pub const GETSERVBYPORT: u32 = 1559;
+    pub const GETSERVENT: u32 = 1560;
+    pub const SETSERVENT: u32 = 1561;
+    pub const ENDSERVENT: u32 = 1562;
+    pub const HSTRERROR: u32 = 1563;
+    pub const LAST: u32 = 1563;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2701,6 +2743,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wordfree" => f::WORDFREE,
         "_ftw" => f::FTW,
         "_nftw" => f::NFTW,
+        "_gethostbyname" => f::GETHOSTBYNAME,
+        "_gethostbyname2" => f::GETHOSTBYNAME2,
+        "_gethostbyaddr" => f::GETHOSTBYADDR,
+        "_gethostent" => f::GETHOSTENT,
+        "_sethostent" => f::SETHOSTENT,
+        "_getservbyname" => f::GETSERVBYNAME,
+        "_getservbyport" => f::GETSERVBYPORT,
+        "_getservent" => f::GETSERVENT,
+        "_setservent" => f::SETSERVENT,
+        "_endservent" => f::ENDSERVENT,
+        "_hstrerror" => f::HSTRERROR,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4194,6 +4247,17 @@ pub struct LibSysState {
     opterr_slot: u64,
     optreset_slot: u64,
     optarg_slot: u64,
+    /// netdb static result buffers (hostent 32
+    /// bytes, servent 32 bytes), allocated once
+    /// and overwritten per call; iteration
+    /// cursors into the modelled hosts/services
+    /// tables; the _h_errno data slot, 0 until
+    /// first resolved or set.
+    netdb_hostent: u64,
+    netdb_servent: u64,
+    hostent_cursor: usize,
+    servent_cursor: usize,
+    h_errno_slot: u64,
     /// glob(3) allocations by guest glob_t address:
     /// (pathv vector, string blocks, gl_offs), so
     /// APPEND and globfree free exactly what glob
@@ -4537,6 +4601,11 @@ impl LibSysState {
             opterr_slot: 0,
             optreset_slot: 0,
             optarg_slot: 0,
+            netdb_hostent: 0,
+            netdb_servent: 0,
+            hostent_cursor: 0,
+            servent_cursor: 0,
+            h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             regex_compiled: HashMap::new(),
             sched_policy: 1,
@@ -8627,6 +8696,7 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
             Some(slot)
         }
         "_environ" => Some(libsys.ensure_environ(core)),
+        "_h_errno" => Some(libsys.ensure_h_errno_slot(core)),
         "_optind" | "_optopt" | "_opterr" | "_optreset" | "_optarg" => {
             libsys.ensure_getopt_slots(core);
             Some(match name {
@@ -11558,6 +11628,262 @@ fn setlogin_guest(
         return Err(EFAULT);
     }
     Err(EPERM)
+}
+
+
+// --- netdb: gethostbyname/getservbyname family ---
+
+const HOST_NOT_FOUND: i32 = 1;
+const TRY_AGAIN: i32 = 2;
+const NO_RECOVERY: i32 = 3;
+const NO_DATA: i32 = 4;
+const NETDB_INTERNAL: i32 = -1;
+
+/// The modelled /etc/hosts table, in file order:
+/// (name, aliases, address). gethostent iterates
+/// exactly this; forward and reverse lookups
+/// answer from it before any resolver call.
+const NETDB_HOSTS: &[(&str, &[&str], std::net::IpAddr)] = &[
+    (
+        "localhost",
+        &[],
+        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    ),
+    (
+        "broadcasthost",
+        &[],
+        std::net::IpAddr::V4(std::net::Ipv4Addr::BROADCAST),
+    ),
+    (
+        "localhost",
+        &[],
+        std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+    ),
+];
+
+/// The modelled /etc/services table: (name,
+/// aliases, port, protocol). Ports match the
+/// getaddrinfo service table in guest_sockets;
+/// tcp/udp variants are the real ones.
+const NETDB_SERVICES: &[(&str, &[&str], u16, &str)] = &[
+    ("ftp", &[], 21, "tcp"),
+    ("ssh", &[], 22, "tcp"),
+    ("smtp", &["mail"], 25, "tcp"),
+    ("domain", &["nameserver"], 53, "udp"),
+    ("domain", &["nameserver"], 53, "tcp"),
+    ("http", &["www", "www-http"], 80, "tcp"),
+    ("http", &["www", "www-http"], 80, "udp"),
+    ("pop3", &[], 110, "tcp"),
+    ("ntp", &[], 123, "udp"),
+    ("imap", &[], 143, "tcp"),
+    ("ldap", &[], 389, "tcp"),
+    ("ldap", &[], 389, "udp"),
+    ("https", &[], 443, "tcp"),
+    ("https", &[], 443, "udp"),
+    ("submission", &[], 587, "tcp"),
+    ("ldaps", &[], 636, "tcp"),
+    ("imaps", &[], 993, "tcp"),
+    ("pop3s", &[], 995, "tcp"),
+    ("mqtt", &[], 1883, "tcp"),
+];
+
+impl LibSysState {
+    fn ensure_h_errno_slot(&mut self, core: &mut BridgeCore) -> u64 {
+        if self.h_errno_slot == 0 {
+            self.h_errno_slot = core.data_alloc(4, 4);
+            put_bytes(core, self.h_errno_slot, &0i32.to_le_bytes());
+        }
+        self.h_errno_slot
+    }
+
+    fn set_h_errno(&mut self, core: &mut BridgeCore, code: i32) {
+        let slot = self.ensure_h_errno_slot(core);
+        put_bytes(core, slot, &code.to_le_bytes());
+    }
+}
+
+/// Allocate a NUL-terminated copy of `text` on the
+/// guest heap (arena block, never freed, like the
+/// gai_strerror result).
+fn netdb_cstr(core: &mut BridgeCore, libsys: &mut LibSysState, text: &str) -> u64 {
+    let addr = libsys.heap_alloc(core, text.len() as u64 + 1, 8);
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    put_bytes(core, addr, &bytes);
+    addr
+}
+
+/// NULL-terminated guest pointer vector over
+/// freshly allocated string copies.
+fn netdb_strvec(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    items: &[&str],
+) -> u64 {
+    let vector = libsys.heap_alloc(core, (items.len() as u64 + 1) * 8, 8);
+    for (i, item) in items.iter().enumerate() {
+        let addr = netdb_cstr(core, libsys, item);
+        core.write_u64(vector + (i as u64) * 8, addr);
+    }
+    core.write_u64(vector + (items.len() as u64) * 8, 0);
+    vector
+}
+
+/// Fill the static hostent buffer (Darwin layout:
+/// h_name 0, h_aliases 8, h_addrtype 16,
+/// h_length 20, h_addr_list 24, size 32) and
+/// return its address. Every address must share
+/// one family, as h_addrtype/h_length describe
+/// the whole list.
+fn netdb_fill_hostent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    name: &str,
+    aliases: &[&str],
+    addrs: &[std::net::IpAddr],
+) -> u64 {
+    if libsys.netdb_hostent == 0 {
+        libsys.netdb_hostent = core.data_alloc(32, 8);
+    }
+    let buf = libsys.netdb_hostent;
+    let name_addr = netdb_cstr(core, libsys, name);
+    let aliases_addr = netdb_strvec(core, libsys, aliases);
+    let list = libsys.heap_alloc(core, (addrs.len() as u64 + 1) * 8, 8);
+    let (addrtype, length) = match addrs.first() {
+        Some(std::net::IpAddr::V6(_)) => {
+            (crate::guest_sockets::AF_INET6, 16i32)
+        }
+        _ => (crate::guest_sockets::AF_INET, 4i32),
+    };
+    for (i, addr) in addrs.iter().enumerate() {
+        let bytes: Vec<u8> = match addr {
+            std::net::IpAddr::V4(v4) => v4.octets().to_vec(),
+            std::net::IpAddr::V6(v6) => v6.octets().to_vec(),
+        };
+        let addr_block = libsys.heap_alloc(core, bytes.len() as u64, 8);
+        put_bytes(core, addr_block, &bytes);
+        core.write_u64(list + (i as u64) * 8, addr_block);
+    }
+    core.write_u64(list + (addrs.len() as u64) * 8, 0);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(core, buf + 16, &addrtype.to_le_bytes());
+    put_bytes(core, buf + 20, &length.to_le_bytes());
+    core.write_u64(buf + 24, list);
+    buf
+}
+
+/// Fill the static servent buffer (Darwin layout:
+/// s_name 0, s_aliases 8, s_port 16 in network
+/// byte order, s_proto 24, size 32).
+fn netdb_fill_servent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], u16, &str),
+) -> u64 {
+    if libsys.netdb_servent == 0 {
+        libsys.netdb_servent = core.data_alloc(32, 8);
+    }
+    let buf = libsys.netdb_servent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    let proto_addr = netdb_cstr(core, libsys, entry.3);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(
+        core,
+        buf + 16,
+        &(entry.2.to_be() as i32).to_le_bytes(),
+    );
+    put_bytes(core, buf + 20, &0i32.to_le_bytes());
+    core.write_u64(buf + 24, proto_addr);
+    buf
+}
+
+/// Reverse name for an address, the getnameinfo
+/// model: a modelled hosts entry when one
+/// matches, else the numeric string. Never an
+/// invented name.
+fn netdb_reverse_name(addr: &std::net::IpAddr) -> String {
+    for (name, _, entry_addr) in NETDB_HOSTS {
+        if entry_addr == addr {
+            return name.to_string();
+        }
+    }
+    addr.to_string()
+}
+
+/// gethostbyname2 core: resolve `name` in family
+/// `af` (AF_INET/AF_INET6). Ok carries the
+/// canonical name, aliases and addresses; Err is
+/// the h_errno code.
+fn netdb_lookup_host(
+    name: &str,
+    af: i32,
+) -> Result<(String, Vec<String>, Vec<std::net::IpAddr>), i32> {
+    use crate::guest_sockets as gs;
+    if name.is_empty() {
+        return Err(HOST_NOT_FOUND);
+    }
+    if af != gs::AF_INET && af != gs::AF_INET6 {
+        return Err(NETDB_INTERNAL);
+    }
+    let want_v6 = af == gs::AF_INET6;
+    // Modelled hosts table first.
+    let mut table_hit = false;
+    let mut addrs: Vec<std::net::IpAddr> = Vec::new();
+    let mut aliases: Vec<String> = Vec::new();
+    let mut canonical = String::new();
+    for (entry_name, entry_aliases, entry_addr) in NETDB_HOSTS {
+        if entry_name.eq_ignore_ascii_case(name)
+            || entry_aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(name))
+        {
+            table_hit = true;
+            if entry_addr.is_ipv6() == want_v6 {
+                canonical = entry_name.to_string();
+                aliases = entry_aliases
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect();
+                addrs.push(*entry_addr);
+            }
+        }
+    }
+    if table_hit {
+        if addrs.is_empty() {
+            return Err(NO_DATA);
+        }
+        return Ok((canonical, aliases, addrs));
+    }
+    // Numeric literal answers directly.
+    if let Ok(ip) = name.parse::<std::net::IpAddr>() {
+        if ip.is_ipv6() != want_v6 {
+            return Err(NO_DATA);
+        }
+        return Ok((netdb_reverse_name(&ip), Vec::new(), vec![ip]));
+    }
+    // Everything else goes to the host resolver,
+    // exactly like getaddrinfo.
+    match gs::resolve(Some(name), None, af, 1, 0, 0) {
+        Ok(list) => {
+            let mut addrs: Vec<std::net::IpAddr> = Vec::new();
+            for item in &list {
+                let ip = item.addr.ip();
+                if ip.is_ipv6() == want_v6 && !addrs.contains(&ip) {
+                    addrs.push(ip);
+                }
+            }
+            if addrs.is_empty() {
+                Err(NO_DATA)
+            } else {
+                Ok((name.to_string(), Vec::new(), addrs))
+            }
+        }
+        Err(gs::EAI_NONAME) => Err(HOST_NOT_FOUND),
+        Err(_) => Err(TRY_AGAIN),
+    }
 }
 
 /// gethostname/getdomainname(name, namelen): NULL
@@ -19324,6 +19650,216 @@ fn call_libsys_fn_tail(
             let mut bytes = text.as_bytes().to_vec();
             bytes.push(0);
             put_bytes(core, addr, &bytes);
+            ret(gate, addr);
+        }
+        f::GETHOSTBYNAME | f::GETHOSTBYNAME2 => {
+            use crate::guest_sockets as gs;
+            // gethostbyname(name) is IPv4-only;
+            // gethostbyname2(name, af) takes the
+            // family. NULL name answers NULL with
+            // HOST_NOT_FOUND instead of crashing.
+            let af = if index == f::GETHOSTBYNAME2 {
+                x[1] as i32
+            } else {
+                gs::AF_INET
+            };
+            let name = if x[0] != 0 {
+                read_cstr_lossy(core, x[0])
+            } else {
+                String::new()
+            };
+            let mut state = cell.borrow_mut();
+            match netdb_lookup_host(&name, af) {
+                Ok((canonical, aliases, addrs)) => {
+                    let alias_refs: Vec<&str> =
+                        aliases.iter().map(String::as_str).collect();
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        &canonical,
+                        &alias_refs,
+                        &addrs,
+                    );
+                    state.libsys.set_h_errno(core, 0);
+                    ret(gate, buf);
+                }
+                Err(code) => {
+                    if code == NETDB_INTERNAL {
+                        state.libsys.set_errno(core, gs::EAFNOSUPPORT);
+                    }
+                    state.libsys.set_h_errno(core, code);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::GETHOSTBYADDR => {
+            use crate::guest_sockets as gs;
+            // gethostbyaddr(addr, len, type): the
+            // address bytes in network order.
+            let (len, addrtype) = (x[1] as i32, x[2] as i32);
+            let parsed: Option<std::net::IpAddr> = if x[0] == 0 {
+                None
+            } else if addrtype == gs::AF_INET && len == 4 {
+                core.read_bytes(x[0], 4).ok().map(|b| {
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                        b[0], b[1], b[2], b[3],
+                    ))
+                })
+            } else if addrtype == gs::AF_INET6 && len == 16 {
+                core.read_bytes(x[0], 16).ok().map(|b| {
+                    let mut octets = [0u8; 16];
+                    octets.copy_from_slice(&b);
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::from(
+                        octets,
+                    ))
+                })
+            } else {
+                None
+            };
+            let mut state = cell.borrow_mut();
+            match parsed {
+                Some(ip) => {
+                    let name = netdb_reverse_name(&ip);
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        &name,
+                        &[],
+                        &[ip],
+                    );
+                    state.libsys.set_h_errno(core, 0);
+                    ret(gate, buf);
+                }
+                None => {
+                    state.libsys.set_errno(core, EINVAL);
+                    state.libsys.set_h_errno(core, NO_RECOVERY);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::GETHOSTENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.hostent_cursor;
+            match NETDB_HOSTS.get(cursor) {
+                Some((name, aliases, addr)) => {
+                    state.libsys.hostent_cursor = cursor + 1;
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        name,
+                        aliases,
+                        &[*addr],
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETHOSTENT => {
+            // sethostent(stayopen): rewind the
+            // hosts iteration; no file is held open.
+            let mut state = cell.borrow_mut();
+            state.libsys.hostent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETSERVBYNAME | f::GETSERVBYPORT => {
+            // getservbyname(name, proto) matches the
+            // name or an alias; getservbyport(port,
+            // proto) takes the port in network byte
+            // order. A NULL proto matches either
+            // protocol, first table entry wins; an
+            // unknown name/port/protocol answers
+            // NULL (h_errno is not set for services).
+            let proto = if index == f::GETSERVBYNAME {
+                if x[1] != 0 {
+                    Some(read_cstr_lossy(core, x[1]))
+                } else {
+                    None
+                }
+            } else if x[1] != 0 {
+                Some(read_cstr_lossy(core, x[1]))
+            } else {
+                None
+            };
+            let found = if index == f::GETSERVBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_SERVICES.iter().find(|entry| {
+                    (entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name)))
+                        && proto.as_deref().map_or(true, |p| {
+                            entry.3.eq_ignore_ascii_case(p)
+                        })
+                })
+            } else {
+                let port = u16::from_be(x[0] as u16);
+                NETDB_SERVICES.iter().find(|entry| {
+                    entry.2 == port
+                        && proto.as_deref().map_or(true, |p| {
+                            entry.3.eq_ignore_ascii_case(p)
+                        })
+                })
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_servent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETSERVENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.servent_cursor;
+            match NETDB_SERVICES.get(cursor) {
+                Some(entry) => {
+                    state.libsys.servent_cursor = cursor + 1;
+                    let buf = netdb_fill_servent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETSERVENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.servent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDSERVENT => {
+            // Close the services iteration; the
+            // next getservent reopens from the top,
+            // as libSystem does.
+            let mut state = cell.borrow_mut();
+            state.libsys.servent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::HSTRERROR => {
+            let text = match x[0] as i32 {
+                0 => "Resolver Error 0 (no error)",
+                HOST_NOT_FOUND => "Unknown host",
+                TRY_AGAIN => "Host name lookup failure",
+                NO_RECOVERY => "Unknown server error",
+                NO_DATA => "No address associated with name",
+                NETDB_INTERNAL => "Resolver internal error",
+                _ => "Unknown resolver error",
+            };
+            let mut state = cell.borrow_mut();
+            let addr = netdb_cstr(core, &mut state.libsys, text);
             ret(gate, addr);
         }
         // --- sockets (network-egress slice) ---
@@ -38386,7 +38922,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38574,7 +39110,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38678,7 +39214,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -38867,7 +39403,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::NFTW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::HSTRERROR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
