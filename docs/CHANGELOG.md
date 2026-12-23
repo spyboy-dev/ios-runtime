@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.238.0 (2026-12-24)
+
+SwiftUI Increment string decode: heap __NSCFString values now decode through their CF layout instead of the __SwiftString inline layout, so the Increment attributed string keeps its text. Verify fixes merge in: materialized immutable guest objects answer their original guest address for pointer identity, block/delegate/client/class arguments resolve through External stand-ins, host default-center posts reach guest observers with userInfo, the CA animation hierarchy names CAPropertyAnimation so basic animations apply final values, NSData init answers the initialized bridge data, and NSNotificationQueue accepts a guest center. App gate 161/161. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.237.0 (2026-12-23)
 
 SwiftUI Increment drop probe: ATTRCALL now names the receiver attributed text directly and resolves the initWithString: SwiftString argument, with attribute dictionary entries logged at init; separate diagnostic caps and a widened HOSTINGCALL probe log the subview class for hosting and platform-view paths, so the tester log can name the exact filter dropping the Increment label. App gate widening through 127 (NSClassDescription and the stacked gate fixtures) and the kernel legacy strings family (index/rindex/strcasecmp/bcopy/bcmp/swab/memccpy/stpncpy/strsep) merge in. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
