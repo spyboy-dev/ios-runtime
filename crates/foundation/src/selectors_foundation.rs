@@ -3159,14 +3159,21 @@ pub static BATCH: &[(&str, &str)] = &[
 
 /// True when this batch wires (class, selector).
 pub fn batch_contains(class: &str, selector: &str) -> bool {
-    !BATCH_EXCLUDED_CLASSES.contains(&class)
-        && BATCH.binary_search(&(class, selector)).is_ok()
+    BATCH.binary_search(&(class, selector)).is_ok()
+}
+
+/// True when the class has a real wave1 implementation and
+/// the batch stub must not shadow it. Its batch selectors
+/// stay declared (guest binding and respondsToSelector see
+/// the full surface) but dispatch answers NoMethod for the
+/// ones wave1 does not implement.
+pub(crate) fn batch_excluded(class: &str) -> bool {
+    BATCH_EXCLUDED_CLASSES.contains(&class)
 }
 
 /// True when the batch routes this class at all.
 pub fn batch_class(class: &str) -> bool {
-    !BATCH_EXCLUDED_CLASSES.contains(&class)
-        && BATCH
+    BATCH
         .binary_search_by(|(owner, _)| (*owner).cmp(class))
         .is_ok()
 }
@@ -3204,9 +3211,8 @@ fn method_types(selector: &str) -> String {
 }
 
 /// Classes with real wave1 implementations. The batch stub
-/// must not shadow them, and their batch selectors must not
-/// be declared either: a declared selector with no handler
-/// fails the wave1 honesty audit and misleads guest binding.
+/// must not shadow them in dispatch; their batch selectors
+/// stay declared for guest binding.
 pub(crate) const BATCH_EXCLUDED_CLASSES: &[&str] = &[
     "NSCharacterSet",
     "NSMutableCharacterSet",
@@ -3312,9 +3318,6 @@ pub(crate) const BATCH_EXCLUDED_CLASSES: &[&str] = &[
 pub fn merge_batch_classes(mut classes: Vec<ObjCClass>) -> Vec<ObjCClass> {
     let mut known: HashSet<String> = classes.iter().map(|c| c.name.clone()).collect();
     for (class, selector) in BATCH {
-        if BATCH_EXCLUDED_CLASSES.contains(class) {
-            continue;
-        }
         if let Some(entry) = classes.iter_mut().find(|c| c.name == *class) {
             if !entry.methods.iter().any(|m| m.name == *selector) {
                 entry
@@ -3835,14 +3838,14 @@ mod tests {
         assert_eq!(sorted.len(), BATCH.len());
         assert_eq!(sorted.as_slice(), BATCH);
         assert!(batch_contains("NSString", "appendingPathComponent:"));
-        // Real wave1 classes are excluded from the batch:
-        // their selectors are neither dispatched nor declared
-        // through it.
-        assert!(!batch_contains(
+        assert!(batch_contains(
             "NSConnection",
             "initWithReceivePort:sendPort:"
         ));
-        assert!(batch_contains("NSAppleEventManager", "shared"));
+        // Declared through the batch, but dispatch-excluded:
+        // the real wave1 implementation answers instead.
+        assert!(batch_excluded("NSConnection"));
+        assert!(!batch_excluded("NSAppleEventManager"));
         assert!(!batch_contains("NSString", "length"));
     }
 

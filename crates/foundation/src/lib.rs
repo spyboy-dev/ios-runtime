@@ -17405,6 +17405,18 @@ mod tests {
                 if BRIDGE_ONLY_SELECTORS.contains(&selector.as_str()) {
                     continue;
                 }
+                // Batch selectors of real wave1 classes stay
+                // declared for guest binding but dispatch is
+                // excluded so the batch stub cannot shadow
+                // the real implementation; the unimplemented
+                // remainder answers NoMethod by design.
+                if crate::selectors_foundation::batch_excluded(class)
+                    && crate::selectors_foundation::batch_contains(
+                        class, selector,
+                    )
+                {
+                    continue;
+                }
                 let args = dummy_args(&mut rt, types);
                 let instance_ok = match receiver {
                     Some(receiver) => !matches!(
