@@ -1714,7 +1714,24 @@ pub mod libsys_fn {
     pub const MACH_PORT_EXTRACT_RIGHT: u32 = 1410;
     pub const MACH_PORT_RENAME: u32 = 1411;
     pub const TASK_NAME_FOR_PID: u32 = 1412;
-    pub const LAST: u32 = 1412;
+    // mach_port_get_srights/set_seqno past
+    // task_name_for_pid: neither had a symbol alias.
+    // Both need the receive right (17 without it,
+    // unknown name 15, non-self task 16, null task
+    // or null out 4). get_srights answers the send
+    // references held in this namespace; send rights
+    // other tasks hold on the port are not visible
+    // here (bridge limit, one namespace). set_seqno
+    // stores the receive sequence number by name
+    // (rename carries it); no receive path stamps
+    // it on delivered messages yet (bridge limit).
+    // mach_port_kernel_object/space_info stay
+    // unwired: no local header verifies the
+    // kernel-object type numbers or the
+    // ipc_info_space/name/tree layouts.
+    pub const MACH_PORT_GET_SRIGHTS: u32 = 1413;
+    pub const MACH_PORT_SET_SEQNO: u32 = 1414;
+    pub const LAST: u32 = 1414;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2310,6 +2327,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::MACH_PORT_EXTRACT_RIGHT,
         "_mach_port_rename" => f::MACH_PORT_RENAME,
         "_task_name_for_pid" => f::TASK_NAME_FOR_PID,
+        "_mach_port_get_srights" =>
+            f::MACH_PORT_GET_SRIGHTS,
+        "_mach_port_set_seqno" => f::MACH_PORT_SET_SEQNO,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -3221,6 +3241,8 @@ pub struct LibSysState {
     port_guards: HashMap<u32, (u64, bool)>,
     port_mscounts: HashMap<u32, u32>,
     port_qlimits: HashMap<u32, u32>,
+    /// mach_port_set_seqno value by name.
+    port_seqnos: HashMap<u32, u32>,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -3508,6 +3530,7 @@ impl LibSysState {
             port_guards: HashMap::new(),
             port_mscounts: HashMap::new(),
             port_qlimits: HashMap::new(),
+            port_seqnos: HashMap::new(),
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
@@ -17005,6 +17028,16 @@ fn call_libsys_fn_tail(
                                         .port_qlimits
                                         .insert(new, v);
                                 }
+                                if let Some(v) = state
+                                    .libsys
+                                    .port_seqnos
+                                    .remove(&old)
+                                {
+                                    state
+                                        .libsys
+                                        .port_seqnos
+                                        .insert(new, v);
+                                }
                                 for n in state
                                     .libsys
                                     .registered_ports
@@ -17075,6 +17108,49 @@ fn call_libsys_fn_tail(
                     } else {
                         put_bytes(core, x[3], &name.to_le_bytes());
                         put_bytes(core, x[4], &16u32.to_le_bytes());
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_GET_SRIGHTS | f::MACH_PORT_SET_SEQNO => {
+            // get_srights(task, name, &srights);
+            // set_seqno(task, name, seqno).
+            let (task, name) = (x[0] as u32, x[1] as u32);
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let mut state = cell.borrow_mut();
+                let libsys = &mut state.libsys;
+                match libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => {
+                        17 // KERN_INVALID_RIGHT, no receive
+                    }
+                    Ok(_) if index == f::MACH_PORT_SET_SEQNO => {
+                        libsys
+                            .port_seqnos
+                            .insert(name, x[2] as u32);
+                        0
+                    }
+                    Ok(_) if x[2] == 0 => {
+                        4 // KERN_INVALID_ARGUMENT, null out
+                    }
+                    Ok(_) => {
+                        let srights = libsys
+                            .mach_ipc
+                            .get_refs(name, 0)
+                            .unwrap_or(0);
+                        put_bytes(
+                            core,
+                            x[2],
+                            &srights.to_le_bytes(),
+                        );
                         0
                     }
                 }
@@ -28924,5 +29000,78 @@ mod tests {
                          [1, 1, 20000, 0, 0, 0, 0, 0, 0]), 6);
         assert_eq!(call(&mut core, libsys_fn::MACH_PORT_TYPE,
                          [1, 20000, out, 0, 0, 0, 0, 0, 0]), 15);
+    }
+
+    #[test]
+    fn mach_port_get_srights_and_set_seqno() {
+        for (name, index) in [
+            ("_mach_port_get_srights",
+             libsys_fn::MACH_PORT_GET_SRIGHTS),
+            ("_mach_port_set_seqno",
+             libsys_fn::MACH_PORT_SET_SEQNO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1414);
+        // Kernel-object/space-info layouts unverified
+        // locally: stay unwired.
+        assert_eq!(libsys_fn_for_symbol("_mach_port_kernel_object"), None);
+        assert_eq!(libsys_fn_for_symbol("_mach_port_space_info"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // Fresh receive port: no send rights yet.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = rd32(&core, out) as u64;
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_SRIGHTS,
+                         [1, port, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 0);
+        // Two send refs in this namespace read back.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                         [1, port, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_MOD_REFS,
+                         [1, port, 0, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_SRIGHTS,
+                         [1, port, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 2);
+        // set_seqno stores by name; rename carries it.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_SEQNO,
+                         [1, port, 77, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().libsys.port_seqnos
+                       .get(&(port as u32)), Some(&77));
+        // Port set: no receive right on either call.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 3, out + 16, 0, 0, 0, 0, 0, 0]), 0);
+        let set = rd32(&core, out + 16) as u64;
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_GET_SRIGHTS,
+             [1, set, out + 8, 0, 0, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_SET_SEQNO,
+             [1, set, 1, 0, 0, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_GET_SRIGHTS,
+             [1, 9999, out + 8, 0, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_SET_SEQNO,
+             [1, 9999, 1, 0, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_GET_SRIGHTS,
+             [1, port, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_GET_SRIGHTS,
+             [0, port, out + 8, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SET_SEQNO,
+             [9999, port, 1, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
