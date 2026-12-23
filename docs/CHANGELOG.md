@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.231.0 (2026-12-23)
+
+SwiftUI Button tap: the v0.230.0 tester fixture rendered Count 0 with no crash but no Increment label, because SwiftUI invalidates its own layer rather than the hosting view, so no setNeedsDisplay reached the host mirror and the cached first draw was presented forever, hiding graph updates such as the Button insertion. Hosting layout now marks the host display-dirty on every run-loop turn and at the first-touch barrier, so post-layout graph changes redraw. TAPDIAG draw_probe and button_probe lines distinguish render-missing, hit-test, and state failures. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.230.0 (2026-12-23)
 
 SwiftUI SIGSEGV fix, fourth site: the v0.229.0 tester SwiftUI fixture passed the dictionary-grow load, then died at pc 0 in libswiftCore __swift_release_dealloc, which loaded a null heap destructor from metadata-16 for runtime-instantiated generic _DictionaryStorage metadata and called it unconditionally. The one destructor call site is scan-patched with a plain-b cave that skips a null destructor and otherwise replays the call, guarded on exact load/call words and zero cave words. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
