@@ -1899,6 +1899,19 @@ impl BridgeCore {
     /// the borrow: callers must not hold it across guest
     /// execution or a mapping change (the HLE string
     /// handlers compare in place and drop it).
+    /// The exact mapped range holding `guest` as
+    /// (start, end), or `None` when unmapped. Overlapping
+    /// ranges resolve to the smallest containing range, so
+    /// the answer is stable when queried at its own start.
+    pub fn mapped_range(&self, guest: u64) -> Option<(u64, u64)> {
+        let guest = guest_memory::pac::strip_pac(guest);
+        self.ranges
+            .iter()
+            .filter(|&&(g, _, len)| guest >= g && guest < g + len)
+            .min_by_key(|&&(_, _, len)| len)
+            .map(|&(g, _, len)| (g, g + len))
+    }
+
     pub fn guest_span(&self, guest: u64) -> Option<&[u8]> {
         let (host, room) = self.resolve_span(guest)?;
         // SAFETY: resolve_span only returns ranges the core

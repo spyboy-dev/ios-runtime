@@ -19443,29 +19443,14 @@ fn call_libsys_fn_tail(
                         .values()
                         .map(|&(a, sz, off, prot, _)| (a, sz, off, prot))
                         .collect();
-                    // Exact mapped range holding `at`:
-                    // end from the span, start by
-                    // binary search (predicate: span
-                    // at mid reaches `at`).
-                    let region_at = |at: u64, lo_bound: u64| {
-                        let span = core.guest_span(at)?;
-                        let end = at + span.len() as u64;
-                        let (mut lo, mut hi) = (lo_bound, at);
-                        while lo + 1 < hi {
-                            let mid = lo + (hi - lo) / 2;
-                            let reaches = core
-                                .guest_span(mid)
-                                .map(|sp| {
-                                    mid + sp.len() as u64 >= at
-                                })
-                                .unwrap_or(false);
-                            if reaches {
-                                hi = mid;
-                            } else {
-                                lo = mid;
-                            }
-                        }
-                        Some((hi, end))
+                    // Exact mapped range holding `at`.
+                    // Binary-searching span reach is not
+                    // stable: a neighbouring mapping whose
+                    // span reaches `at` reports a start
+                    // below the true region, so querying
+                    // at the reported start moved again.
+                    let region_at = |at: u64, _lo_bound: u64| {
+                        core.mapped_range(at)
                     };
                     let mut found = region_at(addr, 0);
                     if found.is_none() {
@@ -26186,7 +26171,6 @@ mod tests {
         );
         for name in [
             "proc_pidpath",
-            "proc_listpids",
             "proc_pidfdinfo",
             "mount",
             "unmount",

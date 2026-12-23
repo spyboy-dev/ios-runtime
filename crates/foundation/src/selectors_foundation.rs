@@ -3835,10 +3835,14 @@ mod tests {
         assert_eq!(sorted.len(), BATCH.len());
         assert_eq!(sorted.as_slice(), BATCH);
         assert!(batch_contains("NSString", "appendingPathComponent:"));
-        assert!(batch_contains(
+        // Real wave1 classes are excluded from the batch:
+        // their selectors are neither dispatched nor declared
+        // through it.
+        assert!(!batch_contains(
             "NSConnection",
             "initWithReceivePort:sendPort:"
         ));
+        assert!(batch_contains("NSAppleEventManager", "shared"));
         assert!(!batch_contains("NSString", "length"));
     }
 
