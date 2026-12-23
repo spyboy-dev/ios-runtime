@@ -17954,6 +17954,147 @@ mod tests {
         }
     }
     #[test]
+    fn transaction_metrics_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTaskTransactionMetrics";
+        let ov = FoundationValue::Object;
+        // Recorded values held: request, response,
+        // protocol, phase dates, fetch type, flags,
+        // byte counts.
+        let request = rt.alloc_default("NSURLRequest").unwrap();
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        let metrics = rt.alloc(FoundationObject::TransactionMetrics(
+            crate::wave1::TransactionMetricsState {
+                request: Some(request),
+                response: Some(response),
+                protocol_name: Some("h2".to_string()),
+                fetch_start: Some(1000.0),
+                domain_lookup_start: Some(1000.1),
+                domain_lookup_end: Some(1000.2),
+                connect_start: Some(1000.3),
+                connect_end: Some(1000.4),
+                secure_start: Some(1000.5),
+                secure_end: Some(1000.6),
+                request_start: Some(1000.7),
+                request_end: Some(1000.8),
+                response_start: Some(1000.9),
+                response_end: Some(1001.0),
+                resource_fetch_type: 1,
+                is_proxy: false,
+                is_reused: true,
+                is_multipath: false,
+                is_cellular: true,
+                is_expensive: false,
+                is_constrained: false,
+                request_header_bytes_sent: 100,
+                request_body_bytes_sent: 200,
+                request_body_bytes_before_encoding: 300,
+                response_header_bytes_received: 400,
+                response_body_bytes_received: 500,
+                response_body_bytes_after_decoding: 600,
+            },
+        ));
+        assert_eq!(rt.class_name_of(metrics).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "request", metrics,
+            &[]).unwrap(), ov(request));
+        assert_eq!(rt.send_message(cls, "response", metrics,
+            &[]).unwrap(), ov(response));
+        let proto = rt.send_message(cls, "networkProtocolName",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(proto).unwrap(), "h2");
+        for (selector, want) in [
+            ("fetchStartDate", 1000.0),
+            ("domainLookupStartDate", 1000.1),
+            ("domainLookupEndDate", 1000.2),
+            ("connectStartDate", 1000.3),
+            ("connectEndDate", 1000.4),
+            ("secureConnectionStartDate", 1000.5),
+            ("secureConnectionEndDate", 1000.6),
+            ("requestStartDate", 1000.7),
+            ("requestEndDate", 1000.8),
+            ("responseStartDate", 1000.9),
+            ("responseEndDate", 1001.0),
+        ] {
+            let date = rt.send_message(cls, selector, metrics,
+                &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.date_value(date).unwrap(), want);
+        }
+        // Phase dates are fresh objects each call.
+        let d1 = rt.send_message(cls, "fetchStartDate",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let d2 = rt.send_message(cls, "fetchStartDate",
+            metrics, &[]).unwrap().as_object().unwrap();
+        assert_ne!(d1, d2);
+        assert_eq!(rt.send_message(cls, "resourceFetchType",
+            metrics, &[]).unwrap(), FoundationValue::Int(1));
+        for (selector, want) in [
+            ("isProxyConnection", false),
+            ("isReusedConnection", true),
+            ("isMultipath", false),
+            ("isCellular", true),
+            ("isExpensive", false),
+            ("isConstrained", false),
+        ] {
+            assert_eq!(rt.send_message(cls, selector, metrics,
+                &[]).unwrap(), FoundationValue::Bool(want));
+        }
+        for (selector, want) in [
+            ("requestHeaderBytesSent", 100),
+            ("requestBodyBytesSent", 200),
+            ("requestBodyBytesBeforeEncoding", 300),
+            ("responseHeaderBytesReceived", 400),
+            ("responseBodyBytesReceived", 500),
+            ("responseBodyBytesAfterDecoding", 600),
+        ] {
+            assert_eq!(rt.send_message(cls, selector, metrics,
+                &[]).unwrap(), FoundationValue::Int(want));
+        }
+        // Copy distinct and equal, same hash;
+        // description names class, protocol, type.
+        let copy = rt.send_message(cls, "copy", metrics, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, metrics);
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", metrics, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        let value = rt.send_message(cls, "description",
+            metrics, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionTaskTransactionMetrics"));
+        assert!(desc.contains("protocol: h2"));
+        assert!(desc.contains("fetchType: 1"));
+        // Plain init: no request/response/protocol,
+        // no phase dates, type 0, flags false, zero
+        // byte counts; not equal to recorded.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        for selector in ["request", "response",
+            "networkProtocolName", "fetchStartDate",
+            "responseEndDate"] {
+            assert_eq!(rt.send_message(cls, selector, plain,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls, "resourceFetchType",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isCellular", plain,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "requestBodyBytesSent",
+            plain, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isEqual:", metrics,
+            &[ov(plain)]).unwrap(), FoundationValue::Bool(false));
+        let plain2 = rt.alloc_default(cls).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", plain,
+            &[ov(plain2)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", plain, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", plain2, &[]).unwrap());
+    }
+    #[test]
     fn task_metrics_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLSessionTaskMetrics";

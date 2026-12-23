@@ -3428,6 +3428,7 @@ impl FoundationRuntime {
             | "NSURLCache"
             | "NSURLSessionWebSocketMessage"
             | "NSURLSessionTaskMetrics"
+            | "NSURLSessionTaskTransactionMetrics"
         ) {
             return None;
         }
@@ -3518,6 +3519,7 @@ impl FoundationRuntime {
             | "NSURLCache"
             | "NSURLSessionWebSocketMessage"
             | "NSURLSessionTaskMetrics"
+            | "NSURLSessionTaskTransactionMetrics"
         ) {
             return None;
         }

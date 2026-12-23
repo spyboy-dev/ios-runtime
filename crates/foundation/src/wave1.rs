@@ -5584,6 +5584,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("responseHeaderBytesReceived", "q@:"),
             ("responseBodyBytesReceived", "q@:"),
             ("responseBodyBytesAfterDecoding", "q@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionWebSocketMessage", &[
             ("initWithData:", "@@:@"),
@@ -55117,8 +55123,20 @@ impl FoundationRuntime {
         &mut self,
         selector: &str,
         receiver: ObjectId,
-        _args: &[FoundationValue],
+        args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 104. Request, response,
+        // protocol name, phase dates, fetch type,
+        // connection flags and byte counts are real
+        // values held in-process, recorded by the
+        // session for one transaction; there is no
+        // public initializer or setter taking
+        // values, so no argument is accepted or
+        // coerced here. Plain init holds no request
+        // or response, no protocol name, no phase
+        // dates, fetch type 0, all flags false and
+        // zero byte counts. Phase dates are fresh
+        // objects each call over the held values.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::TransactionMetrics(state)) => state.clone(),
             _ => return Err(missing("NSURLSessionTaskTransactionMetrics")),
@@ -55128,6 +55146,7 @@ impl FoundationRuntime {
             None => FoundationValue::Null,
         };
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "request" => Ok(match state.request {
                 Some(id) => FoundationValue::Object(id),
                 None => FoundationValue::Null,
@@ -55169,6 +55188,69 @@ impl FoundationRuntime {
             "responseBodyBytesAfterDecoding" => {
                 Ok(FoundationValue::Int(state.response_body_bytes_after_decoding))
             }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::TransactionMetrics(other_state)) => {
+                        state == *other_state
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                let mut mix = |value: i64| {
+                    hash = (hash ^ value).wrapping_mul(1099511628211);
+                };
+                mix(state.request.map(|id| id.0 as i64).unwrap_or(0));
+                mix(state.response.map(|id| id.0 as i64).unwrap_or(0));
+                for byte in state.protocol_name.as_deref().unwrap_or("").bytes() {
+                    mix(byte as i64);
+                }
+                for value in [
+                    state.fetch_start,
+                    state.domain_lookup_start,
+                    state.domain_lookup_end,
+                    state.connect_start,
+                    state.connect_end,
+                    state.secure_start,
+                    state.secure_end,
+                    state.request_start,
+                    state.request_end,
+                    state.response_start,
+                    state.response_end,
+                ] {
+                    mix(value.map(|v| v.to_bits() as i64).unwrap_or(0));
+                }
+                for value in [
+                    state.resource_fetch_type,
+                    state.is_proxy as i64,
+                    state.is_reused as i64,
+                    state.is_multipath as i64,
+                    state.is_cellular as i64,
+                    state.is_expensive as i64,
+                    state.is_constrained as i64,
+                    state.request_header_bytes_sent,
+                    state.request_body_bytes_sent,
+                    state.request_body_bytes_before_encoding,
+                    state.response_header_bytes_received,
+                    state.response_body_bytes_received,
+                    state.response_body_bytes_after_decoding,
+                ] {
+                    mix(value);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TransactionMetrics(state)),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSessionTaskTransactionMetrics: {:#x}> {{ protocol: {}, fetchType: {} }}",
+                receiver.0,
+                state.protocol_name.as_deref().unwrap_or("none"),
+                state.resource_fetch_type,
+            )))),
             _ => Err(no_method("NSURLSessionTaskTransactionMetrics", selector)),
         }
     }
