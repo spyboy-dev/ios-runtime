@@ -4318,6 +4318,39 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSExistsCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -22992,6 +23025,30 @@ impl FoundationRuntime {
                     command_kind: 1,
                 }
             }
+            "NSExistsCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 2,
+                }
+            }
             "NSScriptCommandDescription" => {
                 FoundationObject::ScriptCommandDescription {
                     suite_name: None,
@@ -23731,7 +23788,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" | "NSCountCommand" => {
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -52589,6 +52646,7 @@ impl FoundationRuntime {
             command_kind) = state;
         let class_name = match command_kind {
             1 => "NSCountCommand",
+            2 => "NSExistsCommand",
             _ => "NSScriptCommand",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -52826,6 +52884,26 @@ impl FoundationRuntime {
                     Ok(FoundationValue::Object(
                         self.nsnumber_int(count),
                     ))
+                } else if command_kind == 2 {
+                    // NSExistsCommand answers
+                    // whether the held
+                    // receivers specifier
+                    // entry exists, as
+                    // evaluatedReceivers
+                    // answers it (held host
+                    // or guest opaque, none
+                    // absent) as an NSNumber
+                    // bool; no object graph
+                    // is evaluated and no
+                    // Apple Event is sent.
+                    Ok(FoundationValue::Object(
+                        self.nsnumber_bool(
+                            receivers_specifier
+                                .is_some()
+                                || receivers_specifier_addr
+                                    != 0,
+                        ),
+                    ))
                 } else {
                     Ok(FoundationValue::Null)
                 }
@@ -52939,7 +53017,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {} }}",
                     class_name,
                     receiver.0,
                     if command_description.is_some()
@@ -52997,6 +53075,17 @@ impl FoundationRuntime {
                         1
                     } else {
                         0
+                    },
+                    if command_kind == 2
+                        && (receivers_specifier.is_some()
+                            || receivers_specifier_addr
+                                != 0)
+                    {
+                        "true"
+                    } else if command_kind == 2 {
+                        "false"
+                    } else {
+                        "n/a"
                     },
                 )),
             )),

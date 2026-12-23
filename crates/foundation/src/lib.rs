@@ -912,7 +912,8 @@ enum FoundationObject {
         result: Option<ObjectId>,
         result_addr: u64,
         /// 0 base, 1 NSCountCommand
-        /// (gate widening 147).
+        /// (gate widening 147), 2
+        /// NSExistsCommand (148).
         command_kind: i64,
     },
     /// NSScriptCommandDescription (gate
@@ -1511,6 +1512,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
+        "NSExistsCommand" => "NSScriptCommand",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2186,6 +2188,7 @@ impl FoundationRuntime {
                 command_kind, ..
             } => match command_kind {
                 1 => "NSCountCommand".to_string(),
+                2 => "NSExistsCommand".to_string(),
                 _ => "NSScriptCommand".to_string(),
             },
             FoundationObject::ScriptCommandDescription {

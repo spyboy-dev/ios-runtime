@@ -3484,6 +3484,7 @@ impl FoundationRuntime {
             | "NSMiddleSpecifier"
             | "NSPositionalSpecifier"
             | "NSCountCommand"
+            | "NSExistsCommand"
         ) {
             return None;
         }
@@ -3618,6 +3619,7 @@ impl FoundationRuntime {
             | "NSMiddleSpecifier"
             | "NSPositionalSpecifier"
             | "NSCountCommand"
+            | "NSExistsCommand"
         ) {
             return None;
         }
