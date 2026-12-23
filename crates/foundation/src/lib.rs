@@ -800,6 +800,15 @@ enum FoundationObject {
         reply_timeout: f64,
         valid: bool,
     },
+    /// NSProtocolChecker (gate widening 124).
+    /// Target and protocol held as real values
+    /// in-process. No message is checked
+    /// against the protocol or forwarded to
+    /// the target anywhere.
+    ProtocolChecker {
+        target: Option<u64>,
+        protocol: Option<u64>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1847,6 +1856,9 @@ impl FoundationRuntime {
             }
             FoundationObject::Connection { .. } => {
                 "NSConnection".to_string()
+            }
+            FoundationObject::ProtocolChecker { .. } => {
+                "NSProtocolChecker".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

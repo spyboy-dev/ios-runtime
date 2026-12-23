@@ -3448,6 +3448,7 @@ impl FoundationRuntime {
             | "NSPortCoder"
             | "NSDistantObject"
             | "NSConnection"
+            | "NSProtocolChecker"
         ) {
             return None;
         }
@@ -3558,6 +3559,7 @@ impl FoundationRuntime {
             | "NSPortCoder"
             | "NSDistantObject"
             | "NSConnection"
+            | "NSProtocolChecker"
         ) {
             return None;
         }

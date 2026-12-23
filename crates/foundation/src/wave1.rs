@@ -4149,6 +4149,16 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSProtocolChecker", &[
+            ("protocolCheckerWithTarget:protocol:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithTarget:protocol:", "@@:@@"),
+            ("target", "@@:"),
+            ("protocol", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22394,6 +22404,12 @@ impl FoundationRuntime {
                 reply_timeout: 0.0,
                 valid: true,
             },
+            "NSProtocolChecker" => {
+                FoundationObject::ProtocolChecker {
+                    target: None,
+                    protocol: None,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22698,6 +22714,10 @@ impl FoundationRuntime {
             }
             "NSConnection" => {
                 self.connection_send(selector, receiver, args)
+            }
+            "NSProtocolChecker" => {
+                self.protocol_checker_send(
+                    selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
@@ -23056,6 +23076,24 @@ impl FoundationRuntime {
                             request_timeout: 0.0,
                             reply_timeout: 0.0,
                             valid: true,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSProtocolChecker" => match selector {
+                // Gate widening 124. The factory
+                // holds the validated target and
+                // protocol as real values; a nil
+                // or non-object target or protocol
+                // raises NSInvalidArgumentException.
+                "protocolCheckerWithTarget:protocol:" => {
+                    let (target, protocol) =
+                        self.protocol_checker_parts(args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::ProtocolChecker {
+                            target: Some(target),
+                            protocol: Some(protocol),
                         },
                     )))
                 }
@@ -49511,6 +49549,153 @@ impl FoundationRuntime {
                 )),
             )),
             _ => Err(no_method("NSConnection", selector)),
+        }
+    }
+
+    fn protocol_checker_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 124. An object reference is
+        // nil, a registry object, or a guest address;
+        // any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSProtocolChecker value must be an object",
+            )),
+        }
+    }
+
+    fn protocol_checker_parts(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<(u64, u64), FoundationError> {
+        // Gate widening 124. The target and the
+        // protocol must both be non-nil objects.
+        let target = self
+            .protocol_checker_ref(args, 0)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSProtocolChecker target must be non-nil",
+                )
+            })?;
+        let protocol = self
+            .protocol_checker_ref(args, 1)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSProtocolChecker protocol must be non-nil",
+                )
+            })?;
+        Ok((target, protocol))
+    }
+
+    fn protocol_checker_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 124. Target and protocol
+        // held as real values in-process. Plain
+        // init holds no target and no protocol;
+        // initWithTarget:protocol: and the
+        // factory hold the validated target and
+        // protocol, answered back by target and
+        // protocol. No message is checked
+        // against the protocol or forwarded to
+        // the target anywhere. A nil or
+        // non-object target or protocol raises
+        // NSInvalidArgumentException with old
+        // values staying. Checker selectors do
+        // not leak onto other objects and their
+        // selectors do not leak onto the
+        // checker. Identity equality and hash,
+        // no copy.
+        let (target, protocol) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::ProtocolChecker {
+                    target,
+                    protocol,
+                }) => (*target, *protocol),
+                _ => return Err(missing("NSProtocolChecker")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ProtocolChecker {
+                            target: None,
+                            protocol: None,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTarget:protocol:" => {
+                let (target, protocol) =
+                    self.protocol_checker_parts(args)?;
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ProtocolChecker {
+                            target: Some(target),
+                            protocol: Some(protocol),
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "target" => Ok(match target {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "protocol" => Ok(match protocol {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSProtocolChecker: {:#x}> {{ target: {}, protocol: {} }}",
+                    receiver.0,
+                    if target.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if protocol.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSProtocolChecker", selector)),
         }
     }
 
