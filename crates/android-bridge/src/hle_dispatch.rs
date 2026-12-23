@@ -1340,6 +1340,38 @@ impl HleState {
         if let Some(value) = guest_string_value(core, addr) {
             return Some(value);
         }
+        // Bridged __SwiftString form (the Button label
+        // "Increment" in the v0.239.0 tester): the inline
+        // length word at +16 is zero and +24 holds a tagged
+        // pointer (flag bit 62) to the bridged NSString
+        // instead of inline bytes, so the inline decoder
+        // below answers "" and the label never draws. Follow
+        // the pointer only when it lands on a known bridge
+        // NSString with text; a real empty string carries no
+        // such pointer and still decodes empty below.
+        let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
+        let length_word = core.read_u64(addr + 16).unwrap_or(0);
+        let tagged = core.read_u64(addr + 24).unwrap_or(0);
+        if length_word == 0
+            && (cfinfo >> 32) != 0
+            && (cfinfo & 0xffff) == 0
+            && tagged & (1u64 << 62) != 0
+        {
+            let inner = tagged & !(1u64 << 62);
+            if inner != 0 && inner != addr {
+                if let Some((class, handle)) = core.lookup_object(inner) {
+                    if class == "NSString" || class == "NSMutableString" {
+                        if let Some(value) =
+                            self.foundation.nsstring_value(ObjectId(handle))
+                        {
+                            if !value.is_empty() {
+                                return Some(value);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some(value) = swift_string_layout(core, addr) {
             return Some(value);
         }
@@ -3466,6 +3498,40 @@ fn self_result(call: &MsgCall) -> MsgSendResult {
     }
 }
 
+/// Every ancestor name of `class`, itself included, merging
+/// the two hierarchy sources: the registered class chain in
+/// core (ground truth for guest classes such as
+/// _TtC7SwiftUI13CGDrawingView -> UIView and _UIHostingView
+/// -> UIView, whose names no host registry knows) and the
+/// host superclass map (static corrections and the API
+/// registry, e.g. CABasicAnimation -> CAPropertyAnimation
+/// -> CAAnimation, where a flattened core registration can
+/// skip a level). Neither source alone is complete:
+/// superclass_of answers NSObject for any name it does not
+/// know, so walking it alone (the v0.238.0 change) flattened
+/// every guest subclass to NSObject and isKindOfClass:
+/// answered false for UIView/CALayer, which is where
+/// OpenSwiftUI stopped insertSubview'ing its CGDrawingViews
+/// into _UIHostingView (v0.237.0: 5 inserts and visible
+/// texts; v0.238.0/v0.239.0: zero inserts, blank screen).
+fn ancestor_names(state: &HleState, core: &BridgeCore, class: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut queue: Vec<String> = vec![class.to_string()];
+    while let Some(name) = queue.pop() {
+        if seen.contains(&name) || seen.len() >= 64 {
+            continue;
+        }
+        if let Some(parent) = core.superclass_name(&name) {
+            queue.push(parent.to_string());
+        }
+        if let Some(parent) = state.superclass_of(&name) {
+            queue.push(parent);
+        }
+        seen.push(name);
+    }
+    seen
+}
+
 /// The NSObject basics, run at the NSObject step of the chain
 /// walk so guest overrides of these selectors win. `alloc` and
 /// `new` never reach here: dispatch handles them before the
@@ -3518,12 +3584,27 @@ fn basics(
             "class" => Ok(MsgSendResult::Value(
                 core.class_object(&call.class).unwrap_or(call.object_addr),
             )),
-            "superclass" => Ok(MsgSendResult::Value(
-                state
-                    .superclass_of(&call.class)
+            "superclass" => Ok(MsgSendResult::Value({
+                // A registered non-root parent is the truth
+                // (CGDrawingView -> UIView); a flattened
+                // NSObject registration defers to the
+                // corrected host map (NSFilePromiseProvider
+                // -> NSItemProvider). superclass_of alone
+                // flattened guest subclasses to NSObject
+                // (see ancestor_names).
+                let registered = core
+                    .superclass_name(&call.class)
+                    .map(|name| name.to_string());
+                let parent = match registered {
+                    Some(name) if name != "NSObject" => Some(name),
+                    registered => state
+                        .superclass_of(&call.class)
+                        .or(registered),
+                };
+                parent
                     .map(|name| state.ensure_class(core, &name))
-                    .unwrap_or(0),
-            )),
+                    .unwrap_or(0)
+            })),
             "alloc" | "new" => Err(unknown_selector(&call.class, selector)),
             "init" => {
                 if call.is_class_method {
@@ -3585,20 +3666,9 @@ fn basics(
                     .class_name(call.args.ints[0])
                     .map(|s| s.to_string())
                     .unwrap_or_default();
-                let mut class = Some(call.class.clone());
-                let mut found = false;
-                while let Some(name) = class {
-                    if name == target {
-                        found = true;
-                        break;
-                    }
-                    class = state
-                        .superclass_of(&name)
-                        .or_else(|| {
-                            core.superclass_name(&name)
-                                .map(|s| s.to_string())
-                        });
-                }
+                let found = ancestor_names(state, core, &call.class)
+                    .iter()
+                    .any(|name| *name == target);
                 if std::env::var_os("IOS_RUNTIME_TRACE").is_some() {
                     eprintln!(
                         "trace: isKindOfClass {} is {} -> {}",
@@ -31733,6 +31803,90 @@ mod tests {
             super_class: None,
             stret_dest: 0,
         }
+    }
+
+    #[test]
+    fn guest_subclass_hierarchy_survives_host_superclass_map() {
+        // v0.238.0 regression: isKindOfClass:/superclass
+        // walked superclass_of alone, which answers NSObject
+        // for names no host registry knows, flattening guest
+        // subclasses (CGDrawingView, _UIHostingView,
+        // CGDrawingLayer) to NSObject. OpenSwiftUI then never
+        // insertSubview'ed its drawing views: blank screen.
+        let (mut bridge, cell) = test_bridge();
+        bridge.core.register_hle_class(
+            "_TtC7SwiftUI13CGDrawingView",
+            Some("UIView"),
+        );
+        bridge.core.register_hle_class(
+            "_TtC7SwiftUIP33_65A81BD07F0108B0485D2E15DE104A7514CGDrawingLayer",
+            Some("CALayer"),
+        );
+        let class_addr = |bridge: &mut DirectBridge, name: &str| {
+            cell.borrow_mut().ensure_class(&mut bridge.core, name)
+        };
+        let uiview = class_addr(&mut bridge, "UIView");
+        let calayer = class_addr(&mut bridge, "CALayer");
+        let caanimation = class_addr(&mut bridge, "CAAnimation");
+        let uilabel = class_addr(&mut bridge, "UILabel");
+        assert!(uiview != 0 && calayer != 0 && caanimation != 0 && uilabel != 0);
+        let is_kind = |bridge: &mut DirectBridge, class: &str, target: u64| {
+            dispatch_call(
+                &cell,
+                &mut bridge.core,
+                &call(class, false, None, 0x1234, "isKindOfClass:", [
+                    target, 0, 0, 0, 0, 0,
+                ]),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            is_kind(&mut bridge, "_TtC7SwiftUI13CGDrawingView", uiview),
+            MsgSendResult::Value(1),
+            "CGDrawingView is a UIView"
+        );
+        assert_eq!(
+            is_kind(
+                &mut bridge,
+                "_TtC7SwiftUIP33_65A81BD07F0108B0485D2E15DE104A7514CGDrawingLayer",
+                calayer
+            ),
+            MsgSendResult::Value(1),
+            "CGDrawingLayer is a CALayer"
+        );
+        assert_eq!(
+            is_kind(&mut bridge, "_TtC7SwiftUI13CGDrawingView", uilabel),
+            MsgSendResult::Value(0),
+            "CGDrawingView is not a UILabel"
+        );
+        // The host correction the v0.238.0 walk was for
+        // still holds: CABasicAnimation reaches CAAnimation
+        // through CAPropertyAnimation in the merged walk.
+        let ancestors =
+            ancestor_names(&cell.borrow(), &bridge.core, "CABasicAnimation");
+        assert!(
+            ancestors.iter().any(|name| name == "CAPropertyAnimation")
+                && ancestors.iter().any(|name| name == "CAAnimation"),
+            "CABasicAnimation ancestors: {ancestors:?}"
+        );
+        let superclass = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "_TtC7SwiftUI13CGDrawingView",
+                false,
+                None,
+                0x1234,
+                "superclass",
+                [0; 6],
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            superclass,
+            MsgSendResult::Value(uiview),
+            "CGDrawingView superclass is UIView"
+        );
     }
 
     #[test]
