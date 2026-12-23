@@ -5246,6 +5246,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("invalidateAndCancel", "v@:"),
             ("resetWithCompletionHandler:", "v@:@"),
             ("flushWithCompletionHandler:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionConfiguration", &[
             ("defaultSessionConfiguration", "@@:"),
@@ -50745,7 +50749,23 @@ impl FoundationRuntime {
             }
             ("NSURLSession", "sessionWithConfiguration:")
             | ("NSURLSession", "sessionWithConfiguration:delegate:delegateQueue:") => {
-                let configuration = a_opt_obj(args, 0);
+                // Gate widening 107: a non-nil
+                // configuration that is not an
+                // NSURLSessionConfiguration raises
+                // NSInvalidArgumentException; nil is
+                // held as the default configuration.
+                let configuration = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::UrlSessionConfiguration(_))
+                    ) => Some(id),
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSURLSession configuration must be an NSURLSessionConfiguration",
+                        ))
+                    }
+                    None => None,
+                };
                 let delegate = a_opt_obj(args, 1);
                 let delegate_addr = delegate.and_then(|id| self.external_addr(id)).unwrap_or(0);
                 let delegate_queue = a_addr(args, 2);
@@ -52114,88 +52134,183 @@ impl FoundationRuntime {
         }
     }
 
+    fn session_url_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+        _selector: &str,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Url(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLSession URL must be an NSURL",
+            )),
+        }
+    }
+
+    fn session_request_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<ObjectId, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::UrlRequest(_))
+            ) => Ok(id),
+            _ => Err(provider_invalid(
+                "NSURLSession request must be an NSURLRequest",
+            )),
+        }
+    }
+
+    fn session_data_arg(
+        &self,
+        args: &[FoundationValue],
+        i: usize,
+    ) -> Result<Vec<u8>, FoundationError> {
+        match a_opt_obj(args, i) {
+            Some(id) => match self.objects.get(&id) {
+                Some(FoundationObject::Data(bytes))
+                | Some(FoundationObject::MutableData(bytes)) => Ok(bytes.clone()),
+                _ => Err(provider_invalid(
+                    "NSURLSession data must be NSData",
+                )),
+            },
+            None => Err(provider_invalid(
+                "NSURLSession data must be NSData",
+            )),
+        }
+    }
+
     fn url_session_send(
         &mut self,
         selector: &str,
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 107. Configuration,
+        // delegate, delegate queue, session
+        // description and the task list are real
+        // values held in-process; tasks are
+        // recorded as the factories make them.
+        // Plain init and a nil configuration hold
+        // the default configuration, the same
+        // object each call. A non-string session
+        // description, a nil or non-NSURL URL, a
+        // nil or non-NSURLRequest request, nil or
+        // non-NSData resume or upload data, a nil
+        // or non-NSURL file URL, a non-string
+        // stream host, a stream port outside
+        // 0-65535, or protocols that are not an
+        // array of strings raise
+        // NSInvalidArgumentException; nothing is
+        // coerced and no task is recorded. Nil
+        // session description is held as none.
+        // Equality and hash are by identity; there
+        // is no copy.
         let state = match self.objects.get(&receiver) {
             Some(FoundationObject::UrlSession(state)) => state.clone(),
             _ => return Err(missing("NSURLSession")),
         };
         match selector {
-            "configuration" => Ok(match state.configuration {
-                Some(id) => FoundationValue::Object(id),
-                None => FoundationValue::Object(self.alloc(
-                    FoundationObject::UrlSessionConfiguration(
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLSession: {:#x}> {{ sessionDescription: {}, tasks: {} }}",
+                receiver.0,
+                state.description.as_deref().unwrap_or("none"),
+                state.tasks.len(),
+            )))),
+            "configuration" => Ok(FoundationValue::Object(match state.configuration {
+                Some(id) => id,
+                None => {
+                    let id = self.alloc(FoundationObject::UrlSessionConfiguration(
                         UrlSessionConfigurationState::default(),
-                    ),
-                )),
-            }),
+                    ));
+                    if let Some(FoundationObject::UrlSession(state)) =
+                        self.objects.get_mut(&receiver)
+                    {
+                        state.configuration = Some(id);
+                    }
+                    id
+                }
+            })),
             "delegate" => Ok(FoundationValue::GuestAddr(state.delegate_addr)),
             "delegateQueue" => Ok(FoundationValue::GuestAddr(state.delegate_queue)),
             "sessionDescription" => Ok(opt_string_value(self, state.description)),
             "setSessionDescription:" => {
-                let description = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let description = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession sessionDescription must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSession(state)) = self.objects.get_mut(&receiver) {
                     state.description = description;
                 }
                 Ok(FoundationValue::Void)
             }
             "dataTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithURL:completionHandler:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let completion = a_addr(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "dataTaskWithRequest:completionHandler:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let completion = a_addr(args, 1);
                 let task = self.make_task(receiver, TaskKind::Data, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithURL:completionHandler:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let completion = a_addr(args, 1);
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithRequest:completionHandler:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let completion = a_addr(args, 1);
                 let task = self.make_task(receiver, TaskKind::Download, Some(request), completion);
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithResumeData:" => {
-                let data = a_obj(args, 0, selector)?;
-                let bytes = self.data_value(data).unwrap_or_default();
+                let bytes = self.session_data_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Download, None, 0);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -52205,9 +52320,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "downloadTaskWithResumeData:completionHandler:" => {
-                let data = a_obj(args, 0, selector)?;
+                let bytes = self.session_data_arg(args, 0)?;
                 let completion = a_addr(args, 1);
-                let bytes = self.data_value(data).unwrap_or_default();
                 let task = self.make_task(receiver, TaskKind::Download, None, completion);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -52217,8 +52331,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromData:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let bytes = self.data_value(a_obj(args, 1, selector)?).unwrap_or_default();
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let bytes = self.session_data_arg(args, 1)?;
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
                     state.body = Some(bytes);
                 }
@@ -52226,8 +52340,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromData:completionHandler:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let bytes = self.data_value(a_obj(args, 1, selector)?).unwrap_or_default();
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let bytes = self.session_data_arg(args, 1)?;
                 let completion = a_addr(args, 2);
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
                     state.body = Some(bytes);
@@ -52236,8 +52350,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromFile:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let file_url = a_obj(args, 1, selector)?;
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let file_url = self.session_url_arg(args, 1, selector)?;
                 let path = self.url_file_path(file_url)?;
                 let bytes = self.read_file_at(&path).unwrap_or_default();
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
@@ -52247,8 +52361,8 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithRequest:fromFile:completionHandler:" => {
-                let request = self.copy_request(a_obj(args, 0, selector)?)?;
-                let file_url = a_obj(args, 1, selector)?;
+                let request = self.copy_request(self.session_request_arg(args, 0)?)?;
+                let file_url = self.session_url_arg(args, 1, selector)?;
                 let completion = a_addr(args, 2);
                 let path = self.url_file_path(file_url)?;
                 let bytes = self.read_file_at(&path).unwrap_or_default();
@@ -52259,13 +52373,29 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "uploadTaskWithStreamedRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::Upload, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "streamTaskWithHostName:port:" => {
-                let host = self.string_of(a_obj(args, 0, selector)?, selector)?;
+                let host = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession stream host must be an NSString",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLSession stream host must be an NSString",
+                        ))
+                    }
+                };
                 let port = a_int(args, 1, selector)?;
+                if !(0..=65535).contains(&port) {
+                    return Err(provider_invalid(
+                        "NSURLSession stream port is out of range",
+                    ));
+                }
                 let task = self.make_task(receiver, TaskKind::Stream, None, 0);
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&task)
@@ -52276,17 +52406,32 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithURL:" => {
-                let url = a_obj(args, 0, selector)?;
+                let url = self.session_url_arg(args, 0, selector)?;
                 let request = self.make_request(url, false);
                 let task = self.make_task(receiver, TaskKind::WebSocket, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithURL:protocols:" => {
-                let url = a_obj(args, 0, selector)?;
-                let protocols = self.array_items(a_obj(args, 1, selector)?)?;
+                let url = self.session_url_arg(args, 0, selector)?;
+                let protocols = match a_opt_obj(args, 1) {
+                    Some(id) => self.array_items(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        ))
+                    }
+                };
                 let mut names = Vec::new();
                 for id in protocols {
-                    names.push(self.string_of(id, selector)?);
+                    names.push(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSession protocols must be an array of strings",
+                        )
+                    })?);
                 }
                 let request = self.make_request(url, true);
                 if let Some(FoundationObject::UrlRequest(state)) = self.objects.get_mut(&request) {
@@ -52297,7 +52442,7 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(task))
             }
             "webSocketTaskWithRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = self.session_request_arg(args, 0)?;
                 let task = self.make_task(receiver, TaskKind::WebSocket, Some(request), 0);
                 Ok(FoundationValue::Object(task))
             }

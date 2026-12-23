@@ -17954,6 +17954,105 @@ mod tests {
         }
     }
     #[test]
+    fn url_session_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSession";
+        let ov = FoundationValue::Object;
+        // Plain init: default configuration, the
+        // same object each call, no description.
+        let session = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", session, &[]).unwrap();
+        let config = rt.send_message(cls, "configuration",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "configuration",
+            session, &[]).unwrap(), ov(config));
+        assert_eq!(rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap(), FoundationValue::Null);
+        // Description setter holds; nil clears.
+        let label = rt.nsstring("gate-107");
+        rt.send_message(cls, "setSessionDescription:",
+            session, &[ov(label)]).unwrap();
+        let held = rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-107");
+        // Shared session is one object; a session
+        // with a configuration holds that object.
+        let shared = rt.send_class_message(cls,
+            "sharedSession", &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "sharedSession", &[]).unwrap(), ov(shared));
+        let made = rt.send_class_message(cls,
+            "sessionWithConfiguration:", &[ov(config)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "configuration",
+            made, &[]).unwrap(), ov(config));
+        // Task factories record tasks with requests.
+        let url_text = rt.nsstring("https://example.com/");
+        let url = rt.send_class_message("NSURL",
+            "URLWithString:", &[ov(url_text)])
+            .unwrap().as_object().unwrap();
+        let task = rt.send_message(cls, "dataTaskWithURL:",
+            session, &[ov(url)]).unwrap().as_object().unwrap();
+        assert!(rt.send_message("NSURLSessionTask",
+            "originalRequest", task, &[])
+            .unwrap().as_object().is_some());
+        let stream = rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(label), FoundationValue::Int(443)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(task, stream);
+        // Invalid values raise, nothing coerced,
+        // no task recorded for the failures.
+        let not_url = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setSessionDescription:", ov(not_url)),
+            ("dataTaskWithURL:", ov(not_url)),
+            ("dataTaskWithURL:", FoundationValue::Null),
+            ("dataTaskWithRequest:", ov(url)),
+            ("downloadTaskWithResumeData:", ov(url)),
+            ("webSocketTaskWithURL:", FoundationValue::Null),
+        ] {
+            assert!(rt.send_message(cls, selector, session,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(label), FoundationValue::Int(65536)]).is_err());
+        assert!(rt.send_message(cls,
+            "streamTaskWithHostName:port:", session,
+            &[ov(not_url), FoundationValue::Int(443)]).is_err());
+        assert!(rt.send_message(cls,
+            "webSocketTaskWithURL:protocols:", session,
+            &[ov(url), ov(not_url)]).is_err());
+        assert!(rt.send_class_message(cls,
+            "sessionWithConfiguration:", &[ov(url)]).is_err());
+        // Failed description setter held the old value.
+        let held = rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-107");
+        rt.send_message(cls, "setSessionDescription:",
+            session, &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "sessionDescription",
+            session, &[]).unwrap(), FoundationValue::Null);
+        // Identity equality and hash; description
+        // names the class and the task count.
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[ov(session)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[ov(shared)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", session,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", session, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", shared, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            session, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSession"));
+        assert!(desc.contains("tasks: 2"));
+    }
+    #[test]
     fn session_task_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLSessionTask";

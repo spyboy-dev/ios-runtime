@@ -3431,6 +3431,7 @@ impl FoundationRuntime {
             | "NSURLSessionTaskTransactionMetrics"
             | "NSURLSessionConfiguration"
             | "NSURLSessionTask"
+            | "NSURLSession"
         ) {
             return None;
         }
@@ -3524,6 +3525,7 @@ impl FoundationRuntime {
             | "NSURLSessionTaskTransactionMetrics"
             | "NSURLSessionConfiguration"
             | "NSURLSessionTask"
+            | "NSURLSession"
         ) {
             return None;
         }
