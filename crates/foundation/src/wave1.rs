@@ -4285,6 +4285,39 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSCountCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -22932,6 +22965,31 @@ impl FoundationRuntime {
                     suspended: false,
                     result: None,
                     result_addr: 0,
+                    command_kind: 0,
+                }
+            }
+            "NSCountCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 1,
                 }
             }
             "NSScriptCommandDescription" => {
@@ -23673,7 +23731,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" => {
+            "NSScriptCommand" | "NSCountCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -52492,6 +52550,7 @@ impl FoundationRuntime {
                 suspended,
                 result,
                 result_addr,
+                command_kind,
             }) => (
                 *command_description,
                 *command_description_addr,
@@ -52512,6 +52571,7 @@ impl FoundationRuntime {
                 *suspended,
                 *result,
                 *result_addr,
+                *command_kind,
             ),
             _ => return Err(missing("NSScriptCommand")),
         };
@@ -52525,7 +52585,12 @@ impl FoundationRuntime {
             offending_descriptor_addr,
             expected_type_descriptor,
             expected_type_descriptor_addr, suspended,
-            result, result_addr) = state;
+            result, result_addr,
+            command_kind) = state;
+        let class_name = match command_kind {
+            1 => "NSCountCommand",
+            _ => "NSScriptCommand",
+        };
         let held = |id: Option<ObjectId>, addr: u64| {
             match (id, addr) {
                 (Some(id), _) => {
@@ -52591,6 +52656,7 @@ impl FoundationRuntime {
                         suspended: false,
                         result: None,
                         result_addr: 0,
+                        command_kind,
                     };
                 }
                 Ok(FoundationValue::Object(receiver))
@@ -52741,7 +52807,28 @@ impl FoundationRuntime {
             )),
             "executeCommand" | "execute"
             | "performDefaultImplementation" => {
-                Ok(FoundationValue::Null)
+                if command_kind == 1 {
+                    // NSCountCommand counts
+                    // the held receivers
+                    // specifier entry, as
+                    // evaluatedReceivers
+                    // answers it; no object
+                    // graph is evaluated and
+                    // no Apple Event is sent.
+                    let count = if receivers_specifier
+                        .is_some()
+                        || receivers_specifier_addr != 0
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    Ok(FoundationValue::Object(
+                        self.nsnumber_int(count),
+                    ))
+                } else {
+                    Ok(FoundationValue::Null)
+                }
             }
             "suspendExecution" => {
                 if let Some(
@@ -52852,7 +52939,8 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<NSScriptCommand: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {} }}",
+                    class_name,
                     receiver.0,
                     if command_description.is_some()
                         || command_description_addr != 0
@@ -52901,11 +52989,19 @@ impl FoundationRuntime {
                     } else {
                         "none"
                     },
+                    if command_kind == 1
+                        && (receivers_specifier.is_some()
+                            || receivers_specifier_addr
+                                != 0)
+                    {
+                        1
+                    } else {
+                        0
+                    },
                 )),
             )),
             _ => Err(no_method(
-                "NSScriptCommand",
-                selector)),
+                class_name, selector)),
         }
     }
 
@@ -53355,6 +53451,7 @@ impl FoundationRuntime {
                         suspended: false,
                         result: None,
                         result_addr: 0,
+                        command_kind: 0,
                     },
                 )))
             }

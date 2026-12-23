@@ -3483,6 +3483,7 @@ impl FoundationRuntime {
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
             | "NSPositionalSpecifier"
+            | "NSCountCommand"
         ) {
             return None;
         }
@@ -3616,6 +3617,7 @@ impl FoundationRuntime {
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
             | "NSPositionalSpecifier"
+            | "NSCountCommand"
         ) {
             return None;
         }

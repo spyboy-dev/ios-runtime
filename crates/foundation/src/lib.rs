@@ -911,6 +911,9 @@ enum FoundationObject {
         suspended: bool,
         result: Option<ObjectId>,
         result_addr: u64,
+        /// 0 base, 1 NSCountCommand
+        /// (gate widening 147).
+        command_kind: i64,
     },
     /// NSScriptCommandDescription (gate
     /// widening 131). Suite name, command
@@ -1507,6 +1510,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSWhoseSpecifier" => "NSScriptObjectSpecifier",
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
+        "NSCountCommand" => "NSScriptCommand",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2179,8 +2183,11 @@ impl FoundationRuntime {
                 ..
             } => "NSScriptCoercionHandler".to_string(),
             FoundationObject::ScriptCommand {
-                ..
-            } => "NSScriptCommand".to_string(),
+                command_kind, ..
+            } => match command_kind {
+                1 => "NSCountCommand".to_string(),
+                _ => "NSScriptCommand".to_string(),
+            },
             FoundationObject::ScriptCommandDescription {
                 ..
             } => "NSScriptCommandDescription".to_string(),
