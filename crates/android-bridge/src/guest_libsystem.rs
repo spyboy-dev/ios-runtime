@@ -5902,8 +5902,17 @@ fn sigmask_guest(
 /// file, pipe, socket) is ENOTTY. The termios
 /// buffer is never written and no line discipline
 /// state is invented.
-fn tc_tty_guest(state: &HleState, x: &[u64]) -> Result<i64, i32> {
-    if state.libsys.fds.contains_key(&(x[0] as i32)) {
+fn tc_tty_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    // Standard fds exist from process start.
+    state.libsys.ensure_files(core);
+    let fd = x[0] as i32;
+    if state.libsys.closed_fds.contains(&fd) {
+        Err(EBADF)
+    } else if state.libsys.fds.contains_key(&fd) {
         Err(ENOTTY)
     } else {
         Err(EBADF)
@@ -12854,7 +12863,7 @@ fn call_libsys_fn_tail(
         | f::TCFLOW | f::TCSENDBREAK | f::TCGETPGRP
         | f::TCSETPGRP | f::TCGETSID => {
             let mut state = cell.borrow_mut();
-            match tc_tty_guest(&state, &x) {
+            match tc_tty_guest(&mut state, core, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
