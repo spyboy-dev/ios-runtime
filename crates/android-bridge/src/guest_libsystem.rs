@@ -1618,7 +1618,34 @@ pub mod libsys_fn {
     // count out, the mach_vm_read validation rules.
     pub const MACH_VM_REGION: u32 = 1399;
     pub const MACH_VM_READ_OVERWRITE: u32 = 1400;
-    pub const LAST: u32 = 1400;
+    // thread_abort/terminate + mach_vm_region_recurse
+    // past region/read_overwrite so no existing index
+    // moves: all had no symbol alias and answered
+    // ENOSYS. One running guest thread: abort and
+    // abort_safely of self succeed (the caller is
+    // running, so no Mach wait is pending to cancel;
+    // suspend counts are untouched, the XNU shape),
+    // terminate of self ends the sole guest thread
+    // through the pthread_exit guest-exit path and
+    // never returns to guest code. A non-self thread
+    // is KERN_INVALID_ARGUMENT (thread_info rule).
+    // Recurse serves vm_region_submap_info_64 only
+    // (19 natural words, pack(4)): the mach_vm_region
+    // mapped/next-region search, is_submap 0 (no
+    // submaps here, nesting depth left as passed),
+    // pages_resident the region size at the 16384
+    // guest page, share_mode SM_PRIVATE (2),
+    // ref_count 1, object_id/full the region start
+    // page; user_tag, shared/swapped/dirtied,
+    // shadow, pager, behavior, wired, reusable 0.
+    // Null outs and a short count (19 written) are
+    // KERN_INVALID_ARGUMENT, non-self task
+    // KERN_INVALID_TASK, no region
+    // KERN_INVALID_ADDRESS, the region rules.
+    pub const THREAD_ABORT: u32 = 1401;
+    pub const THREAD_TERMINATE: u32 = 1402;
+    pub const MACH_VM_REGION_RECURSE: u32 = 1403;
+    pub const LAST: u32 = 1403;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2196,6 +2223,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_vm_region" | "_vm_region" => f::MACH_VM_REGION,
         "_mach_vm_read_overwrite" | "_vm_read_overwrite" =>
             f::MACH_VM_READ_OVERWRITE,
+        "_thread_abort" | "_thread_abort_safely" =>
+            f::THREAD_ABORT,
+        "_thread_terminate" => f::THREAD_TERMINATE,
+        "_mach_vm_region_recurse" | "_vm_region_recurse"
+        | "_vm_region_recurse_64" =>
+            f::MACH_VM_REGION_RECURSE,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -16550,11 +16583,31 @@ fn call_libsys_fn_tail(
             ret(gate, u64::from(kr));
         }
 
-        f::MACH_VM_REGION => {
+        f::THREAD_ABORT | f::THREAD_TERMINATE => {
+            if x[0] as u32
+                != darwin_kernel::mach_ipc::THREAD_SELF_PORT
+            {
+                ret(gate, 4); // KERN_INVALID_ARGUMENT
+            } else if index == f::THREAD_ABORT {
+                // Running caller: no pending Mach wait.
+                ret(gate, 0);
+            } else {
+                // Sole guest thread: terminate ends it
+                // (pthread_exit path, never returns).
+                let mut state = cell.borrow_mut();
+                exit_guest(&mut state, core, gate, 0, false);
+            }
+        }
+        f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
             // region(task, &address, &size, flavor,
-            // info, &count, &object_name).
+            // info, &count, &object_name);
+            // recurse(task, &address, &size, &depth,
+            // info, &count).
+            let recurse = index == f::MACH_VM_REGION_RECURSE;
             let (task, addrp, sizep, flavor, info, countp, objp) =
-                (x[0] as u32, x[1], x[2], x[3] as u32, x[4], x[5], x[6]);
+                (x[0] as u32, x[1], x[2], x[3] as u32, x[4], x[5],
+                 if recurse { 0 } else { x[6] });
+            let need: u32 = if recurse { 19 } else { 10 };
             let kr: u32 = if task
                 != darwin_kernel::mach_ipc::TASK_SELF_PORT
             {
@@ -16563,8 +16616,8 @@ fn call_libsys_fn_tail(
                 || sizep == 0
                 || info == 0
                 || countp == 0
-                || objp == 0
-                || flavor != 9
+                || (!recurse && (objp == 0 || flavor != 9))
+                || (recurse && x[3] == 0)
             {
                 4 // KERN_INVALID_ARGUMENT
             } else {
@@ -16573,8 +16626,8 @@ fn call_libsys_fn_tail(
                         .try_into()
                         .unwrap_or([0; 4]),
                 );
-                if cap < 10 {
-                    put_bytes(core, countp, &10u32.to_le_bytes());
+                if cap < need {
+                    put_bytes(core, countp, &need.to_le_bytes());
                     4
                 } else {
                     let addr = u64::from_le_bytes(
@@ -16662,21 +16715,50 @@ fn call_libsys_fn_tail(
                                     0,
                                 ),
                             };
-                            let mut buf = [0u8; 40];
-                            buf[0..4].copy_from_slice(
-                                &prot.to_le_bytes(),
-                            );
-                            buf[4..8].copy_from_slice(
-                                &prot.to_le_bytes(),
-                            );
-                            // inheritance VM_INHERIT_COPY.
-                            buf[8..12].copy_from_slice(
-                                &1u32.to_le_bytes(),
-                            );
-                            buf[24..32].copy_from_slice(
-                                &offset.to_le_bytes(),
-                            );
-                            put_bytes(core, info, &buf);
+                            if recurse {
+                                // vm_region_submap_info_64,
+                                // pack(4), 76 bytes.
+                                let mut buf = [0u8; 76];
+                                buf[0..4].copy_from_slice(
+                                    &prot.to_le_bytes());
+                                buf[4..8].copy_from_slice(
+                                    &prot.to_le_bytes());
+                                buf[8..12].copy_from_slice(
+                                    &1u32.to_le_bytes());
+                                buf[12..20].copy_from_slice(
+                                    &offset.to_le_bytes());
+                                let pages = ((end - start)
+                                    .div_ceil(16384))
+                                    as u32;
+                                buf[24..28].copy_from_slice(
+                                    &pages.to_le_bytes());
+                                buf[40..44].copy_from_slice(
+                                    &1u32.to_le_bytes());
+                                buf[47] = 2; // SM_PRIVATE
+                                let oid = (start >> 14) as u32;
+                                buf[56..60].copy_from_slice(
+                                    &oid.to_le_bytes());
+                                buf[68..76].copy_from_slice(
+                                    &(start >> 14)
+                                        .to_le_bytes());
+                                put_bytes(core, info, &buf);
+                            } else {
+                                let mut buf = [0u8; 40];
+                                buf[0..4].copy_from_slice(
+                                    &prot.to_le_bytes(),
+                                );
+                                buf[4..8].copy_from_slice(
+                                    &prot.to_le_bytes(),
+                                );
+                                // inheritance VM_INHERIT_COPY.
+                                buf[8..12].copy_from_slice(
+                                    &1u32.to_le_bytes(),
+                                );
+                                buf[24..32].copy_from_slice(
+                                    &offset.to_le_bytes(),
+                                );
+                                put_bytes(core, info, &buf);
+                            }
                             put_bytes(
                                 core,
                                 addrp,
@@ -16690,13 +16772,15 @@ fn call_libsys_fn_tail(
                             put_bytes(
                                 core,
                                 countp,
-                                &10u32.to_le_bytes(),
+                                &need.to_le_bytes(),
                             );
-                            put_bytes(
-                                core,
-                                objp,
-                                &0u32.to_le_bytes(),
-                            );
+                            if !recurse {
+                                put_bytes(
+                                    core,
+                                    objp,
+                                    &0u32.to_le_bytes(),
+                                );
+                            }
                             0
                         }
                     }
@@ -27259,7 +27343,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1400);
+        assert_eq!(libsys_fn::LAST, 1403);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27510,7 +27594,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1400);
+        assert_eq!(libsys_fn::LAST, 1403);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27719,7 +27803,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1400);
+        assert_eq!(libsys_fn::LAST, 1403);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27887,7 +27971,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1400);
+        assert_eq!(libsys_fn::LAST, 1403);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27993,4 +28077,89 @@ mod tests {
         assert_eq!(rd32(&core, countp), 10);
     }
 
+    #[test]
+    fn thread_abort_terminate_and_region_recurse() {
+        for (name, index) in [
+            ("_thread_abort", libsys_fn::THREAD_ABORT),
+            ("_thread_abort_safely", libsys_fn::THREAD_ABORT),
+            ("_thread_terminate", libsys_fn::THREAD_TERMINATE),
+            ("_mach_vm_region_recurse", libsys_fn::MACH_VM_REGION_RECURSE),
+            ("_vm_region_recurse", libsys_fn::MACH_VM_REGION_RECURSE),
+            ("_vm_region_recurse_64", libsys_fn::MACH_VM_REGION_RECURSE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1403);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8],
+                sp: 0x5eed_0000, lr: 0x1000_4000,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let rd64 = |core: &BridgeCore, a: u64| u64::from_le_bytes(
+            guest_bytes(core, a, 8).try_into().unwrap());
+        // Abort self succeeds, non-self invalid; suspend
+        // count untouched by abort.
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SUSPEND,
+                         [2,0,0,0,0,0,0,0,0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_ABORT,
+                         [2,0,0,0,0,0,0,0,0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_ABORT,
+                         [9999,0,0,0,0,0,0,0,0]), 4);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_TERMINATE,
+                         [9999,0,0,0,0,0,0,0,0]), 4);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_RESUME,
+                         [2,0,0,0,0,0,0,0,0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_RESUME,
+                         [2,0,0,0,0,0,0,0,0]), 5);
+        // Recurse over a known allocation.
+        let out = core.data_alloc(8192, 8);
+        let src = out + 512;
+        let (addrp, sizep, depthp, info, countp) =
+            (out+2048, out+2056, out+2064, out+2072, out+2160);
+        core.write_bytes(addrp, &src.to_le_bytes()).unwrap();
+        core.write_bytes(depthp, &1u32.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &19u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION_RECURSE,
+                         [1,addrp,sizep,depthp,info,countp,0,0,0]), 0);
+        let (start, size) = (rd64(&core, addrp), rd64(&core, sizep));
+        assert!(start <= src && src < start + size);
+        assert_eq!(rd32(&core, depthp), 1);
+        assert_eq!(rd32(&core, countp), 19);
+        assert_eq!(rd32(&core, info), 3);
+        assert_eq!(rd32(&core, info+8), 1);
+        assert_eq!(rd64(&core, info+12), 0);
+        assert!(rd32(&core, info+24) >= 1);
+        assert_eq!(rd32(&core, info+40), 1);
+        assert_eq!(guest_bytes(&core, info+47, 1), [2]);
+        assert_eq!(rd32(&core, info+48), 0);
+        assert_eq!(rd64(&core, info+68), start >> 14);
+        for (x, want) in [
+            ([9999,addrp,sizep,depthp,info,countp,0,0,0], 16),
+            ([1,0,sizep,depthp,info,countp,0,0,0], 4),
+            ([1,addrp,sizep,0,info,countp,0,0,0], 4),
+            ([1,addrp,sizep,depthp,0,countp,0,0,0], 4),
+            ([1,addrp,sizep,depthp,info,0,0,0,0], 4),
+        ] {
+            core.write_bytes(countp, &19u32.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION_RECURSE, x), want);
+        }
+        core.write_bytes(addrp, &src.to_le_bytes()).unwrap();
+        core.write_bytes(countp, &4u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_VM_REGION_RECURSE,
+                         [1,addrp,sizep,depthp,info,countp,0,0,0]), 4);
+        assert_eq!(rd32(&core, countp), 19);
+        // Terminate self ends the sole guest thread.
+        assert_eq!(call(&mut core, libsys_fn::THREAD_TERMINATE,
+                         [2,0,0,0,0,0,0,0,0]), 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(0));
+    }
 }
