@@ -832,6 +832,20 @@ enum FoundationObject {
         language_code: Option<ObjectId>,
         language_code_addr: u64,
     },
+    /// NSClassDescription (gate widening
+    /// 127). Described class and registered
+    /// description/class pair held as real
+    /// values in-process. No scripting
+    /// suite is loaded and no class is
+    /// introspected anywhere.
+    ClassDescription {
+        described: Option<ObjectId>,
+        described_addr: u64,
+        registered: Option<ObjectId>,
+        registered_addr: u64,
+        registered_for: Option<ObjectId>,
+        registered_for_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1892,6 +1906,9 @@ impl FoundationRuntime {
                 "NSAttributedStringMarkdownParsingOptions"
                     .to_string()
             }
+            FoundationObject::ClassDescription {
+                ..
+            } => "NSClassDescription".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

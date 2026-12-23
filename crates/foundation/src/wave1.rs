@@ -4194,6 +4194,20 @@ fn service_classes() -> Vec<ObjCClass> {
                 ("description", "@@:"),
             ],
         ),
+        cls("NSClassDescription", &[
+            ("init", "@@:"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForClass:", "@@:@"),
+            ("attributeKeys", "@@:"),
+            ("toOneRelationshipKeys", "@@:"),
+            ("toManyRelationshipKeys", "@@:"),
+            ("inverseForRelationshipKey:", "@@:@"),
+            ("register:for:", "v@:@@"),
+            ("invalidateClassDescriptionCache", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22462,6 +22476,16 @@ impl FoundationRuntime {
                     language_code_addr: 0,
                 }
             }
+            "NSClassDescription" => {
+                FoundationObject::ClassDescription {
+                    described: None,
+                    described_addr: 0,
+                    registered: None,
+                    registered_addr: 0,
+                    registered_for: None,
+                    registered_for_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22777,6 +22801,10 @@ impl FoundationRuntime {
             }
             "NSAttributedStringMarkdownParsingOptions" => {
                 self.markdown_parsing_options_send(
+                    selector, receiver, args)
+            }
+            "NSClassDescription" => {
+                self.class_description_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -50133,6 +50161,249 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSAttributedStringMarkdownParsingOptions",
+                selector)),
+        }
+    }
+
+    fn class_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 127. Described class
+        // and registered description/class
+        // pair held as real values in-process.
+        // Plain init holds no described class
+        // and no registration. initWithFor:
+        // and initWithForClass: hold the
+        // validated described class.
+        // attributeKeys, toOneRelationshipKeys
+        // and toManyRelationshipKeys answer
+        // real empty arrays: no scripting
+        // suite is loaded and no class is
+        // introspected anywhere.
+        // inverseForRelationshipKey: answers
+        // nil for a valid key, as no inverse
+        // relationship is held. register:for:
+        // holds the validated pair;
+        // invalidateClassDescriptionCache
+        // clears the held registration.
+        // Nil or non-object class/description
+        // or a non-string or empty key raises
+        // NSInvalidArgumentException with old
+        // values staying. Description
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the description. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ClassDescription {
+                    described,
+                    described_addr,
+                    registered,
+                    registered_addr,
+                    registered_for,
+                    registered_for_addr,
+                },
+            ) => (
+                *described,
+                *described_addr,
+                *registered,
+                *registered_addr,
+                *registered_for,
+                *registered_for_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSClassDescription",
+                ))
+            }
+        };
+        let (described, described_addr, registered,
+            registered_addr, registered_for,
+            registered_for_addr) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            if id.is_some() || addr != 0 {
+                "held"
+            } else {
+                "none"
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ClassDescription {
+                            described: None,
+                            described_addr: 0,
+                            registered: None,
+                            registered_addr: 0,
+                            registered_for: None,
+                            registered_for_addr: 0,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFor:" | "initWithForClass:" => {
+                let (id, addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSClassDescription described class must be an object",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        described: slot,
+                        described_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "attributeKeys"
+            | "toOneRelationshipKeys"
+            | "toManyRelationshipKeys" => Ok(
+                FoundationValue::Object(
+                    self.nsarray(&[]),
+                ),
+            ),
+            "inverseForRelationshipKey:" => {
+                match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        let text = self
+                            .string_value(*id)
+                            .ok_or_else(|| {
+                                provider_invalid(
+                                    "NSClassDescription relationship key must be an NSString",
+                                )
+                            })?;
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSClassDescription relationship key must not be empty",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        if text.is_empty() {
+                            return Err(provider_invalid(
+                                "NSClassDescription relationship key must not be empty",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSClassDescription relationship key must be an NSString",
+                        ))
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "register:for:" => {
+                let pair = |i: usize| match args.get(i) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some((Some(*id), 0))
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => {
+                        Some((None, *addr))
+                    }
+                    _ => None,
+                };
+                let (desc, desc_addr) =
+                    pair(0).ok_or_else(|| {
+                        provider_invalid(
+                            "NSClassDescription registered description must be an object",
+                        )
+                    })?;
+                let (for_id, for_addr) =
+                    pair(1).ok_or_else(|| {
+                        provider_invalid(
+                            "NSClassDescription registered class must be an object",
+                        )
+                    })?;
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        registered: slot,
+                        registered_addr: addr_slot,
+                        registered_for: for_slot,
+                        registered_for_addr:
+                            for_addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = desc;
+                    *addr_slot = desc_addr;
+                    *for_slot = for_id;
+                    *for_addr_slot = for_addr;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "invalidateClassDescriptionCache" => {
+                if let Some(
+                    FoundationObject::ClassDescription {
+                        registered: slot,
+                        registered_addr: addr_slot,
+                        registered_for: for_slot,
+                        registered_for_addr:
+                            for_addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = None;
+                    *addr_slot = 0;
+                    *for_slot = None;
+                    *for_addr_slot = 0;
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSClassDescription: {:#x}> {{ described: {}, registered: {}, registeredFor: {}, attributeKeys: 0, toOneRelationshipKeys: 0, toManyRelationshipKeys: 0 }}",
+                    receiver.0,
+                    held(described, described_addr),
+                    held(registered, registered_addr),
+                    held(
+                        registered_for,
+                        registered_for_addr
+                    ),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSClassDescription",
                 selector)),
         }
     }

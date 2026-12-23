@@ -3451,6 +3451,7 @@ impl FoundationRuntime {
             | "NSProtocolChecker"
             | "NSDistantObjectRequest"
             | "NSAttributedStringMarkdownParsingOptions"
+            | "NSClassDescription"
         ) {
             return None;
         }
@@ -3564,6 +3565,7 @@ impl FoundationRuntime {
             | "NSProtocolChecker"
             | "NSDistantObjectRequest"
             | "NSAttributedStringMarkdownParsingOptions"
+            | "NSClassDescription"
         ) {
             return None;
         }
