@@ -20191,4 +20191,176 @@ mod tests {
             20
         );
     }
+
+    #[test]
+    fn sigmask_alarm_family_symbols_and_guest_round_trip() {
+        // Sigset ops, sigprocmask/pthread_sigmask/
+        // sigpending, and alarm/ualarm had no alias
+        // and answered ENOSYS. The mask is modelled
+        // state, pending is empty (nothing posts a
+        // signal here), and alarm rides ITIMER_REAL.
+        // sigsuspend/sigwait stay ENOSYS: no delivery
+        // exists to wait for.
+        for (symbol, index) in [
+            ("_sigemptyset", libsys_fn::SIGEMPTYSET),
+            ("_sigfillset", libsys_fn::SIGFILLSET),
+            ("_sigaddset", libsys_fn::SIGADDSET),
+            ("_sigdelset", libsys_fn::SIGDELSET),
+            ("_sigismember", libsys_fn::SIGISMEMBER),
+            ("_sigprocmask", libsys_fn::SIGPROCMASK),
+            ("_pthread_sigmask", libsys_fn::PTHREAD_SIGMASK),
+            ("_sigpending", libsys_fn::SIGPENDING),
+            ("_alarm", libsys_fn::ALARM),
+            ("_ualarm", libsys_fn::UALARM),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        for name in ["sigsuspend", "sigwait", "sigwaitinfo", "pause"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(256, 8);
+        let (set, old, out) = (buf, buf + 64, buf + 128);
+        let get_set = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).as_slice().try_into().unwrap(),
+            )
+        };
+        // SIGINT 2, SIGKILL 9, SIGALRM 14, SIGTERM
+        // 15, SIGSTOP 17; bit is signo-1.
+        let (int, kill, alrm, term, stop) =
+            (1u32 << 1, 1u32 << 8, 1u32 << 13, 1u32 << 14, 1u32 << 16);
+
+        // Set ops round-trip through guest memory.
+        put_bytes(&mut core, set, &u32::MAX.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::SIGEMPTYSET, [set, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get_set(&core, set), 0);
+        assert_eq!(call(&mut core, libsys_fn::SIGADDSET, [set, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::SIGADDSET, [set, 15, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get_set(&core, set), int | term);
+        assert_eq!(call(&mut core, libsys_fn::SIGISMEMBER, [set, 2, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::SIGISMEMBER, [set, 14, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::SIGDELSET, [set, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get_set(&core, set), term);
+        // Bad signo EINVAL, NULL set EFAULT.
+        for signo in [0u64, 32, u64::MAX] {
+            assert_eq!(
+                call(&mut core, libsys_fn::SIGADDSET, [set, signo, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        assert_eq!(call(&mut core, libsys_fn::SIGEMPTYSET, [0; 9]), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // Mask: BLOCK then query (how ignored with a
+        // NULL set), UNBLOCK, then SETMASK with a
+        // full set keeps everything but KILL/STOP.
+        put_bytes(&mut core, set, &(int | term).to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [1, set, old, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_set(&core, old), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [99, 0, old, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_set(&core, old), int | term);
+        put_bytes(&mut core, set, &int.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [2, set, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(call(&mut core, libsys_fn::SIGFILLSET, [set, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get_set(&core, set), u32::MAX);
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [3, set, old, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_set(&core, old), term);
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [99, 0, old, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_set(&core, old), u32::MAX & !(kill | stop));
+        // Invalid how with a set: EINVAL, mask unmoved.
+        assert_eq!(
+            call(&mut core, libsys_fn::SIGPROCMASK, [99, set, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // pthread_sigmask returns the error number.
+        put_bytes(&mut core, set, &alrm.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_SIGMASK, [3, set, old, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(get_set(&core, old), u32::MAX & !(kill | stop));
+        assert_eq!(
+            call(&mut core, libsys_fn::PTHREAD_SIGMASK, [99, set, 0, 0, 0, 0, 0, 0, 0]),
+            i64::from(EINVAL)
+        );
+        // Nothing ever pends on this bridge.
+        put_bytes(&mut core, out, &u32::MAX.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::SIGPENDING, [out, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(get_set(&core, out), 0);
+
+        // alarm arms ITIMER_REAL: getitimer sees it,
+        // alarm(0) cancels and reports the previous
+        // remaining seconds rounded up.
+        assert_eq!(call(&mut core, libsys_fn::ALARM, [60, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [0, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let ival = guest_bytes(&core, out, 32);
+        let value_sec = i64::from_le_bytes(ival[16..24].try_into().unwrap());
+        assert!((59..=60).contains(&value_sec), "value_sec {value_sec}");
+        assert_eq!(call(&mut core, libsys_fn::ALARM, [0; 9]), 60);
+        assert_eq!(call(&mut core, libsys_fn::ALARM, [0; 9]), 0);
+        // ualarm arms with an interval and reports
+        // previous remaining microseconds on cancel.
+        assert_eq!(
+            call(&mut core, libsys_fn::UALARM, [5_000_000, 1_000_000, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETITIMER, [0, out, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let ival = guest_bytes(&core, out, 32);
+        assert_eq!(i64::from_le_bytes(ival[0..8].try_into().unwrap()), 1);
+        let remaining = call(&mut core, libsys_fn::UALARM, [0; 9]);
+        assert!(
+            (4_000_000..=5_000_000).contains(&remaining),
+            "remaining {remaining}"
+        );
+        assert_eq!(call(&mut core, libsys_fn::UALARM, [0; 9]), 0);
+    }
 }
