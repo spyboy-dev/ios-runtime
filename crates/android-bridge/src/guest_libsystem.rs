@@ -1679,7 +1679,42 @@ pub mod libsys_fn {
     pub const MACH_PORTS_REGISTER: u32 = 1406;
     pub const MACH_PORTS_LOOKUP: u32 = 1407;
     pub const PID_FOR_TASK: u32 = 1408;
-    pub const LAST: u32 = 1408;
+    // mach_port_allocate_name/extract_right/rename +
+    // task_name_for_pid past pid_for_task: none had a
+    // symbol alias. Names are minted by burning
+    // sequential allocations up to the requested name
+    // (cap 8192 burns), so the name truly lands in
+    // the registry; a free hole behind the allocator
+    // or a name past the cap is KERN_RESOURCE_SHORTAGE.
+    // allocate_name takes receive/port-set only:
+    // send/send-once/dead-name/invalid right is
+    // KERN_INVALID_RIGHT (dead-name is a bridge
+    // limit, the registry cannot mint one through
+    // MachIpc), a taken name KERN_NAME_EXISTS, null
+    // or dead name KERN_INVALID_ARGUMENT. rename
+    // moves the rights map to the new name and the
+    // bridge side tables with it; queued messages,
+    // set membership, and armed notifications do not
+    // survive (bridge limit), and a name without a
+    // receive right cannot move (KERN_INVALID_RIGHT).
+    // extract_right: receive/port-set/dead-name
+    // extract as the name itself, poly MOVE_RECEIVE
+    // (16); send/send-once move one ref to a fresh
+    // name, poly MOVE_SEND (17) / MOVE_SEND_ONCE
+    // (18), and the fresh name also holds receive
+    // because a send-only name cannot exist in this
+    // namespace (bridge limit). task_name_for_pid
+    // answers the self task port with a fresh send
+    // ref for the guest pid only; another pid is
+    // KERN_FAILURE, a non-positive pid or null out
+    // KERN_INVALID_ARGUMENT. task_get/set_special_port
+    // stay unwired: no local header verifies the
+    // selector numbers.
+    pub const MACH_PORT_ALLOCATE_NAME: u32 = 1409;
+    pub const MACH_PORT_EXTRACT_RIGHT: u32 = 1410;
+    pub const MACH_PORT_RENAME: u32 = 1411;
+    pub const TASK_NAME_FOR_PID: u32 = 1412;
+    pub const LAST: u32 = 1412;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2269,6 +2304,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_ports_register" => f::MACH_PORTS_REGISTER,
         "_mach_ports_lookup" => f::MACH_PORTS_LOOKUP,
         "_pid_for_task" => f::PID_FOR_TASK,
+        "_mach_port_allocate_name" =>
+            f::MACH_PORT_ALLOCATE_NAME,
+        "_mach_port_extract_right" =>
+            f::MACH_PORT_EXTRACT_RIGHT,
+        "_mach_port_rename" => f::MACH_PORT_RENAME,
+        "_task_name_for_pid" => f::TASK_NAME_FOR_PID,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -16787,6 +16828,259 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORT_ALLOCATE_NAME
+        | f::MACH_PORT_EXTRACT_RIGHT
+        | f::MACH_PORT_RENAME
+        | f::TASK_NAME_FOR_PID => {
+            // allocate_name(task, right, name);
+            // extract_right(task, name, right,
+            // &extracted, &poly); rename(task, old,
+            // new); task_name_for_pid(task, pid, &name).
+            fn burn_to(
+                ipc: &mut darwin_kernel::mach_ipc::MachIpc,
+                right: u32,
+                target: u32,
+            ) -> bool {
+                for _ in 0..8192 {
+                    match ipc.allocate(right) {
+                        Ok(name) if name == target => {
+                            return true;
+                        }
+                        Ok(name) => {
+                            let _ = ipc.deallocate(name);
+                            if name > target {
+                                return false;
+                            }
+                        }
+                        Err(_) => return false,
+                    }
+                }
+                false
+            }
+            let task = x[0] as u32;
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::TASK_NAME_FOR_PID {
+                let pid = x[1] as i32;
+                if x[2] == 0 || pid <= 0 {
+                    4
+                } else if pid as u32 != std::process::id() {
+                    5 // KERN_FAILURE: no such task here
+                } else {
+                    let mut state = cell.borrow_mut();
+                    let _ = state.libsys.mach_ipc.mod_refs(
+                        darwin_kernel::mach_ipc::TASK_SELF_PORT,
+                        0,
+                        1,
+                    );
+                    put_bytes(
+                        core,
+                        x[2],
+                        &darwin_kernel::mach_ipc::TASK_SELF_PORT
+                            .to_le_bytes(),
+                    );
+                    0
+                }
+            } else if index == f::MACH_PORT_ALLOCATE_NAME {
+                let (right, name) = (x[1] as u32, x[2] as u32);
+                if name == 0 || name == u32::MAX {
+                    4
+                } else if right != 1 && right != 3 {
+                    17 // KERN_INVALID_RIGHT
+                } else {
+                    let mut state = cell.borrow_mut();
+                    if state
+                        .libsys
+                        .mach_ipc
+                        .rights()
+                        .is_allocated(name)
+                    {
+                        13 // KERN_NAME_EXISTS
+                    } else if burn_to(
+                        &mut state.libsys.mach_ipc,
+                        right,
+                        name,
+                    ) {
+                        0
+                    } else {
+                        6 // KERN_RESOURCE_SHORTAGE
+                    }
+                }
+            } else if index == f::MACH_PORT_RENAME {
+                let (old, new) = (x[1] as u32, x[2] as u32);
+                if new == 0 || new == u32::MAX {
+                    4
+                } else {
+                    let mut state = cell.borrow_mut();
+                    let held =
+                        state.libsys.mach_ipc.rights().rights(old);
+                    match held {
+                        None => 15, // KERN_INVALID_NAME
+                        Some(_) if state
+                            .libsys
+                            .mach_ipc
+                            .rights()
+                            .is_allocated(new) =>
+                        {
+                            13 // KERN_NAME_EXISTS
+                        }
+                        Some(map) if !map.contains_key(
+                            &darwin_kernel::mach_ports::MachRight::Receive,
+                        ) =>
+                        {
+                            17 // KERN_INVALID_RIGHT
+                        }
+                        Some(map) => {
+                            if !burn_to(
+                                &mut state.libsys.mach_ipc,
+                                1,
+                                new,
+                            ) {
+                                6 // KERN_RESOURCE_SHORTAGE
+                            } else {
+                                for (right, count) in &map {
+                                    let r = *right as u32;
+                                    if r != 1 {
+                                        let _ = state
+                                            .libsys
+                                            .mach_ipc
+                                            .insert_right(new, r);
+                                    }
+                                    if *count > 1 {
+                                        let _ = state
+                                            .libsys
+                                            .mach_ipc
+                                            .mod_refs(
+                                                new,
+                                                r,
+                                                (*count - 1) as i32,
+                                            );
+                                    }
+                                }
+                                let _ = state
+                                    .libsys
+                                    .mach_ipc
+                                    .deallocate(old);
+                                if let Some(v) = state
+                                    .libsys
+                                    .port_contexts
+                                    .remove(&old)
+                                {
+                                    state
+                                        .libsys
+                                        .port_contexts
+                                        .insert(new, v);
+                                }
+                                if let Some(v) = state
+                                    .libsys
+                                    .port_guards
+                                    .remove(&old)
+                                {
+                                    state
+                                        .libsys
+                                        .port_guards
+                                        .insert(new, v);
+                                }
+                                if let Some(v) = state
+                                    .libsys
+                                    .port_mscounts
+                                    .remove(&old)
+                                {
+                                    state
+                                        .libsys
+                                        .port_mscounts
+                                        .insert(new, v);
+                                }
+                                if let Some(v) = state
+                                    .libsys
+                                    .port_qlimits
+                                    .remove(&old)
+                                {
+                                    state
+                                        .libsys
+                                        .port_qlimits
+                                        .insert(new, v);
+                                }
+                                for n in state
+                                    .libsys
+                                    .registered_ports
+                                    .iter_mut()
+                                {
+                                    if *n == old {
+                                        *n = new;
+                                    }
+                                }
+                                0
+                            }
+                        }
+                    }
+                }
+            } else {
+                let (name, right) = (x[1] as u32, x[2] as u32);
+                if x[3] == 0 || x[4] == 0 {
+                    4
+                } else if right > 4 {
+                    17 // KERN_INVALID_RIGHT
+                } else {
+                    let mut state = cell.borrow_mut();
+                    if !state
+                        .libsys
+                        .mach_ipc
+                        .rights()
+                        .is_allocated(name)
+                    {
+                        15 // KERN_INVALID_NAME
+                    } else if state
+                        .libsys
+                        .mach_ipc
+                        .get_refs(name, right)
+                        .unwrap_or(0)
+                        == 0
+                    {
+                        17 // KERN_INVALID_RIGHT
+                    } else if right == 0 || right == 2 {
+                        match state.libsys.mach_ipc.allocate(1) {
+                            Ok(fresh) => {
+                                let _ = state
+                                    .libsys
+                                    .mach_ipc
+                                    .insert_right(fresh, right);
+                                let _ = state
+                                    .libsys
+                                    .mach_ipc
+                                    .mod_refs(name, right, -1);
+                                put_bytes(
+                                    core,
+                                    x[3],
+                                    &fresh.to_le_bytes(),
+                                );
+                                put_bytes(
+                                    core,
+                                    x[4],
+                                    &(if right == 0 {
+                                        17u32
+                                    } else {
+                                        18
+                                    })
+                                    .to_le_bytes(),
+                                );
+                                0
+                            }
+                            Err(kr) => kr,
+                        }
+                    } else {
+                        put_bytes(core, x[3], &name.to_le_bytes());
+                        put_bytes(core, x[4], &16u32.to_le_bytes());
+                        0
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
             // region(task, &address, &size, flavor,
             // info, &count, &object_name);
@@ -27532,7 +27826,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27783,7 +28077,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27992,7 +28286,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28160,7 +28454,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28279,7 +28573,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28424,7 +28718,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1408);
+        assert_eq!(libsys_fn::LAST, 1412);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28493,5 +28787,142 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_LOOKUP,
                          [1, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(rd32(&core, out + 8), 0);
+    }
+
+    #[test]
+    fn mach_port_allocate_name_extract_rename_and_task_name_for_pid() {
+        for (name, index) in [
+            ("_mach_port_allocate_name",
+             libsys_fn::MACH_PORT_ALLOCATE_NAME),
+            ("_mach_port_extract_right",
+             libsys_fn::MACH_PORT_EXTRACT_RIGHT),
+            ("_mach_port_rename", libsys_fn::MACH_PORT_RENAME),
+            ("_task_name_for_pid", libsys_fn::TASK_NAME_FOR_PID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1412);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // allocate_name: receive at 100, port set at 120.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_NAME,
+                         [1, 1, 100, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_TYPE,
+                         [1, 100, out, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 0x0002_0000);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_NAME,
+                         [1, 3, 120, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_TYPE,
+                         [1, 120, out, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 0x0008_0000);
+        for (x, want) in [
+            ([1, 1, 100, 0, 0, 0, 0, 0, 0], 13),
+            ([1, 0, 130, 0, 0, 0, 0, 0, 0], 17),
+            ([1, 4, 130, 0, 0, 0, 0, 0, 0], 17),
+            ([1, 9, 130, 0, 0, 0, 0, 0, 0], 17),
+            ([1, 1, 0, 0, 0, 0, 0, 0, 0], 4),
+            ([1, 1, u32::MAX as u64, 0, 0, 0, 0, 0, 0], 4),
+            ([0, 1, 130, 0, 0, 0, 0, 0, 0], 4),
+            ([9999, 1, 130, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core,
+                             libsys_fn::MACH_PORT_ALLOCATE_NAME, x), want);
+        }
+        // Port set extracts as itself; a set cannot rename
+        // (no receive right, bridge limit).
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_EXTRACT_RIGHT,
+                         [1, 120, 3, out, out + 8, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 120);
+        assert_eq!(rd32(&core, out + 8), 16);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_RENAME,
+                         [1, 120, 130, 0, 0, 0, 0, 0, 0]), 17);
+        // Rename 100 (receive + 2 send refs) to 150.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                         [1, 100, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_MOD_REFS,
+                         [1, 100, 0, 1, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_RENAME,
+                         [1, 100, 150, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_TYPE,
+                         [1, 100, out, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, 150, 0, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 2);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, 150, 1, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 1);
+        for (x, want) in [
+            ([1, 9999, 160, 0, 0, 0, 0, 0, 0], 15),
+            ([1, 150, 150, 0, 0, 0, 0, 0, 0], 13),
+            ([1, 150, 1, 0, 0, 0, 0, 0, 0], 13),
+            ([1, 150, 0, 0, 0, 0, 0, 0, 0], 4),
+            ([0, 150, 160, 0, 0, 0, 0, 0, 0], 4),
+            ([9999, 150, 160, 0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_PORT_RENAME, x),
+                       want);
+        }
+        // Extract one send ref: fresh name, poly MOVE_SEND,
+        // source drops to one ref.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_EXTRACT_RIGHT,
+                         [1, 150, 0, out, out + 8, 0, 0, 0, 0]), 0);
+        let fresh = rd32(&core, out);
+        assert!(fresh != 0 && fresh != 150);
+        assert_eq!(rd32(&core, out + 8), 17);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, 150, 0, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16), 1);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_REFS,
+                         [1, fresh as u64, 0, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16), 1);
+        // Extract receive: the name itself, poly MOVE_RECEIVE.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_EXTRACT_RIGHT,
+                         [1, 150, 1, out, out + 8, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 150);
+        assert_eq!(rd32(&core, out + 8), 16);
+        for (x, want) in [
+            ([1, 150, 2, out, out + 8, 0, 0, 0, 0], 17),
+            ([1, 9999, 0, out, out + 8, 0, 0, 0, 0], 15),
+            ([1, 150, 9, out, out + 8, 0, 0, 0, 0], 17),
+            ([1, 150, 0, 0, out + 8, 0, 0, 0, 0], 4),
+            ([1, 150, 0, out, 0, 0, 0, 0, 0], 4),
+            ([9999, 150, 0, out, out + 8, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core,
+                             libsys_fn::MACH_PORT_EXTRACT_RIGHT, x), want);
+        }
+        // task_name_for_pid: self pid only.
+        assert_eq!(call(&mut core, libsys_fn::TASK_NAME_FOR_PID,
+                         [1, std::process::id() as u64, out,
+                          0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), 1);
+        for (x, want) in [
+            ([1, i32::MAX as u64, out, 0, 0, 0, 0, 0, 0], 5),
+            ([1, 0, out, 0, 0, 0, 0, 0, 0], 4),
+            ([1, u64::MAX, out, 0, 0, 0, 0, 0, 0], 4),
+            ([1, std::process::id() as u64, 0, 0, 0, 0, 0, 0, 0], 4),
+            ([9999, std::process::id() as u64, out,
+              0, 0, 0, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::TASK_NAME_FOR_PID, x),
+                       want);
+        }
+        // Past the burn cap: shortage, nothing minted.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_NAME,
+                         [1, 1, 20000, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_TYPE,
+                         [1, 20000, out, 0, 0, 0, 0, 0, 0]), 15);
     }
 }
