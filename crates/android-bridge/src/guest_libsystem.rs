@@ -40412,4 +40412,122 @@ mod tests {
         assert_eq!(netent(&core, buf).0, "loopback");
     }
 
+    #[test]
+    fn netdb_netgrent_guest_round_trip() {
+        for (name, index) in [
+            ("_getnetgrent", libsys_fn::GETNETGRENT),
+            ("_setnetgrent", libsys_fn::SETNETGRENT),
+            ("_endnetgrent", libsys_fn::ENDNETGRENT),
+            ("_innetgr", libsys_fn::INNETGR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::INNETGR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // No netgroup database: every group is
+        // unknown, NULL is EINVAL, empty too.
+        let group = write_cstr(&mut core, "admins");
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [group, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [empty, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 22);
+        // Iteration is at end immediately, before
+        // and after set/end; out-pointers NULLed.
+        let out = core.data_alloc(24, 8);
+        for round in 0..3 {
+            put_bytes(&mut core, out, &[0xad; 24]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETNETGRENT,
+                     [out, out + 8, out + 16, 0, 0, 0, 0, 0, 0]),
+                0,
+                "round {round}"
+            );
+            for k in 0..3u64 {
+                assert_eq!(core.read_u64(out + 8 * k).unwrap(), 0);
+            }
+            if round == 0 {
+                call(&mut core, libsys_fn::SETNETGRENT,
+                     [group, 0, 0, 0, 0, 0, 0, 0, 0]);
+            } else {
+                call(&mut core, libsys_fn::ENDNETGRENT,
+                     [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            }
+        }
+        // NULL out-pointers, singly and all, safe.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        put_bytes(&mut core, out, &[0xad; 24]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, out + 8, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(out + 8).unwrap(), 0);
+        // Membership: nothing matches, wildcards
+        // and NULL group included.
+        let host = write_cstr(&mut core, "localhost");
+        let user = write_cstr(&mut core, "root");
+        let domain = write_cstr(&mut core, "local");
+        for args in [
+            [group, host, user, domain],
+            [group, 0, 0, 0],
+            [group, host, 0, 0],
+            [0, host, user, domain],
+            [0, 0, 0, 0],
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::INNETGR,
+                     [args[0], args[1], args[2], args[3],
+                      0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        // endnetgrent with nothing open is a no-op
+        // and getnetgrent still ends cleanly.
+        call(&mut core, libsys_fn::ENDNETGRENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+    }
+
 }
