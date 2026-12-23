@@ -2079,7 +2079,33 @@ pub mod libsys_fn {
     pub const MUNLOCK: u32 = 1462;
     pub const MLOCKALL: u32 = 1463;
     pub const MUNLOCKALL: u32 = 1464;
-    pub const LAST: u32 = 1464;
+    // VM advice + residency past page locking so
+    // no existing index moves: neither had a
+    // symbol alias and both answered ENOSYS.
+    // madvise(addr, len, advice) takes the
+    // guest-memory model shape: advice is
+    // MADV_NORMAL..=MADV_CAN_REUSE (0..=9, over
+    // that EINVAL), then the mlock range shape
+    // (aligned, nonzero, no wrap EINVAL, every
+    // page mapped ENOMEM). Advice is recorded
+    // nowhere and pages nothing in or out: no
+    // pager, resident by construction, the
+    // model rule; MADV_FREE/DONTNEED therefore
+    // do not discard bytes here (stated limit).
+    // mincore(addr, len, vec) follows the model
+    // oracle: no address refused, one byte per
+    // 16384 guest page (the getpagesize value,
+    // so the guest-sized vec is never overrun)
+    // from the page floor of addr, 1 when any
+    // 4096 subpage is mapped, 0x80 when none is;
+    // len 0 answers 0 untouched, a wrapping
+    // range EINVAL, an unwritable vec EFAULT,
+    // over 2^22 pages (64 GiB) EINVAL bridge
+    // cap. posix_madvise stays unwired: its
+    // POSIX_MADV_* values are not in this repo.
+    pub const MADVISE: u32 = 1465;
+    pub const MINCORE: u32 = 1466;
+    pub const LAST: u32 = 1466;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2219,6 +2245,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_munlock" => f::MUNLOCK,
         "_mlockall" => f::MLOCKALL,
         "_munlockall" => f::MUNLOCKALL,
+        "_madvise" => f::MADVISE,
+        "_mincore" => f::MINCORE,
         "_getenv" => f::GETENV,
         "_setenv" => f::SETENV,
         "_unsetenv" => f::UNSETENV,
@@ -4557,6 +4585,61 @@ impl LibSysState {
             return Err(EINVAL);
         }
         Ok(())
+    }
+
+    fn guest_madvise(
+        &self,
+        core: &BridgeCore,
+        addr: u64,
+        len: u64,
+        advice: u32,
+    ) -> Result<(), i32> {
+        if advice > guest_memory::MADV_CAN_REUSE {
+            return Err(EINVAL);
+        }
+        let end = Self::check_lock_range(addr, len)?;
+        let mut page = addr;
+        while page < end {
+            if !self.guest_page_mapped(core, page) {
+                return Err(ENOMEM);
+            }
+            page += guest_memory::PAGE_SIZE;
+        }
+        // No pager: advice validated, nothing paged.
+        Ok(())
+    }
+
+    fn guest_mincore(
+        &self,
+        core: &mut BridgeCore,
+        addr: u64,
+        len: u64,
+        vec: u64,
+    ) -> Result<(), i32> {
+        const GUEST_PAGE: u64 = guest_memory::GUEST_PAGE_SIZE;
+        if len == 0 {
+            return Ok(());
+        }
+        let end = addr.checked_add(len).ok_or(EINVAL)?;
+        end.checked_add(GUEST_PAGE - 1).ok_or(EINVAL)?;
+        let start_page = addr & !(GUEST_PAGE - 1);
+        let pages = (end - start_page).div_ceil(GUEST_PAGE);
+        if pages > 1 << 22 {
+            return Err(EINVAL);
+        }
+        let mut out = Vec::with_capacity(pages as usize);
+        for i in 0..pages {
+            let page = start_page + i * GUEST_PAGE;
+            let mapped = (0..GUEST_PAGE / guest_memory::PAGE_SIZE)
+                .any(|sub| {
+                    self.guest_page_mapped(
+                        core,
+                        page + sub * guest_memory::PAGE_SIZE,
+                    )
+                });
+            out.push(if mapped { 1 } else { 0x80 });
+        }
+        core.write_bytes(vec, &out).map_err(|_| EFAULT)
     }
 
     pub(crate) fn errno_value(&mut self, core: &mut BridgeCore) -> i32 {
@@ -10860,6 +10943,20 @@ pub fn call_libsys_fn(
                 f::MUNLOCK => state.libsys.guest_munlock(x[0], x[1]),
                 f::MLOCKALL => state.libsys.guest_mlockall(x[0] as i32),
                 _ => Ok(()),
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(errno) => fail(core, &mut state, gate, errno),
+            }
+        }
+        f::MADVISE | f::MINCORE => {
+            // madvise(addr, len, advice);
+            // mincore(addr, len, vec).
+            let mut state = cell.borrow_mut();
+            let result = if index == f::MADVISE {
+                state.libsys.guest_madvise(core, x[0], x[1], x[2] as u32)
+            } else {
+                state.libsys.guest_mincore(core, x[0], x[1], x[2])
             };
             match result {
                 Ok(()) => ret(gate, 0),
@@ -31396,7 +31493,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
         assert_eq!(libsys_fn::LAST,
-                   libsys_fn::MUNLOCKALL);
+                   libsys_fn::MINCORE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31446,7 +31543,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MUNLOCKALL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINCORE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31511,5 +31608,83 @@ mod tests {
             assert_eq!(errno(&cell, &mut core), EINVAL);
         }
         assert_eq!(call(&mut core, libsys_fn::MUNLOCKALL, [0; 9]), 0);
+    }
+
+    #[test]
+    fn madvise_mincore_family_symbols_and_guest_round_trip() {
+        for (name, index) in [
+            ("_madvise", libsys_fn::MADVISE),
+            ("_mincore", libsys_fn::MINCORE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINCORE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let addr = call(&mut core, libsys_fn::MMAP,
+                        [0, 32768, 1 | 2, 0x0002 | 0x1000, u64::MAX,
+                         0, 0, 0, 0]);
+        assert_ne!(addr, u64::MAX);
+        // Every defined advice 0..=9 accepted on a live
+        // range; over that, misaligned, zero len EINVAL.
+        for advice in [0u64, 1, 2, 3, 4, 5, 9] {
+            assert_eq!(call(&mut core, libsys_fn::MADVISE,
+                            [addr, 32768, advice, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        for (a, l, advice) in [(addr, 32768, 10), (addr, 32768, u64::MAX),
+                               (addr + 1, 4096, 0), (addr, 0, 0)] {
+            assert_eq!(call(&mut core, libsys_fn::MADVISE,
+                            [a, l, advice, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // mincore: one byte per 16384 page from addr's
+        // page floor, 1 for the mapped span.
+        let vec = core.data_alloc(64, 8);
+        let pages = ((addr + 32768) - (addr & !16383)).div_ceil(16384);
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [addr, 32768, vec, 0, 0, 0, 0, 0, 0]), 0);
+        let bytes = core.read_bytes(vec, 8).unwrap();
+        assert!(bytes[..pages as usize].iter().all(|&b| b == 1),
+                "{bytes:?}");
+        assert_eq!(bytes[pages as usize], 0, "vec past pages untouched");
+        // Misaligned interior range still reports its page.
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [addr + 100, 100, vec, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(vec, 1).unwrap(), vec![1]);
+        // Zero len answers 0 even with a null vec;
+        // wrapping range EINVAL; null vec EFAULT.
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [addr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [0xffff_ffff_ffff_f000, 8192, vec,
+                         0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [addr, 4096, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        // After munmap: madvise ENOMEM, mincore reports
+        // 0x80 per page instead of refusing the address.
+        assert_eq!(call(&mut core, libsys_fn::MUNMAP,
+                        [addr, 32768, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MADVISE,
+                        [addr, 32768, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
+        assert_eq!(call(&mut core, libsys_fn::MINCORE,
+                        [addr, 32768, vec, 0, 0, 0, 0, 0, 0]), 0);
+        let bytes = core.read_bytes(vec, 8).unwrap();
+        assert!(bytes[..pages as usize].iter().all(|&b| b == 0x80),
+                "{bytes:?}");
     }
 }
