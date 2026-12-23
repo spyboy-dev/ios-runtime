@@ -2897,6 +2897,76 @@ typedef NSString *NSExceptionName;
     description:(NSString *)format, ...;
 @end
 
+// NSProcessInfo: +processInfo is the singleton for this
+// guest process; a plain init is a distinct instance
+// sharing the same process state. processName answers
+// the setProcessName: value once set, else the basename
+// of argv[0]; arguments and environment are fresh copies
+// of the installed process values on every call.
+// processIdentifier is the host pid, hostName and
+// physicalMemory and systemUptime read the host kernel
+// (/proc) with fallbacks, processorCount is the host
+// parallelism, userName comes from the installed
+// environment (USER/LOGNAME, else "mobile"). The guest
+// OS version is held at 18.0.0 and operatingSystem is
+// NSMACHOperatingSystem (5); this is neither a Mac
+// Catalyst app nor an iOS app on a Mac. thermalState is
+// nominal (0) and low power mode is off: no host sensor
+// reaches this layer, so those are standing answers, not
+// sampled readings. beginActivity... holds a live token
+// until endActivity: ends it exactly once; ending a nil,
+// non-token, or already-ended token raises
+// NSInvalidArgumentException, as do a nil, empty, or
+// non-string process name or reason, a nil block, and a
+// missing or negative-component version struct.
+typedef struct {
+    NSInteger majorVersion;
+    NSInteger minorVersion;
+    NSInteger patchVersion;
+} NSOperatingSystemVersion;
+typedef NSUInteger NSActivityOptions;
+typedef NSInteger NSProcessInfoThermalState;
+@interface NSProcessInfo : NSObject
++ (NSProcessInfo *)processInfo;
+- (NSArray *)arguments;
+- (NSDictionary *)environment;
+- (int)processIdentifier;
+- (NSString *)processName;
+- (void)setProcessName:(NSString *)processName;
+- (NSString *)hostName;
+- (NSString *)operatingSystemVersionString;
+- (NSOperatingSystemVersion)operatingSystemVersion;
+- (BOOL)isOperatingSystemAtLeastVersion:
+    (NSOperatingSystemVersion)version;
+- (NSUInteger)operatingSystem;
+- (NSString *)operatingSystemName;
+- (BOOL)isMacCatalystApp;
+- (BOOL)isiOSAppOnMac;
+- (double)systemUptime;
+- (NSString *)globallyUniqueString;
+- (NSString *)userName;
+- (NSString *)fullUserName;
+- (NSProcessInfoThermalState)thermalState;
+- (BOOL)isLowPowerModeEnabled;
+- (NSUInteger)physicalMemory;
+- (NSUInteger)processorCount;
+- (NSUInteger)activeProcessorCount;
+- (id)beginActivityWithOptions:(NSActivityOptions)options
+    reason:(NSString *)reason;
+- (void)endActivity:(id)activity;
+- (void)performActivityWithOptions:(NSActivityOptions)options
+    reason:(NSString *)reason
+    usingBlock:(void (^)(void))block;
+- (void)performExpiringActivityWithReason:(NSString *)reason
+    usingBlock:(void (^)(BOOL expired))block;
+- (void)disableSuddenTermination;
+- (void)enableSuddenTermination;
+- (void)disableAutomaticTermination:(NSString *)reason;
+- (void)enableAutomaticTermination:(NSString *)reason;
+- (BOOL)automaticTerminationSupportEnabled;
+- (void)setAutomaticTerminationSupportEnabled:(BOOL)enabled;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;
