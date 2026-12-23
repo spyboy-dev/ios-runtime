@@ -196,6 +196,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSProtocolChecker, _OBJC_METACLASS_$_NSProtocolChecker, "
          "_OBJC_CLASS_$_NSDistantObjectRequest, _OBJC_METACLASS_$_NSDistantObjectRequest, "
          "_OBJC_CLASS_$_NSAttributedStringMarkdownParsingOptions, _OBJC_METACLASS_$_NSAttributedStringMarkdownParsingOptions, "
+         "_OBJC_CLASS_$_NSClassDescription, _OBJC_METACLASS_$_NSClassDescription, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -405,3 +406,4 @@ build_one connection GateConnectionApp com.example.gate.connection
 build_one protocolchecker GateProtocolCheckerApp com.example.gate.protocolchecker
 build_one distantobjectrequest GateDistantObjectRequestApp com.example.gate.distantobjectrequest
 build_one markdownparsingoptions GateMarkdownParsingOptionsApp com.example.gate.markdownparsingoptions
+build_one classdescription GateClassDescriptionApp com.example.gate.classdescription

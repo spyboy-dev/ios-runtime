@@ -3669,6 +3669,42 @@ enum {
 - (void)setLanguageCode:(NSString *)code;
 @end
 
+// NSClassDescription: described class and
+// registered description/class pair held
+// as real values in-process; no scripting
+// suite is loaded and no class is
+// introspected anywhere. Plain init holds
+// no described class and no registration.
+// initWithFor: and initWithForClass: hold
+// the validated described class.
+// attributeKeys, toOneRelationshipKeys
+// and toManyRelationshipKeys answer real
+// empty arrays. inverseForRelationshipKey:
+// answers nil for a valid key, as no
+// inverse is held. register:for: holds
+// the validated pair;
+// invalidateClassDescriptionCache clears
+// the held registration. Nil or non-object
+// class or description, or a non-string
+// or empty key, raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears described
+// and registration. Description selectors
+// do not leak onto other objects and their
+// selectors do not leak onto the
+// description. Equality and hash are by
+// identity; no copy.
+@interface NSClassDescription : NSObject
+- (id)initWithFor:(id)describedClass;
+- (id)initWithForClass:(id)describedClass;
+- (NSArray *)attributeKeys;
+- (NSArray *)toOneRelationshipKeys;
+- (NSArray *)toManyRelationshipKeys;
+- (NSString *)inverseForRelationshipKey:(NSString *)key;
+- (void)register:(NSClassDescription *)description for:(id)describedClass;
+- (void)invalidateClassDescriptionCache;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
