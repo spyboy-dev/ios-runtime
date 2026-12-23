@@ -17981,6 +17981,131 @@ mod tests {
         }
     }
     #[test]
+    fn message_port_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMessagePort";
+        let ov = FoundationValue::Object;
+        // Plain init: valid, no delegate, no modes.
+        let port = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", port, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0));
+        assert_eq!(rt.send_message(cls,
+            "reservedSpaceLength", port, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMessagePort"));
+        assert!(desc.contains("valid: true"));
+        assert!(desc.contains("scheduledModes: 0"));
+        // Factory holds a fresh valid port.
+        let other = rt.send_class_message(cls, "port", &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, port);
+        assert_eq!(rt.send_message(cls, "isValid", other,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Delegate is a real held value, nil clears.
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::GuestAddr(0x42)]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0x42));
+        rt.send_message(cls, "setDelegate:", port,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "delegate", port,
+            &[]).unwrap(), FoundationValue::GuestAddr(0));
+        // Scheduled modes are real and deduplicated.
+        let run_loop = rt.alloc_default("NSRunLoop").unwrap();
+        let mode = rt.nsstring("NSDefaultRunLoopMode");
+        for _ in 0..2 {
+            rt.send_message(cls,
+                "scheduleInRunLoop:forMode:", port,
+                &[ov(run_loop), ov(mode)]).unwrap();
+        }
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 1"));
+        rt.send_message(cls, "removeFromRunLoop:forMode:",
+            port, &[ov(run_loop), ov(mode)]).unwrap();
+        let desc_id = rt.send_message(cls, "description",
+            port, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("scheduledModes: 0"));
+        // No transport: a valid send delivers nothing.
+        let date = rt.alloc_default("NSDate").unwrap();
+        let components = rt.alloc_default("NSArray").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(0)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalidate is real and idempotent.
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        rt.send_message(cls, "invalidate", port, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isValid", port,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        // Invalid values raise, old values stay.
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[FoundationValue::Null, ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(date), ov(mode)]).is_err());
+        assert!(rt.send_message(cls,
+            "scheduleInRunLoop:forMode:", port,
+            &[ov(run_loop), ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[FoundationValue::Null,
+                    FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(date), ov(other),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(date),
+                    FoundationValue::Int(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendBeforeDate:msgid:components:from:reserved:",
+            port, &[ov(date), FoundationValue::Int(7),
+                    ov(components), ov(other),
+                    FoundationValue::Int(-1)]).is_err());
+        // Mach and name-server selectors are not
+        // NSMessagePort selectors.
+        assert!(rt.send_message(cls, "machPort", port,
+            &[]).is_err());
+        let name = rt.nsstring("gate");
+        assert!(rt.send_message(cls, "portForName:", port,
+            &[ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            port, &[ov(other), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "names", port,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(port)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", port,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn mach_port_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMachPort";

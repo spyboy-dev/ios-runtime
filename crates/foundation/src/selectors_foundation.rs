@@ -3439,6 +3439,7 @@ impl FoundationRuntime {
             | "NSBundleResourceRequest"
             | "NSFileVersion"
             | "NSMachPort"
+            | "NSMessagePort"
         ) {
             return None;
         }
@@ -3540,6 +3541,7 @@ impl FoundationRuntime {
             | "NSBundleResourceRequest"
             | "NSFileVersion"
             | "NSMachPort"
+            | "NSMessagePort"
         ) {
             return None;
         }

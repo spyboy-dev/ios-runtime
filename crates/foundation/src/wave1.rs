@@ -3965,7 +3965,19 @@ fn service_classes() -> Vec<ObjCClass> {
             ("description", "@@:"),
         ]),
         cls("NSMessagePort", &[
-            ("portForName:", "@@:@"),
+            ("port", "@@:"),
+            ("init", "@@:"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("scheduleInRunLoop:forMode:", "v@:@@"),
+            ("removeFromRunLoop:forMode:", "v@:@@"),
+            ("sendBeforeDate:msgid:components:from:reserved:", "c@:@Q@@Q"),
+            ("reservedSpaceLength", "Q@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMachBootstrapServer", &[
             ("sharedInstance", "@@:"),
@@ -26980,12 +26992,24 @@ impl FoundationRuntime {
             "reservedSpaceLength" => {
                 Ok(FoundationValue::Int(0))
             }
-            "machPort" => match self.objects.get(&receiver) {
-                Some(FoundationObject::Port { mach_port, .. }) => {
-                    Ok(FoundationValue::Int(*mach_port))
+            // Gate widening 115. machPort is an
+            // NSMachPort selector only, and the
+            // name-server selectors belong to the
+            // port name servers only; an
+            // NSMessagePort (or plain NSPort)
+            // answering them was the shared
+            // port_send leaking across kinds.
+            "machPort" => {
+                if kind != "NSMachPort" {
+                    return Err(no_method(kind, selector));
                 }
-                _ => Err(missing("NSMachPort")),
-            },
+                Ok(FoundationValue::Int(mach_port))
+            }
+            "portForName:" | "portForName:host:"
+            | "registerPort:name:" | "removePortForName:"
+            | "names" if kind != "NSPortNameServer" => {
+                Err(no_method(kind, selector))
+            }
             "portForName:" | "portForName:host:" => Ok(FoundationValue::Null),
             "registerPort:name:" => Ok(FoundationValue::Bool(true)),
             "removePortForName:" => Ok(FoundationValue::Bool(true)),
