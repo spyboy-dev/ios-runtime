@@ -1665,7 +1665,21 @@ pub mod libsys_fn {
     // arguments past the nine-register gate.
     pub const TASK_SET_INFO: u32 = 1404;
     pub const MACH_PORT_SET_ATTRIBUTES: u32 = 1405;
-    pub const LAST: u32 = 1405;
+    // mach_ports_register/lookup + pid_for_task past
+    // set_attributes: none had a symbol alias.
+    // Registered ports are the stored name array
+    // (null slots kept); register validates every
+    // nonzero name exists, lookup hands back a
+    // vm_allocate-shaped heap array with a fresh
+    // send ref per nonzero name (task_threads rule).
+    // Bridge cap 1024 names. pid_for_task answers
+    // the guest pid getpid/audit token publish for
+    // the self task only; null out invalid
+    // argument, non-self KERN_INVALID_TASK.
+    pub const MACH_PORTS_REGISTER: u32 = 1406;
+    pub const MACH_PORTS_LOOKUP: u32 = 1407;
+    pub const PID_FOR_TASK: u32 = 1408;
+    pub const LAST: u32 = 1408;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2252,6 +2266,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_task_set_info" => f::TASK_SET_INFO,
         "_mach_port_set_attributes" =>
             f::MACH_PORT_SET_ATTRIBUTES,
+        "_mach_ports_register" => f::MACH_PORTS_REGISTER,
+        "_mach_ports_lookup" => f::MACH_PORTS_LOOKUP,
+        "_pid_for_task" => f::PID_FOR_TASK,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -3170,6 +3187,8 @@ pub struct LibSysState {
     /// thread_set_state records by flavor, returned
     /// verbatim by a later thread_get_state.
     thread_states: HashMap<u32, Vec<u8>>,
+    /// mach_ports_register name array, nulls kept.
+    registered_ports: Vec<u32>,
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -3451,6 +3470,7 @@ impl LibSysState {
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
+            registered_ports: Vec::new(),
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -16665,6 +16685,108 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORTS_REGISTER
+        | f::MACH_PORTS_LOOKUP
+        | f::PID_FOR_TASK => {
+            // register(task, array, count);
+            // lookup(task, &array, &count);
+            // pid_for_task(task, &pid).
+            let task = x[0] as u32;
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::PID_FOR_TASK {
+                if x[1] == 0 {
+                    4
+                } else {
+                    put_bytes(
+                        core,
+                        x[1],
+                        &std::process::id().to_le_bytes(),
+                    );
+                    0
+                }
+            } else if index == f::MACH_PORTS_REGISTER {
+                let (array, count) = (x[1], x[2] as u32);
+                if count > 1024 || (count > 0 && array == 0) {
+                    4
+                } else {
+                    let names: Vec<u32> = (0..count)
+                        .map(|i| {
+                            u32::from_le_bytes(
+                                guest_bytes(
+                                    core,
+                                    array + u64::from(i) * 4,
+                                    4,
+                                )
+                                .try_into()
+                                .unwrap_or([0; 4]),
+                            )
+                        })
+                        .collect();
+                    let mut state = cell.borrow_mut();
+                    let bad = names.iter().any(|&name| {
+                        name != 0
+                            && state
+                                .libsys
+                                .mach_ipc
+                                .port_type(name)
+                                .is_err()
+                    });
+                    if bad {
+                        15 // KERN_INVALID_NAME, nothing stored
+                    } else {
+                        state.libsys.registered_ports = names;
+                        0
+                    }
+                }
+            } else if x[1] == 0 || x[2] == 0 {
+                4
+            } else {
+                let names = cell.borrow().libsys.registered_ports.clone();
+                let array = {
+                    let mut state = cell.borrow_mut();
+                    let array = state.libsys.heap_alloc(
+                        core,
+                        ((names.len() * 4).max(4)) as u64,
+                        16384,
+                    );
+                    if array != 0 {
+                        for &name in &names {
+                            if name != 0 {
+                                let _ = state
+                                    .libsys
+                                    .mach_ipc
+                                    .mod_refs(name, 0, 1);
+                            }
+                        }
+                    }
+                    array
+                };
+                if array == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    for (i, &name) in names.iter().enumerate() {
+                        put_bytes(
+                            core,
+                            array + (i as u64) * 4,
+                            &name.to_le_bytes(),
+                        );
+                    }
+                    put_bytes(core, x[1], &array.to_le_bytes());
+                    put_bytes(
+                        core,
+                        x[2],
+                        &(names.len() as u32).to_le_bytes(),
+                    );
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
             // region(task, &address, &size, flavor,
             // info, &count, &object_name);
@@ -27410,7 +27532,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1405);
+        assert_eq!(libsys_fn::LAST, 1408);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27661,7 +27783,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1405);
+        assert_eq!(libsys_fn::LAST, 1408);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27870,7 +27992,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1405);
+        assert_eq!(libsys_fn::LAST, 1408);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28038,7 +28160,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1405);
+        assert_eq!(libsys_fn::LAST, 1408);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28157,7 +28279,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1405);
+        assert_eq!(libsys_fn::LAST, 1408);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28290,5 +28412,86 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_ATTRIBUTES,
                          [1, port, 0, out + 32, out + 64, 0, 0, 0, 0]), 0);
         assert_eq!(rd32(&core, out + 32), 77);
+    }
+
+    #[test]
+    fn mach_ports_register_lookup_and_pid_for_task() {
+        for (name, index) in [
+            ("_mach_ports_register", libsys_fn::MACH_PORTS_REGISTER),
+            ("_mach_ports_lookup", libsys_fn::MACH_PORTS_LOOKUP),
+            ("_pid_for_task", libsys_fn::PID_FOR_TASK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, 1408);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let rd64 = |core: &BridgeCore, a: u64| u64::from_le_bytes(
+            guest_bytes(core, a, 8).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // Empty lookup first: count 0.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_LOOKUP,
+                         [1, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_CONSTRUCT,
+                         [1, 0, 0, out + 16, 0, 0, 0, 0, 0]), 0);
+        let port = rd32(&core, out + 16);
+        assert!(port != 0);
+        // Register [port, null, task-self].
+        for (i, name) in [port, 0, 1].iter().enumerate() {
+            core.write_bytes(out + 32 + (i as u64) * 4,
+                             &name.to_le_bytes()).unwrap();
+        }
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_REGISTER,
+                         [1, out + 32, 3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_LOOKUP,
+                         [1, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 3);
+        let array = rd64(&core, out);
+        assert!(array != 0);
+        assert_eq!(rd32(&core, array), port);
+        assert_eq!(rd32(&core, array + 4), 0);
+        assert_eq!(rd32(&core, array + 8), 1);
+        // Bad name stores nothing; old array stands.
+        core.write_bytes(out + 32, &9999u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_REGISTER,
+                         [1, out + 32, 1, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_LOOKUP,
+                         [1, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 3);
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORTS_REGISTER, [0, out + 32, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORTS_REGISTER, [9999, out + 32, 1, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORTS_REGISTER, [1, 0, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORTS_REGISTER, [1, out + 32, 1025, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORTS_LOOKUP, [9999, out, out + 8, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORTS_LOOKUP, [1, 0, out + 8, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORTS_LOOKUP, [1, out, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PID_FOR_TASK, [0, out, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::PID_FOR_TASK, [9999, out, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::PID_FOR_TASK, [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        assert_eq!(call(&mut core, libsys_fn::PID_FOR_TASK,
+                         [1, out, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out), std::process::id());
+        // Register empty clears.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_REGISTER,
+                         [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORTS_LOOKUP,
+                         [1, out, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 0);
     }
 }
