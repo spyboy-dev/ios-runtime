@@ -3950,7 +3950,7 @@ mod tests {
         // NSConnection is wave1-real: defaultConnection
         // is the shared valid default connection, not a
         // batch stub. NSMetadataQuery property round-trip
-        // below still exercises batch storage.
+        // below exercises its real held state.
         let conn = rt
             .send_class_message("NSConnection", "defaultConnection", &[])
             .unwrap()
@@ -3962,11 +3962,8 @@ mod tests {
             .as_object()
             .unwrap();
         assert_eq!(conn, again);
-        let query = rt.alloc(FoundationObject::External {
-            addr: 0,
-            class: "NSMetadataQuery".to_string(),
-        });
-        let name = rt.nsstring("main");
+        let query = rt.alloc_default("NSMetadataQuery").unwrap();
+        let name = rt.alloc_default("NSPredicate").unwrap();
         rt.send_message(
             "NSMetadataQuery",
             "setPredicate:",
