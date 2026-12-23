@@ -19713,6 +19713,287 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_suite_registry_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptSuiteRegistry";
+        let ov = FoundationValue::Object;
+        // Plain init: no suites held.
+        let reg = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", reg, &[]).unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 0);
+        let suite = rt.nsstring("MySuite");
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForSuite:", reg, &[ov(suite)])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "suiteForAppleEventCode:", reg,
+            &[FoundationValue::Int(0x4d795374)])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "bundleForSuite:", reg, &[ov(suite)])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "aeteResource:", reg, &[ov(suite)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "classDescriptionsInSuite:", reg,
+            &[ov(suite)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "commandDescriptionsInSuite:", reg,
+            &[ov(suite)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "classDescriptionWithAppleEventCode:", reg,
+            &[FoundationValue::Int(0x63446f63)])
+            .unwrap(), FoundationValue::Null);
+        // Suite dictionary parsed for real.
+        let k_name = rt.nsstring("Name");
+        let k_code = rt.nsstring("AppleEventCode");
+        let k_class_code =
+            rt.nsstring("AppleEventClassCode");
+        let k_classes = rt.nsstring("Classes");
+        let k_commands = rt.nsstring("Commands");
+        let v_suite_code = rt.nsstring("MySt");
+        let v_cdoc = rt.nsstring("cDoc");
+        let doc_entry = rt.nsdictionary(&[
+            (k_code, v_cdoc),
+        ]).unwrap();
+        let k_document = rt.nsstring("document");
+        let classes = rt.nsdictionary(&[
+            (k_document, doc_entry),
+        ]).unwrap();
+        let v_aevt = rt.nsstring("aevt");
+        let v_odoc = rt.nsstring("odoc");
+        let open_entry = rt.nsdictionary(&[
+            (k_class_code, v_aevt),
+            (k_code, v_odoc),
+        ]).unwrap();
+        let k_open = rt.nsstring("open");
+        let commands = rt.nsdictionary(&[
+            (k_open, open_entry),
+        ]).unwrap();
+        let suite_dict = rt.nsdictionary(&[
+            (k_name, suite), (k_code, v_suite_code),
+            (k_classes, classes),
+            (k_commands, commands),
+        ]).unwrap();
+        let bundle = rt.alloc_default("NSBundle")
+            .unwrap();
+        rt.send_message(cls, "loadSuiteWith:from:",
+            reg, &[ov(suite_dict), ov(bundle)])
+            .unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 1);
+        let first = rt.nsarray_object_at(names, 0)
+            .unwrap();
+        assert_eq!(rt.string_value(first).unwrap(),
+            "MySuite");
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForSuite:", reg, &[ov(suite)])
+            .unwrap(),
+            FoundationValue::Int(0x4d795374));
+        let got = rt.send_message(cls,
+            "suiteForAppleEventCode:", reg,
+            &[FoundationValue::Int(0x4d795374)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "MySuite");
+        assert_eq!(rt.send_message(cls,
+            "bundleForSuite:", reg, &[ov(suite)])
+            .unwrap(), ov(bundle));
+        assert_eq!(rt.send_message(cls,
+            "aeteResource:", reg, &[ov(suite)]).unwrap(),
+            FoundationValue::Null);
+        // Real cached description objects.
+        let class_descs = rt.send_message(cls,
+            "classDescriptionsInSuite:", reg,
+            &[ov(suite)]).unwrap().as_object().unwrap();
+        assert_eq!(
+            rt.nsarray_count(class_descs).unwrap(), 1);
+        let doc_desc = rt
+            .nsarray_object_at(class_descs, 0).unwrap();
+        let got = rt.send_message(
+            "NSScriptClassDescription", "className",
+            doc_desc, &[]).unwrap().as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "document");
+        assert_eq!(rt.send_message(
+            "NSScriptClassDescription",
+            "appleEventCode", doc_desc, &[]).unwrap(),
+            FoundationValue::Int(0x63446f63));
+        assert_eq!(rt.send_message(cls,
+            "classDescriptionWithAppleEventCode:", reg,
+            &[FoundationValue::Int(0x63446f63)])
+            .unwrap(), ov(doc_desc));
+        let cmd_descs = rt.send_message(cls,
+            "commandDescriptionsInSuite:", reg,
+            &[ov(suite)]).unwrap().as_object().unwrap();
+        assert_eq!(
+            rt.nsarray_count(cmd_descs).unwrap(), 1);
+        let open_desc = rt
+            .nsarray_object_at(cmd_descs, 0).unwrap();
+        let got = rt.send_message(
+            "NSScriptCommandDescription", "commandName",
+            open_desc, &[]).unwrap().as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "open");
+        assert_eq!(rt.send_message(cls,
+            "commandDescriptionWithAppleEventClass:andAppleEventCode:",
+            reg,
+            &[FoundationValue::Int(0x61657674),
+              FoundationValue::Int(0x6f646f63)])
+            .unwrap(), ov(open_desc));
+        let desc = rt.send_message(cls, "description",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("suites: MySuite"));
+        // loadSuitesFrom: holds the bundle, adds
+        // no suites by itself.
+        let other_bundle = rt.alloc_default("NSBundle")
+            .unwrap();
+        rt.send_message(cls, "loadSuitesFrom:", reg,
+            &[ov(other_bundle)]).unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 1);
+        // register: folds a host class description
+        // into its named suite.
+        let v_cwid = rt.nsstring("cWid");
+        let widget_dict = rt.nsdictionary(&[
+            (k_code, v_cwid),
+        ]).unwrap();
+        let widget = rt
+            .alloc_default("NSScriptClassDescription")
+            .unwrap();
+        let other_suite = rt.nsstring("OtherSuite");
+        let widget_name = rt.nsstring("widget");
+        rt.send_message("NSScriptClassDescription",
+            "initWithSuiteName:className:dictionary:",
+            widget,
+            &[ov(other_suite), ov(widget_name),
+              ov(widget_dict)]).unwrap();
+        rt.send_message(cls, "register:", reg,
+            &[ov(widget)]).unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 2);
+        assert_eq!(rt.send_message(cls,
+            "classDescriptionWithAppleEventCode:", reg,
+            &[FoundationValue::Int(0x63576964)])
+            .unwrap(), ov(widget));
+        // Any other object is held registered with
+        // no suite invented.
+        let five = rt.nsnumber_int(5);
+        rt.send_message(cls, "register:", reg,
+            &[ov(five)]).unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 2);
+        // Shared singleton and setShared:.
+        let shared = send_class(&mut rt, cls, "shared",
+            &[]).as_object().unwrap();
+        let shared2 = send_class(&mut rt, cls,
+            "sharedScriptSuiteRegistry", &[])
+            .as_object().unwrap();
+        assert_eq!(shared, shared2);
+        assert_ne!(shared, reg);
+        send_class(&mut rt, cls, "setShared:",
+            &[ov(reg)]);
+        let shared3 = send_class(&mut rt, cls,
+            "shared", &[]).as_object().unwrap();
+        assert_eq!(shared3, reg);
+        // Invalid values raise, old stay.
+        let empty = rt.nsstring("");
+        let bad_dict = rt.nsdictionary(&[
+            (k_code, v_suite_code),
+        ]).unwrap();
+        assert!(rt.send_message(cls,
+            "loadSuiteWith:from:", reg,
+            &[ov(bad_dict), ov(bundle)]).is_err());
+        assert!(rt.send_message(cls,
+            "loadSuiteWith:from:", reg,
+            &[FoundationValue::Null, ov(bundle)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "loadSuiteWith:from:", reg,
+            &[ov(five), ov(bundle)]).is_err());
+        assert!(rt.send_message(cls,
+            "loadSuitesFrom:", reg,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "register:", reg,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "appleEventCodeForSuite:", reg,
+            &[ov(empty)]).is_err());
+        assert!(rt.send_message(cls,
+            "bundleForSuite:", reg, &[ov(five)])
+            .is_err());
+        assert!(rt.send_message(cls,
+            "suiteForAppleEventCode:", reg, &[ov(suite)])
+            .is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            reg, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls,
+            "setShared:", &[ov(five)]).is_err());
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 2);
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForSuite:", reg, &[ov(suite)])
+            .unwrap(),
+            FoundationValue::Int(0x4d795374));
+        // Reloading a named suite replaces it.
+        let empty_dict = rt.nsdictionary(&[
+            (k_name, suite),
+        ]).unwrap();
+        rt.send_message(cls, "loadSuiteWith:from:",
+            reg, &[ov(empty_dict),
+                  FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForSuite:", reg, &[ov(suite)])
+            .unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "bundleForSuite:", reg, &[ov(suite)])
+            .unwrap(), FoundationValue::Null);
+        let class_descs = rt.send_message(cls,
+            "classDescriptionsInSuite:", reg,
+            &[ov(suite)]).unwrap().as_object().unwrap();
+        assert_eq!(
+            rt.nsarray_count(class_descs).unwrap(), 0);
+        // Re-init clears all held values.
+        rt.send_message(cls, "init", reg, &[]).unwrap();
+        let names = rt.send_message(cls, "suiteNames",
+            reg, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(names).unwrap(), 0);
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber",
+            "suiteNames", five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", reg,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "shared", reg, &[])
+            .is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            reg, &[ov(reg)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            reg, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", reg,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn script_object_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSScriptObjectSpecifier";
