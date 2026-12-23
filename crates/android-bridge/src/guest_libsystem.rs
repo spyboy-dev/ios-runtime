@@ -1911,7 +1911,25 @@ pub mod libsys_fn {
     pub const CLOCK_GET_RES: u32 = 1440;
     pub const CLOCK_SET_RES: u32 = 1441;
     pub const CLOCK_SET_ATTRIBUTES: u32 = 1442;
-    pub const LAST: u32 = 1442;
+    // semaphore_timedwait_signal past clock control
+    // so no existing index moves: it had no symbol
+    // alias and answered ENOSYS, while every other
+    // semaphore spelling (create/destroy/signal/
+    // wait/wait_signal/timedwait) already runs on
+    // the MachIpc semaphore table. XNU signals the
+    // second semaphore, then waits on the first
+    // for the mach_timespec_t interval (packed by
+    // value, the semaphore_timedwait shape). Both
+    // names are classified before either operation
+    // runs (the wait_signal rule), so a bad name
+    // leaves both counts untouched; once the signal
+    // has landed, a zero wait count waits the real
+    // interval and answers KERN_OPERATION_TIMED_OUT
+    // (49), the timedwait rule. Signalling the
+    // semaphore being waited on therefore succeeds
+    // at once, as in XNU.
+    pub const SEMAPHORE_TIMEDWAIT_SIGNAL: u32 = 1443;
+    pub const LAST: u32 = 1443;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2606,6 +2624,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         // and nsec as separate arguments. Separate indices
         // so the handler never guesses which shape arrived.
         "_semaphore_timedwait" => f::SEMAPHORE_TIMEDWAIT,
+        "_semaphore_timedwait_signal" => {
+            f::SEMAPHORE_TIMEDWAIT_SIGNAL
+        }
         "_semaphore_timedwait_trap" => f::SEMAPHORE_TIMEDWAIT_TRAP,
         // The svc trap route names these mach_msg_trap /
         // mach_msg_overwrite_trap; same handler, the
@@ -16347,6 +16368,31 @@ fn call_libsys_fn_tail(
                 4 // KERN_INVALID_ARGUMENT
             } else {
                 0
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::SEMAPHORE_TIMEDWAIT_SIGNAL => {
+            // (wait_semaphore, signal_semaphore,
+            // mach_timespec_t by value: sec low word,
+            // nsec high).
+            let (sec, nsec) =
+                (x[2] & 0xffff_ffff, (x[2] >> 32) as u32);
+            let state = cell.borrow();
+            let ipc = &state.libsys.mach_ipc;
+            let kr = match ipc.semaphore_wait_signal(
+                x[0] as u32, x[1] as u32,
+            ) {
+                Ok(()) => 0,
+                // The signal landed and the wait count
+                // was zero: wait the interval for real.
+                Err(49) => ipc
+                    .semaphore_timedwait(
+                        x[0] as u32,
+                        std::time::Duration::new(sec, nsec),
+                    )
+                    .err()
+                    .unwrap_or(0),
+                Err(kr) => kr,
             };
             ret(gate, u64::from(kr));
         }
@@ -30225,7 +30271,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1442);
+        assert_eq!(libsys_fn::LAST, 1443);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -30330,5 +30376,84 @@ mod tests {
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
+    }
+
+    #[test]
+    fn semaphore_timedwait_signal_family() {
+        assert_eq!(
+            libsys_fn_for_symbol("_semaphore_timedwait_signal"),
+            Some(libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL),
+        );
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL));
+        assert_eq!(libsys_fn::LAST, 1443);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // Two semaphores, both count 0 (policy FIFO 0).
+        let mut sems = [0u64; 2];
+        for (i, sem) in sems.iter_mut().enumerate() {
+            assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_CREATE,
+                            [1, out + 4 * i as u64, 0, 0,
+                             0, 0, 0, 0, 0]), 0);
+            *sem = u64::from(rd32(&core, out + 4 * i as u64));
+            assert_ne!(*sem, 0);
+        }
+        let (wait_sem, signal_sem) = (sems[0], sems[1]);
+        let ms1 = 1_000_000u64 << 32; // 0 sec, 1 ms packed
+        // Zero wait count: signal lands, wait times out.
+        assert_eq!(call(&mut core,
+                        libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL,
+                        [wait_sem, signal_sem, ms1,
+                         0, 0, 0, 0, 0, 0]), 49);
+        // The signal really landed on signal_sem.
+        assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_WAIT,
+                        [signal_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Positive wait count: consumed, signal lands again.
+        assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_SIGNAL,
+                        [wait_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                        libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL,
+                        [wait_sem, signal_sem, ms1,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_WAIT,
+                        [signal_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Same semaphore both sides succeeds at once.
+        assert_eq!(call(&mut core,
+                        libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL,
+                        [wait_sem, wait_sem, ms1,
+                         0, 0, 0, 0, 0, 0]), 0);
+        // Bad signal name: classified first, wait count
+        // untouched (still 0, so a plain wait times out)
+        // and the error is not the timeout code.
+        let kr = call(&mut core,
+                      libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL,
+                      [wait_sem, 9999, ms1, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(kr, 0);
+        assert_ne!(kr, 49);
+        assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_WAIT,
+                        [wait_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 49);
+        // Bad wait name: signal side untouched.
+        let kr = call(&mut core,
+                      libsys_fn::SEMAPHORE_TIMEDWAIT_SIGNAL,
+                      [9999, signal_sem, ms1,
+                       0, 0, 0, 0, 0, 0]);
+        assert_ne!(kr, 0);
+        assert_ne!(kr, 49);
+        assert_eq!(call(&mut core, libsys_fn::SEMAPHORE_WAIT,
+                        [signal_sem, 0, 0, 0, 0, 0, 0, 0, 0]), 49);
     }
 }
