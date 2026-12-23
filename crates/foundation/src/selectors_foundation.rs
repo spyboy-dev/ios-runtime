@@ -1861,6 +1861,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSMutableURLRequest", "requiresDNSSECValidation"),
     ("NSMutableURLRequest", "setRequiresDNSSECValidation:"),
     ("NSMutableURLRequest", "url"),
+    ("NSNameSpecifier", "initWithCoder:"),
     ("NSNameSpecifier", "initWithContainerClassDescription:containerSpecifier:key:name:"),
     ("NSNameSpecifier", "name"),
     ("NSNetServiceBrowser", "delegate"),
@@ -3466,6 +3467,7 @@ impl FoundationRuntime {
             | "NSLogicalTest"
             | "NSSpecifierTest"
             | "NSIndexSpecifier"
+            | "NSNameSpecifier"
         ) {
             return None;
         }
@@ -3591,6 +3593,7 @@ impl FoundationRuntime {
             | "NSLogicalTest"
             | "NSSpecifierTest"
             | "NSIndexSpecifier"
+            | "NSNameSpecifier"
         ) {
             return None;
         }

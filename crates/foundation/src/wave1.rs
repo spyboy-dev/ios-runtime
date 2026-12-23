@@ -4424,6 +4424,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSNameSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:name:", "@@:@@@"),
+            ("name", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22776,6 +22801,9 @@ impl FoundationRuntime {
                     specifier_kind: 0,
                     index_value: 0,
                     has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
                 }
             }
             "NSIndexSpecifier" => {
@@ -22796,6 +22824,32 @@ impl FoundationRuntime {
                     specifier_kind: 1,
                     index_value: 0,
                     has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                }
+            }
+            "NSNameSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 2,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
                 }
             }
             "NSScriptSuiteRegistry" => {
@@ -23172,7 +23226,8 @@ impl FoundationRuntime {
                     selector, receiver, args)
             }
             "NSScriptObjectSpecifier"
-            | "NSIndexSpecifier" => {
+            | "NSIndexSpecifier"
+            | "NSNameSpecifier" => {
                 self.script_object_specifier_send(
                     selector, receiver, args)
             }
@@ -53138,6 +53193,9 @@ impl FoundationRuntime {
                     specifier_kind,
                     index_value,
                     has_index,
+                    specifier_name,
+                    specifier_name_addr,
+                    specifier_name_text,
                 },
             ) => (
                 *container_class_description,
@@ -53156,6 +53214,9 @@ impl FoundationRuntime {
                 *specifier_kind,
                 *index_value,
                 *has_index,
+                *specifier_name,
+                *specifier_name_addr,
+                specifier_name_text.clone(),
             ),
             _ => {
                 return Err(missing(
@@ -53173,9 +53234,12 @@ impl FoundationRuntime {
             evaluation_error,
             evaluation_error_number,
             specifier_kind, index_value,
-            has_index) = state;
+            has_index, specifier_name,
+            specifier_name_addr,
+            specifier_name_text) = state;
         let class_name = match specifier_kind {
             1 => "NSIndexSpecifier",
+            2 => "NSNameSpecifier",
             _ => "NSScriptObjectSpecifier",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53254,7 +53318,8 @@ impl FoundationRuntime {
             | "initWithDescriptor:"
             | "initWithContainerSpecifier:key:"
             | "initWithContainerClassDescription:containerSpecifier:key:"
-            | "initWithContainerClassDescription:containerSpecifier:key:index:" => {
+            | "initWithContainerClassDescription:containerSpecifier:key:index:"
+            | "initWithContainerClassDescription:containerSpecifier:key:name:" => {
                 let (mut class_desc, mut class_addr) =
                     (None, 0u64);
                 let (mut container, mut cont_addr) =
@@ -53266,6 +53331,9 @@ impl FoundationRuntime {
                     (None, 0u64);
                 let (mut new_index, mut new_has_index) =
                     (0i64, false);
+                let (mut new_name, mut new_name_addr,
+                    mut new_name_text) =
+                    (None, 0u64, None);
                 match selector {
                     "init" => {}
                     "initWithCoder:" => {
@@ -53291,9 +53359,16 @@ impl FoundationRuntime {
                         new_key_text = k.2;
                     }
                     "initWithContainerClassDescription:containerSpecifier:key:"
-                    | "initWithContainerClassDescription:containerSpecifier:key:index:" => {
+                    | "initWithContainerClassDescription:containerSpecifier:key:index:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:name:" => {
                         if selector.ends_with(":index:")
                             && specifier_kind != 1
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector.ends_with(":name:")
+                            && specifier_kind != 2
                         {
                             return Err(no_method(
                                 class_name, selector));
@@ -53325,6 +53400,45 @@ impl FoundationRuntime {
                                 }
                             }
                         }
+                        if selector.ends_with(":name:") {
+                            // Name: host NSString
+                            // must be non-empty;
+                            // a guest name is held
+                            // opaque by address.
+                            match args.get(3) {
+                                Some(FoundationValue::Object(id))
+                                    if id.0 != 0 =>
+                                {
+                                    let text = self
+                                        .string_value(*id)
+                                        .filter(|t| !t.is_empty())
+                                        .ok_or_else(|| {
+                                            provider_invalid(
+                                                "NSNameSpecifier name must be a non-empty NSString",
+                                            )
+                                        })?;
+                                    new_name = Some(*id);
+                                    new_name_text =
+                                        Some(text);
+                                }
+                                Some(FoundationValue::String(text))
+                                    if !text.is_empty() =>
+                                {
+                                    new_name_text =
+                                        Some(text.clone());
+                                }
+                                Some(FoundationValue::GuestAddr(addr))
+                                    if *addr != 0 =>
+                                {
+                                    new_name_addr = *addr;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSNameSpecifier name must be a non-empty NSString",
+                                    ))
+                                }
+                            }
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -53335,6 +53449,16 @@ impl FoundationRuntime {
                         new_key_text.clone()
                     {
                         new_key =
+                            Some(self.nsstring(&text));
+                    }
+                }
+                if new_name.is_none()
+                    && new_name_addr == 0
+                {
+                    if let Some(text) =
+                        new_name_text.clone()
+                    {
+                        new_name =
                             Some(self.nsstring(&text));
                     }
                 }
@@ -53380,6 +53504,9 @@ impl FoundationRuntime {
                         specifier_kind,
                         index_value: new_index,
                         has_index: new_has_index,
+                        specifier_name: new_name,
+                        specifier_name_addr: new_name_addr,
+                        specifier_name_text: new_name_text,
                     };
                 }
                 // Link as the new container
@@ -53419,6 +53546,14 @@ impl FoundationRuntime {
                         class_name, selector));
                 }
                 Ok(FoundationValue::Int(index_value))
+            }
+            "name" => {
+                if specifier_kind != 2 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(specifier_name,
+                    specifier_name_addr))
             }
             "keyClassDescription" => {
                 Ok(FoundationValue::Null)
@@ -53514,7 +53649,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {} }}",
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {} }}",
                     class_name,
                     receiver.0,
                     key_text.as_deref().unwrap_or(
@@ -53545,6 +53680,18 @@ impl FoundationRuntime {
                     } else {
                         "none".to_string()
                     },
+                    specifier_name_text
+                        .as_deref()
+                        .unwrap_or(
+                            if specifier_name.is_some()
+                                || specifier_name_addr
+                                    != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        ),
                 )),
             )),
             _ => Err(no_method(
