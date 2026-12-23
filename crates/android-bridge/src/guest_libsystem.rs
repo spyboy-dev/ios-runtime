@@ -947,7 +947,22 @@ pub mod libsys_fn {
     pub const TCGETPGRP: u32 = 1300;
     pub const TCSETPGRP: u32 = 1301;
     pub const TCGETSID: u32 = 1302;
-    pub const LAST: u32 = 1302;
+    // wait family past tc* so no existing index
+    // moves: wait/waitpid/wait3/wait4 had no
+    // symbol alias and answered ENOSYS. The guest
+    // is one process and nothing on this bridge
+    // creates a child (no fork, vfork,
+    // posix_spawn, system, or popen is wired), so
+    // the honest answer is the kernel's own for a
+    // childless process: -1 with ECHILD, status
+    // and rusage untouched, WNOHANG included (0
+    // would claim a living child exists). waitid
+    // stays unmapped ENOSYS.
+    pub const WAIT: u32 = 1303;
+    pub const WAITPID: u32 = 1304;
+    pub const WAIT3: u32 = 1305;
+    pub const WAIT4: u32 = 1306;
+    pub const LAST: u32 = 1306;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1420,6 +1435,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tcgetpgrp" => f::TCGETPGRP,
         "_tcsetpgrp" => f::TCSETPGRP,
         "_tcgetsid" => f::TCGETSID,
+        "_wait" => f::WAIT,
+        "_waitpid" => f::WAITPID,
+        "_wait3" => f::WAIT3,
+        "_wait4" => f::WAIT4,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -3577,6 +3596,7 @@ const ENOATTR: i32 = 93;
 const EOVERFLOW: i32 = 75;
 const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
+const ECHILD: i32 = 10;
 
 fn read_cstr_lossy(core: &BridgeCore, addr: u64) -> String {
     if addr == 0 {
@@ -5916,6 +5936,37 @@ fn tc_tty_guest(
         Err(ENOTTY)
     } else {
         Err(EBADF)
+    }
+}
+
+/// wait/waitpid/wait3/wait4 over the one guest
+/// process: no child can exist because no child
+/// creation is wired on this bridge, so every
+/// form answers -1 ECHILD for any pid selector
+/// (any child, process group, specific pid),
+/// WNOHANG included. The status and rusage
+/// pointers are never dereferenced, matching a
+/// kernel that finds no child before any copyout,
+/// so even an unmapped status pointer is ECHILD,
+/// not EFAULT. Options outside Darwin's
+/// WNOHANG/WUNTRACED/WCONTINUED are EINVAL,
+/// checked first as the kernel validates the
+/// request before searching for a child. wait
+/// itself takes no options.
+fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
+    use libsys_fn as f;
+    const WNOHANG: i32 = 1;
+    const WUNTRACED: i32 = 2;
+    const WCONTINUED: i32 = 0x10;
+    let options = match index {
+        f::WAIT => 0,
+        f::WAIT3 => x[1] as i32,
+        _ => x[2] as i32,
+    };
+    if options & !(WNOHANG | WUNTRACED | WCONTINUED) != 0 {
+        Err(EINVAL)
+    } else {
+        Err(ECHILD)
     }
 }
 
@@ -12864,6 +12915,13 @@ fn call_libsys_fn_tail(
         | f::TCSETPGRP | f::TCGETSID => {
             let mut state = cell.borrow_mut();
             match tc_tty_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::WAIT | f::WAITPID | f::WAIT3 | f::WAIT4 => {
+            let mut state = cell.borrow_mut();
+            match wait_guest(index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
