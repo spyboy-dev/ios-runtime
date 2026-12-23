@@ -1011,7 +1011,28 @@ pub mod libsys_fn {
     pub const TMPFILE: u32 = 1313;
     pub const TMPNAM: u32 = 1314;
     pub const TEMPNAM: u32 = 1315;
-    pub const LAST: u32 = 1315;
+    // Terminal names and cwd-by-fd past tmpfile so
+    // no existing index moves: ttyname/ttyname_r,
+    // ctermid/ctermid_r, fchdir, and getwd had no
+    // symbol alias and answered ENOSYS. No fd on
+    // this bridge is a terminal and the guest has
+    // no controlling terminal, so ttyname is NULL
+    // with ENOTTY (EBADF unknown/closed, the tc*
+    // verdict), ttyname_r returns that error number
+    // itself, and ctermid is NULL with ENOTTY
+    // rather than inventing /dev/tty. fchdir rides
+    // the chdir model (validate the directory,
+    // getcwd keeps reporting the sandbox root):
+    // a directory fd succeeds, any other open fd
+    // is ENOTDIR, unknown/closed is EBADF. getwd
+    // is getcwd into a caller buffer.
+    pub const TTYNAME: u32 = 1316;
+    pub const TTYNAME_R: u32 = 1317;
+    pub const CTERMID: u32 = 1318;
+    pub const CTERMID_R: u32 = 1319;
+    pub const FCHDIR: u32 = 1320;
+    pub const GETWD: u32 = 1321;
+    pub const LAST: u32 = 1321;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1497,6 +1518,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
+        "_ttyname" => f::TTYNAME,
+        "_ttyname_r" => f::TTYNAME_R,
+        "_ctermid" => f::CTERMID,
+        "_ctermid_r" => f::CTERMID_R,
+        "_fchdir" => f::FCHDIR,
+        "_getwd" => f::GETWD,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -6031,6 +6058,41 @@ fn tc_tty_guest(
         Err(ENOTTY)
     } else {
         Err(EBADF)
+    }
+}
+
+/// fchdir over the chdir model: chdir validates
+/// the directory and getcwd keeps reporting the
+/// sandbox root, so fchdir validates the fd the
+/// same way and moves nothing. A directory fd
+/// (Fd::Dir, or a File whose metadata is a
+/// directory) succeeds while it still names a
+/// directory; any other open fd (stdio, file,
+/// pipe, socket, kqueue) is ENOTDIR, and an
+/// unknown or closed fd is EBADF.
+fn fchdir_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    state.libsys.ensure_files(core);
+    let fd = x[0] as i32;
+    if state.libsys.closed_fds.contains(&fd) {
+        return Err(EBADF);
+    }
+    match state.libsys.fds.get(&fd) {
+        Some(Fd::Dir(path)) => match std::fs::metadata(path) {
+            Ok(m) if m.is_dir() => Ok(0),
+            Ok(_) => Err(ENOTDIR),
+            Err(e) => Err(errno_of(&e)),
+        },
+        Some(Fd::File(file)) => match file.metadata() {
+            Ok(m) if m.is_dir() => Ok(0),
+            Ok(_) => Err(ENOTDIR),
+            Err(e) => Err(errno_of(&e)),
+        },
+        Some(_) => Err(ENOTDIR),
+        None => Err(EBADF),
     }
 }
 
@@ -13334,6 +13396,55 @@ fn call_libsys_fn_tail(
                     state.libsys.set_errno(core, e);
                     ret(gate, 0);
                 }
+            }
+        }
+        f::TTYNAME | f::CTERMID | f::CTERMID_R => {
+            // Pointer returns: NULL with errno set.
+            // ttyname takes the tc* verdict (ENOTTY
+            // open, EBADF unknown/closed); ctermid
+            // has no controlling terminal to name,
+            // so ENOTTY and the buffer is untouched
+            // rather than a fabricated /dev/tty.
+            let mut state = cell.borrow_mut();
+            let e = if index == f::TTYNAME {
+                match tc_tty_guest(&mut state, core, &x) {
+                    Ok(_) => ENOTTY,
+                    Err(e) => e,
+                }
+            } else {
+                ENOTTY
+            };
+            state.libsys.set_errno(core, e);
+            ret(gate, 0);
+        }
+        f::TTYNAME_R => {
+            // Returns the error number itself; errno
+            // is left alone and the buffer untouched.
+            let mut state = cell.borrow_mut();
+            match tc_tty_guest(&mut state, core, &x) {
+                Ok(_) => ret_i64(gate, i64::from(ENOTTY)),
+                Err(e) => ret_i64(gate, i64::from(e)),
+            }
+        }
+        f::FCHDIR => {
+            let mut state = cell.borrow_mut();
+            match fchdir_guest(&mut state, core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::GETWD => {
+            // getwd(buf): getcwd into a caller buffer
+            // of at least MAXPATHLEN; NULL buffer is
+            // NULL with EINVAL, nothing written.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                let cwd = state.libsys.sandbox().to_string_lossy().to_string();
+                write_cstr(core, x[0], &cwd, 1024);
+                ret(gate, x[0]);
             }
         }
         f::SIGNAL => ret(gate, 0),
