@@ -21454,7 +21454,21 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// executable padding; the image tail has ~14 KB, already
 /// spent on the sweep and dictionary caves.
 ///
-/// So this patch covers the two proven fault sites with
+/// v0.226.0 tester: the launch-hang fix let Text
+/// resolution past isUniquelyReferenced, then the same
+/// tagged storage faulted in the dictionary lookup
+/// helper at SwiftUI+0x391838 (`ldrb w8,[x20,#32]`,
+/// x20=0x4000000f02024000, lr 0x38fb54, chain through
+/// 0x8b41c4 and 0x8a9dac). That helper also derives its
+/// bucket base from x20 (`add x25,x20,#0x40`) and reads
+/// the keys pointer through x20, its sibling helper
+/// reads the bridged object the same way, and the
+/// mutation function the storage flows through next
+/// (0x8b4120) dereferences x20 throughout. Those sites
+/// join the table below; every replay keeps x20 (and
+/// its tag) intact by masking into x16.
+///
+/// So this patch covers the proven fault sites with
 /// the same shape as the dictionary-storage patch above:
 /// each site branches with `b` (x30 untouched) to a
 /// per-site cave in the __TEXT tail zero padding that
@@ -21471,13 +21485,37 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 /// launch path, will fault by name on the tester instead
 /// of hanging silently, and gets its own exact site here.
 fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) -> bool {
-    // (site, site word, cave, base register, offset,
-    // destination register)
-    const SITES: [(usize, u32, usize, u32, u32, u32); 2] = [
-        // Text resolution header count load.
-        (0x8a9c48, 0xf940_0b28, 0xaf8500, 25, 16, 8),
-        // Lookup helper bridged-object load.
-        (0x38fb04, 0xf940_1694, 0xaf850c, 20, 40, 20),
+    // (site, site word, cave, base register); the cave
+    // replays the site word with x16 as base register.
+    const SITES: [(usize, u32, usize, u32); 28] = [
+        (0x8a9c48, 0xf9400b28, 0xaf8500, 25),
+        (0x38fb04, 0xf9401694, 0xaf850c, 20),
+        (0x38faa8, 0xf9401680, 0xaf8518, 20),
+        (0x391834, 0x91010299, 0xaf8524, 20),
+        (0x391838, 0x39408288, 0xaf8530, 20),
+        (0x391860, 0xf9401a88, 0xaf853c, 20),
+        (0x8b41c4, 0xf9400a88, 0xaf8548, 20),
+        (0x8b41dc, 0xf9400e89, 0xaf8554, 20),
+        (0x8b4230, 0xf9401e88, 0xaf8560, 20),
+        (0x8b4254, 0xf9401e94, 0xaf856c, 20),
+        (0x8b4258, 0x8b190280, 0xaf8578, 20),
+        (0x8b4264, 0x8b190281, 0xaf8584, 20),
+        (0x8b428c, 0x8b080e88, 0xaf8590, 20),
+        (0x8b42a4, 0xf9401a88, 0xaf859c, 20),
+        (0x8b42ac, 0xf9401e88, 0xaf85a8, 20),
+        (0x8b42bc, 0xf9400a88, 0xaf85b4, 20),
+        (0x8b42c8, 0xf9000a88, 0xaf85c0, 20),
+        (0x8b42ec, 0xf9401e88, 0xaf85cc, 20),
+        (0x8b4310, 0xf9401e94, 0xaf85d8, 20),
+        (0x8b4314, 0x8b190280, 0xaf85e4, 20),
+        (0x8b4320, 0x8b190281, 0xaf85f0, 20),
+        (0x8b4354, 0xf9400a88, 0xaf85fc, 20),
+        (0x8b436c, 0xf9400e89, 0xaf8608, 20),
+        (0x8b43b0, 0x8b080e88, 0xaf8614, 20),
+        (0x8b43c4, 0xf9401a88, 0xaf8620, 20),
+        (0x8b43cc, 0xf9401e88, 0xaf862c, 20),
+        (0x8b43dc, 0xf9400a88, 0xaf8638, 20),
+        (0x8b43e8, 0xf9000a88, 0xaf8644, 20),
     ];
     if !install_name.ends_with("/SwiftUI.framework/SwiftUI") {
         return false;
@@ -21501,13 +21539,14 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
         let imm = ((to as i64 - from as i64) / 4) as u32;
         0x1400_0000 | (imm & 0x03ff_ffff)
     };
-    for (site, _site_word, cave, base, offset, dest) in SITES {
-        // ubfx x16, xN, #0, #62; ldr xD, [x16, #offset];
-        // b site+4. Plain branch, never bl: x30 keeps the
-        // enclosing function's return address.
+    for (site, site_word, cave, base) in SITES {
+        // ubfx x16, xN, #0, #62; replay with x16 as the
+        // base register; b site+4. Plain branch, never
+        // bl: x30 keeps the enclosing function's return
+        // address, and the base register keeps its tag.
         let cave_words = [
             0xd340_f400 | (base << 5) | 16,
-            0xf940_0000 | ((offset / 8) << 10) | (16 << 5) | dest,
+            (site_word & !(0x1f << 5)) | (16 << 5),
             branch(cave + 8, site + 4),
         ];
         for (i, w) in cave_words.iter().enumerate() {
@@ -30616,8 +30655,34 @@ mod tests {
         // `bl` to a shared cave clobbered the enclosing
         // function's x30 and hung leaf functions in their
         // tail (v0.221.0/v0.222.0 launch hang).
-        put(&mut bytes, 0x8a9c48, 0xf940_0b28); // ldr x8,[x25,#16]
-        put(&mut bytes, 0x38fb04, 0xf940_1694); // ldr x20,[x20,#40]
+        put(&mut bytes, 0x8a9c48, 0xf9400b28);
+        put(&mut bytes, 0x38fb04, 0xf9401694);
+        put(&mut bytes, 0x38faa8, 0xf9401680);
+        put(&mut bytes, 0x391834, 0x91010299);
+        put(&mut bytes, 0x391838, 0x39408288);
+        put(&mut bytes, 0x391860, 0xf9401a88);
+        put(&mut bytes, 0x8b41c4, 0xf9400a88);
+        put(&mut bytes, 0x8b41dc, 0xf9400e89);
+        put(&mut bytes, 0x8b4230, 0xf9401e88);
+        put(&mut bytes, 0x8b4254, 0xf9401e94);
+        put(&mut bytes, 0x8b4258, 0x8b190280);
+        put(&mut bytes, 0x8b4264, 0x8b190281);
+        put(&mut bytes, 0x8b428c, 0x8b080e88);
+        put(&mut bytes, 0x8b42a4, 0xf9401a88);
+        put(&mut bytes, 0x8b42ac, 0xf9401e88);
+        put(&mut bytes, 0x8b42bc, 0xf9400a88);
+        put(&mut bytes, 0x8b42c8, 0xf9000a88);
+        put(&mut bytes, 0x8b42ec, 0xf9401e88);
+        put(&mut bytes, 0x8b4310, 0xf9401e94);
+        put(&mut bytes, 0x8b4314, 0x8b190280);
+        put(&mut bytes, 0x8b4320, 0x8b190281);
+        put(&mut bytes, 0x8b4354, 0xf9400a88);
+        put(&mut bytes, 0x8b436c, 0xf9400e89);
+        put(&mut bytes, 0x8b43b0, 0x8b080e88);
+        put(&mut bytes, 0x8b43c4, 0xf9401a88);
+        put(&mut bytes, 0x8b43cc, 0xf9401e88);
+        put(&mut bytes, 0x8b43dc, 0xf9400a88);
+        put(&mut bytes, 0x8b43e8, 0xf9000a88);
         put(&mut bytes, 0x10000, 0xf940_0a68); // ldr x8,[x19,#16]
         put(&mut bytes, 0x10004, 0xf940_1f28); // ldr x8,[x25,#56]
         put(&mut bytes, 0x10008, 0xf940_1680); // ldr x0,[x20,#40]
@@ -30639,6 +30704,11 @@ mod tests {
         for (site, cave, ubfx, replay) in [
             (0x8a9c48usize, 0xaf8500usize, 0xd340_f730u32, 0xf940_0a08u32),
             (0x38fb04, 0xaf850c, 0xd340_f690, 0xf940_1614),
+            // v0.226.0 crash: ldrb w8,[x20,#32] replayed
+            // through masked x16, x20 tag intact.
+            (0x391838, 0xaf8530, 0xd340_f690, 0x3940_8208),
+            // Bucket-base add replayed from masked x16.
+            (0x391834, 0xaf8524, 0xd340_f690, 0x9101_0219),
         ] {
             let w = at(&bytes, site);
             assert_eq!(w & 0xfc00_0000, 0x1400_0000, "site {site:#x} plain b");
