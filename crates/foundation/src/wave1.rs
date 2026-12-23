@@ -5480,6 +5480,13 @@ fn network_classes() -> Vec<ObjCClass> {
             ("persistence", "Q@:"),
             ("certificates", "@@:"),
             ("identity", "^{__SecIdentity=}@:"),
+            ("init", "@@:"),
+            ("initWithTrust:", "@@:^{__SecTrust=}"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSURLCredentialStorage", &[
             ("sharedCredentialStorage", "@@:"),
@@ -50858,36 +50865,22 @@ impl FoundationRuntime {
                 })))
             }
             ("NSURLCredential", "credentialWithUser:password:persistence:") => {
-                let user = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let password = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?
-                    .unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
-                    UrlCredentialState {
-                        user,
-                        has_password: true,
-                        password,
-                        persistence,
-                        certificates: Vec::new(),
-                    },
-                ))))
+                let state = self.credential_user_state(args, selector)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredential(state)),
+                ))
             }
             ("NSURLCredential", "credentialWithIdentity:certificates:persistence:") => {
-                let certificates = self.array_items(a_obj(args, 1, selector)?).unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
-                    UrlCredentialState {
-                        user: String::new(),
-                        password: String::new(),
-                        has_password: false,
-                        persistence,
-                        certificates,
-                    },
-                ))))
+                let state = self.credential_identity_state(args, selector)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCredential(state)),
+                ))
             }
             ("NSURLCredential", "credentialForTrust:") => {
+                // No SecTrust object model: the trust is
+                // not held, the credential is the plain
+                // default (empty user, no password,
+                // persistence None, no certificates).
                 Ok(FoundationValue::Object(self.alloc(FoundationObject::UrlCredential(
                     UrlCredentialState::default(),
                 ))))
@@ -54044,6 +54037,83 @@ impl FoundationRuntime {
         }
     }
 
+    fn credential_persistence(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<i64, FoundationError> {
+        // NSURLCredentialPersistence: None 0, ForSession
+        // 1, Permanent 2, Synchronizable 3.
+        let persistence = a_int(args, 2, selector)?;
+        if !(0..=3).contains(&persistence) {
+            return Err(provider_invalid(
+                "NSURLCredential persistence is not an NSURLCredentialPersistence",
+            ));
+        }
+        Ok(persistence)
+    }
+
+    fn credential_user_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<UrlCredentialState, FoundationError> {
+        // Gate widening 97. User and password are real
+        // values held in-process. A nil or non-string
+        // user and a non-string password raise
+        // NSInvalidArgumentException; nothing is
+        // coerced. A nil password is no password
+        // (hasPassword NO, password nil); an empty
+        // password is a password (hasPassword YES).
+        let user_id = a_opt_obj(args, 0).ok_or_else(|| {
+            provider_invalid("NSURLCredential user must be an NSString")
+        })?;
+        let user = self.string_of(user_id, selector).map_err(|_| {
+            provider_invalid("NSURLCredential user must be an NSString")
+        })?;
+        let (password, has_password) = match a_opt_obj(args, 1) {
+            Some(id) => (
+                self.string_of(id, selector).map_err(|_| {
+                    provider_invalid("NSURLCredential password must be an NSString")
+                })?,
+                true,
+            ),
+            None => (String::new(), false),
+        };
+        Ok(UrlCredentialState {
+            user,
+            password,
+            has_password,
+            persistence: self.credential_persistence(args, selector)?,
+            certificates: Vec::new(),
+        })
+    }
+
+    fn credential_identity_state(
+        &self,
+        args: &[FoundationValue],
+        selector: &str,
+    ) -> Result<UrlCredentialState, FoundationError> {
+        // Certificates are held as real object ids in a
+        // fresh array each call. Nil certificates hold
+        // an empty array; a non-array raises. There is
+        // no SecIdentity object model, so the identity
+        // argument is not held and identity answers nil.
+        let certificates = match a_opt_obj(args, 1) {
+            Some(id) => self.array_items(id).map_err(|_| {
+                provider_invalid("NSURLCredential certificates must be an NSArray")
+            })?,
+            None => Vec::new(),
+        };
+        Ok(UrlCredentialState {
+            user: String::new(),
+            password: String::new(),
+            has_password: false,
+            persistence: self.credential_persistence(args, selector)?,
+            certificates,
+        })
+    }
+
     fn url_credential_send(
         &mut self,
         selector: &str,
@@ -54055,50 +54125,84 @@ impl FoundationRuntime {
             _ => return Err(missing("NSURLCredential")),
         };
         match selector {
-            "initWithUser:password:persistence:" => {
-                let user = self.string_of(a_obj(args, 0, selector)?, selector)?;
-                let password = a_opt_obj(args, 1)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?
-                    .unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "initWithTrust:" => {
+                // Trust not held (no SecTrust model):
+                // plain default credential.
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlCredential(UrlCredentialState {
-                        user,
-                        password,
-                        has_password: true,
-                        persistence,
-                        certificates: Vec::new(),
-                    });
+                    *slot = FoundationObject::UrlCredential(UrlCredentialState::default());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithUser:password:persistence:" => {
+                let next = self.credential_user_state(args, selector)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::UrlCredential(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithIdentity:certificates:persistence:" => {
-                let certificates = self.array_items(a_obj(args, 1, selector)?).unwrap_or_default();
-                let persistence = a_int(args, 2, selector)?;
+                let next = self.credential_identity_state(args, selector)?;
                 if let Some(slot) = self.objects.get_mut(&receiver) {
-                    *slot = FoundationObject::UrlCredential(UrlCredentialState {
-                        user: String::new(),
-                        password: String::new(),
-                        has_password: false,
-                        persistence,
-                        certificates,
-                    });
+                    *slot = FoundationObject::UrlCredential(next);
                 }
                 Ok(FoundationValue::Object(receiver))
             }
-            "user" => Ok(FoundationValue::Object(self.alloc(FoundationObject::String(state.user)))),
+            "user" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::String(state.user)),
+            )),
             "password" => Ok(if state.has_password {
-                FoundationValue::Object(self.alloc(FoundationObject::String(state.password)))
+                FoundationValue::Object(
+                    self.alloc(FoundationObject::String(state.password)),
+                )
             } else {
                 FoundationValue::Null
             }),
             "hasPassword" => Ok(FoundationValue::Bool(state.has_password)),
             "persistence" => Ok(FoundationValue::Int(state.persistence)),
-            "certificates" => {
-                Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(state.certificates))))
-            }
+            "certificates" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::Array(state.certificates)),
+            )),
             "identity" => Ok(FoundationValue::Null),
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCredential(other_state)) => {
+                        state.user == other_state.user
+                            && state.has_password == other_state.has_password
+                            && (!state.has_password
+                                || state.password == other_state.password)
+                            && state.persistence == other_state.persistence
+                            && state.certificates == other_state.certificates
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for byte in state.user.bytes() {
+                    hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                }
+                if state.has_password {
+                    for byte in state.password.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                }
+                hash = (hash ^ state.persistence).wrapping_mul(1099511628211);
+                for id in &state.certificates {
+                    hash = (hash ^ id.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UrlCredential(state)),
+            )),
+            // Description never carries the password.
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<NSURLCredential: {:#x}> {{ user: {}, hasPassword: {}, persistence: {} }}",
+                receiver.0, state.user, state.has_password, state.persistence
+            )))),
             _ => Err(no_method("NSURLCredential", selector)),
         }
     }

@@ -17566,6 +17566,119 @@ mod tests {
         }
     }
     #[test]
+    fn url_credential_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCredential";
+        let ov = FoundationValue::Object;
+        let user = rt.nsstring("gate-user");
+        let secret = rt.nsstring("gate-secret");
+        let cred = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithUser:password:persistence:", cred,
+            &[ov(user), ov(secret), FoundationValue::Int(1)]).unwrap();
+        assert_eq!(rt.class_name_of(cred).unwrap(), cls);
+        let value = rt.send_message(cls, "user", cred, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-user");
+        let value = rt.send_message(cls, "password", cred, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "gate-secret");
+        assert_eq!(rt.send_message(cls, "hasPassword", cred, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "persistence", cred, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "identity", cred, &[]).unwrap(),
+            FoundationValue::Null);
+        let certs = rt.send_message(cls, "certificates", cred, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count", certs, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Copy distinct and equal, same hash; description
+        // names the class and never the password.
+        let copy = rt.send_message(cls, "copy", cred, &[]).unwrap().as_object().unwrap();
+        assert_ne!(copy, cred);
+        assert_eq!(rt.send_message(cls, "isEqual:", cred, &[ov(copy)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cred, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description", cred, &[])
+            .unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCredential"));
+        assert!(!text.contains("gate-secret"));
+        // Factory with nil password: no password held.
+        let bare = rt.send_class_message(cls,
+            "credentialWithUser:password:persistence:",
+            &[ov(user), FoundationValue::Null, FoundationValue::Int(0)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "hasPassword", bare, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "password", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", cred, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Empty password is a password.
+        let empty = rt.nsstring("");
+        let blank = rt.send_class_message(cls,
+            "credentialWithUser:password:persistence:",
+            &[ov(user), ov(empty), FoundationValue::Int(3)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "hasPassword", blank, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "persistence", blank, &[]).unwrap(),
+            FoundationValue::Int(3));
+        // Identity form holds certificates, fresh array
+        // each call, empty user, no password.
+        let cert = rt.nsstring("cert-placeholder");
+        let cert_list = rt.alloc(FoundationObject::Array(vec![cert]));
+        let ident = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithIdentity:certificates:persistence:", ident,
+            &[FoundationValue::Null, ov(cert_list), FoundationValue::Int(2)]).unwrap();
+        let certs1 = rt.send_message(cls, "certificates", ident, &[])
+            .unwrap().as_object().unwrap();
+        let certs2 = rt.send_message(cls, "certificates", ident, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(certs1, certs2);
+        assert_eq!(rt.send_message("NSArray", "count", certs1, &[]).unwrap(),
+            FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "hasPassword", ident, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        // Plain init and trust form: default credential.
+        for selector in ["init", "initWithTrust:"] {
+            let plain = rt.alloc_default(cls).unwrap();
+            let args: &[FoundationValue] = if selector == "init" {
+                &[]
+            } else {
+                &[FoundationValue::Null]
+            };
+            rt.send_message(cls, selector, plain, args).unwrap();
+            assert_eq!(rt.send_message(cls, "hasPassword", plain, &[]).unwrap(),
+                FoundationValue::Bool(false));
+            assert_eq!(rt.send_message(cls, "persistence", plain, &[]).unwrap(),
+                FoundationValue::Int(0));
+        }
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        for args in [
+            vec![FoundationValue::Null, ov(secret), FoundationValue::Int(0)],
+            vec![ov(cert_list), ov(secret), FoundationValue::Int(0)],
+            vec![ov(user), ov(cert_list), FoundationValue::Int(0)],
+            vec![ov(user), ov(secret), FoundationValue::Int(4)],
+            vec![ov(user), ov(secret), FoundationValue::Int(-1)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithUser:password:persistence:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let bad = rt.alloc_default(cls).unwrap();
+        let err = rt.send_message(cls,
+            "initWithIdentity:certificates:persistence:", bad,
+            &[FoundationValue::Null, ov(user), FoundationValue::Int(0)])
+            .unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
     fn http_url_response_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSHTTPURLResponse";

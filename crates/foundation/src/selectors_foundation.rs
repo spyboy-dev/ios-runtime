@@ -3421,6 +3421,7 @@ impl FoundationRuntime {
             | "NSURLResponse"
             | "NSHTTPURLResponse"
             | "NSCachedURLResponse"
+            | "NSURLCredential"
         ) {
             return None;
         }
@@ -3504,6 +3505,7 @@ impl FoundationRuntime {
             | "NSURLResponse"
             | "NSHTTPURLResponse"
             | "NSCachedURLResponse"
+            | "NSURLCredential"
         ) {
             return None;
         }
