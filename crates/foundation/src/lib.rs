@@ -19727,6 +19727,82 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_whose_test_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptWhoseTest";
+        let ov = FoundationValue::Object;
+        // Plain init: no evaluations held,
+        // base test never true.
+        let test = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 0"));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 2"));
+        assert!(rt.string_value(desc).unwrap()
+            .contains("lastResult: false"));
+        // Object being tested held on the
+        // shared context is read for real;
+        // the base test still has no
+        // criteria to match.
+        let ctx = send_class(&mut rt,
+            "NSScriptExecutionContext",
+            "sharedScriptExecutionContext", &[])
+            .as_object().unwrap();
+        rt.send_message("NSScriptExecutionContext",
+            "setObjectBeingTested:", ctx, &[ov(test)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isTrue", test,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 3"));
+        // Invalid coder raises, old stay.
+        assert!(rt.send_message(cls, "initWithCoder:",
+            test, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            test, &[FoundationValue::Int(3)]).is_err());
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 3"));
+        // Re-init clears held values.
+        rt.send_message(cls, "init", test, &[]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            test, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("evaluations: 0"));
+        // Selectors do not leak either way.
+        let five = rt.nsnumber_int(5);
+        assert!(rt.send_message("NSNumber", "isTrue",
+            five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", test,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(test)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            test, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", test,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn script_suite_registry_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSScriptSuiteRegistry";
