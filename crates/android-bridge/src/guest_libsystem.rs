@@ -902,7 +902,32 @@ pub mod libsys_fn {
     pub const SETGID: u32 = 1281;
     pub const SETEGID: u32 = 1282;
     pub const SETREGID: u32 = 1283;
-    pub const LAST: u32 = 1283;
+    // Signal mask and alarm past credential setters
+    // so no existing index moves: the sigset ops,
+    // sigprocmask/pthread_sigmask/sigpending, and
+    // alarm/ualarm had no symbol alias and answered
+    // ENOSYS, while signal/sigaction/raise/kill and
+    // setitimer/getitimer were already wired. The
+    // mask is modelled state (Darwin sigset_t is one
+    // u32, bit signo-1; SIGKILL/SIGSTOP bits are
+    // silently cleared, as the kernel does), pending
+    // is honestly empty because no signal is ever
+    // posted on this bridge, and alarm/ualarm ride
+    // the same ITIMER_REAL the itimer core owns, so
+    // getitimer sees what alarm armed. sigsuspend
+    // and sigwait stay unmapped: nothing here can
+    // wait for a delivery that never happens.
+    pub const SIGEMPTYSET: u32 = 1284;
+    pub const SIGFILLSET: u32 = 1285;
+    pub const SIGADDSET: u32 = 1286;
+    pub const SIGDELSET: u32 = 1287;
+    pub const SIGISMEMBER: u32 = 1288;
+    pub const SIGPROCMASK: u32 = 1289;
+    pub const PTHREAD_SIGMASK: u32 = 1290;
+    pub const SIGPENDING: u32 = 1291;
+    pub const ALARM: u32 = 1292;
+    pub const UALARM: u32 = 1293;
+    pub const LAST: u32 = 1293;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1356,6 +1381,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setgid" => f::SETGID,
         "_setegid" => f::SETEGID,
         "_setregid" => f::SETREGID,
+        "_sigemptyset" => f::SIGEMPTYSET,
+        "_sigfillset" => f::SIGFILLSET,
+        "_sigaddset" => f::SIGADDSET,
+        "_sigdelset" => f::SIGDELSET,
+        "_sigismember" => f::SIGISMEMBER,
+        "_sigprocmask" => f::SIGPROCMASK,
+        "_pthread_sigmask" => f::PTHREAD_SIGMASK,
+        "_sigpending" => f::SIGPENDING,
+        "_alarm" => f::ALARM,
+        "_ualarm" => f::UALARM,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2092,6 +2127,16 @@ pub struct LibSysState {
     /// the real countdown; a guest waiting only for
     /// the signal waits forever, stated plainly.
     itimers: darwin_kernel::itimer::ItimerCore,
+    /// Blocked-signal mask (sigprocmask /
+    /// pthread_sigmask): one Darwin `sigset_t`
+    /// word, bit signo-1, SIGKILL/SIGSTOP bits
+    /// never set. One mask for the guest: signal
+    /// delivery is not modelled on this bridge
+    /// (signal/sigaction record no handler, raise/
+    /// kill post nothing), so the mask is the state
+    /// guest code sets and reads back, and
+    /// sigpending is always the empty set.
+    sigmask: u32,
     /// Audit identity (getauid/setauid,
     /// getaudit_addr/setaudit_addr): the
     /// darwin-kernel ProcessAuditState with the
@@ -2396,6 +2441,7 @@ impl LibSysState {
                 .groups
                 .to_vec(),
             itimers: darwin_kernel::itimer::ItimerCore::new(),
+            sigmask: 0,
             audit: darwin_kernel::audit_auid::ProcessAuditState::new(),
             memorystatus_level: darwin_kernel::jetsam::SharedLevel::default(),
             nice_value: {
@@ -5722,6 +5768,160 @@ fn setid_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
     } else {
         Err(EPERM)
     }
+}
+
+/// Signal sets and mask: sigemptyset/sigfillset/
+/// sigaddset/sigdelset/sigismember over the Darwin
+/// `sigset_t` (one u32, bit signo-1, signals
+/// 1..=31), sigprocmask/pthread_sigmask over the
+/// modelled mask, and sigpending. A NULL or
+/// unmapped set pointer is EFAULT (real libSystem
+/// dereferences it; the bridge answers instead of
+/// crashing the guest), an out-of-range signo or
+/// `how` is EINVAL. `how` is Darwin SIG_BLOCK 1,
+/// SIG_UNBLOCK 2, SIG_SETMASK 3, and is ignored
+/// when the set pointer is NULL (pure query), as
+/// POSIX specifies. SIGKILL (9) and SIGSTOP (17)
+/// bits are silently cleared from any new mask.
+/// The old mask is written before the new one is
+/// applied, so a bad old-set pointer is EFAULT
+/// with the mask unchanged. pthread_sigmask
+/// shares the one guest mask and reports its
+/// error as the return value, never errno.
+/// sigpending writes the empty set: raise/kill/
+/// itimer expiry post no signal on this bridge,
+/// so nothing is ever pending. Honest limit: the
+/// mask blocks nothing observable, because there
+/// is no delivery model to block; it is exact
+/// state for the set/query contract guest code
+/// uses, not a claim that handlers run.
+fn sigset_read(core: &BridgeCore, addr: u64) -> Result<u32, i32> {
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let bytes = core.read_bytes(addr, 4).map_err(|_| EFAULT)?;
+    let raw: [u8; 4] = bytes.as_slice().try_into().map_err(|_| EFAULT)?;
+    Ok(u32::from_le_bytes(raw))
+}
+
+fn sigset_write(core: &mut BridgeCore, addr: u64, set: u32) -> Result<(), i32> {
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    core.write_bytes(addr, &set.to_le_bytes())
+        .map_err(|_| EFAULT)
+}
+
+fn sigset_guest(core: &mut BridgeCore, index: u32, x: &[u64]) -> Result<i64, i32> {
+    use libsys_fn as f;
+    match index {
+        f::SIGEMPTYSET => sigset_write(core, x[0], 0).map(|()| 0),
+        f::SIGFILLSET => sigset_write(core, x[0], u32::MAX).map(|()| 0),
+        f::SIGADDSET | f::SIGDELSET | f::SIGISMEMBER => {
+            let signo = x[1] as i32;
+            if !(1..=31).contains(&signo) {
+                return Err(EINVAL);
+            }
+            let bit = 1u32 << (signo - 1);
+            let set = sigset_read(core, x[0])?;
+            match index {
+                f::SIGADDSET => sigset_write(core, x[0], set | bit).map(|()| 0),
+                f::SIGDELSET => sigset_write(core, x[0], set & !bit).map(|()| 0),
+                _ => Ok(i64::from(set & bit != 0)),
+            }
+        }
+        _ => Err(ENOSYS),
+    }
+}
+
+fn sigmask_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    if index == f::SIGPENDING {
+        return sigset_write(core, x[0], 0).map(|()| 0);
+    }
+    // sigprocmask and pthread_sigmask share this
+    // body; the caller maps the error channel.
+    let old = state.libsys.sigmask;
+    if x[1] != 0 {
+        let set = sigset_read(core, x[1])?;
+        // SIGKILL/SIGSTOP can never be blocked.
+        let set = set & !((1u32 << 8) | (1u32 << 16));
+        let new = match x[0] as i32 {
+            1 => old | set,
+            2 => old & !set,
+            3 => set,
+            _ => return Err(EINVAL),
+        };
+        if x[2] != 0 {
+            sigset_write(core, x[2], old)?;
+        }
+        state.libsys.sigmask = new;
+    } else if x[2] != 0 {
+        sigset_write(core, x[2], old)?;
+    }
+    Ok(0)
+}
+
+/// alarm/ualarm over the itimer core's
+/// ITIMER_REAL, the same timer setitimer/
+/// getitimer expose: alarm(seconds) arms a
+/// one-shot, alarm(0) cancels, and the return is
+/// the previous remaining time rounded up to
+/// whole seconds (0 when none was armed).
+/// ualarm(useconds, interval) arms with a repeat
+/// interval and returns the previous remaining
+/// microseconds, saturated at u32::MAX. Expiry
+/// is polled first, so an elapsed timer reports
+/// 0 remaining. A seconds count past the core's
+/// ITIMER_MAX_SEC saturates there instead of
+/// failing: alarm has no error return. The due
+/// SIGALRM is not delivered, the same stated
+/// limit as setitimer; the countdown, cancel,
+/// and getitimer visibility are real.
+fn alarm_guest(state: &mut HleState, index: u32, x: &[u64]) -> Result<i64, i32> {
+    use darwin_kernel::itimer::{ItimerError, Itimerval, Timeval, ITIMER_MAX_SEC, ITIMER_REAL};
+    use libsys_fn as f;
+    let now_us = state.libsys.clock.elapsed_ns() / 1_000;
+    let _due = state.libsys.itimers.poll(now_us);
+    let old = state
+        .libsys
+        .itimers
+        .snapshot(ITIMER_REAL, now_us)
+        .map_err(|_| EINVAL)?;
+    let old_us = old.value.to_us();
+    let new = match index {
+        f::ALARM => Itimerval {
+            interval: Timeval::default(),
+            value: Timeval {
+                sec: i64::from(x[0] as u32).min(ITIMER_MAX_SEC),
+                usec: 0,
+            },
+        },
+        f::UALARM => Itimerval {
+            interval: Timeval::from_us(u64::from(x[1] as u32)),
+            value: Timeval::from_us(u64::from(x[0] as u32)),
+        },
+        _ => return Err(ENOSYS),
+    };
+    state
+        .libsys
+        .itimers
+        .setitimer(
+            ITIMER_REAL,
+            now_us,
+            Some(|| Ok(new)),
+            None::<fn(Itimerval) -> Result<(), ItimerError>>,
+        )
+        .map_err(|_| EINVAL)?;
+    Ok(match index {
+        f::ALARM => old_us.div_ceil(1_000_000) as i64,
+        _ => old_us.min(u64::from(u32::MAX)) as i64,
+    })
 }
 
 /// memorystatus_get_level(level): writes the
@@ -12572,6 +12772,37 @@ fn call_libsys_fn_tail(
         | f::SETEGID | f::SETREGID => {
             let mut state = cell.borrow_mut();
             match setid_guest(index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::SIGEMPTYSET | f::SIGFILLSET | f::SIGADDSET | f::SIGDELSET
+        | f::SIGISMEMBER => {
+            let mut state = cell.borrow_mut();
+            match sigset_guest(core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::SIGPROCMASK | f::SIGPENDING => {
+            let mut state = cell.borrow_mut();
+            match sigmask_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::PTHREAD_SIGMASK => {
+            // Returns the error number itself; errno
+            // is left alone.
+            let mut state = cell.borrow_mut();
+            match sigmask_guest(&mut state, core, index, &x) {
+                Ok(_) => ret_i64(gate, 0),
+                Err(e) => ret_i64(gate, i64::from(e)),
+            }
+        }
+        f::ALARM | f::UALARM => {
+            let mut state = cell.borrow_mut();
+            match alarm_guest(&mut state, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
