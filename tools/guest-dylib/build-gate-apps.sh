@@ -204,6 +204,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSScriptExecutionContext, _OBJC_METACLASS_$_NSScriptExecutionContext, "
          "_OBJC_CLASS_$_NSScriptObjectSpecifier, _OBJC_METACLASS_$_NSScriptObjectSpecifier, "
          "_OBJC_CLASS_$_NSScriptSuiteRegistry, _OBJC_METACLASS_$_NSScriptSuiteRegistry, "
+         "_OBJC_CLASS_$_NSScriptWhoseTest, _OBJC_METACLASS_$_NSScriptWhoseTest, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -421,3 +422,4 @@ build_one scriptcommanddescription GateScriptCommandDescriptionApp com.example.g
 build_one scriptexecutioncontext GateScriptExecutionContextApp com.example.gate.scriptexecutioncontext
 build_one scriptobjectspecifier GateScriptObjectSpecifierApp com.example.gate.scriptobjectspecifier
 build_one scriptsuitereregistry GateScriptSuiteRegistryApp com.example.gate.scriptsuitereregistry
+build_one scriptwhosetest GateScriptWhoseTestApp com.example.gate.scriptwhosetest

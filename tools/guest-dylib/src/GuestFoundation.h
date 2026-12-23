@@ -4062,6 +4062,29 @@ enum {
     andAppleEventCode:(unsigned int)code;
 @end
 
+// NSScriptWhoseTest: evaluation count
+// and last result held as real values
+// in-process. Plain init holds no
+// evaluations. The base whose test
+// holds no criteria of its own, so
+// isTrue answers false whether or not
+// the shared execution context holds an
+// object being tested (read for real);
+// each evaluation is counted and its
+// result held. No script is executed
+// and no Apple Event is sent. A nil or
+// non-object coder raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Whose-test selectors do not
+// leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSScriptWhoseTest : NSObject
+- (BOOL)isTrue;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
