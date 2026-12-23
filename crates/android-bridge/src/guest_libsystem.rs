@@ -748,7 +748,19 @@ pub mod libsys_fn {
     pub const GETMNTINFO: u32 = 1253;
     pub const GETMNTINFO64: u32 = 1254;
     pub const GETMNTINFO_R_NP: u32 = 1255;
-    pub const LAST: u32 = 1255;
+    // Filesystem control (syscalls.master fsctl 242,
+    // quotactl 165) past the mount table so no
+    // existing index moves: both were aliased to
+    // ENOSYS_FAIL. Neither controls anything here:
+    // the guest volume is the host sandbox, there is
+    // no APFS fsctl surface and no quota system, so
+    // the handlers validate pointers and the path,
+    // then answer ENOTSUP/EINVAL honestly instead of
+    // faking filesystem control. mount/unmount and
+    // getfh/fsgetpath stay unmapped.
+    pub const FSCTL: u32 = 1256;
+    pub const QUOTACTL: u32 = 1257;
+    pub const LAST: u32 = 1257;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -869,6 +881,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getmntinfo" => f::GETMNTINFO,
         "_getmntinfo64" => f::GETMNTINFO64,
         "_getmntinfo_r_np" => f::GETMNTINFO_R_NP,
+        "_fsctl" => f::FSCTL,
+        "_quotactl" => f::QUOTACTL,
         "_opendir" => f::OPENDIR,
         "_readdir" => f::READDIR,
         "_closedir" => f::CLOSEDIR,
@@ -1393,7 +1407,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         }
         "_getattrlist" | "_copyfile" | "_fcopyfile" | "_removefile" | "_removefile_state_alloc"
         | "_removefile_state_free" | "_removefile_state_get" | "_removefile_state_set"
-        | "_fsctl" | "_quotactl" | "_mktemp" => f::ENOSYS_FAIL,
+        | "_mktemp" => f::ENOSYS_FAIL,
         "_fts_open" => f::FTS_OPEN,
         "_fts_close" | "_fts_read" | "_fts_set" => f::NOOP_ZERO,
         "_chflags" | "_chown" | "_fchown" | "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
@@ -5179,6 +5193,71 @@ fn audit_guest(
             // superuser may move the audit identity,
             // and the guest identity (501) is not.
             Err(EPERM)
+        }
+        _ => Err(ENOSYS),
+    }
+}
+
+/// Filesystem control: fsctl (242) and quotactl
+/// (165). Honest limits, stated plainly: the one
+/// guest volume is the host sandbox directory, so
+/// there is no APFS (or any) fsctl request surface
+/// to service and no quota system at all -- no
+/// quota file, no per-user/group limits, nothing
+/// to sync. No success is faked for either call.
+/// What is real is Darwin's validation order:
+/// pointers first (NULL or unmapped path is
+/// EFAULT, a non-NULL unmapped buffer/addr is
+/// EFAULT, and the data-carrying quotactl commands
+/// require a non-NULL addr), then the path must
+/// exist in the guest view (ENOENT, as namei would
+/// answer), then the command itself: an unknown
+/// quotactl command or quota type (sys/quota.h
+/// QCMD(cmd, type), cmd 0x0100..=0x0600, type
+/// USRQUOTA 0 / GRPQUOTA 1) is EINVAL, and every
+/// known quotactl command and every fsctl request
+/// on the guest volume is ENOTSUP. In particular
+/// quotactl never answers EDQUOT: with no quota
+/// system, no guest write is over a quota, and
+/// Q_GETQUOTA does not invent a zeroed dqblk.
+fn fsctl_quotactl_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    // Pointer validation first, before the path is
+    // looked up or the command is read.
+    if x[0] == 0 {
+        return Err(EFAULT);
+    }
+    let path = core.read_cstr(x[0]).map_err(|_| EFAULT)?;
+    let data_ptr = x[if index == f::FSCTL { 2 } else { 3 }];
+    if data_ptr != 0 && guest_bytes(core, data_ptr, 1).is_empty() {
+        return Err(EFAULT);
+    }
+    // namei: the path must exist in the guest view.
+    let (host, _) = state.libsys.resolve_path_checked(&path, true)?;
+    std::fs::metadata(&host).map_err(|e| errno_of(&e))?;
+    match index {
+        f::FSCTL => Err(ENOTSUP),
+        f::QUOTACTL => {
+            let cmd = x[1] as i32;
+            let (op, quota_type) = (cmd & 0xff00, cmd & 0xff);
+            if !(0x0100..=0x0600).contains(&op)
+                || op % 0x100 != 0
+                || quota_type > 1
+            {
+                return Err(EINVAL);
+            }
+            // Q_QUOTAON/Q_GETQUOTA/Q_SETQUOTA/Q_SETUSE
+            // carry data through addr; Q_QUOTAOFF and
+            // Q_SYNC ignore it.
+            if matches!(op, 0x0100 | 0x0300 | 0x0400 | 0x0500) && data_ptr == 0 {
+                return Err(EFAULT);
+            }
+            Err(ENOTSUP)
         }
         _ => Err(ENOSYS),
     }
@@ -11434,6 +11513,13 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::FSCTL | f::QUOTACTL => {
+            let mut state = cell.borrow_mut();
+            match fsctl_quotactl_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -17629,6 +17715,106 @@ mod tests {
                 );
                 assert_eq!(errno(&cell, &mut core), EFAULT);
             }
+        }
+    }
+
+    #[test]
+    fn fsctl_quotactl_symbols_and_guest_round_trip() {
+        // fsctl (242) / quotactl (165) were aliased
+        // to ENOSYS_FAIL; now they validate like
+        // Darwin and answer honestly: no fsctl
+        // surface and no quota system exist here, so
+        // known commands on the guest volume are
+        // ENOTSUP, never faked success, never EDQUOT.
+        for (symbol, index) in [
+            ("_fsctl", libsys_fn::FSCTL),
+            ("_quotactl", libsys_fn::QUOTACTL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index), "{symbol}");
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index),
+                "{symbol} index inside the libSystem range"
+            );
+        }
+        // Neighbors stay ENOSYS, never guessed: the
+        // guest cannot mount or unmount, and there
+        // is no file-handle mount lookup. mktemp
+        // keeps its ENOSYS_FAIL alias.
+        for name in ["mount", "unmount", "getfh", "fsgetpath"] {
+            assert_eq!(
+                libsys_fn_for_symbol(&format!("_{name}")),
+                None,
+                "{name} stays ENOSYS"
+            );
+        }
+        assert_eq!(
+            libsys_fn_for_symbol("_mktemp"),
+            Some(libsys_fn::ENOSYS_FAIL)
+        );
+
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let buf = core.data_alloc(8192, 8);
+        let root = buf;
+        put_bytes(&mut core, root, b"/\0");
+        let missing = buf + 64;
+        put_bytes(&mut core, missing, b"/no-such-volume-xyz\0");
+        let data = buf + 128;
+
+        // fsctl: pointer validation first (NULL and
+        // unmapped path, unmapped buffer), missing
+        // path ENOENT, any request on the guest
+        // volume ENOTSUP.
+        for (x, want) in [
+            ([0, 0, 0, 0, 0, 0, 0, 0, 0], EFAULT),
+            ([0xdead_0000, 0, 0, 0, 0, 0, 0, 0, 0], EFAULT),
+            ([root, 0, 0xdead_0000, 0, 0, 0, 0, 0, 0], EFAULT),
+            ([missing, 0, 0, 0, 0, 0, 0, 0, 0], ENOENT),
+            ([root, 0, 0, 0, 0, 0, 0, 0, 0], ENOTSUP),
+            ([root, 0xdead_beef, data, 0, 0, 0, 0, 0, 0], ENOTSUP),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::FSCTL, x), -1);
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+
+        // quotactl: pointers first even with an
+        // unknown command, missing path ENOENT,
+        // unknown command/type EINVAL, data commands
+        // need addr, known commands ENOTSUP (and
+        // never EDQUOT 69: no quota system here).
+        for (x, want) in [
+            ([0, 0x7f00, 501, 0, 0, 0, 0, 0, 0], EFAULT),
+            ([0xdead_0000, 0x0300, 501, data, 0, 0, 0, 0, 0], EFAULT),
+            ([root, 0x0300, 501, 0xdead_0000, 0, 0, 0, 0, 0], EFAULT),
+            ([missing, 0x0300, 501, data, 0, 0, 0, 0, 0], ENOENT),
+            ([root, 0x7f00, 501, data, 0, 0, 0, 0, 0], EINVAL),
+            ([root, 0x0307, 501, data, 0, 0, 0, 0, 0], EINVAL),
+            ([root, 0x0300, 501, 0, 0, 0, 0, 0, 0], EFAULT),
+            ([root, 0x0300, 501, data, 0, 0, 0, 0, 0], ENOTSUP),
+            ([root, 0x0401, 501, data, 0, 0, 0, 0, 0], ENOTSUP),
+            ([root, 0x0100, 0, data, 0, 0, 0, 0, 0], ENOTSUP),
+            ([root, 0x0600, 0, 0, 0, 0, 0, 0, 0], ENOTSUP),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::QUOTACTL, x), -1);
+            let got = errno(&cell, &mut core);
+            assert_eq!(got, want);
+            assert_ne!(got, 69, "never EDQUOT");
         }
     }
 }
