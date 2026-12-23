@@ -4087,6 +4087,18 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSDistributedLock", &[
+            ("lockWithPath:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithPath:", "@@:@"),
+            ("tryLock", "c@:"),
+            ("unlock", "v@:"),
+            ("breakLock", "v@:"),
+            ("lockDate", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22304,6 +22316,11 @@ impl FoundationRuntime {
                 discardable: false,
                 removed: false,
             },
+            "NSDistributedLock" => FoundationObject::DistributedLock {
+                path: None,
+                locked: false,
+                lock_date: None,
+            },
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22597,6 +22614,9 @@ impl FoundationRuntime {
                 self.bundle_resource_request_send(selector, receiver, args)
             }
             "NSFileVersion" => self.file_version_send(selector, receiver, args),
+            "NSDistributedLock" => {
+                self.distributed_lock_send(selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -22871,6 +22891,23 @@ impl FoundationRuntime {
                         });
                     }
                     Ok(FoundationValue::Void)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSDistributedLock" => match selector {
+                // Gate widening 120. The factory holds
+                // the validated path as a real value;
+                // a nil, non-string or empty path
+                // raises NSInvalidArgumentException.
+                "lockWithPath:" => {
+                    let path = self.distributed_lock_path(args, 0)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::DistributedLock {
+                            path: Some(path),
+                            locked: false,
+                            lock_date: None,
+                        },
+                    )))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -48426,6 +48463,190 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSBundleResourceRequest", selector)),
+        }
+    }
+
+    fn distributed_lock_path(
+        &mut self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<String, FoundationError> {
+        // Gate widening 120. The path is held as a
+        // real value; a nil, non-string or empty
+        // path raises NSInvalidArgumentException
+        // with nothing coerced or stored.
+        let id = a_opt_obj(args, index).ok_or_else(|| {
+            provider_invalid(
+                "NSDistributedLock path must be a non-empty NSString",
+            )
+        })?;
+        match self.string_value(id) {
+            Some(path) if !path.is_empty() => Ok(path),
+            _ => Err(provider_invalid(
+                "NSDistributedLock path must be a non-empty NSString",
+            )),
+        }
+    }
+
+    fn distributed_lock_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 120. Path, held state and
+        // lock date held as real values in-process.
+        // Plain init holds no path and no lock;
+        // initWithPath: and lockWithPath: hold the
+        // validated path unlocked. Contention is
+        // by path across lock objects in this
+        // process: tryLock answers true and holds
+        // the lock with its date only when no lock
+        // object at the same path holds it, and
+        // false otherwise. unlock releases this
+        // object's hold; breakLock breaks every
+        // hold at the path. lockDate answers the
+        // held date at the path or nil when
+        // unlocked. No lock directory is created
+        // on disk and no other process is
+        // arbitrated with. A nil, non-string or
+        // empty path, or a lock operation with no
+        // path held, raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let (path, locked, lock_date) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::DistributedLock {
+                    path,
+                    locked,
+                    lock_date,
+                }) => (path.clone(), *locked, *lock_date),
+                _ => return Err(missing("NSDistributedLock")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistributedLock {
+                        path: None,
+                        locked: false,
+                        lock_date: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPath:" => {
+                let new_path =
+                    self.distributed_lock_path(args, 0)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistributedLock {
+                        path: Some(new_path),
+                        locked: false,
+                        lock_date: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistributedLock: {:#x}> {{ path: {}, locked: {} }}",
+                    receiver.0,
+                    path.as_deref().unwrap_or("none"),
+                    locked,
+                )),
+            )),
+            "tryLock" | "unlock" | "breakLock" | "lockDate" => {
+                let Some(path) = path else {
+                    if selector == "lockDate" {
+                        return Ok(FoundationValue::Null);
+                    }
+                    return Err(provider_invalid(
+                        "NSDistributedLock has no path",
+                    ));
+                };
+                match selector {
+                    "tryLock" => {
+                        let held = self.objects.values().any(|o| {
+                            matches!(o, FoundationObject::DistributedLock { path: Some(p), locked: true, .. } if *p == path)
+                        });
+                        if held {
+                            return Ok(FoundationValue::Bool(false));
+                        }
+                        let now = self.now_reference();
+                        if let Some(
+                            FoundationObject::DistributedLock {
+                                locked: slot,
+                                lock_date: date_slot,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
+                        {
+                            *slot = true;
+                            *date_slot = Some(now);
+                        }
+                        Ok(FoundationValue::Bool(true))
+                    }
+                    "unlock" => {
+                        if let Some(
+                            FoundationObject::DistributedLock {
+                                locked: slot,
+                                lock_date: date_slot,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&receiver)
+                        {
+                            *slot = false;
+                            *date_slot = None;
+                        }
+                        Ok(FoundationValue::Void)
+                    }
+                    "breakLock" => {
+                        for object in self.objects.values_mut() {
+                            if let FoundationObject::DistributedLock {
+                                path: Some(p),
+                                locked: slot,
+                                lock_date: date_slot,
+                            } = object
+                            {
+                                if *p == path {
+                                    *slot = false;
+                                    *date_slot = None;
+                                }
+                            }
+                        }
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => {
+                        let held_date = if locked {
+                            lock_date
+                        } else {
+                            self.objects.values().find_map(|o| {
+                                match o {
+                                    FoundationObject::DistributedLock {
+                                        path: Some(p),
+                                        locked: true,
+                                        lock_date,
+                                    } if *p == path => *lock_date,
+                                    _ => None,
+                                }
+                            })
+                        };
+                        match held_date {
+                            Some(date) => Ok(FoundationValue::Object(
+                                self.alloc(FoundationObject::Date(date)),
+                            )),
+                            None => Ok(FoundationValue::Null),
+                        }
+                    }
+                }
+            }
+            _ => Err(no_method("NSDistributedLock", selector)),
         }
     }
 

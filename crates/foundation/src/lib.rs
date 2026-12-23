@@ -755,6 +755,16 @@ enum FoundationObject {
         discardable: bool,
         removed: bool,
     },
+    /// NSDistributedLock (gate widening 120). Path, held
+    /// state and lock date held as real values in-process;
+    /// contention is by path across lock objects in this
+    /// process. No lock directory is created on disk and
+    /// no other process is arbitrated with.
+    DistributedLock {
+        path: Option<String>,
+        locked: bool,
+        lock_date: Option<f64>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1791,6 +1801,9 @@ impl FoundationRuntime {
                 "NSBundleResourceRequest".to_string()
             }
             FoundationObject::FileVersion { .. } => "NSFileVersion".to_string(),
+            FoundationObject::DistributedLock { .. } => {
+                "NSDistributedLock".to_string()
+            }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
@@ -18533,6 +18546,103 @@ mod tests {
             &[ov(other)]).unwrap(),
             FoundationValue::Bool(false));
         assert_ne!(rt.send_message(cls, "hash", port, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn distributed_lock_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSDistributedLock";
+        let ov = FoundationValue::Object;
+        // Plain init: no path, no lock, no date;
+        // lock operations raise.
+        let lock = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap(), FoundationValue::Null);
+        assert!(rt.send_message(cls, "tryLock", lock,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "unlock", lock,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "breakLock", lock,
+            &[]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            lock, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSDistributedLock"));
+        assert!(desc.contains("path: none"));
+        assert!(desc.contains("locked: false"));
+        // Path init holds the path unlocked; bad
+        // paths raise with old values staying.
+        let path = rt.nsstring("/tmp/gate.distlock");
+        rt.send_message(cls, "initWithPath:", lock,
+            &[ov(path)]).unwrap();
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[ov(empty)]).is_err());
+        let number = rt.alloc_default("NSNumber").unwrap();
+        assert!(rt.send_message(cls, "initWithPath:",
+            lock, &[ov(number)]).is_err());
+        // tryLock holds for real with a date; a
+        // second lock at the same path contends.
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let date = rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(date).unwrap(), "NSDate");
+        let other = rt.send_class_message(cls,
+            "lockWithPath:", &[ov(path)])
+            .unwrap().as_object().unwrap();
+        assert_ne!(other, lock);
+        assert_eq!(rt.send_message(cls, "tryLock", other,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        let other_date = rt.send_message(cls, "lockDate",
+            other, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.class_name_of(other_date).unwrap(),
+            "NSDate");
+        // A different path does not contend.
+        let path2 = rt.nsstring("/tmp/gate.distlock2");
+        let free = rt.send_class_message(cls,
+            "lockWithPath:", &[ov(path2)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "tryLock", free,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        assert!(rt.send_class_message(cls, "lockWithPath:",
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_class_message(cls, "lockWithPath:",
+            &[ov(empty)]).is_err());
+        // unlock releases; the contender then wins.
+        rt.send_message(cls, "unlock", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", lock,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "tryLock", other,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // breakLock breaks every hold at the path.
+        rt.send_message(cls, "breakLock", lock, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "lockDate", other,
+            &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "tryLock", lock,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        // Lock selectors do not leak onto a port;
+        // port selectors do not leak onto a lock.
+        let port = rt.alloc_default("NSPort").unwrap();
+        assert!(rt.send_message("NSPort", "tryLock", port,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "isValid", lock,
+            &[]).is_err());
+        // Identity equality and hash.
+        assert_eq!(rt.send_message(cls, "isEqual:", lock,
+            &[ov(lock)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", lock,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", lock, &[])
             .unwrap(),
             rt.send_message(cls, "hash", other, &[])
                 .unwrap());
