@@ -3440,6 +3440,7 @@ impl FoundationRuntime {
             | "NSFileVersion"
             | "NSMachPort"
             | "NSMessagePort"
+            | "NSMachBootstrapServer"
         ) {
             return None;
         }
@@ -3542,6 +3543,7 @@ impl FoundationRuntime {
             | "NSFileVersion"
             | "NSMachPort"
             | "NSMessagePort"
+            | "NSMachBootstrapServer"
         ) {
             return None;
         }

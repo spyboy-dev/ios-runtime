@@ -674,6 +674,7 @@ enum FoundationObject {
         mach_port: i64,
         kind: &'static str,
         scheduled: Vec<(ObjectId, String)>,
+        registered: Vec<(String, ObjectId)>,
     },
     LinguisticTagger {
         schemes: Vec<String>,
@@ -17979,6 +17980,118 @@ mod tests {
             assert_eq!(domain_of(err),
                 "NSInvalidArgumentException");
         }
+    }
+    #[test]
+    fn mach_bootstrap_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMachBootstrapServer";
+        let ov = FoundationValue::Object;
+        // sharedInstance is one shared server.
+        let server = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        let again = rt.send_class_message(cls,
+            "sharedInstance", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(server, again);
+        assert!(rt.send_class_message(cls,
+            "systemDefaultPortNameServer", &[]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc_id).unwrap();
+        assert!(desc.contains("NSMachBootstrapServer"));
+        assert!(desc.contains("registeredNames: 0"));
+        // Register, look up, list, remove for real.
+        let port = rt.alloc_default("NSMachPort").unwrap();
+        rt.send_message("NSMachPort", "init", port, &[])
+            .unwrap();
+        let name = rt.nsstring("gate.bootstrap");
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(port), ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        let names = rt.send_message(cls, "names", server,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            names, &[]).unwrap(), FoundationValue::Int(1));
+        // Duplicate name refused, old port stays.
+        let other = rt.alloc_default("NSMessagePort")
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "registerPort:name:", server,
+            &[ov(other), ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            ov(port));
+        // Remote host lookup answers nil.
+        let host = rt.nsstring("elsewhere");
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), ov(host)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "portForName:host:", server,
+            &[ov(name), FoundationValue::Null]).unwrap(),
+            ov(port));
+        // Remove is real; absent answers false.
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "removePortForName:", server,
+            &[ov(name)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "portForName:", server, &[ov(name)]).unwrap(),
+            FoundationValue::Null);
+        // Invalid values raise, registry stays.
+        let empty = rt.nsstring("");
+        let date = rt.alloc_default("NSDate").unwrap();
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(date), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(server), ov(name)]).is_err());
+        assert!(rt.send_message(cls, "registerPort:name:",
+            server, &[ov(port), ov(empty)]).is_err());
+        assert!(rt.send_message(cls, "portForName:",
+            server, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "portForName:host:",
+            server, &[ov(name), ov(date)]).is_err());
+        assert!(rt.send_message(cls, "removePortForName:",
+            server, &[ov(empty)]).is_err());
+        let desc_id = rt.send_message(cls, "description",
+            server, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc_id).unwrap()
+            .contains("registeredNames: 0"));
+        // Port selectors do not leak onto it.
+        assert!(rt.send_message(cls, "isValid", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "machPort", server,
+            &[]).is_err());
+        assert!(rt.send_message(cls, "delegate", server,
+            &[]).is_err());
+        // Identity equality and hash.
+        let fresh = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", fresh, &[]).unwrap();
+        assert_ne!(fresh, server);
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(server)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            server, &[ov(fresh)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", server,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", fresh, &[])
+                .unwrap());
     }
     #[test]
     fn message_port_holds_real_values() {

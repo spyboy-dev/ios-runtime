@@ -3981,11 +3981,15 @@ fn service_classes() -> Vec<ObjCClass> {
         ]),
         cls("NSMachBootstrapServer", &[
             ("sharedInstance", "@@:"),
+            ("init", "@@:"),
             ("portForName:", "@@:@"),
-            ("portForName:host:", "@@:@ @"),
-            ("registerPort:name:", "c@:@ @"),
+            ("portForName:host:", "@@:@@"),
+            ("registerPort:name:", "c@:@@"),
             ("removePortForName:", "c@:@"),
             ("names", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSMessagePortNameServer", &[
             ("sharedInstance", "@@:"),
@@ -22155,6 +22159,7 @@ impl FoundationRuntime {
                     _ => "NSPort",
                 },
                 scheduled: Vec::new(),
+                registered: Vec::new(),
             },
             "NSMachBootstrapServer" | "NSMessagePortNameServer" => FoundationObject::Port {
                 name: None,
@@ -22162,8 +22167,14 @@ impl FoundationRuntime {
                 valid: true,
                 delegate_addr: 0,
                 mach_port: 0,
-                kind: "NSPortNameServer",
+                kind: match class {
+                    "NSMachBootstrapServer" => {
+                        "NSMachBootstrapServer"
+                    }
+                    _ => "NSPortNameServer",
+                },
                 scheduled: Vec::new(),
+                registered: Vec::new(),
             },
             "NSLinguisticTagger" => FoundationObject::LinguisticTagger {
                 schemes: Vec::new(),
@@ -23020,6 +23031,7 @@ impl FoundationRuntime {
                             mach_port,
                             kind: "NSMachPort",
                             scheduled: Vec::new(),
+                            registered: Vec::new(),
                         },
                     )))
                 }
@@ -23035,10 +23047,38 @@ impl FoundationRuntime {
                         _ => "NSPort",
                     },
                     scheduled: Vec::new(),
+                    registered: Vec::new(),
                 }))),
                 _ => Err(no_method(class, selector)),
             },
-            "NSMachBootstrapServer" | "NSMessagePortNameServer" => match selector {
+            "NSMachBootstrapServer" => match selector {
+                // Gate widening 116. The bootstrap
+                // server is one shared registry
+                // in-process; sharedInstance always
+                // answers the same server.
+                // systemDefaultPortNameServer is an
+                // NSPortNameServer selector, not a
+                // bootstrap-server selector.
+                "sharedInstance" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "machBootstrapServer",
+                            FoundationObject::Port {
+                                name: None,
+                                host: None,
+                                valid: true,
+                                delegate_addr: 0,
+                                mach_port: 0,
+                                kind: "NSMachBootstrapServer",
+                                scheduled: Vec::new(),
+                                registered: Vec::new(),
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSMessagePortNameServer" => match selector {
                 "sharedInstance" | "systemDefaultPortNameServer" => {
                     Ok(FoundationValue::Object(self.alloc(FoundationObject::Port {
                         name: None,
@@ -23048,6 +23088,7 @@ impl FoundationRuntime {
                         mach_port: 0,
                         kind: "NSPortNameServer",
                         scheduled: Vec::new(),
+                        registered: Vec::new(),
                     })))
                 }
                 _ => Err(no_method(class, selector)),
@@ -26742,17 +26783,42 @@ impl FoundationRuntime {
         // coerced or stored and old values stay.
         // Identity equality and hash, no copy.
         let (valid, delegate_addr, kind, mach_port,
-             scheduled) =
+             scheduled, registered) =
             match self.objects.get(&receiver) {
                 Some(FoundationObject::Port {
                     valid, delegate_addr, kind,
-                    mach_port, scheduled, ..
+                    mach_port, scheduled, registered,
+                    ..
                 }) => (*valid, *delegate_addr, *kind,
-                       *mach_port, scheduled.clone()),
+                       *mach_port, scheduled.clone(),
+                       registered.clone()),
                 _ => return Err(missing("NSPort")),
             };
+        // Gate widening 116. A name server is
+        // not a port: port selectors do not
+        // leak onto NSMachBootstrapServer (or
+        // the legacy name-server kind) through
+        // the shared port_send.
+        if matches!(
+            kind,
+            "NSMachBootstrapServer" | "NSPortNameServer"
+        ) && !matches!(
+            selector,
+            "init" | "isEqual:" | "hash"
+                | "description" | "portForName:"
+                | "portForName:host:"
+                | "registerPort:name:"
+                | "removePortForName:" | "names"
+        ) {
+            return Err(no_method(kind, selector));
+        }
         match selector {
             "init" => {
+                if kind == "NSMachBootstrapServer" {
+                    return Ok(FoundationValue::Object(
+                        receiver,
+                    ));
+                }
                 for (run_loop, _) in &scheduled {
                     if let Some(FoundationObject::RunLoop(
                         state,
@@ -26832,6 +26898,17 @@ impl FoundationRuntime {
             "hash" => Ok(FoundationValue::Int(
                 (receiver.0 as i64).wrapping_mul(1099511628211),
             )),
+            "description" if kind
+                == "NSMachBootstrapServer" =>
+            {
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<{kind}: {:#x}> {{ registeredNames: {} }}",
+                        receiver.0,
+                        registered.len(),
+                    ),
+                )))
+            }
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
                     "<{kind}: {:#x}> {{ valid: {}, delegate: {}, scheduledModes: {}{} }}",
@@ -27007,13 +27084,123 @@ impl FoundationRuntime {
             }
             "portForName:" | "portForName:host:"
             | "registerPort:name:" | "removePortForName:"
-            | "names" if kind != "NSPortNameServer" => {
+            | "names" if !matches!(
+                kind,
+                "NSPortNameServer"
+                    | "NSMachBootstrapServer"
+            ) =>
+            {
                 Err(no_method(kind, selector))
             }
-            "portForName:" | "portForName:host:" => Ok(FoundationValue::Null),
-            "registerPort:name:" => Ok(FoundationValue::Bool(true)),
-            "removePortForName:" => Ok(FoundationValue::Bool(true)),
-            "names" => Ok(FoundationValue::Object(self.alloc(FoundationObject::Array(Vec::new())))),
+            // Gate widening 116. The registry is
+            // held as real values in-process: a
+            // registered name answers its port,
+            // a duplicate name is refused with
+            // the old port staying, removing an
+            // absent name answers false, and
+            // names lists the held names. There
+            // is no bootstrap service or remote
+            // host in-process, so a non-nil host
+            // lookup answers nil. A nil,
+            // non-string or empty name, a
+            // non-string host, or a nil or
+            // non-NSPort port raises
+            // NSInvalidArgumentException; nothing
+            // is coerced or stored.
+            "portForName:" | "portForName:host:" => {
+                let name =
+                    self.port_string_arg(args, 0, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        "NSMachBootstrapServer name must not be empty",
+                    ));
+                }
+                if selector == "portForName:host:" {
+                    if let Some(host_id) = a_opt_obj(args, 1)
+                    {
+                        self.string_of(host_id, selector)
+                            .map_err(|_| {
+                                provider_invalid(
+                                    "NSMachBootstrapServer host must be an NSString",
+                                )
+                            })?;
+                        return Ok(FoundationValue::Null);
+                    }
+                }
+                match registered
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                {
+                    Some((_, port)) => Ok(
+                        FoundationValue::Object(*port),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "registerPort:name:" => {
+                let port = match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Port {
+                            kind: port_kind, ..
+                        }) if !matches!(
+                            *port_kind,
+                            "NSMachBootstrapServer"
+                                | "NSPortNameServer"
+                        )
+                    ) => id,
+                    _ => return Err(provider_invalid(
+                        "NSMachBootstrapServer port must be an NSPort",
+                    )),
+                };
+                let name =
+                    self.port_string_arg(args, 1, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        "NSMachBootstrapServer name must not be empty",
+                    ));
+                }
+                if registered.iter().any(|(n, _)| *n == name)
+                {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::Port {
+                    registered, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    registered.push((name, port));
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "removePortForName:" => {
+                let name =
+                    self.port_string_arg(args, 0, selector)?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        "NSMachBootstrapServer name must not be empty",
+                    ));
+                }
+                if !registered.iter().any(|(n, _)| *n == name)
+                {
+                    return Ok(FoundationValue::Bool(false));
+                }
+                if let Some(FoundationObject::Port {
+                    registered, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    registered.retain(|(n, _)| *n != name);
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "names" => {
+                let mut ids = Vec::new();
+                for (name, _) in &registered {
+                    ids.push(self.nsstring(name));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Array(ids),
+                )))
+            }
             _ => Err(no_method("NSPort", selector)),
         }
     }
