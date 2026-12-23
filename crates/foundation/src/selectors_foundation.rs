@@ -3412,6 +3412,7 @@ impl FoundationRuntime {
             | "NSMetadataQuery"
             | "NSNotificationQueue"
             | "NSExtensionItem"
+            | "NSBackgroundActivityScheduler"
         ) {
             return None;
         }
@@ -3486,6 +3487,7 @@ impl FoundationRuntime {
             | "NSMetadataQuery"
             | "NSNotificationQueue"
             | "NSExtensionItem"
+            | "NSBackgroundActivityScheduler"
         ) {
             return None;
         }

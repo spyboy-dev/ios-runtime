@@ -3240,6 +3240,26 @@ fn service_classes() -> Vec<ObjCClass> {
             ("copyWithZone:", "@@:@"),
             ("description", "@@:"),
         ]),
+        cls("NSBackgroundActivityScheduler", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:", "@@:@"),
+            ("identifier", "@@:"),
+            ("repeats", "c@:"),
+            ("setRepeats:", "v@:c"),
+            ("interval", "d@:"),
+            ("setInterval:", "v@:d"),
+            ("tolerance", "d@:"),
+            ("setTolerance:", "v@:d"),
+            ("qualityOfService", "q@:"),
+            ("setQualityOfService:", "v@:q"),
+            ("shouldDefer", "c@:"),
+            ("schedule:", "v@:@"),
+            ("scheduleWithBlock:", "v@:@"),
+            ("invalidate", "v@:"),
+            ("finished", "q@:"),
+            ("deferred", "q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
@@ -21608,6 +21628,16 @@ impl FoundationRuntime {
                 attachments: None,
                 user_info: None,
             },
+            "NSBackgroundActivityScheduler" => {
+                FoundationObject::BackgroundActivityScheduler {
+                    identifier: None,
+                    repeats: false,
+                    interval: 0.0,
+                    tolerance: 0.0,
+                    quality_of_service: 9,
+                    pending_block: 0,
+                }
+            }
             "NSNotification" => FoundationObject::Notification {
                 name: String::new(),
                 object: None,
@@ -22039,6 +22069,8 @@ impl FoundationRuntime {
             "NSExtensionItem" => {
                 self.extension_item_send(selector, receiver, args)
             }
+            "NSBackgroundActivityScheduler" => self
+                .background_activity_scheduler_send(selector, receiver, args),
             "NSTimer" => self.timer_send(selector, receiver, args),
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
@@ -22269,6 +22301,12 @@ impl FoundationRuntime {
             },
             "NSExtensionItem" => match selector {
                 "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSBackgroundActivityScheduler" => match selector {
+                // NSBackgroundActivityResult values.
+                "finished" => Ok(FoundationValue::Int(0)),
+                "deferred" => Ok(FoundationValue::Int(1)),
                 _ => Err(no_method(class, selector)),
             },
             "NSNotificationQueue" => match selector {
@@ -47723,6 +47761,175 @@ impl FoundationRuntime {
     // in-process and never delivered to a host. Nil
     // clears a property; wrong types raise
     // NSInvalidArgumentException.
+
+    // --- NSBackgroundActivityScheduler ---
+    // Gate widening 88. Single guest process only: the
+    // identifier and scheduling values are real values
+    // held here, but there is no background-activity
+    // daemon and none is faked, so schedule records the
+    // block in-process and it is never invoked (no
+    // daemon ever grants the activity). shouldDefer is
+    // true while a block is pending, false otherwise.
+    // Invalidate drops the pending block and is
+    // idempotent. Invalid identifier, interval,
+    // tolerance, qualityOfService or a nil block raise
+    // NSInvalidArgumentException.
+    fn background_activity_scheduler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (identifier, repeats, interval, tolerance, qos, pending) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::BackgroundActivityScheduler {
+                    identifier,
+                    repeats,
+                    interval,
+                    tolerance,
+                    quality_of_service,
+                    pending_block,
+                }) => (
+                    identifier.clone(),
+                    *repeats,
+                    *interval,
+                    *tolerance,
+                    *quality_of_service,
+                    *pending_block,
+                ),
+                _ => return Err(missing("NSBackgroundActivityScheduler")),
+            };
+        let store = |rt: &mut Self,
+                     identifier: Option<String>,
+                     repeats: bool,
+                     interval: f64,
+                     tolerance: f64,
+                     qos: i64,
+                     pending: u64| {
+            if let Some(
+                FoundationObject::BackgroundActivityScheduler {
+                    identifier: held_id,
+                    repeats: held_repeats,
+                    interval: held_interval,
+                    tolerance: held_tolerance,
+                    quality_of_service: held_qos,
+                    pending_block: held_pending,
+                },
+            ) = rt.objects.get_mut(&receiver)
+            {
+                *held_id = identifier;
+                *held_repeats = repeats;
+                *held_interval = interval;
+                *held_tolerance = tolerance;
+                *held_qos = qos;
+                *held_pending = pending;
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, None, false, 0.0, 0.0, 9, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithIdentifier:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithIdentifier: requires an identifier",
+                    )
+                })?;
+                let name = self.string_value(id).ok_or_else(|| {
+                    provider_invalid(
+                        "initWithIdentifier: requires an NSString",
+                    )
+                })?;
+                if name.is_empty() {
+                    return Err(provider_invalid(
+                        "initWithIdentifier: identifier is empty",
+                    ));
+                }
+                store(self, Some(name), false, 0.0, 0.0, 9, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => Ok(match identifier {
+                Some(name) => {
+                    FoundationValue::Object(self.nsstring(&name))
+                }
+                None => FoundationValue::Null,
+            }),
+            "repeats" => Ok(FoundationValue::Bool(repeats)),
+            "setRepeats:" => {
+                let value = a_bool(args, 0, selector)?;
+                store(self, identifier, value, interval, tolerance, qos, pending);
+                Ok(FoundationValue::Void)
+            }
+            "interval" => Ok(FoundationValue::Double(interval)),
+            "tolerance" => Ok(FoundationValue::Double(tolerance)),
+            "setInterval:" | "setTolerance:" => {
+                let value = a_dbl(args, 0, selector)?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err(provider_invalid(&format!(
+                        "{selector} requires a finite non-negative value"
+                    )));
+                }
+                if selector == "setInterval:" {
+                    store(self, identifier, repeats, value, tolerance, qos, pending);
+                } else {
+                    store(self, identifier, repeats, interval, value, qos, pending);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "qualityOfService" => Ok(FoundationValue::Int(qos)),
+            "setQualityOfService:" => {
+                let value = a_int(args, 0, selector)?;
+                // NSQualityOfService: default -1, background
+                // 9, utility 17, userInitiated 25,
+                // userInteractive 33.
+                if !matches!(value, -1 | 9 | 17 | 25 | 33) {
+                    return Err(provider_invalid(
+                        "setQualityOfService: unknown NSQualityOfService",
+                    ));
+                }
+                store(self, identifier, repeats, interval, tolerance, value, pending);
+                Ok(FoundationValue::Void)
+            }
+            "shouldDefer" => {
+                Ok(FoundationValue::Bool(pending != 0))
+            }
+            "schedule:" | "scheduleWithBlock:" => {
+                if identifier.is_none() {
+                    return Err(provider_invalid(
+                        "schedule requires an identifier",
+                    ));
+                }
+                let block = a_addr(args, 0);
+                if block == 0 {
+                    return Err(provider_invalid(
+                        "schedule requires a block",
+                    ));
+                }
+                // Recorded only: no daemon grants it.
+                store(self, identifier, repeats, interval, tolerance, qos, block);
+                Ok(FoundationValue::Void)
+            }
+            "invalidate" => {
+                store(self, identifier, repeats, interval, tolerance, qos, 0);
+                Ok(FoundationValue::Void)
+            }
+            // NSBackgroundActivityResult values.
+            "finished" => Ok(FoundationValue::Int(0)),
+            "deferred" => Ok(FoundationValue::Int(1)),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSBackgroundActivityScheduler: {}>",
+                    identifier.as_deref().unwrap_or("(no identifier)")
+                )),
+            )),
+            _ => Err(no_method(
+                "NSBackgroundActivityScheduler",
+                selector,
+            )),
+        }
+    }
+
     fn extension_item_is_a(&self, id: ObjectId, want: &str) -> bool {
         let mut current = match self.class_name_of(id) {
             Ok(name) => name,

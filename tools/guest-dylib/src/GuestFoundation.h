@@ -2729,6 +2729,41 @@ enum {
 - (void)setUserInfo:(NSDictionary *)userInfo;
 @end
 
+// NSBackgroundActivityScheduler: identifier and
+// scheduling values are real values held in this guest
+// process only. There is no background-activity daemon
+// here and none is faked, so scheduleWithBlock: records
+// the block in-process and it is never invoked (no
+// daemon ever grants the activity); shouldDefer is YES
+// while a block is pending. Invalidate drops the
+// pending block. Invalid identifier, interval,
+// tolerance, qualityOfService or a nil block raise
+// NSInvalidArgumentException.
+typedef NSInteger NSBackgroundActivityResult;
+enum {
+    NSBackgroundActivityResultFinished = 0,
+    NSBackgroundActivityResultDeferred = 1
+};
+typedef void (^NSBackgroundActivityCompletionHandler)(
+    NSBackgroundActivityResult result);
+@interface NSBackgroundActivityScheduler : NSObject
+- (instancetype)initWithIdentifier:(NSString *)identifier;
+- (NSString *)identifier;
+- (BOOL)repeats;
+- (void)setRepeats:(BOOL)repeats;
+- (double)interval;
+- (void)setInterval:(double)interval;
+- (double)tolerance;
+- (void)setTolerance:(double)tolerance;
+- (NSInteger)qualityOfService;
+- (void)setQualityOfService:(NSInteger)qualityOfService;
+- (BOOL)shouldDefer;
+- (void)scheduleWithBlock:
+    (void (^)(NSBackgroundActivityCompletionHandler
+        completionHandler))block;
+- (void)invalidate;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

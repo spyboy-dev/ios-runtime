@@ -534,6 +534,22 @@ enum FoundationObject {
         attachments: Option<ObjectId>,
         user_info: Option<ObjectId>,
     },
+    /// NSBackgroundActivityScheduler (gate widening 88).
+    /// Identifier and scheduling values are real values
+    /// held in this guest process only. There is no
+    /// background-activity daemon and none is faked, so
+    /// a scheduled block is recorded here and never
+    /// invoked: no daemon ever grants the activity.
+    /// `pending_block` is the recorded guest block
+    /// address (0 = none); invalidate drops it.
+    BackgroundActivityScheduler {
+        identifier: Option<String>,
+        repeats: bool,
+        interval: f64,
+        tolerance: f64,
+        quality_of_service: i64,
+        pending_block: u64,
+    },
     Timer(crate::wave1::TimerState),
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
@@ -1111,6 +1127,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMetadataQuery" => "NSObject",
         "NSNotificationQueue" => "NSObject",
         "NSExtensionItem" => "NSObject",
+        "NSBackgroundActivityScheduler" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1600,6 +1617,9 @@ impl FoundationRuntime {
             }
             FoundationObject::ExtensionItem { .. } => {
                 "NSExtensionItem".to_string()
+            }
+            FoundationObject::BackgroundActivityScheduler { .. } => {
+                "NSBackgroundActivityScheduler".to_string()
             }
             FoundationObject::Timer(_) => "NSTimer".to_string(),
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
@@ -17344,6 +17364,56 @@ mod tests {
         let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
         assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn background_activity_scheduler_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let sched = rt.alloc_default("NSBackgroundActivityScheduler").unwrap();
+        let ident = rt.nsstring("com.example.gate.activity");
+        let v = rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Object(ident)]).unwrap();
+        assert_eq!(v.as_object(), Some(sched));
+        let got = rt.send_message("NSBackgroundActivityScheduler", "identifier", sched, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).as_deref(), Some("com.example.gate.activity"));
+        // Defaults: no repeat, zero interval/tolerance,
+        // background QoS (9), nothing pending to defer.
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "repeats", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "interval", sched, &[]).unwrap(), FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "tolerance", sched, &[]).unwrap(), FoundationValue::Double(0.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "qualityOfService", sched, &[]).unwrap(), FoundationValue::Int(9));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "finished", sched, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "deferred", sched, &[]).unwrap(), FoundationValue::Int(1));
+        // Round-trip setters.
+        rt.send_message("NSBackgroundActivityScheduler", "setRepeats:", sched, &[FoundationValue::Bool(true)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setInterval:", sched, &[FoundationValue::Double(3600.0)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setTolerance:", sched, &[FoundationValue::Double(600.0)]).unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "setQualityOfService:", sched, &[FoundationValue::Int(17)]).unwrap();
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "repeats", sched, &[]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "interval", sched, &[]).unwrap(), FoundationValue::Double(3600.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "tolerance", sched, &[]).unwrap(), FoundationValue::Double(600.0));
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "qualityOfService", sched, &[]).unwrap(), FoundationValue::Int(17));
+        // Invalid values raise.
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setInterval:", sched, &[FoundationValue::Double(-1.0)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setTolerance:", sched, &[FoundationValue::Double(f64::NAN)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "setQualityOfService:", sched, &[FoundationValue::Int(42)]).is_err());
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Null]).is_err());
+        let empty = rt.nsstring("");
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "initWithIdentifier:", sched, &[FoundationValue::Object(empty)]).is_err());
+        // Schedule records the block; no daemon grants it,
+        // so it is never invoked and shouldDefer is true
+        // while pending. Invalidate drops it.
+        rt.send_message("NSBackgroundActivityScheduler", "scheduleWithBlock:", sched, &[FoundationValue::GuestAddr(0x1234)]).unwrap();
+        assert!(rt.take_pending_blocks().is_empty());
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(true));
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "schedule:", sched, &[FoundationValue::GuestAddr(0)]).is_err());
+        rt.send_message("NSBackgroundActivityScheduler", "invalidate", sched, &[]).unwrap();
+        assert_eq!(rt.send_message("NSBackgroundActivityScheduler", "shouldDefer", sched, &[]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message("NSBackgroundActivityScheduler", "invalidate", sched, &[]).unwrap();
+        // Plain init has no identifier and cannot schedule.
+        let plain = rt.alloc_default("NSBackgroundActivityScheduler").unwrap();
+        rt.send_message("NSBackgroundActivityScheduler", "init", plain, &[]).unwrap();
+        assert!(matches!(rt.send_message("NSBackgroundActivityScheduler", "identifier", plain, &[]).unwrap(), FoundationValue::Null));
+        assert!(rt.send_message("NSBackgroundActivityScheduler", "schedule:", plain, &[FoundationValue::GuestAddr(0x1234)]).is_err());
     }
     #[test]
     fn extension_item_holds_real_values() {
