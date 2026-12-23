@@ -3190,6 +3190,89 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSURLSessionTask: identifier, request,
+// response, error, state, byte counts,
+// description, priority, earliest begin date,
+// progress and delegate held as real values
+// in-process, recorded by the session. A
+// non-string task description, a priority
+// outside 0.0-1.0 or NaN, a non-NSDate begin
+// date, a negative maximum message size, a
+// close code outside 1000-4999, a non-NSData
+// close reason, or a nil or
+// non-NSURLSessionWebSocketMessage message
+// raises NSInvalidArgumentException; nothing
+// is coerced. Nil description, begin date and
+// close reason are held as none. Plain init
+// is suspended with no request, response or
+// error, zero counts, unknown expected counts
+// and priority 0.5. Equality and hash are by
+// identity; there is no copy.
+@class NSURLSessionWebSocketMessage;
+typedef NSInteger NSURLSessionTaskState;
+enum {
+    NSURLSessionTaskStateRunning = 0,
+    NSURLSessionTaskStateSuspended = 1,
+    NSURLSessionTaskStateCanceling = 2,
+    NSURLSessionTaskStateCompleted = 3
+};
+@interface NSURLSessionTask : NSObject
+- (NSUInteger)taskIdentifier;
+- (NSURLRequest *)originalRequest;
+- (NSURLRequest *)currentRequest;
+- (NSURLResponse *)response;
+- (NSError *)error;
+- (NSURLSessionTaskState)state;
+- (long long)countOfBytesSent;
+- (long long)countOfBytesReceived;
+- (long long)countOfBytesExpectedToSend;
+- (long long)countOfBytesExpectedToReceive;
+- (NSString *)taskDescription;
+- (void)setTaskDescription:(NSString *)description;
+- (float)priority;
+- (void)setPriority:(float)priority;
+- (NSDate *)earliestBeginDate;
+- (void)setEarliestBeginDate:(NSDate *)date;
+- (NSProgress *)progress;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)resume;
+- (void)suspend;
+- (void)cancel;
+@end
+@interface NSURLSessionDataTask : NSURLSessionTask
+@end
+@interface NSURLSessionDownloadTask : NSURLSessionTask
+- (void)cancelByProducingResumeData:(id)completionHandler;
+@end
+@interface NSURLSessionUploadTask : NSURLSessionDataTask
+@end
+@interface NSURLSessionStreamTask : NSURLSessionTask
+- (void)captureStreams;
+- (void)startSecureConnection;
+- (void)stopSecureConnection;
+- (void)closeRead;
+- (void)closeWrite;
+- (void)readDataOfMinLength:(NSUInteger)minLength
+                  maxLength:(NSUInteger)maxLength
+                    timeout:(double)timeout
+          completionHandler:(id)completionHandler;
+- (void)writeData:(NSData *)data
+          timeout:(double)timeout
+completionHandler:(id)completionHandler;
+@end
+@interface NSURLSessionWebSocketTask : NSURLSessionTask
+- (NSInteger)maximumMessageSize;
+- (void)setMaximumMessageSize:(NSInteger)size;
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message
+  completionHandler:(id)completionHandler;
+- (void)receiveMessageWithCompletionHandler:(id)handler;
+- (void)cancelWithCloseCode:(NSInteger)code
+                     reason:(NSData *)reason;
+- (NSInteger)closeCode;
+- (NSData *)closeReason;
+@end
+
 // NSURLSessionTaskTransactionMetrics: request,
 // response, protocol name, phase dates, fetch
 // type, connection flags and byte counts held

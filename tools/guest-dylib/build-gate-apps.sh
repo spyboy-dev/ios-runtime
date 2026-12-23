@@ -178,6 +178,12 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSURLSessionTaskMetrics, _OBJC_METACLASS_$_NSURLSessionTaskMetrics, "
          "_OBJC_CLASS_$_NSURLSessionTaskTransactionMetrics, _OBJC_METACLASS_$_NSURLSessionTaskTransactionMetrics, "
          "_OBJC_CLASS_$_NSURLSessionConfiguration, _OBJC_METACLASS_$_NSURLSessionConfiguration, "
+         "_OBJC_CLASS_$_NSURLSessionTask, _OBJC_METACLASS_$_NSURLSessionTask, "
+         "_OBJC_CLASS_$_NSURLSessionDataTask, _OBJC_METACLASS_$_NSURLSessionDataTask, "
+         "_OBJC_CLASS_$_NSURLSessionDownloadTask, _OBJC_METACLASS_$_NSURLSessionDownloadTask, "
+         "_OBJC_CLASS_$_NSURLSessionUploadTask, _OBJC_METACLASS_$_NSURLSessionUploadTask, "
+         "_OBJC_CLASS_$_NSURLSessionStreamTask, _OBJC_METACLASS_$_NSURLSessionStreamTask, "
+         "_OBJC_CLASS_$_NSURLSessionWebSocketTask, _OBJC_METACLASS_$_NSURLSessionWebSocketTask, "
          "_OBJC_CLASS_$_NSURLSessionWebSocketMessage, _OBJC_METACLASS_$_NSURLSessionWebSocketMessage, "
          "_OBJC_CLASS_$_NSThread, _OBJC_METACLASS_$_NSThread, "
          "_OBJC_CLASS_$_NSOrderedSet, _OBJC_METACLASS_$_NSOrderedSet, "
@@ -357,3 +363,4 @@ build_one websocketmessage GateWebSocketMessageApp com.example.gate.websocketmes
 build_one taskmetrics GateTaskMetricsApp com.example.gate.taskmetrics
 build_one transactionmetrics GateTransactionMetricsApp com.example.gate.transactionmetrics
 build_one sessionconfiguration GateSessionConfigurationApp com.example.gate.sessionconfiguration
+build_one sessiontask GateSessionTaskApp com.example.gate.sessiontask
