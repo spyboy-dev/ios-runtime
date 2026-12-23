@@ -19219,6 +19219,192 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_class_description_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptClassDescription";
+        let ov = FoundationValue::Object;
+        // Plain init: no names, no dictionary.
+        let desc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        for sel in ["suiteName", "className",
+            "implementationClassName",
+            "defaultSubcontainerAttributeKey"] {
+            assert_eq!(rt.send_message(cls, sel, desc,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls,
+            "appleEventCode", desc, &[]).unwrap(),
+            FoundationValue::Int(0));
+        // Suite dictionary with one attribute,
+        // one to-many relationship, one command.
+        let k_code = rt.nsstring("AppleEventCode");
+        let v_pnam = rt.nsstring("pnam");
+        let k_type = rt.nsstring("Type");
+        let v_nsstring = rt.nsstring("NSString");
+        let k_access = rt.nsstring("Access");
+        let v_r = rt.nsstring("r");
+        let name_entry = rt.nsdictionary(&[
+            (k_code, v_pnam), (k_type, v_nsstring),
+            (k_access, v_r),
+        ]).unwrap();
+        let k_name = rt.nsstring("name");
+        let attrs = rt.nsdictionary(&[
+            (k_name, name_entry),
+        ]).unwrap();
+        let v_ckid = rt.nsstring("cKid");
+        let k_ordered = rt.nsstring("Ordered");
+        let v_yes = rt.nsstring("YES");
+        let kids_entry = rt.nsdictionary(&[
+            (k_code, v_ckid), (k_ordered, v_yes),
+        ]).unwrap();
+        let k_kids = rt.nsstring("kids");
+        let to_many = rt.nsdictionary(&[
+            (k_kids, kids_entry),
+        ]).unwrap();
+        let k_selector = rt.nsstring("Selector");
+        let v_sel = rt.nsstring("handleKids:");
+        let cmd_entry = rt.nsdictionary(&[
+            (k_selector, v_sel),
+        ]).unwrap();
+        let k_cmd = rt.nsstring("countKids");
+        let commands = rt.nsdictionary(&[
+            (k_cmd, cmd_entry),
+        ]).unwrap();
+        let v_cdoc = rt.nsstring("cDoc");
+        let k_attrs = rt.nsstring("Attributes");
+        let k_tomany =
+            rt.nsstring("ToManyRelationships");
+        let k_commands = rt.nsstring("Commands");
+        let suite_dict = rt.nsdictionary(&[
+            (k_code, v_cdoc), (k_attrs, attrs),
+            (k_tomany, to_many),
+            (k_commands, commands),
+        ]).unwrap();
+        let suite = rt.nsstring("MySuite");
+        let class = rt.nsstring("document");
+        rt.send_message(cls,
+            "initWithSuiteName:className:dictionary:",
+            desc, &[ov(suite), ov(class),
+                ov(suite_dict)]).unwrap();
+        let got = rt.send_message(cls, "suiteName",
+            desc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "MySuite");
+        let got = rt.send_message(cls, "className",
+            desc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "document");
+        let code = rt.send_message(cls,
+            "appleEventCode", desc, &[]).unwrap();
+        assert_eq!(code, FoundationValue::Int(
+            0x63446f63));
+        assert_eq!(rt.send_message(cls,
+            "matchesAppleEventCode:", desc,
+            &[FoundationValue::Int(0x63446f63)])
+            .unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "matchesAppleEventCode:", desc,
+            &[FoundationValue::Int(1)]).unwrap(),
+            FoundationValue::Bool(false));
+        let keys = rt.send_message(cls,
+            "attributeKeys", desc, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsarray_count(keys).unwrap(), 1);
+        let keys = rt.send_message(cls,
+            "toManyRelationshipKeys", desc, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsarray_count(keys).unwrap(), 1);
+        let name_key = rt.nsstring("name");
+        assert_eq!(rt.send_message(cls,
+            "hasPropertyForKey:", desc,
+            &[ov(name_key)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "isReadOnlyKey:", desc,
+            &[ov(name_key)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "hasWritablePropertyForKey:", desc,
+            &[ov(name_key)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "appleEventCodeForKey:", desc,
+            &[ov(name_key)]).unwrap(),
+            FoundationValue::Int(0x706e616d));
+        let got = rt.send_message(cls, "typeForKey:",
+            desc, &[ov(name_key)]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "NSString");
+        let got = rt.send_message(cls,
+            "keyWithAppleEventCode:", desc,
+            &[FoundationValue::Int(0x706e616d)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "name");
+        let kids_key = rt.nsstring("kids");
+        assert_eq!(rt.send_message(cls,
+            "hasOrderedToManyRelationshipForKey:",
+            desc, &[ov(kids_key)]).unwrap(),
+            FoundationValue::Bool(true));
+        let cmd_key = rt.nsstring("countKids");
+        assert_eq!(rt.send_message(cls,
+            "supportsCommand:", desc,
+            &[ov(cmd_key)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "selectorForCommand:", desc,
+            &[ov(cmd_key)]).unwrap(),
+            FoundationValue::String(
+                "handleKids:".to_string()));
+        // Invalid values raise, old values stay.
+        assert!(rt.send_message(cls,
+            "initWithSuiteName:className:dictionary:",
+            desc, &[FoundationValue::Null, ov(class),
+                ov(suite_dict)]).is_err());
+        assert!(rt.send_message(cls,
+            "initWithSuiteName:className:dictionary:",
+            desc, &[ov(suite), ov(class),
+                FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "hasPropertyForKey:", desc,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "matchesAppleEventCode:", desc,
+            &[ov(name_key)]).is_err());
+        let got = rt.send_message(cls, "suiteName",
+            desc, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "MySuite");
+        // initWithFor: holds; re-init clears.
+        let described = rt.alloc_default("NSNumber")
+            .unwrap();
+        rt.send_message(cls, "initWithFor:", desc,
+            &[ov(described)]).unwrap();
+        rt.send_message(cls, "init", desc, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "suiteName",
+            desc, &[]).unwrap(), FoundationValue::Null);
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber",
+            "suiteName", described, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", desc,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(desc)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            desc, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", desc,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
