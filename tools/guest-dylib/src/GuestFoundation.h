@@ -3190,6 +3190,58 @@ enum {
 - (void)setShouldUseExtendedBackgroundIdleMode:(BOOL)should;
 @end
 
+// NSURLProtocol: request, cached response,
+// client and task held as real values
+// in-process. Plain init holds none. The base
+// class claims no request or task, canonical
+// request is the request itself, cache
+// equivalence is by held URL, registered guest
+// subclasses are recorded by address, and
+// properties are real per request and key. A
+// nil or non-NSURLRequest request, a nil or
+// non-NSURLSessionTask task, a nil or
+// non-string key, a nil property value, or a
+// non-NSCachedURLResponse cached response
+// raises NSInvalidArgumentException; nothing
+// is coerced or stored and old values stay.
+// Nil cached response is held as none.
+// Equality and hash are by identity; there is
+// no copy.
+@class NSURLRequest;
+@class NSCachedURLResponse;
+@class NSURLSessionTask;
+@protocol NSURLProtocolClient
+@end
+@interface NSURLProtocol : NSObject
++ (BOOL)canInitWithRequest:(NSURLRequest *)request;
++ (NSURLRequest *)canonicalRequestForRequest:
+    (NSURLRequest *)request;
++ (BOOL)requestIsCacheEquivalent:
+        (NSURLRequest *)aRequest
+    toRequest:(NSURLRequest *)bRequest;
++ (BOOL)registerClass:(Class)protocolClass;
++ (void)unregisterClass:(Class)protocolClass;
++ (id)propertyForKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (void)setProperty:(id)value forKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (void)removePropertyForKey:(NSString *)key
+    inRequest:(NSURLRequest *)request;
++ (BOOL)canInitWithTask:(NSURLSessionTask *)task;
+- (id)initWithRequest:(NSURLRequest *)request
+    cachedResponse:(NSCachedURLResponse *)cachedResponse
+    client:(id)client;
+- (id)initWithTask:(NSURLSessionTask *)task
+    cachedResponse:(NSCachedURLResponse *)cachedResponse
+    client:(id)client;
+- (NSURLRequest *)request;
+- (NSCachedURLResponse *)cachedResponse;
+- (id)client;
+- (NSURLSessionTask *)task;
+- (void)startLoading;
+- (void)stopLoading;
+@end
+
 // NSURLSession: configuration, delegate,
 // delegate queue, session description and the
 // task list held as real values in-process,
