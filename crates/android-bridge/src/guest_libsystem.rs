@@ -1032,7 +1032,36 @@ pub mod libsys_fn {
     pub const CTERMID_R: u32 = 1319;
     pub const FCHDIR: u32 = 1320;
     pub const GETWD: u32 = 1321;
-    pub const LAST: u32 = 1321;
+    // PRNG completion past ttyname so no existing
+    // index moves: arc4random_uniform, the rand48
+    // family, and rand_r had no symbol alias and
+    // answered ENOSYS, while arc4random/
+    // arc4random_buf/getentropy/random already
+    // answer. arc4random_uniform is unbiased
+    // rejection sampling over the arc4random
+    // source (upper_bound < 2 answers 0, the
+    // OpenBSD/Darwin shape). rand48 is the exact
+    // POSIX 48-bit LCG (a=0x5DEECE66D, c=0xB,
+    // srand48 seeds (seed<<16)|0x330E), so a
+    // seeded guest sees the same sequence Darwin
+    // gives it; lcong48/seed48 move the modelled
+    // state, the xsubi forms step caller state
+    // with the default a/c. rand_r steps the
+    // caller seed (1103515245/12345, 31-bit out).
+    // arc4random_addrandom/stir stay unmapped:
+    // no guest entropy pool to stir.
+    pub const ARC4RANDOM_UNIFORM: u32 = 1322;
+    pub const DRAND48: u32 = 1323;
+    pub const ERAND48: u32 = 1324;
+    pub const LRAND48: u32 = 1325;
+    pub const MRAND48: u32 = 1326;
+    pub const NRAND48: u32 = 1327;
+    pub const JRAND48: u32 = 1328;
+    pub const SRAND48: u32 = 1329;
+    pub const SEED48: u32 = 1330;
+    pub const LCONG48: u32 = 1331;
+    pub const RAND_R: u32 = 1332;
+    pub const LAST: u32 = 1332;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1524,6 +1553,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ctermid_r" => f::CTERMID_R,
         "_fchdir" => f::FCHDIR,
         "_getwd" => f::GETWD,
+        "_arc4random_uniform" => f::ARC4RANDOM_UNIFORM,
+        "_drand48" => f::DRAND48,
+        "_erand48" => f::ERAND48,
+        "_lrand48" => f::LRAND48,
+        "_mrand48" => f::MRAND48,
+        "_nrand48" => f::NRAND48,
+        "_jrand48" => f::JRAND48,
+        "_srand48" => f::SRAND48,
+        "_seed48" => f::SEED48,
+        "_lcong48" => f::LCONG48,
+        "_rand_r" => f::RAND_R,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2397,6 +2437,14 @@ pub struct LibSysState {
     pub argv: u64,
     pub mach_header: u64,
     rng: u64,
+    /// rand48 modelled state: 48-bit X plus the
+    /// lcong48 multiplier/addend (POSIX defaults
+    /// until lcong48 moves them).
+    rand48_x: u64,
+    rand48_a: u64,
+    rand48_c: u64,
+    /// seed48's static old-seed return buffer.
+    rand48_seed_buf: u64,
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -2660,6 +2708,10 @@ impl LibSysState {
             argv: 0,
             mach_header: 0,
             rng: 0x2545_f491_4f6c_dd1d,
+            rand48_x: (1 << 16) | 0x330e,
+            rand48_a: 0x5deece66d,
+            rand48_c: 0xb,
+            rand48_seed_buf: 0,
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -2811,6 +2863,17 @@ impl LibSysState {
             let v = self.next_rand().to_le_bytes();
             chunk.copy_from_slice(&v[..chunk.len()]);
         }
+    }
+
+    /// One rand48 step over modelled state,
+    /// returning the new 48-bit X.
+    fn rand48_step(&mut self) -> u64 {
+        self.rand48_x = self
+            .rand48_a
+            .wrapping_mul(self.rand48_x)
+            .wrapping_add(self.rand48_c)
+            & ((1u64 << 48) - 1);
+        self.rand48_x
     }
 
     // --- heap ---
@@ -13447,6 +13510,153 @@ fn call_libsys_fn_tail(
                 ret(gate, x[0]);
             }
         }
+        f::ARC4RANDOM_UNIFORM => {
+            // Unbiased [0, upper): rejection sample
+            // the arc4random source, upper < 2 is 0.
+            let upper = x[0] as u32;
+            if upper < 2 {
+                ret(gate, 0);
+            } else {
+                let min = upper.wrapping_neg() % upper;
+                let mut state = cell.borrow_mut();
+                loop {
+                    let r = state.libsys.next_rand() as u32;
+                    if r >= min {
+                        ret(gate, u64::from(r % upper));
+                        break;
+                    }
+                }
+            }
+        }
+        f::DRAND48 | f::LRAND48 | f::MRAND48 => {
+            let mut state = cell.borrow_mut();
+            let x48 = state.libsys.rand48_step();
+            match index {
+                f::DRAND48 => {
+                    ret_f64(gate, x48 as f64 / (1u64 << 48) as f64)
+                }
+                f::LRAND48 => ret(gate, x48 >> 17),
+                // mrand48: signed 32-bit, top 32 of X.
+                _ => ret_i64(gate, i64::from((x48 >> 16) as u32 as i32)),
+            }
+        }
+        f::ERAND48 | f::NRAND48 | f::JRAND48 => {
+            // xsubi[3] caller state, default a/c;
+            // stepped value written back. NULL is 0
+            // rather than a guest crash.
+            if x[0] == 0 {
+                if index == f::ERAND48 {
+                    ret_f64(gate, 0.0);
+                } else {
+                    ret(gate, 0);
+                }
+            } else {
+                let b = guest_bytes(core, x[0], 6);
+                let mut x48 = 0u64;
+                for i in 0..3 {
+                    x48 |= u64::from(u16::from_le_bytes([
+                        b[2 * i],
+                        b[2 * i + 1],
+                    ])) << (16 * i);
+                }
+                x48 = 0x5deece66du64
+                    .wrapping_mul(x48)
+                    .wrapping_add(0xb)
+                    & ((1u64 << 48) - 1);
+                let mut out = [0u8; 6];
+                for i in 0..3 {
+                    out[2 * i..2 * i + 2].copy_from_slice(
+                        &((x48 >> (16 * i)) as u16).to_le_bytes(),
+                    );
+                }
+                put_bytes(core, x[0], &out);
+                match index {
+                    f::ERAND48 => {
+                        ret_f64(gate, x48 as f64 / (1u64 << 48) as f64)
+                    }
+                    f::NRAND48 => ret(gate, x48 >> 17),
+                    _ => ret_i64(
+                        gate,
+                        i64::from((x48 >> 16) as u32 as i32),
+                    ),
+                }
+            }
+        }
+        f::SRAND48 => {
+            let mut state = cell.borrow_mut();
+            state.libsys.rand48_x =
+                (u64::from(x[0] as u32) << 16) | 0x330e;
+            state.libsys.rand48_a = 0x5deece66d;
+            state.libsys.rand48_c = 0xb;
+            ret(gate, 0);
+        }
+        f::SEED48 => {
+            // Install seed16v[3] as X (a/c back to
+            // defaults), return static old seed.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let b = guest_bytes(core, x[0], 6);
+                let mut state = cell.borrow_mut();
+                if state.libsys.rand48_seed_buf == 0 {
+                    state.libsys.rand48_seed_buf =
+                        core.data_alloc(6, 2);
+                }
+                let buf = state.libsys.rand48_seed_buf;
+                let old = state.libsys.rand48_x;
+                let mut out = [0u8; 6];
+                for i in 0..3 {
+                    out[2 * i..2 * i + 2].copy_from_slice(
+                        &((old >> (16 * i)) as u16).to_le_bytes(),
+                    );
+                }
+                put_bytes(core, buf, &out);
+                let mut x48 = 0u64;
+                for i in 0..3 {
+                    x48 |= u64::from(u16::from_le_bytes([
+                        b[2 * i],
+                        b[2 * i + 1],
+                    ])) << (16 * i);
+                }
+                state.libsys.rand48_x = x48;
+                state.libsys.rand48_a = 0x5deece66d;
+                state.libsys.rand48_c = 0xb;
+                ret(gate, buf);
+            }
+        }
+        f::LCONG48 => {
+            // param[7]: X, a, c from u16 triples.
+            if x[0] != 0 {
+                let b = guest_bytes(core, x[0], 14);
+                let word = |i: usize| -> u64 {
+                    u64::from(u16::from_le_bytes([
+                        b[2 * i],
+                        b[2 * i + 1],
+                    ]))
+                };
+                let mut state = cell.borrow_mut();
+                state.libsys.rand48_x =
+                    word(0) | (word(1) << 16) | (word(2) << 32);
+                state.libsys.rand48_a =
+                    word(3) | (word(4) << 16) | (word(5) << 32);
+                state.libsys.rand48_c = word(6);
+            }
+            ret(gate, 0);
+        }
+        f::RAND_R => {
+            // Caller-seeded LCG, 31-bit result;
+            // NULL seed is 0, nothing written.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let b = guest_bytes(core, x[0], 4);
+                let seed = u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                    .wrapping_mul(1103515245)
+                    .wrapping_add(12345);
+                put_bytes(core, x[0], &seed.to_le_bytes());
+                ret(gate, u64::from((seed >> 16) & 0x7fff_ffff));
+            }
+        }
         f::SIGNAL => ret(gate, 0),
         f::SIGACTION => {
             if x[2] != 0 {
@@ -21895,5 +22105,240 @@ mod tests {
         assert!(!read_cstr_lossy(&core, wd_buf).is_empty());
         assert_eq!(call(&mut core, libsys_fn::GETWD, [0; 9]), 0);
         assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
+
+    #[test]
+    fn rand48_arc4random_uniform_rand_r_symbols_and_guest_round_trip() {
+        // arc4random_uniform, rand48 family, rand_r
+        // had no alias and answered ENOSYS. rand48
+        // is the exact POSIX LCG, so seeded values
+        // below are Darwin's own sequence.
+        for (symbol, index) in [
+            ("_arc4random_uniform", libsys_fn::ARC4RANDOM_UNIFORM),
+            ("_drand48", libsys_fn::DRAND48),
+            ("_erand48", libsys_fn::ERAND48),
+            ("_lrand48", libsys_fn::LRAND48),
+            ("_mrand48", libsys_fn::MRAND48),
+            ("_nrand48", libsys_fn::NRAND48),
+            ("_jrand48", libsys_fn::JRAND48),
+            ("_srand48", libsys_fn::SRAND48),
+            ("_seed48", libsys_fn::SEED48),
+            ("_lcong48", libsys_fn::LCONG48),
+            ("_rand_r", libsys_fn::RAND_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn_for_symbol("_arc4random_stir"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let call_f = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+
+        // arc4random_uniform: <2 is 0, else in range.
+        for upper in [0u64, 1] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::ARC4RANDOM_UNIFORM,
+                    [upper, 0, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+        }
+        for _ in 0..64 {
+            let v = call(
+                &mut core,
+                libsys_fn::ARC4RANDOM_UNIFORM,
+                [10, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert!((0..10).contains(&v), "uniform {v}");
+        }
+
+        // srand48(1) exact POSIX sequence.
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for want in [89400484i64, 976015093, 1792756325] {
+            assert_eq!(
+                call(&mut core, libsys_fn::LRAND48, [0; 9]),
+                want
+            );
+        }
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call_f(&mut core, libsys_fn::DRAND48, [0; 9]),
+            0.041630344771878214
+        );
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::MRAND48, [0; 9]),
+            0x0aa8_4949
+        );
+
+        // xsubi forms: X=(1<<16)|0x330e steps to
+        // 0xaa84_9495_5101, written back.
+        let xsubi = core.data_alloc(6, 2);
+        let seed_words = |core: &mut BridgeCore| {
+            let mut b = [0u8; 6];
+            for (i, w) in [0x330eu16, 1, 0].iter().enumerate() {
+                b[2 * i..2 * i + 2].copy_from_slice(&w.to_le_bytes());
+            }
+            core.write_bytes(xsubi, &b).unwrap();
+        };
+        seed_words(&mut core);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::NRAND48,
+                [xsubi, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            89400484
+        );
+        let back = guest_bytes(&core, xsubi, 6);
+        assert_eq!(
+            u16::from_le_bytes([back[0], back[1]]),
+            0x5101
+        );
+        assert_eq!(
+            u16::from_le_bytes([back[4], back[5]]),
+            0xaa84
+        );
+        seed_words(&mut core);
+        assert_eq!(
+            call_f(
+                &mut core,
+                libsys_fn::ERAND48,
+                [xsubi, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0.041630344771878214
+        );
+        seed_words(&mut core);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::JRAND48,
+                [xsubi, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0x0aa8_4949
+        );
+        // NULL xsubi is 0, no crash.
+        assert_eq!(call(&mut core, libsys_fn::NRAND48, [0; 9]), 0);
+        assert_eq!(call_f(&mut core, libsys_fn::ERAND48, [0; 9]), 0.0);
+
+        // seed48 returns the old seed, installs new.
+        call(&mut core, libsys_fn::SRAND48, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        seed_words(&mut core);
+        let old = call(
+            &mut core,
+            libsys_fn::SEED48,
+            [xsubi, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(old != 0);
+        let old_bytes = guest_bytes(&core, old as u64, 6);
+        assert_eq!(
+            u16::from_le_bytes([old_bytes[2], old_bytes[3]]),
+            42
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LRAND48, [0; 9]),
+            89400484
+        );
+        assert_eq!(call(&mut core, libsys_fn::SEED48, [0; 9]), 0);
+
+        // lcong48 with POSIX a/c reproduces srand48(1);
+        // custom a=1,c=7,X=0 steps 7,14,...
+        let param = core.data_alloc(14, 2);
+        let mut b = [0u8; 14];
+        for (i, w) in [0x330eu16, 1, 0, 0xe66d, 0xdeec, 5, 0xb]
+            .iter()
+            .enumerate()
+        {
+            b[2 * i..2 * i + 2].copy_from_slice(&w.to_le_bytes());
+        }
+        core.write_bytes(param, &b).unwrap();
+        call(
+            &mut core,
+            libsys_fn::LCONG48,
+            [param, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LRAND48, [0; 9]),
+            89400484
+        );
+        let mut b = [0u8; 14];
+        for (i, w) in [0u16, 0, 0, 1, 0, 0, 7].iter().enumerate() {
+            b[2 * i..2 * i + 2].copy_from_slice(&w.to_le_bytes());
+        }
+        core.write_bytes(param, &b).unwrap();
+        call(
+            &mut core,
+            libsys_fn::LCONG48,
+            [param, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        // X=7 then 14: lrand48 is X>>17 = 0 both,
+        // drand48 proves the step: X=21 after.
+        call(&mut core, libsys_fn::LRAND48, [0; 9]);
+        call(&mut core, libsys_fn::LRAND48, [0; 9]);
+        assert_eq!(
+            call_f(&mut core, libsys_fn::DRAND48, [0; 9]),
+            21.0 / (1u64 << 48) as f64
+        );
+        // srand48 restores default a/c after lcong48.
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::LRAND48, [0; 9]),
+            89400484
+        );
+
+        // rand_r: caller seed stepped in place.
+        let seed = core.data_alloc(4, 4);
+        core.write_bytes(seed, &1u32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::RAND_R,
+                [seed, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            16838
+        );
+        let sb = guest_bytes(&core, seed, 4);
+        assert_eq!(
+            u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]),
+            1103527590
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::RAND_R,
+                [seed, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            38526
+        );
+        assert_eq!(call(&mut core, libsys_fn::RAND_R, [0; 9]), 0);
     }
 }
