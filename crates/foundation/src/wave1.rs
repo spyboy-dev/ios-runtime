@@ -4307,6 +4307,21 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptExecutionContext", &[
+            ("sharedScriptExecutionContext", "@@:"),
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("topLevelObject", "@@:"),
+            ("setTopLevelObject:", "v@:@"),
+            ("objectBeingTested", "@@:"),
+            ("setObjectBeingTested:", "v@:@"),
+            ("rangeContainerObject", "@@:"),
+            ("setRangeContainerObject:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22631,6 +22646,16 @@ impl FoundationRuntime {
                     dictionary_addr: 0,
                 }
             }
+            "NSScriptExecutionContext" => {
+                FoundationObject::ScriptExecutionContext {
+                    top_level_object: None,
+                    top_level_object_addr: 0,
+                    object_being_tested: None,
+                    object_being_tested_addr: 0,
+                    range_container_object: None,
+                    range_container_object_addr: 0,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22968,6 +22993,10 @@ impl FoundationRuntime {
                 self.script_command_description_send(
                     selector, receiver, args)
             }
+            "NSScriptExecutionContext" => {
+                self.script_execution_context_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -23205,6 +23234,28 @@ impl FoundationRuntime {
                 // current command is nil.
                 "currentCommand" | "current" => {
                     Ok(FoundationValue::Null)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptExecutionContext" => match selector {
+                // Gate widening 132. The shared
+                // context is one real singleton
+                // holding its objects in-process.
+                "sharedScriptExecutionContext"
+                | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptExecutionContext",
+                            FoundationObject::ScriptExecutionContext {
+                                top_level_object: None,
+                                top_level_object_addr: 0,
+                                object_being_tested: None,
+                                object_being_tested_addr: 0,
+                                range_container_object: None,
+                                range_container_object_addr: 0,
+                            },
+                        ),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -52568,6 +52619,210 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSScriptCommandDescription",
+                selector)),
+        }
+    }
+
+    fn script_execution_context_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 132. Top level
+        // object, object being tested and
+        // range container object held as
+        // real values in-process. Plain init
+        // holds none of them; the setters
+        // hold validated values and nil
+        // clears. No script is executed and
+        // no Apple Event is sent anywhere.
+        // A nil or non-object coder or a
+        // non-object held value raises
+        // NSInvalidArgumentException with
+        // old values staying. Context
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the context. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptExecutionContext {
+                    top_level_object,
+                    top_level_object_addr,
+                    object_being_tested,
+                    object_being_tested_addr,
+                    range_container_object,
+                    range_container_object_addr,
+                },
+            ) => (
+                *top_level_object,
+                *top_level_object_addr,
+                *object_being_tested,
+                *object_being_tested_addr,
+                *range_container_object,
+                *range_container_object_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptExecutionContext",
+                ))
+            }
+        };
+        let (top_level_object, top_level_object_addr,
+            object_being_tested,
+            object_being_tested_addr,
+            range_container_object,
+            range_container_object_addr) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(
+                        args,
+                        true,
+                        "NSScriptExecutionContext coder must be an object",
+                    )?;
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptExecutionContext {
+                        top_level_object: None,
+                        top_level_object_addr: 0,
+                        object_being_tested: None,
+                        object_being_tested_addr: 0,
+                        range_container_object: None,
+                        range_container_object_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "topLevelObject" => Ok(held(
+                top_level_object,
+                top_level_object_addr,
+            )),
+            "objectBeingTested" => Ok(held(
+                object_being_tested,
+                object_being_tested_addr,
+            )),
+            "rangeContainerObject" => Ok(held(
+                range_container_object,
+                range_container_object_addr,
+            )),
+            "setTopLevelObject:"
+            | "setObjectBeingTested:"
+            | "setRangeContainerObject:" => {
+                let what = match selector {
+                    "setTopLevelObject:" => {
+                        "NSScriptExecutionContext top level object must be an object"
+                    }
+                    "setObjectBeingTested:" => {
+                        "NSScriptExecutionContext object being tested must be an object"
+                    }
+                    _ => {
+                        "NSScriptExecutionContext range container object must be an object"
+                    }
+                };
+                let (id, addr) =
+                    object_arg(args, false, what)?;
+                if let Some(
+                    FoundationObject::ScriptExecutionContext {
+                        top_level_object: tl,
+                        top_level_object_addr: tl_addr,
+                        object_being_tested: ot,
+                        object_being_tested_addr:
+                            ot_addr,
+                        range_container_object: rc,
+                        range_container_object_addr:
+                            rc_addr,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    let (slot, addr_slot) =
+                        match selector {
+                            "setTopLevelObject:" => {
+                                (tl, tl_addr)
+                            }
+                            "setObjectBeingTested:" => {
+                                (ot, ot_addr)
+                            }
+                            _ => (rc, rc_addr),
+                        };
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptExecutionContext: {:#x}> {{ topLevelObject: {}, objectBeingTested: {}, rangeContainerObject: {} }}",
+                    receiver.0,
+                    if top_level_object.is_some()
+                        || top_level_object_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if object_being_tested.is_some()
+                        || object_being_tested_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if range_container_object.is_some()
+                        || range_container_object_addr
+                            != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptExecutionContext",
                 selector)),
         }
     }

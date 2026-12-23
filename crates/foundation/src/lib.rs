@@ -925,6 +925,21 @@ enum FoundationObject {
         dictionary: Option<ObjectId>,
         dictionary_addr: u64,
     },
+    /// NSScriptExecutionContext (gate
+    /// widening 132). Top level object,
+    /// object being tested and range
+    /// container object held as real
+    /// values in-process on the shared
+    /// context. No script is executed
+    /// anywhere.
+    ScriptExecutionContext {
+        top_level_object: Option<ObjectId>,
+        top_level_object_addr: u64,
+        object_being_tested: Option<ObjectId>,
+        object_being_tested_addr: u64,
+        range_container_object: Option<ObjectId>,
+        range_container_object_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2000,6 +2015,9 @@ impl FoundationRuntime {
             FoundationObject::ScriptCommandDescription {
                 ..
             } => "NSScriptCommandDescription".to_string(),
+            FoundationObject::ScriptExecutionContext {
+                ..
+            } => "NSScriptExecutionContext".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
