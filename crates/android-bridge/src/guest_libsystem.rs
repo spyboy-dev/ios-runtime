@@ -1645,7 +1645,27 @@ pub mod libsys_fn {
     pub const THREAD_ABORT: u32 = 1401;
     pub const THREAD_TERMINATE: u32 = 1402;
     pub const MACH_VM_REGION_RECURSE: u32 = 1403;
-    pub const LAST: u32 = 1403;
+    // task_set_info + mach_port_set_attributes past
+    // region_recurse: both had no symbol alias and
+    // answered ENOSYS. XNU task_set_info serves only
+    // TASK_TRACE_MEMORY_INFO under CONFIG_ATM (no ATM
+    // here), so every flavor is
+    // KERN_INVALID_ARGUMENT, null task included;
+    // a non-self task is KERN_INVALID_TASK (task_info
+    // rule). mach_port_set_attributes(task, name,
+    // flavor, info, count): only the limits flavor
+    // (0, mach_port_limits_t qlimit word) is settable
+    // and moves the same qlimit override
+    // mach_port_set_qlimit/get_attributes share;
+    // receive-status (1) is get-only. Receive right
+    // required (17), unknown name 15, non-self task
+    // 16, null info / zero count / qlimit over
+    // MACH_PORT_QLIMIT_MAX (1024) invalid argument.
+    // swap_exception_ports stays unwired: ten
+    // arguments past the nine-register gate.
+    pub const TASK_SET_INFO: u32 = 1404;
+    pub const MACH_PORT_SET_ATTRIBUTES: u32 = 1405;
+    pub const LAST: u32 = 1405;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2229,6 +2249,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_vm_region_recurse" | "_vm_region_recurse"
         | "_vm_region_recurse_64" =>
             f::MACH_VM_REGION_RECURSE,
+        "_task_set_info" => f::TASK_SET_INFO,
+        "_mach_port_set_attributes" =>
+            f::MACH_PORT_SET_ATTRIBUTES,
         "_host_statistics64" => f::HOST_STATISTICS64,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
@@ -16598,6 +16621,50 @@ fn call_libsys_fn_tail(
                 exit_guest(&mut state, core, gate, 0, false);
             }
         }
+        f::TASK_SET_INFO | f::MACH_PORT_SET_ATTRIBUTES => {
+            // task_set_info(task, flavor, info, count);
+            // mach_port_set_attributes(task, name,
+            // flavor, info, count).
+            let task = x[0] as u32;
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT, XNU null rule
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::TASK_SET_INFO {
+                // No CONFIG_ATM trace-memory flavor.
+                4
+            } else {
+                let (name, flavor, info, count) =
+                    (x[1] as u32, x[2] as u32, x[3], x[4] as u32);
+                let mut state = cell.borrow_mut();
+                let libsys = &mut state.libsys;
+                match libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => {
+                        17 // KERN_INVALID_RIGHT, no receive
+                    }
+                    Ok(_) if flavor != 0 || info == 0 || count == 0 => {
+                        4 // only limits flavor settable
+                    }
+                    Ok(_) => {
+                        let qlimit = u32::from_le_bytes(
+                            guest_bytes(core, info, 4)
+                                .try_into()
+                                .unwrap_or([0; 4]),
+                        );
+                        if qlimit > 1024 {
+                            4 // MACH_PORT_QLIMIT_MAX
+                        } else {
+                            libsys.port_qlimits.insert(name, qlimit);
+                            0
+                        }
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_VM_REGION | f::MACH_VM_REGION_RECURSE => {
             // region(task, &address, &size, flavor,
             // info, &count, &object_name);
@@ -27343,7 +27410,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1403);
+        assert_eq!(libsys_fn::LAST, 1405);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27594,7 +27661,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1403);
+        assert_eq!(libsys_fn::LAST, 1405);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27803,7 +27870,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1403);
+        assert_eq!(libsys_fn::LAST, 1405);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -27971,7 +28038,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1403);
+        assert_eq!(libsys_fn::LAST, 1405);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28090,7 +28157,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, 1403);
+        assert_eq!(libsys_fn::LAST, 1405);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -28161,5 +28228,67 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::THREAD_TERMINATE,
                          [2,0,0,0,0,0,0,0,0]), 0);
         assert_eq!(cell.borrow().libsys.exit_code, Some(0));
+    }
+
+    #[test]
+    fn task_set_info_and_port_set_attributes() {
+        for (name, index) in [
+            ("_task_set_info", libsys_fn::TASK_SET_INFO),
+            ("_mach_port_set_attributes",
+             libsys_fn::MACH_PORT_SET_ATTRIBUTES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        // Ten arguments: past the nine-register gate.
+        assert_eq!(libsys_fn_for_symbol("_task_swap_exception_ports"), None);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // XNU shape: no ATM flavor served.
+        for (task, flavor, want) in
+            [(0, 20, 4), (9999, 20, 16), (1, 20, 4), (1, 15, 4), (1, 0, 4)]
+        {
+            assert_eq!(call(&mut core, libsys_fn::TASK_SET_INFO,
+                             [task, flavor, out, 12, 0, 0, 0, 0, 0]), want);
+        }
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_CONSTRUCT,
+                         [1, 0, 0, out, 0, 0, 0, 0, 0]), 0);
+        let port = u64::from(rd32(&core, out));
+        assert!(port != 0);
+        core.write_bytes(out + 16, &77u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_ATTRIBUTES,
+                         [1, port, 0, out + 16, 1, 0, 0, 0, 0]), 0);
+        for flavor in [0u64, 1] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_ATTRIBUTES,
+                             [1, port, flavor, out + 32, out + 64, 0, 0, 0, 0]), 0);
+            assert_eq!(rd32(&core, out + 32), 77);
+        }
+        core.write_bytes(out + 16, &1025u32.to_le_bytes()).unwrap();
+        for (x, want) in [
+            ([0, port, 0, out + 16, 1, 0, 0, 0, 0], 4),
+            ([9999, port, 0, out + 16, 1, 0, 0, 0, 0], 16),
+            ([1, 9999, 0, out + 16, 1, 0, 0, 0, 0], 15),
+            ([1, port, 1, out + 16, 1, 0, 0, 0, 0], 4),
+            ([1, port, 0, 0, 1, 0, 0, 0, 0], 4),
+            ([1, port, 0, out + 16, 0, 0, 0, 0, 0], 4),
+            ([1, port, 0, out + 16, 1, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_ATTRIBUTES, x), want);
+        }
+        // Failed sets left qlimit at 77.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_GET_ATTRIBUTES,
+                         [1, port, 0, out + 32, out + 64, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 32), 77);
     }
 }
