@@ -1362,7 +1362,40 @@ pub mod libsys_fn {
     pub const THREAD_POLICY: u32 = 1362;
     pub const TASK_PRIORITY: u32 = 1363;
     pub const THREAD_PRIORITY: u32 = 1364;
-    pub const LAST: u32 = 1364;
+    // Mach clock service + port-space listing past
+    // policy/priority so no existing index moves:
+    // host_get_clock_service/clock_get_time and
+    // mach_port_names/mach_port_get_set_status had
+    // no symbol alias and answered ENOSYS.
+    // SYSTEM_CLOCK (0, REALTIME_CLOCK alias) is
+    // the session mach clock clock_gettime
+    // (CLOCK_MONOTONIC) already reads;
+    // CALENDAR_CLOCK (1) is guest wall time
+    // (host + offset, the CLOCK_REALTIME source).
+    // Each clock port is allocated once in the
+    // Mach namespace, a fresh send reference per
+    // handout (the processor-set rule), and
+    // clock_get_time writes mach_timespec_t (two
+    // u32: tv_sec, tv_nsec). Unknown clock id or
+    // a port never handed out is
+    // KERN_INVALID_ARGUMENT, null outs the same,
+    // null/non-host host KERN_INVALID_HOST.
+    // mach_port_names lists the registry's live
+    // names sorted with each name's port_type
+    // bits (the mach_port_type source);
+    // mach_port_get_set_status lists a set's
+    // members in service order. Both arrays are
+    // heap_alloc at vm_allocate alignment for
+    // the caller's vm_deallocate; names are
+    // PORT_NAME words, no rights move. Non-self
+    // task KERN_INVALID_TASK, a name that is not
+    // a set KERN_INVALID_NAME (15), null outs
+    // KERN_INVALID_ARGUMENT.
+    pub const HOST_GET_CLOCK_SERVICE: u32 = 1365;
+    pub const CLOCK_GET_TIME: u32 = 1366;
+    pub const MACH_PORT_NAMES: u32 = 1367;
+    pub const MACH_PORT_GET_SET_STATUS: u32 = 1368;
+    pub const LAST: u32 = 1368;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -1897,6 +1930,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_thread_policy" => f::THREAD_POLICY,
         "_task_priority" => f::TASK_PRIORITY,
         "_thread_priority" => f::THREAD_PRIORITY,
+        "_host_get_clock_service" => f::HOST_GET_CLOCK_SERVICE,
+        "_clock_get_time" => f::CLOCK_GET_TIME,
+        "_mach_port_names" => f::MACH_PORT_NAMES,
+        "_mach_port_get_set_status" => f::MACH_PORT_GET_SET_STATUS,
         "_poll" => f::POLL,
         "_select" => f::SELECT,
         "_SCNetworkReachabilityCreateWithName" => f::SC_REACH_CREATE_NAME,
@@ -2789,6 +2826,9 @@ pub struct LibSysState {
     /// Default processor-set port (pset0), 0 until
     /// a processor-set call first allocates it.
     processor_set_port: u32,
+    /// Clock service ports by clock id (0 system,
+    /// 1 calendar), 0 until first handed out.
+    clock_ports: [u32; 2],
     strerror_buf: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
@@ -3060,6 +3100,7 @@ impl LibSysState {
             sched_priority: 31,
             processor_ports: [0; 4],
             processor_set_port: 0,
+            clock_ports: [0; 2],
             strerror_buf: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
@@ -4884,6 +4925,24 @@ fn default_processor_set_port(state: &mut LibSysState) -> u32 {
         }
     }
     let name = state.processor_set_port;
+    if name != 0 {
+        let _ = state.mach_ipc.mod_refs(name, 0, 1);
+    }
+    name
+}
+
+/// Clock service port for clock id 0/1, allocated
+/// once in the Mach namespace; every handout takes
+/// a fresh send reference (the processor-set
+/// rule). 0 is allocation failure.
+fn clock_service_port(state: &mut LibSysState, id: usize) -> u32 {
+    if state.clock_ports[id] == 0 {
+        if let Ok(name) = state.mach_ipc.allocate(1) {
+            let _ = state.mach_ipc.insert_right(name, 0);
+            state.clock_ports[id] = name;
+        }
+    }
+    let name = state.clock_ports[id];
     if name != 0 {
         let _ = state.mach_ipc.mod_refs(name, 0, 1);
     }
@@ -15196,6 +15255,160 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+
+        f::HOST_GET_CLOCK_SERVICE => {
+            // (host, clock_id, &clock_serv).
+            let (port, id, outp) = (x[0] as u32, x[1] as u32, x[2]);
+            let kr: u32 = if outp == 0 || id > 1 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if port
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else {
+                let name = {
+                    let mut state = cell.borrow_mut();
+                    clock_service_port(&mut state.libsys, id as usize)
+                };
+                if name == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    put_bytes(core, outp, &name.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::CLOCK_GET_TIME => {
+            // (clock_serv, &mach_timespec_t): two u32.
+            let (port, outp) = (x[0] as u32, x[1]);
+            let id = {
+                let state = cell.borrow();
+                if port != 0 && port == state.libsys.clock_ports[0] {
+                    Some(0usize)
+                } else if port != 0
+                    && port == state.libsys.clock_ports[1]
+                {
+                    Some(1usize)
+                } else {
+                    None
+                }
+            };
+            let kr: u32 = if outp == 0 {
+                4
+            } else if let Some(id) = id {
+                let (sec, nsec) = {
+                    let state = cell.borrow();
+                    if id == 0 {
+                        state.libsys.clock.monotonic_timespec()
+                    } else {
+                        guest_wall_now(&state.libsys)
+                    }
+                };
+                put_bytes(core, outp, &(sec as u32).to_le_bytes());
+                put_bytes(
+                    core, outp + 4, &(nsec as u32).to_le_bytes(),
+                );
+                0
+            } else {
+                4 // never handed out
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_NAMES => {
+            // (task, &names, &ncount, &types, &tcount).
+            let (task, namesp, ncountp, typesp, tcountp) =
+                (x[0] as u32, x[1], x[2], x[3], x[4]);
+            let kr: u32 = if namesp == 0 || ncountp == 0
+                || typesp == 0 || tcountp == 0
+            {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else {
+                let (names, types, names_arr, types_arr) = {
+                    let mut state = cell.borrow_mut();
+                    let reg = state.libsys.mach_ipc.rights();
+                    let names = reg.port_names();
+                    let types: Vec<u32> = names
+                        .iter()
+                        .map(|n| reg.port_type(*n).unwrap_or(0))
+                        .collect();
+                    let bytes = (names.len() as u64 * 4).max(4);
+                    let names_arr =
+                        state.libsys.heap_alloc(core, bytes, 16384);
+                    let types_arr =
+                        state.libsys.heap_alloc(core, bytes, 16384);
+                    (names, types, names_arr, types_arr)
+                };
+                if names_arr == 0 || types_arr == 0 {
+                    6 // KERN_RESOURCE_SHORTAGE
+                } else {
+                    for (i, (name, ty)) in
+                        names.iter().zip(types.iter()).enumerate()
+                    {
+                        put_bytes(
+                            core, names_arr + i as u64 * 4,
+                            &name.to_le_bytes(),
+                        );
+                        put_bytes(
+                            core, types_arr + i as u64 * 4,
+                            &ty.to_le_bytes(),
+                        );
+                    }
+                    let count = names.len() as u32;
+                    put_bytes(core, namesp, &names_arr.to_le_bytes());
+                    put_bytes(core, ncountp, &count.to_le_bytes());
+                    put_bytes(core, typesp, &types_arr.to_le_bytes());
+                    put_bytes(core, tcountp, &count.to_le_bytes());
+                    0
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::MACH_PORT_GET_SET_STATUS => {
+            // (task, set_name, &members, &count).
+            let (task, name, membersp, countp) =
+                (x[0] as u32, x[1] as u32, x[2], x[3]);
+            let members = {
+                let state = cell.borrow();
+                state.libsys.mach_ipc.rights().set_members(name)
+            };
+            let kr: u32 = if membersp == 0 || countp == 0 {
+                4
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if let Some(members) = members {
+                let array = {
+                    let mut state = cell.borrow_mut();
+                    let bytes = (members.len() as u64 * 4).max(4);
+                    state.libsys.heap_alloc(core, bytes, 16384)
+                };
+                if array == 0 {
+                    6
+                } else {
+                    for (i, member) in members.iter().enumerate() {
+                        put_bytes(
+                            core, array + i as u64 * 4,
+                            &member.to_le_bytes(),
+                        );
+                    }
+                    put_bytes(core, membersp, &array.to_le_bytes());
+                    put_bytes(
+                        core, countp,
+                        &(members.len() as u32).to_le_bytes(),
+                    );
+                    0
+                }
+            } else {
+                15 // KERN_INVALID_NAME: not a set
+            };
+            ret(gate, u64::from(kr));
+        }
         f::MACH_TASK_SELF => ret(gate, darwin_kernel::mach_ipc::TASK_SELF_PORT as u64),
         f::MACH_THREAD_SELF => ret(gate, darwin_kernel::mach_ipc::THREAD_SELF_PORT as u64),
         f::MACH_HOST_SELF => ret(gate, darwin_kernel::mach_ipc::HOST_SELF_PORT as u64),
@@ -25264,5 +25477,195 @@ mod tests {
             4
         );
         assert_eq!(sched_prio(&mut core), 15);
+    }
+
+    #[test]
+    fn mach_clock_service_and_port_names() {
+        for (name, index) in [
+            ("_host_get_clock_service",
+             libsys_fn::HOST_GET_CLOCK_SERVICE),
+            ("_clock_get_time", libsys_fn::CLOCK_GET_TIME),
+            ("_mach_port_names", libsys_fn::MACH_PORT_NAMES),
+            ("_mach_port_get_set_status",
+             libsys_fn::MACH_PORT_GET_SET_STATUS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, addr: u64| -> u32 {
+            u32::from_le_bytes(
+                guest_bytes(core, addr, 4).try_into().unwrap(),
+            )
+        };
+        let rd64 = |core: &BridgeCore, addr: u64| -> u64 {
+            u64::from_le_bytes(
+                guest_bytes(core, addr, 8).try_into().unwrap(),
+            )
+        };
+        let out = core.data_alloc(64, 8);
+        // SYSTEM_CLOCK (0) and CALENDAR_CLOCK (1)
+        // hand out distinct stable ports.
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_GET_CLOCK_SERVICE,
+                 [3, 0, out, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let sys_clock = rd32(&core, out);
+        assert!(sys_clock > 3);
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_GET_CLOCK_SERVICE,
+                 [3, 0, out + 4, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(rd32(&core, out + 4), sys_clock);
+        assert_eq!(
+            call(&mut core, libsys_fn::HOST_GET_CLOCK_SERVICE,
+                 [3, 1, out + 8, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let cal_clock = rd32(&core, out + 8);
+        assert!(cal_clock > 3 && cal_clock != sys_clock);
+        // System time is session elapsed (small,
+        // nsec in range, non-decreasing); calendar
+        // is wall epoch seconds.
+        let ts = core.data_alloc(16, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_GET_TIME,
+                 [u64::from(sys_clock), ts, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let (sec1, nsec1) = (rd32(&core, ts), rd32(&core, ts + 4));
+        assert!(sec1 < 86_400 && nsec1 < 1_000_000_000);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_GET_TIME,
+                 [u64::from(sys_clock), ts, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let total = |s: u32, n: u32| u64::from(s) * 1_000_000_000 + u64::from(n);
+        assert!(total(rd32(&core, ts), rd32(&core, ts + 4))
+            >= total(sec1, nsec1));
+        assert_eq!(
+            call(&mut core, libsys_fn::CLOCK_GET_TIME,
+                 [u64::from(cal_clock), ts, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // After 2020-01-01 epoch seconds.
+        assert!(rd32(&core, ts) > 1_577_836_800);
+        assert!(rd32(&core, ts + 4) < 1_000_000_000);
+        // Bad id/null/non-host/unknown clock port.
+        for (index, x, want) in [
+            (libsys_fn::HOST_GET_CLOCK_SERVICE,
+             [3, 2, out, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_CLOCK_SERVICE,
+             [3, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::HOST_GET_CLOCK_SERVICE,
+             [1, 0, out, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::CLOCK_GET_TIME,
+             [9999, ts, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_TIME,
+             [1, ts, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::CLOCK_GET_TIME,
+             [u64::from(sys_clock), 0, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        // Port set with one member for get_set_status.
+        // allocate(task, right, &name): set right 3,
+        // receive right 1; insert_member(task, port, set).
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                 [1, 3, out, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let set = rd32(&core, out);
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                 [1, 1, out + 4, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let member = rd32(&core, out + 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_INSERT_MEMBER,
+                 [1, u64::from(member), u64::from(set), 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // mach_port_names: sorted live names incl.
+        // self 1/2/3, both clocks, set, member;
+        // types carry send/receive/set bits.
+        let slots = core.data_alloc(64, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_NAMES,
+                 [1, slots, slots + 8, slots + 16, slots + 24,
+                  0, 0, 0, 0]),
+            0
+        );
+        let names_arr = rd64(&core, slots);
+        let ncount = rd32(&core, slots + 8);
+        let types_arr = rd64(&core, slots + 16);
+        let tcount = rd32(&core, slots + 24);
+        assert_eq!(ncount, tcount);
+        assert!(names_arr != 0 && types_arr != 0);
+        let names: Vec<u32> = (0..ncount)
+            .map(|i| rd32(&core, names_arr + u64::from(i) * 4))
+            .collect();
+        let types: Vec<u32> = (0..tcount)
+            .map(|i| rd32(&core, types_arr + u64::from(i) * 4))
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted);
+        for want in [1, 2, 3, sys_clock, cal_clock, set, member] {
+            assert!(names.contains(&want), "{want} in {names:?}");
+        }
+        let ty_of = |name: u32| types[names.iter().position(|n| *n == name).unwrap()];
+        // SEND 0x10000 | RECEIVE 0x20000 on self/clock.
+        assert_eq!(ty_of(1), 0x0003_0000);
+        assert_eq!(ty_of(sys_clock), 0x0003_0000);
+        // PORT_SET 0x80000; member RECEIVE only.
+        assert_eq!(ty_of(set) & 0x0008_0000, 0x0008_0000);
+        assert_eq!(ty_of(member), 0x0002_0000);
+        // get_set_status lists the one member.
+        assert_eq!(
+            call(&mut core, libsys_fn::MACH_PORT_GET_SET_STATUS,
+                 [1, u64::from(set), slots, slots + 8, 0, 0, 0, 0, 0]),
+            0
+        );
+        let members_arr = rd64(&core, slots);
+        assert_eq!(rd32(&core, slots + 8), 1);
+        assert_eq!(rd32(&core, members_arr), member);
+        // Non-self task, non-set name, null outs.
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_NAMES,
+             [9999, slots, slots + 8, slots + 16, slots + 24,
+              0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORT_NAMES,
+             [1, 0, slots + 8, slots + 16, slots + 24,
+              0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_GET_SET_STATUS,
+             [9999, u64::from(set), slots, slots + 8, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORT_GET_SET_STATUS,
+             [1, u64::from(member), slots, slots + 8, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_GET_SET_STATUS,
+             [1, 9999, slots, slots + 8, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_GET_SET_STATUS,
+             [1, u64::from(set), 0, slots + 8, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
