@@ -4482,6 +4482,68 @@ enum {
     : NSScriptObjectSpecifier
 @end
 
+// NSPositionalSpecifier: NSObject
+// subclass, not an
+// NSScriptObjectSpecifier. Held
+// insertion position
+// (NSInsertionPosition 0 beginning,
+// 1 end, 2 before, 3 after,
+// 4 replace), held object specifier
+// and held insertion class
+// description as real values
+// in-process; a guest specifier or
+// class description is held opaque
+// by address. Plain init holds
+// position 0 and no specifier.
+// insertionReplaces is position
+// replace; insertionContainer and
+// insertionKey derive from the held
+// host specifier's container and
+// key; insertionIndex is 0 at the
+// beginning, the held index before
+// or replacing, index plus one
+// after, NSNotFound at the end or
+// when no index is known. evaluate
+// answers nil: no object graph is
+// evaluated and no Apple Event is
+// built or sent. Position outside
+// 0-4, nil, non-object or
+// non-specifier object specifier,
+// nil, non-object or
+// non-description insertion class
+// description, or nil coder raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Script
+// object specifier and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+typedef NSUInteger NSInsertionPosition;
+enum {
+    NSPositionBeginning = 0,
+    NSPositionEnd = 1,
+    NSPositionBefore = 2,
+    NSPositionAfter = 3,
+    NSPositionReplace = 4,
+};
+@interface NSPositionalSpecifier : NSObject
+- (instancetype)
+    initWithPosition:
+        (NSInsertionPosition)position
+    objectSpecifier:
+        (NSScriptObjectSpecifier *)specifier;
+- (NSInsertionPosition)position;
+- (NSScriptObjectSpecifier *)objectSpecifier;
+- (id)insertionContainer;
+- (NSString *)insertionKey;
+- (NSInteger)insertionIndex;
+- (BOOL)insertionReplaces;
+- (void)setInsertionClassDescription:
+    (id)classDescription;
+- (id)evaluate;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
