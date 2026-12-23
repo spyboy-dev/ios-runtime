@@ -784,6 +784,22 @@ enum FoundationObject {
         local: bool,
         protocol: Option<u64>,
     },
+    /// NSConnection (gate widening 123). Receive
+    /// and send ports, root object, delegate,
+    /// request modes and timeouts held as real
+    /// values in-process. No port message is
+    /// sent or received and no distant object
+    /// is vended.
+    Connection {
+        receive_port: Option<ObjectId>,
+        send_port: Option<ObjectId>,
+        root_object: Option<u64>,
+        delegate: Option<u64>,
+        request_modes: Vec<String>,
+        request_timeout: f64,
+        reply_timeout: f64,
+        valid: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1828,6 +1844,9 @@ impl FoundationRuntime {
             }
             FoundationObject::DistantObject { .. } => {
                 "NSDistantObject".to_string()
+            }
+            FoundationObject::Connection { .. } => {
+                "NSConnection".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

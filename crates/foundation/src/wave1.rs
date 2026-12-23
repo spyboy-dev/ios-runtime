@@ -4126,6 +4126,29 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSConnection", &[
+            ("connectionWithReceivePort:sendPort:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithReceivePort:sendPort:", "@@:@@"),
+            ("receivePort", "@@:"),
+            ("sendPort", "@@:"),
+            ("rootObject", "@@:"),
+            ("setRootObject:", "v@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isValid", "c@:"),
+            ("invalidate", "v@:"),
+            ("requestTimeout", "d@:"),
+            ("setRequestTimeout:", "v@:d"),
+            ("replyTimeout", "d@:"),
+            ("setReplyTimeout:", "v@:d"),
+            ("addRequestMode:", "v@:@"),
+            ("removeRequestMode:", "v@:@"),
+            ("requestModes", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22359,6 +22382,18 @@ impl FoundationRuntime {
                 local: false,
                 protocol: None,
             },
+            "NSConnection" => FoundationObject::Connection {
+                receive_port: None,
+                send_port: None,
+                root_object: None,
+                delegate: None,
+                request_modes: vec![
+                    "NSDefaultRunLoopMode".to_string(),
+                ],
+                request_timeout: 0.0,
+                reply_timeout: 0.0,
+                valid: true,
+            },
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22660,6 +22695,9 @@ impl FoundationRuntime {
             }
             "NSDistantObject" => {
                 self.distant_object_send(selector, receiver, args)
+            }
+            "NSConnection" => {
+                self.connection_send(selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
@@ -22990,6 +23028,34 @@ impl FoundationRuntime {
                             target: Some(target),
                             local,
                             protocol: None,
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSConnection" => match selector {
+                // Gate widening 123. The factory
+                // holds the validated ports as
+                // real values; a non-NSPort port
+                // raises NSInvalidArgumentException.
+                "connectionWithReceivePort:sendPort:" => {
+                    let receive_port =
+                        self.connection_port(args, 0)?;
+                    let send_port =
+                        self.connection_port(args, 1)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Connection {
+                            receive_port,
+                            send_port,
+                            root_object: None,
+                            delegate: None,
+                            request_modes: vec![
+                                "NSDefaultRunLoopMode"
+                                    .to_string(),
+                            ],
+                            request_timeout: 0.0,
+                            reply_timeout: 0.0,
+                            valid: true,
                         },
                     )))
                 }
@@ -49107,6 +49173,345 @@ impl FoundationRuntime {
                 )),
             )),
             _ => Err(no_method("NSDistantObject", selector)),
+        }
+    }
+
+    fn connection_port(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<ObjectId>, FoundationError> {
+        // Gate widening 123. A port argument is nil
+        // or a real NSPort (not a name server); any
+        // other value raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, index) {
+            None => Ok(None),
+            Some(id) if matches!(
+                self.objects.get(&id),
+                Some(FoundationObject::Port { kind, .. })
+                    if !matches!(
+                        *kind,
+                        "NSMachBootstrapServer"
+                            | "NSPortNameServer"
+                            | "NSMessagePortNameServer"
+                            | "NSSocketPortNameServer"
+                    )
+            ) => Ok(Some(id)),
+            Some(_) => Err(provider_invalid(
+                "NSConnection port must be an NSPort",
+            )),
+        }
+    }
+
+    fn connection_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 123. An object reference is
+        // nil, a registry object, or a guest
+        // address; any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSConnection value must be an object",
+            )),
+        }
+    }
+
+    fn connection_timeout(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<f64, FoundationError> {
+        // Gate widening 123. A timeout is a finite
+        // non-negative number of seconds; anything
+        // else raises NSInvalidArgumentException
+        // with the old value staying.
+        let value = match args.first() {
+            Some(FoundationValue::Double(v)) => *v,
+            Some(FoundationValue::Float(v)) => *v as f64,
+            Some(FoundationValue::Int(v)) => *v as f64,
+            _ => {
+                return Err(provider_invalid(
+                    "NSConnection timeout must be a number",
+                ))
+            }
+        };
+        if !value.is_finite() || value < 0.0 {
+            return Err(provider_invalid(
+                "NSConnection timeout must be finite and non-negative",
+            ));
+        }
+        Ok(value)
+    }
+
+    fn connection_mode(
+        &self,
+        args: &[FoundationValue],
+    ) -> Result<String, FoundationError> {
+        // Gate widening 123. A request mode is a
+        // non-empty NSString; anything else raises
+        // NSInvalidArgumentException.
+        match a_opt_obj(args, 0)
+            .and_then(|id| self.string_value(id))
+        {
+            Some(mode) if !mode.is_empty() => Ok(mode),
+            _ => Err(provider_invalid(
+                "NSConnection request mode must be a non-empty NSString",
+            )),
+        }
+    }
+
+    fn connection_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 123. Receive and send
+        // ports, root object, delegate, request
+        // modes and timeouts held as real values
+        // in-process. Plain init holds no ports,
+        // no root object and no delegate, the
+        // default request mode, zero timeouts,
+        // and is valid; the port init and factory
+        // hold the validated ports. invalidate
+        // makes isValid false; re-init restores
+        // validity. No port message is sent or
+        // received and no distant object is
+        // vended. A non-NSPort port, a non-object
+        // root object or delegate, a bad timeout,
+        // or a bad request mode raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::Connection {
+                receive_port,
+                send_port,
+                root_object,
+                delegate,
+                request_modes,
+                request_timeout,
+                reply_timeout,
+                valid,
+            }) => (
+                *receive_port,
+                *send_port,
+                *root_object,
+                *delegate,
+                request_modes.clone(),
+                *request_timeout,
+                *reply_timeout,
+                *valid,
+            ),
+            _ => return Err(missing("NSConnection")),
+        };
+        let (receive_port, send_port, root_object,
+             delegate, request_modes, request_timeout,
+             reply_timeout, valid) = state;
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::Connection {
+                        receive_port: None,
+                        send_port: None,
+                        root_object: None,
+                        delegate: None,
+                        request_modes: vec![
+                            "NSDefaultRunLoopMode"
+                                .to_string(),
+                        ],
+                        request_timeout: 0.0,
+                        reply_timeout: 0.0,
+                        valid: true,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithReceivePort:sendPort:" => {
+                let receive_port =
+                    self.connection_port(args, 0)?;
+                let send_port =
+                    self.connection_port(args, 1)?;
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::Connection {
+                        receive_port,
+                        send_port,
+                        root_object: None,
+                        delegate: None,
+                        request_modes: vec![
+                            "NSDefaultRunLoopMode"
+                                .to_string(),
+                        ],
+                        request_timeout: 0.0,
+                        reply_timeout: 0.0,
+                        valid: true,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "receivePort" => Ok(match receive_port {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "sendPort" => Ok(match send_port {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "rootObject" => Ok(match root_object {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "setRootObject:" => {
+                let value = self.connection_ref(args, 0)?;
+                if let Some(FoundationObject::Connection {
+                    root_object: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "delegate" => Ok(match delegate {
+                Some(raw) => FoundationValue::Object(
+                    ObjectId(raw),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "setDelegate:" => {
+                let value = self.connection_ref(args, 0)?;
+                if let Some(FoundationObject::Connection {
+                    delegate: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isValid" => Ok(FoundationValue::Bool(valid)),
+            "invalidate" => {
+                if let Some(FoundationObject::Connection {
+                    valid: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = false;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "requestTimeout" => {
+                Ok(FoundationValue::Double(request_timeout))
+            }
+            "setRequestTimeout:" => {
+                let value = self.connection_timeout(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_timeout: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "replyTimeout" => {
+                Ok(FoundationValue::Double(reply_timeout))
+            }
+            "setReplyTimeout:" => {
+                let value = self.connection_timeout(args)?;
+                if let Some(FoundationObject::Connection {
+                    reply_timeout: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = value;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "addRequestMode:" => {
+                let mode = self.connection_mode(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_modes: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    if !slot.contains(&mode) {
+                        slot.push(mode);
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeRequestMode:" => {
+                let mode = self.connection_mode(args)?;
+                if let Some(FoundationObject::Connection {
+                    request_modes: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    slot.retain(|m| m != &mode);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "requestModes" => {
+                let ids: Vec<ObjectId> = request_modes
+                    .iter()
+                    .map(|m| self.nsstring(m))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSConnection: {:#x}> {{ receivePort: {}, sendPort: {}, rootObject: {}, delegate: {}, requestModes: {}, requestTimeout: {}, replyTimeout: {}, valid: {} }}",
+                    receiver.0,
+                    if receive_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if send_port.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if root_object.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if delegate.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    request_modes.len(),
+                    request_timeout,
+                    reply_timeout,
+                    valid,
+                )),
+            )),
+            _ => Err(no_method("NSConnection", selector)),
         }
     }
 

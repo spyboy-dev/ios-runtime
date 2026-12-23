@@ -3447,6 +3447,7 @@ impl FoundationRuntime {
             | "NSDistributedLock"
             | "NSPortCoder"
             | "NSDistantObject"
+            | "NSConnection"
         ) {
             return None;
         }
@@ -3556,6 +3557,7 @@ impl FoundationRuntime {
             | "NSDistributedLock"
             | "NSPortCoder"
             | "NSDistantObject"
+            | "NSConnection"
         ) {
             return None;
         }
