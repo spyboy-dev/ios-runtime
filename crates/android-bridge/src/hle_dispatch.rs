@@ -1937,30 +1937,56 @@ pub(crate) fn dispatch_call(
             !call.is_class_method && core.lookup_object(call.object_addr).is_some()
         );
     }
-    if (call.class.contains("Hosting") || call.class.contains("CGDrawingView"))
-        && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "setCenter:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews")
+    // Button-node diagnostics: hosting/drawing view
+    // lifecycle and attributed-string construction, via
+    // tap_diag so the tester log carries them (eprintln
+    // never reaches logcat). Capped so a chatty launch
+    // cannot flood the log. Whether "Increment" reaches
+    // attributed construction separates graph/style
+    // resolution dropping the Button from DisplayList
+    // filtering or layout culling it later.
     {
-        eprintln!(
-            "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
-            call.class,
-            call.selector,
-            call.object_addr,
-            call.args.double(0),
-            call.args.double(1),
-            call.args.double(2),
-            call.args.double(3)
-        );
-    }
-    if call.class.contains("AttributedString") {
-        eprintln!(
-            "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x}",
-            call.class,
-            call.selector,
-            call.object_addr,
-            call.is_class_method,
-            call.args.ints.first().copied().unwrap_or(0),
-            call.args.ints.get(1).copied().unwrap_or(0)
-        );
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static DIAG_CALLS: AtomicUsize = AtomicUsize::new(0);
+        let hosting = (call.class.contains("Hosting") || call.class.contains("CGDrawingView"))
+            && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "removeFromSuperview" | "setCenter:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews");
+        let attributed = call.class.contains("AttributedString");
+        if (hosting || attributed) && DIAG_CALLS.fetch_add(1, Ordering::Relaxed) < 240 {
+            if hosting {
+                tap_diag(format!(
+                    "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
+                    call.class,
+                    call.selector,
+                    call.object_addr,
+                    call.args.double(0),
+                    call.args.double(1),
+                    call.args.double(2),
+                    call.args.double(3)
+                ));
+            } else {
+                let text = call
+                    .args
+                    .ints
+                    .first()
+                    .copied()
+                    .filter(|a| *a != 0)
+                    .and_then(|addr| {
+                        let mut state = cell.borrow_mut();
+                        let id = state.foundation_id_of(core, addr)?;
+                        state.foundation.string_value(id)
+                    })
+                    .unwrap_or_default();
+                tap_diag(format!(
+                    "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?}",
+                    call.class,
+                    call.selector,
+                    call.object_addr,
+                    call.is_class_method,
+                    call.args.ints.first().copied().unwrap_or(0),
+                    call.args.ints.get(1).copied().unwrap_or(0)
+                ));
+            }
+        }
     }
     if call.class == "UITraitCollection" && !call.is_class_method {
         let result = match call.selector.as_str() {
@@ -21578,20 +21604,32 @@ fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) 
 /// Patching each dereference in this helper would
 /// repeat per specialization: the pinned image carries
 /// 103 copies of the grow shape (`ldr xN,[x20]` then
-/// `ldr x8,[xN,#24]`), none of which tests the tag
-/// bits or stores the loaded value back into the slot
-/// (checked over each copy's body), so masking the
-/// loaded register once at the load is the identity
-/// under top-byte-ignore and makes every later
-/// dereference, pass and release in the copy safe.
+/// `ldr x8,[xN,#24]`). The v0.229.0-v0.234.0 patch
+/// masked the loaded register in place at every copy.
+/// That is not the identity under top-byte-ignore for
+/// the register value itself: a copy whose loaded
+/// pointer is later stored, compared, passed to
+/// bridge-object ARC, or read as an enum case loses
+/// its tag bits, which can silently drop a graph
+/// subtree (the fixture Button never materializes
+/// while its sibling Texts render). Only the proven
+/// crash copy is known dictionary storage whose tag
+/// is the attribute-box spare bits and whose body
+/// dereferences, passes, and releases the storage
+/// throughout, so only it keeps the in-place mask.
+/// Every other copy gets address-only masking at the
+/// capacity load: the cave copies xN into x16 with
+/// bits 63:62 cleared, replays `ldr x8,[x16,#24]`,
+/// and branches back, leaving xN tag-intact for every
+/// later use. A further tagged dereference in such a
+/// copy faults by name on the tester and gets its own
+/// exact site, instead of corrupting silently.
 /// Each site branches with plain `b` (x30 untouched)
 /// to a per-site cave in the __TEXT tail zero padding
 /// between the dict-header caves and the deref-sweep
-/// caves; the cave replays the load, masks bits 63:62
-/// out of the destination, and branches back. Guarded
-/// on the pinned crash site carrying the exact shape,
-/// a sane site count, and every cave word zero; any
-/// mismatch refuses the whole patch.
+/// caves. Guarded on the pinned crash site carrying
+/// the exact shape, a sane site count, and every cave
+/// word zero; any mismatch refuses the whole patch.
 fn patch_guest_swiftui_dict_grow_tagged(install_name: &str, bytes: &mut [u8]) -> bool {
     const CAVE_BASE: usize = 0xaf8650;
     const CAVE_END: usize = 0xaf9070;
@@ -21636,16 +21674,33 @@ fn patch_guest_swiftui_dict_grow_tagged(install_name: &str, bytes: &mut [u8]) ->
     };
     for (i, (site, dest)) in sites.iter().enumerate() {
         let cave = CAVE_BASE + i * 12;
-        let cave_words = [
-            0xf940_0280 | dest,                    // ldr xN,[x20]
-            0xd340_f400 | (dest << 5) | dest,      // ubfx xN,xN,#0,#62
-            branch(cave + 8, site + 4),            // b site+4
-        ];
-        for (j, w) in cave_words.iter().enumerate() {
-            bytes[cave + j * 4..cave + j * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        if *site == CRASH_SITE {
+            // Proven dictionary-storage copy: mask the
+            // loaded register in place (see above).
+            let cave_words = [
+                0xf940_0280 | dest,               // ldr xN,[x20]
+                0xd340_f400 | (dest << 5) | dest, // ubfx xN,xN,#0,#62
+                branch(cave + 8, site + 4),       // b site+4
+            ];
+            for (j, w) in cave_words.iter().enumerate() {
+                bytes[cave + j * 4..cave + j * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            let to_cave = branch(*site, cave);
+            bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
+        } else {
+            // Address-only masking at the capacity load:
+            // xN keeps its tag bits for every later use.
+            let cave_words = [
+                0xd340_f400 | (dest << 5) | 16, // ubfx x16,xN,#0,#62
+                0xf940_0c00 | (16 << 5) | 8,    // ldr x8,[x16,#24]
+                branch(cave + 8, site + 8),     // b site+8
+            ];
+            for (j, w) in cave_words.iter().enumerate() {
+                bytes[cave + j * 4..cave + j * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            let to_cave = branch(site + 4, cave);
+            bytes[site + 4..site + 8].copy_from_slice(&to_cave.to_le_bytes());
         }
-        let to_cave = branch(*site, cave);
-        bytes[*site..*site + 4].copy_from_slice(&to_cave.to_le_bytes());
     }
     true
 }
@@ -31356,20 +31411,23 @@ mod tests {
             let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
             (off as i64 + imm as i64 * 4) as usize
         };
-        // Sites are patched in scan order into sequential
-        // caves: replay the load, mask the destination,
-        // branch back to site+4.
-        for (site, cave, load, ubfx) in [
-            (0x3948b0usize, 0xaf8650usize, 0xf940_0295u32, 0xd340_f6b5u32),
-            (0x399914, 0xaf865c, 0xf940_0299, 0xd340_f739),
-        ] {
-            assert_eq!(target(&bytes, site), cave);
-            assert_eq!(at(&bytes, cave), load);
-            assert_eq!(at(&bytes, cave + 4), ubfx, "ubfx xN,xN,#0,#62");
-            assert_eq!(target(&bytes, cave + 8), site + 4);
-            // Capacity load itself is not rewritten.
-            assert_eq!(at(&bytes, site + 4) & 0xfc00_0000, 0xf800_0000);
-        }
+        // Sibling copy: address-only masking. The load
+        // itself is untouched so x21 keeps its tag bits;
+        // the capacity load branches to a cave that masks
+        // into x16, replays through x16, and branches to
+        // site+8.
+        assert_eq!(at(&bytes, 0x3948b0), 0xf940_0295, "load untouched");
+        assert_eq!(target(&bytes, 0x3948b4), 0xaf8650);
+        assert_eq!(at(&bytes, 0xaf8650), 0xd340_f400 | (21 << 5) | 16, "ubfx x16,x21,#0,#62");
+        assert_eq!(at(&bytes, 0xaf8654), 0xf940_0c00 | (16 << 5) | 8, "ldr x8,[x16,#24]");
+        assert_eq!(target(&bytes, 0xaf8658), 0x3948b8);
+        // Proven crash copy: in-place mask at the load,
+        // capacity load not rewritten.
+        assert_eq!(target(&bytes, 0x399914), 0xaf865c);
+        assert_eq!(at(&bytes, 0xaf865c), 0xf940_0299);
+        assert_eq!(at(&bytes, 0xaf8660), 0xd340_f739, "ubfx x25,x25,#0,#62");
+        assert_eq!(target(&bytes, 0xaf8664), 0x399918);
+        assert_eq!(at(&bytes, 0x399918), 0xf940_0f28);
         assert_eq!(at(&bytes, 0x10000), 0xf940_0295);
         assert_eq!(at(&bytes, 0x10010), 0xf940_0294);
         // Second run refuses: crash site no longer carries
