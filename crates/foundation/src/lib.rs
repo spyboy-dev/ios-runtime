@@ -4658,6 +4658,49 @@ mod tests {
     }
 
     #[test]
+    fn attributed_text_value_names_receiver_text() {
+        // Bridge diagnostics name an NSAttributedString
+        // receiver directly: string_value stays
+        // NSString-only, attributed_text_value returns the
+        // plain text, and dictionary_entries exposes the
+        // attribute keys for comparison.
+        let mut rt = FoundationRuntime::new();
+        let label = rt.nsstring("Increment");
+        let font_key = rt.nsstring("NSFont");
+        let font = rt.nsstring("font-value");
+        let attrs = obj(send_class(
+            &mut rt,
+            "NSDictionary",
+            "dictionaryWithObjectsAndKeys:",
+            &[
+                FoundationValue::Object(font),
+                FoundationValue::Object(font_key),
+            ],
+        ));
+        let attributed = rt.alloc_default("NSMutableAttributedString").unwrap();
+        let _ = send(
+            &mut rt,
+            "NSMutableAttributedString",
+            "initWithString:attributes:",
+            attributed,
+            &[
+                FoundationValue::Object(label),
+                FoundationValue::Object(attrs),
+            ],
+        );
+        assert_eq!(rt.string_value(attributed), None);
+        assert_eq!(
+            rt.attributed_text_value(attributed).as_deref(),
+            Some("Increment")
+        );
+        assert_eq!(rt.attributed_text_value(label), None);
+        let entries = rt.dictionary_entries(attrs).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(text(&rt, entries[0].0), "NSFont");
+        assert_eq!(rt.dictionary_entries(label), None);
+    }
+
+    #[test]
     fn wave1_class_cluster_constructors_keep_receiver_class() {
         let mut rt = FoundationRuntime::new();
         // [NSMutableString stringWithString:] must produce an
