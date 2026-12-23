@@ -3614,6 +3614,29 @@ enum {
 - (void *)protocol;
 @end
 
+// NSDistantObjectRequest: reply exception
+// held as a real value in-process. Plain
+// init holds no reply exception and has
+// not replied; connection, conversation
+// and invocation answer nil with no
+// connection or invocation created.
+// replyWithException: holds a nil or
+// object exception and marks the request
+// replied, with no reply sent anywhere.
+// A non-object exception raises
+// NSInvalidArgumentException with old
+// values staying. Request selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the request.
+// Equality and hash are by identity;
+// there is no copy.
+@interface NSDistantObjectRequest : NSObject
+- (id)connection;
+- (id)conversation;
+- (id)invocation;
+- (void)replyWithException:(NSException *)exception;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
