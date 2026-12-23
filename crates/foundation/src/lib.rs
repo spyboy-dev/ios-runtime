@@ -19613,6 +19613,165 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn script_command_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSScriptCommand";
+        let ov = FoundationValue::Object;
+        // No command executing: current nil.
+        assert_eq!(send_class(&mut rt, cls,
+            "currentCommand", &[]),
+            FoundationValue::Null);
+        // Plain init: nothing held, not
+        // well formed, empty evaluations.
+        let cmd = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        for sel in ["commandDescription", "appleEvent",
+            "arguments", "directParameter",
+            "receiversSpecifier", "scriptErrorString",
+            "scriptErrorOffendingObjectDescriptor",
+            "scriptErrorExpectedTypeDescriptor"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(0));
+        let eval = rt.send_message(cls,
+            "evaluatedArguments", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsdictionary_count(eval).unwrap(),
+            0);
+        let receivers = rt.send_message(cls,
+            "evaluatedReceivers", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsarray_count(receivers).unwrap(),
+            0);
+        // Description, arguments, direct
+        // parameter and receivers held.
+        let desc_obj = rt.alloc_default("NSObject")
+            .unwrap();
+        rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[ov(desc_obj)]).unwrap();
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls,
+            "commandDescription", cmd, &[]).unwrap(),
+            ov(desc_obj));
+        let key = rt.nsstring("count");
+        let five = rt.nsnumber_int(5);
+        let arguments = rt.nsdictionary(&[(key, five)])
+            .unwrap();
+        rt.send_message(cls, "setArguments:", cmd,
+            &[ov(arguments)]).unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), ov(arguments));
+        assert_eq!(rt.send_message(cls,
+            "evaluatedArguments", cmd, &[]).unwrap(),
+            ov(arguments));
+        let direct = rt.nsstring("target");
+        rt.send_message(cls, "setDirectParameter:", cmd,
+            &[ov(direct)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "directParameter", cmd, &[]).unwrap(),
+            ov(direct));
+        let specifier = rt.alloc_default("NSObject")
+            .unwrap();
+        rt.send_message(cls, "setReceiversSpecifier:",
+            cmd, &[ov(specifier)]).unwrap();
+        let receivers = rt.send_message(cls,
+            "evaluatedReceivers", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.nsarray_count(receivers).unwrap(),
+            1);
+        // Base command executes to nil;
+        // suspend and resume hold state.
+        assert_eq!(rt.send_message(cls, "executeCommand",
+            cmd, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "performDefaultImplementation", cmd, &[])
+            .unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "suspendExecution", cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        let result = rt.nsstring("done");
+        rt.send_message(cls, "resumeExecutionWithResult:",
+            cmd, &[ov(result)]).unwrap();
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("suspended: false"));
+        assert!(desc.contains("result: held"));
+        // Script error state held.
+        rt.send_message(cls, "setScriptErrorNumber:",
+            cmd, &[FoundationValue::Int(-1728)])
+            .unwrap();
+        let message = rt.nsstring("no such object");
+        rt.send_message(cls, "setScriptErrorString:",
+            cmd, &[ov(message)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(-1728));
+        let got = rt.send_message(cls,
+            "scriptErrorString", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.string_value(got).unwrap(),
+            "no such object");
+        // Invalid values raise, old stay.
+        assert!(rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setScriptErrorNumber:", cmd,
+            &[ov(message)]).is_err());
+        assert!(rt.send_message(cls,
+            "setScriptErrorString:", cmd,
+            &[ov(five)]).is_err());
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), ov(arguments));
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(-1728));
+        // Nil clears a setter; re-init
+        // clears everything.
+        rt.send_message(cls, "setDirectParameter:", cmd,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "directParameter", cmd, &[]).unwrap(),
+            FoundationValue::Null);
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), FoundationValue::Null);
+        // Selectors do not leak either way.
+        assert!(rt.send_message("NSNumber",
+            "executeCommand", five, &[]).is_err());
+        assert!(rt.send_message(cls, "intValue", cmd,
+            &[]).is_err());
+        // Identity equality and hash.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(cmd)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", cmd,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn protocol_checker_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProtocolChecker";
