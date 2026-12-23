@@ -17486,6 +17486,113 @@ mod tests {
         }
     }
     #[test]
+    fn http_url_response_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSHTTPURLResponse";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/files/report%20final");
+        let version = rt.nsstring("HTTP/1.1");
+        let header = |rt: &mut FoundationRuntime, pairs: &[(&str, &str)]| {
+            let entries = pairs
+                .iter()
+                .map(|(k, v)| (rt.nsstring(k), rt.nsstring(v)))
+                .collect();
+            rt.alloc(FoundationObject::Dictionary { entries, mutable: false })
+        };
+        let fields = header(&mut rt, &[
+            ("Content-Type", "application/pdf; charset=utf-8"),
+            ("Content-Length", "4096"),
+            ("X-Gate", "widen95"),
+        ]);
+        let response = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:statusCode:HTTPVersion:headerFields:",
+            response, &[ov(url), FoundationValue::Int(200), ov(version), ov(fields)]).unwrap();
+        assert_eq!(rt.class_name_of(response).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "URL", response, &[]).unwrap(), ov(url));
+        assert_eq!(rt.send_message(cls, "statusCode", response, &[]).unwrap(),
+            FoundationValue::Int(200));
+        // MIME type, encoding and length derive from the
+        // Content-Type and Content-Length headers.
+        let value = rt.send_message(cls, "MIMEType", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "application/pdf");
+        let value = rt.send_message(cls, "textEncodingName", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "utf-8");
+        assert_eq!(rt.send_message(cls, "expectedContentLength", response, &[]).unwrap(),
+            FoundationValue::Int(4096));
+        let value = rt.send_message(cls, "suggestedFilename", response, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "report final.pdf");
+        // Header lookup is case-insensitive, nil when absent.
+        let key = rt.nsstring("x-gate");
+        let value = rt.send_message(cls, "valueForHTTPHeaderField:", response, &[ov(key)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "widen95");
+        let missing_key = rt.nsstring("X-Absent");
+        assert_eq!(rt.send_message(cls, "valueForHTTPHeaderField:", response, &[ov(missing_key)])
+            .unwrap(), FoundationValue::Null);
+        // allHeaderFields is a fresh dictionary each call.
+        let all1 = rt.send_message(cls, "allHeaderFields", response, &[]).unwrap().as_object().unwrap();
+        let all2 = rt.send_message(cls, "allHeaderFields", response, &[]).unwrap().as_object().unwrap();
+        assert_ne!(all1, all2);
+        let gate_key = rt.nsstring("X-Gate");
+        let value = rt.send_message("NSDictionary", "objectForKey:", all1, &[ov(gate_key)])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(value).unwrap(), "widen95");
+        // Localized status text, unknown code included.
+        for (code, want) in [(200, "OK"), (404, "Not Found"), (599, "Unknown")] {
+            let value = rt.send_class_message(cls, "localizedStringForStatusCode:",
+                &[FoundationValue::Int(code)]).unwrap().as_object().unwrap();
+            assert_eq!(rt.string_value(value).unwrap(), want);
+        }
+        // No headers: nil MIME/encoding, unknown length,
+        // empty header dictionary; bad Content-Length too.
+        let bare_fields = header(&mut rt, &[("Content-Length", "soon")]);
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithURL:statusCode:HTTPVersion:headerFields:",
+            bare, &[ov(url), FoundationValue::Int(404), FoundationValue::Null,
+            ov(bare_fields)]).unwrap();
+        assert_eq!(rt.send_message(cls, "MIMEType", bare, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "textEncodingName", bare, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "expectedContentLength", bare, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls, "isEqual:", response, &[ov(bare)]).unwrap(),
+            FoundationValue::Bool(false));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let number = rt.nsnumber_int(3);
+        let gate_name = rt.nsstring("X-Gate");
+        let bad_value = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(gate_name, number)],
+            mutable: false,
+        });
+        let gate_value = rt.nsstring("widen95");
+        let bad_name = rt.alloc(FoundationObject::Dictionary {
+            entries: vec![(number, gate_value)],
+            mutable: false,
+        });
+        for args in [
+            vec![ov(version), FoundationValue::Int(200), ov(version), ov(fields)],
+            vec![ov(url), FoundationValue::Int(200), ov(number), ov(fields)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(version)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(bad_value)],
+            vec![ov(url), FoundationValue::Int(200), ov(version), ov(bad_name)],
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls,
+                "initWithURL:statusCode:HTTPVersion:headerFields:", bad, &args).unwrap_err();
+            assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        }
+        let err = rt.send_message(cls, "valueForHTTPHeaderField:", response,
+            &[FoundationValue::Null]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+        let err = rt.send_message(cls, "valueForHTTPHeaderField:", response,
+            &[ov(number)]).unwrap_err();
+        assert_eq!(domain_of(err), "NSInvalidArgumentException");
+    }
+    #[test]
     fn process_info_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSProcessInfo";

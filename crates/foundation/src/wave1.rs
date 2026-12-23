@@ -5210,6 +5210,7 @@ fn network_classes() -> Vec<ObjCClass> {
             ("initWithURL:statusCode:HTTPVersion:headerFields:", "@@:@ q@@"),
             ("statusCode", "q@:"),
             ("allHeaderFields", "@@:"),
+            ("valueForHTTPHeaderField:", "@@:@"),
         ]),
         cls("NSURLSession", &[
             ("sharedSession", "@@:"),
@@ -51391,24 +51392,91 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Object(receiver))
             }
             "initWithURL:statusCode:HTTPVersion:headerFields:" => {
+                // Gate widening 95. Status code and header
+                // fields are real values held in-process;
+                // MIMEType, textEncodingName and
+                // expectedContentLength derive from the
+                // Content-Type and Content-Length headers
+                // as Foundation derives them. A non-NSURL
+                // URL, a non-string HTTP version, a
+                // non-dictionary headerFields, or a
+                // non-string header name or value raises
+                // NSInvalidArgumentException; no header
+                // value is stringified into place.
                 let url = a_opt_obj(args, 0);
+                if let Some(id) = url {
+                    if !matches!(self.objects.get(&id), Some(FoundationObject::Url(_))) {
+                        return Err(provider_invalid(
+                            "NSHTTPURLResponse initWithURL: URL is not an NSURL",
+                        ));
+                    }
+                }
                 let status_code = a_int(args, 1, selector)?;
+                if let Some(id) = a_opt_obj(args, 2) {
+                    self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse initWithURL: HTTPVersion must be an NSString",
+                        )
+                    })?;
+                }
                 let mut header_fields = Vec::new();
                 if let Some(dict) = a_opt_obj(args, 3) {
-                    for (k, v) in self.dict_entries(dict)? {
-                        let name = self.string_of(k, selector)?;
-                        let value = self
-                            .string_of(v, selector)
-                            .unwrap_or_else(|_| self.object_description(v));
+                    let entries = self.dict_entries(dict).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse initWithURL: headerFields must be an NSDictionary",
+                        )
+                    })?;
+                    for (k, v) in entries {
+                        let name = self.string_of(k, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSHTTPURLResponse initWithURL: header name must be an NSString",
+                            )
+                        })?;
+                        let value = self.string_of(v, selector).map_err(|_| {
+                            provider_invalid(
+                                "NSHTTPURLResponse initWithURL: header value must be an NSString",
+                            )
+                        })?;
                         header_fields.push((name, value));
                     }
                 }
+                let header = |name: &str| {
+                    header_fields
+                        .iter()
+                        .find(|(field, _)| field.eq_ignore_ascii_case(name))
+                        .map(|(_, value)| value.clone())
+                };
+                let (mime_type, text_encoding) = match header("Content-Type") {
+                    Some(content_type) => {
+                        let mut parts = content_type.split(';');
+                        let mime = parts.next().unwrap_or_default().trim().to_string();
+                        let mut encoding = None;
+                        for part in parts {
+                            let part = part.trim();
+                            if let Some(value) = part
+                                .split_once('=')
+                                .filter(|(key, _)| key.trim().eq_ignore_ascii_case("charset"))
+                                .map(|(_, value)| value.trim().trim_matches('"').to_string())
+                            {
+                                if !value.is_empty() {
+                                    encoding = Some(value);
+                                }
+                            }
+                        }
+                        (if mime.is_empty() { None } else { Some(mime) }, encoding)
+                    }
+                    None => (None, None),
+                };
+                let expected_length = header("Content-Length")
+                    .and_then(|value| value.trim().parse::<i64>().ok())
+                    .filter(|length| *length >= 0)
+                    .unwrap_or(-1);
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlResponse(UrlResponseState {
                         url,
-                        mime_type: None,
-                        expected_length: -1,
-                        text_encoding: None,
+                        mime_type,
+                        expected_length,
+                        text_encoding,
                         suggested_filename: None,
                         http: true,
                         status_code,
@@ -51563,6 +51631,31 @@ impl FoundationRuntime {
                     entries,
                     mutable: false,
                 })))
+            }
+            "valueForHTTPHeaderField:" => {
+                let field = match a_opt_obj(args, 0) {
+                    Some(id) => self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSHTTPURLResponse valueForHTTPHeaderField: field must be an NSString",
+                        )
+                    })?,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSHTTPURLResponse valueForHTTPHeaderField: field must be an NSString",
+                        ));
+                    }
+                };
+                let state = self.response_state(receiver)?;
+                Ok(match state
+                    .header_fields
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(&field))
+                {
+                    Some((_, value)) => {
+                        FoundationValue::Object(self.alloc(FoundationObject::String(value.clone())))
+                    }
+                    None => FoundationValue::Null,
+                })
             }
             _ => Err(no_method("NSURLResponse", selector)),
         }
