@@ -521,6 +521,19 @@ enum FoundationObject {
         center: Option<ObjectId>,
         queued: Vec<(ObjectId, i64, Vec<String>)>,
     },
+    /// NSExtensionItem (gate widening 87). One extension
+    /// item in this guest process only: attributed title
+    /// and content text, attachments and userInfo are
+    /// real values held here. There is no extension host
+    /// or share-sheet service and none is faked, so no
+    /// item is ever vended by or delivered to a host;
+    /// items exist only when constructed in-process.
+    ExtensionItem {
+        attributed_title: Option<ObjectId>,
+        attributed_content_text: Option<ObjectId>,
+        attachments: Option<ObjectId>,
+        user_info: Option<ObjectId>,
+    },
     Timer(crate::wave1::TimerState),
     RunLoop(crate::wave1::RunLoopState),
     Operation(crate::wave1::OperationState),
@@ -1097,6 +1110,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMetadataQueryAttributeValueTuple" => "NSObject",
         "NSMetadataQuery" => "NSObject",
         "NSNotificationQueue" => "NSObject",
+        "NSExtensionItem" => "NSObject",
         "NSUnitConverterLinear" => "NSUnitConverter",
         "NSDimension" => "NSUnit",
         "NSArchiver" => "NSCoder",
@@ -1583,6 +1597,9 @@ impl FoundationRuntime {
             FoundationObject::NotificationCenter(_) => "NSNotificationCenter".to_string(),
             FoundationObject::NotificationQueue { .. } => {
                 "NSNotificationQueue".to_string()
+            }
+            FoundationObject::ExtensionItem { .. } => {
+                "NSExtensionItem".to_string()
             }
             FoundationObject::Timer(_) => "NSTimer".to_string(),
             FoundationObject::RunLoop(_) => "NSRunLoop".to_string(),
@@ -17327,6 +17344,43 @@ mod tests {
         let bad2 = rt.alloc_default("NSMetadataQueryAttributeValueTuple").unwrap();
         assert!(rt.send_message("NSMetadataQueryAttributeValueTuple", "initWithAttribute:value:count:", bad2,
             &[FoundationValue::Object(attr), FoundationValue::Null, FoundationValue::Int(-1)]).is_err());
+    }
+    #[test]
+    fn extension_item_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let item = rt.alloc_default("NSExtensionItem").unwrap();
+        let v = rt.send_message("NSExtensionItem", "init", item, &[]).unwrap();
+        assert_eq!(v.as_object(), Some(item));
+        for sel in ["attributedTitle", "attributedContentText", "attachments", "userInfo"] {
+            assert!(matches!(rt.send_message("NSExtensionItem", sel, item, &[]).unwrap(), FoundationValue::Null), "{sel}");
+        }
+        assert_eq!(rt.send_class_message("NSExtensionItem", "supportsSecureCoding", &[]).unwrap(), FoundationValue::Bool(true));
+        let title_text = rt.nsstring("Gate Title");
+        let title = rt.send_class_message("NSAttributedString", "attributedStringWithString:", &[FoundationValue::Object(title_text)]).unwrap().as_object().unwrap();
+        rt.send_message("NSExtensionItem", "setAttributedTitle:", item, &[FoundationValue::Object(title)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "attributedTitle", item, &[]).unwrap().as_object(), Some(title));
+        // Plain string is not an attributed string.
+        assert!(rt.send_message("NSExtensionItem", "setAttributedContentText:", item, &[FoundationValue::Object(title_text)]).is_err());
+        let provider = rt.alloc_default("NSItemProvider").unwrap();
+        let attachments = rt.alloc(FoundationObject::Array(vec![provider]));
+        rt.send_message("NSExtensionItem", "setAttachments:", item, &[FoundationValue::Object(attachments)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "attachments", item, &[]).unwrap().as_object(), Some(attachments));
+        let bad_attachments = rt.alloc(FoundationObject::Array(vec![title_text]));
+        assert!(rt.send_message("NSExtensionItem", "setAttachments:", item, &[FoundationValue::Object(bad_attachments)]).is_err());
+        let key = rt.nsstring("source");
+        let val = rt.nsstring("gate");
+        let info = rt.nsdictionary(&[(key, val)]).unwrap();
+        rt.send_message("NSExtensionItem", "setUserInfo:", item, &[FoundationValue::Object(info)]).unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "userInfo", item, &[]).unwrap().as_object(), Some(info));
+        assert!(rt.send_message("NSExtensionItem", "setUserInfo:", item, &[FoundationValue::Object(attachments)]).is_err());
+        // Copy carries the held values; nil clears.
+        let copy = rt.send_message("NSExtensionItem", "copy", item, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message("NSExtensionItem", "isEqual:", item, &[FoundationValue::Object(copy)]).unwrap(), FoundationValue::Bool(true));
+        rt.send_message("NSExtensionItem", "setAttributedTitle:", item, &[FoundationValue::Null]).unwrap();
+        assert!(matches!(rt.send_message("NSExtensionItem", "attributedTitle", item, &[]).unwrap(), FoundationValue::Null));
+        // Coder must be a real NSCoder.
+        assert!(rt.send_message("NSExtensionItem", "initWithCoder:", item, &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message("NSExtensionItem", "initWithCoder:", item, &[FoundationValue::Object(title_text)]).is_err());
     }
     #[test]
     fn notification_queue_posts_coalesces_and_dequeues() {

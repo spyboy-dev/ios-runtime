@@ -1313,6 +1313,7 @@ fn static_superclass(name: &str) -> Option<&'static str> {
         "NSMetadataQueryAttributeValueTuple" => "NSObject",
         "NSMetadataQuery" => "NSObject",
         "NSNotificationQueue" => "NSObject",
+        "NSExtensionItem" => "NSObject",
         "NSJSONSerialization" => "NSObject",
         "NSURLSession" => "NSObject",
         "NSURLSessionConfiguration" => "NSObject",

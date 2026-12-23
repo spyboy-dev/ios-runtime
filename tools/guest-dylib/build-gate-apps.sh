@@ -151,6 +151,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_METACLASS_$_NSMetadataItem, "
          "_OBJC_CLASS_$_NSNotificationQueue, "
          "_OBJC_METACLASS_$_NSNotificationQueue, "
+         "_OBJC_CLASS_$_NSExtensionItem, "
+         "_OBJC_METACLASS_$_NSExtensionItem, "
          "_OBJC_CLASS_$_NSMetadataQuery, "
          "_OBJC_METACLASS_$_NSMetadataQuery, "
          "_OBJC_CLASS_$_NSSortDescriptor, "
@@ -316,3 +318,4 @@ build_one metadataquery GateMetadataQueryApp com.example.gate.metadataquery
 build_one metadataitem GateMetadataItemApp com.example.gate.metadataitem
 build_one metadatagroup GateMetadataGroupApp com.example.gate.metadatagroup
 build_one notifyqueue GateNotifyQueueApp com.example.gate.notifyqueue
+build_one extensionitem GateExtensionItemApp com.example.gate.extensionitem

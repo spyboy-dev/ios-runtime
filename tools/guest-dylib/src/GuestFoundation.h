@@ -2701,6 +2701,34 @@ enum {
     coalesceMask:(NSNotificationCoalescing)coalesceMask;
 @end
 
+// NSExtensionItem: one extension item in this guest
+// process only. Attributed title/content text,
+// attachments and userInfo are real values held here;
+// nil clears a property. Wrong types (plain string
+// title, non-NSItemProvider attachments, non-dictionary
+// userInfo, non-NSCoder coder) raise
+// NSInvalidArgumentException. There is no extension
+// host or share-sheet service here and none is faked,
+// so items are only constructed in-process and never
+// delivered to a host.
+@class NSAttributedString;
+@class NSItemProvider;
+@class NSCoder;
+@interface NSExtensionItem : NSObject
++ (BOOL)supportsSecureCoding;
+- (instancetype)initWithCoder:(NSCoder *)coder;
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (NSAttributedString *)attributedTitle;
+- (void)setAttributedTitle:(NSAttributedString *)title;
+- (NSAttributedString *)attributedContentText;
+- (void)setAttributedContentText:
+    (NSAttributedString *)contentText;
+- (NSArray *)attachments;
+- (void)setAttachments:(NSArray *)attachments;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+@end
+
 @interface NSError : NSObject {
     NSString *_domain;
     NSInteger _code;

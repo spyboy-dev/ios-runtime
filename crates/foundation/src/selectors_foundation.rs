@@ -3411,6 +3411,7 @@ impl FoundationRuntime {
             | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
             | "NSNotificationQueue"
+            | "NSExtensionItem"
         ) {
             return None;
         }
@@ -3484,6 +3485,7 @@ impl FoundationRuntime {
             | "NSMetadataQueryAttributeValueTuple"
             | "NSMetadataQuery"
             | "NSNotificationQueue"
+            | "NSExtensionItem"
         ) {
             return None;
         }

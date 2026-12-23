@@ -3221,6 +3221,25 @@ fn service_classes() -> Vec<ObjCClass> {
             ("dequeueNotificationsMatching:coalesceMask:", "v@:@Q"),
             ("description", "@@:"),
         ]),
+        cls("NSExtensionItem", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("encodeWithCoder:", "v@:@"),
+            ("supportsSecureCoding", "c@:"),
+            ("attributedTitle", "@@:"),
+            ("setAttributedTitle:", "v@:@"),
+            ("attributedContentText", "@@:"),
+            ("setAttributedContentText:", "v@:@"),
+            ("attachments", "@@:"),
+            ("setAttachments:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
+        ]),
         cls("NSTimer", &[
             ("timerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
             ("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", "@@:d@:@c"),
@@ -21583,6 +21602,12 @@ impl FoundationRuntime {
                 center: None,
                 queued: Vec::new(),
             },
+            "NSExtensionItem" => FoundationObject::ExtensionItem {
+                attributed_title: None,
+                attributed_content_text: None,
+                attachments: None,
+                user_info: None,
+            },
             "NSNotification" => FoundationObject::Notification {
                 name: String::new(),
                 object: None,
@@ -22011,6 +22036,9 @@ impl FoundationRuntime {
             "NSNotificationQueue" => {
                 self.notification_queue_send(selector, receiver, args)
             }
+            "NSExtensionItem" => {
+                self.extension_item_send(selector, receiver, args)
+            }
             "NSTimer" => self.timer_send(selector, receiver, args),
             "NSRunLoop" => self.runloop_send(selector, receiver, args),
             "NSOperation" => self.operation_send(selector, receiver, args),
@@ -22237,6 +22265,10 @@ impl FoundationRuntime {
                     "notificationCenter",
                     FoundationObject::NotificationCenter(NotificationCenterState::default()),
                 ))),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSExtensionItem" => match selector {
+                "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
                 _ => Err(no_method(class, selector)),
             },
             "NSNotificationQueue" => match selector {
@@ -47679,6 +47711,230 @@ impl FoundationRuntime {
                 }
             }
             _ => 0,
+        }
+    }
+
+    // --- NSExtensionItem ---
+    // Gate widening 87. Single guest process only: the
+    // attributed title/content text, attachments and
+    // userInfo are real values held here, but there is
+    // no extension host or share-sheet service and none
+    // is faked, so items are only ever constructed
+    // in-process and never delivered to a host. Nil
+    // clears a property; wrong types raise
+    // NSInvalidArgumentException.
+    fn extension_item_is_a(&self, id: ObjectId, want: &str) -> bool {
+        let mut current = match self.class_name_of(id) {
+            Ok(name) => name,
+            Err(_) => return false,
+        };
+        loop {
+            if current == want {
+                return true;
+            }
+            match foundation_superclass(&current) {
+                Some(parent) => current = parent.to_string(),
+                None => return false,
+            }
+        }
+    }
+
+    fn extension_item_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        let (title, content, attachments, user_info) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::ExtensionItem {
+                    attributed_title,
+                    attributed_content_text,
+                    attachments,
+                    user_info,
+                }) => (
+                    *attributed_title,
+                    *attributed_content_text,
+                    *attachments,
+                    *user_info,
+                ),
+                _ => return Err(missing("NSExtensionItem")),
+            };
+        let store = |rt: &mut Self,
+                     title: Option<ObjectId>,
+                     content: Option<ObjectId>,
+                     attachments: Option<ObjectId>,
+                     user_info: Option<ObjectId>| {
+            if let Some(FoundationObject::ExtensionItem {
+                attributed_title,
+                attributed_content_text,
+                attachments: held_attachments,
+                user_info: held_user_info,
+            }) = rt.objects.get_mut(&receiver)
+            {
+                *attributed_title = title;
+                *attributed_content_text = content;
+                *held_attachments = attachments;
+                *held_user_info = user_info;
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, None, None, None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                // No host archive exists here; a real coder
+                // is required and the item starts empty.
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("initWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "initWithCoder: requires an NSCoder",
+                    ));
+                }
+                store(self, None, None, None, None);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "encodeWithCoder:" => {
+                let coder = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid("encodeWithCoder: requires a coder")
+                })?;
+                if !self.extension_item_is_a(coder, "NSCoder") {
+                    return Err(provider_invalid(
+                        "encodeWithCoder: requires an NSCoder",
+                    ));
+                }
+                self.encode_object_into(coder, receiver)?;
+                Ok(FoundationValue::Void)
+            }
+            "supportsSecureCoding" => Ok(FoundationValue::Bool(true)),
+            "attributedTitle" => Ok(match title {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "attributedContentText" => Ok(match content {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "attachments" => Ok(match attachments {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "userInfo" => Ok(match user_info {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Null,
+            }),
+            "setAttributedTitle:" | "setAttributedContentText:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    if !self.extension_item_is_a(id, "NSAttributedString") {
+                        return Err(provider_invalid(&format!(
+                            "{selector} requires an NSAttributedString"
+                        )));
+                    }
+                }
+                if selector == "setAttributedTitle:" {
+                    store(self, value, content, attachments, user_info);
+                } else {
+                    store(self, title, value, attachments, user_info);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "setAttachments:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    let items = match self.objects.get(&id) {
+                        Some(FoundationObject::Array(items))
+                        | Some(FoundationObject::MutableArray(items)) => {
+                            items.clone()
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "setAttachments: requires an NSArray",
+                            ))
+                        }
+                    };
+                    for item in items {
+                        if !self.extension_item_is_a(item, "NSItemProvider") {
+                            return Err(provider_invalid(
+                                "setAttachments: requires NSItemProvider attachments",
+                            ));
+                        }
+                    }
+                }
+                store(self, title, content, value, user_info);
+                Ok(FoundationValue::Void)
+            }
+            "setUserInfo:" => {
+                let value = a_opt_obj(args, 0);
+                if let Some(id) = value {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Dictionary { .. })
+                    ) {
+                        return Err(provider_invalid(
+                            "setUserInfo: requires an NSDictionary",
+                        ));
+                    }
+                }
+                store(self, title, content, attachments, value);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) if other == receiver => true,
+                    Some(other) => match self.objects.get(&other) {
+                        Some(FoundationObject::ExtensionItem {
+                            attributed_title,
+                            attributed_content_text,
+                            attachments: other_attachments,
+                            user_info: other_user_info,
+                        }) => {
+                            title == *attributed_title
+                                && content == *attributed_content_text
+                                && attachments == *other_attachments
+                                && user_info == *other_user_info
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for part in [title, content, attachments, user_info] {
+                    hash ^= part.map(|id| id.0).unwrap_or(0);
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::ExtensionItem {
+                    attributed_title: title,
+                    attributed_content_text: content,
+                    attachments,
+                    user_info,
+                }),
+            )),
+            "description" => {
+                let count = match attachments {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Array(items))
+                        | Some(FoundationObject::MutableArray(items)) => {
+                            items.len()
+                        }
+                        _ => 0,
+                    },
+                    None => 0,
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSExtensionItem: {count} attachments>"
+                ))))
+            }
+            _ => Err(no_method("NSExtensionItem", selector)),
         }
     }
 
