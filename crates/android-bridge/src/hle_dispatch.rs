@@ -2090,8 +2090,27 @@ pub(crate) fn dispatch_call(
                 };
                 (text, attrs)
             };
+            // At init, dump the argument object's isa name
+            // and first words: names the exact string
+            // layout (SwiftString inline vs CFString
+            // pointer) if decoding still yields empty.
+            let arg_probe = if call.selector.starts_with("initWithString") {
+                let isa = core.read_u64(sub_addr).unwrap_or(0) & !7;
+                let name = core
+                    .name_from_class_struct(isa)
+                    .unwrap_or_default();
+                format!(
+                    " x2cls={name} x2w=[{:#x},{:#x},{:#x},{:#x}]",
+                    core.read_u64(sub_addr + 8).unwrap_or(0),
+                    core.read_u64(sub_addr + 16).unwrap_or(0),
+                    core.read_u64(sub_addr + 24).unwrap_or(0),
+                    core.read_u64(sub_addr + 32).unwrap_or(0)
+                )
+            } else {
+                String::new()
+            };
             tap_diag(format!(
-                "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?} attrs=[{attrs}]",
+                "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?} attrs=[{attrs}]{arg_probe}",
                 call.class,
                 call.selector,
                 call.object_addr,
@@ -4087,6 +4106,52 @@ fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
         n.contains("SwiftString") || n.contains("NSCFString")
     });
     let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
+    // Heap __NSCFString uses the CFString layout, not the
+    // __SwiftString inline layout: isa, flags, cstr pointer,
+    // length. Reading length at +16 gets the cstr pointer,
+    // which fails the bound below and drops the string
+    // entirely (v0.237.0 tester: the Button label
+    // NSMutableAttributedString initWithString:attributes:
+    // argument decoded empty while the five plain-Text
+    // __SwiftString arguments decoded, so the label
+    // attributed string stayed empty and never drew).
+    // cf_string_value only covers constant strings whose
+    // isa is the registered cfstring isa.
+    let cf_layout = ro_name
+        .as_deref()
+        .is_some_and(|n| n.contains("NSCFString"))
+        || (cfinfo & 0x7c0) == 0x7c0;
+    if cf_layout {
+        let cstr = core.read_u64(addr + 16).unwrap_or(0);
+        let len = core.read_u64(addr + 24).unwrap_or(0) as usize;
+        if cstr != 0 && len <= (1 << 20) {
+            // Flags bit 4 (kCFStringIsUnicode): UTF-16
+            // code units; otherwise bytes. Len counts
+            // characters in both forms.
+            let value = if cfinfo & 0x10 != 0 {
+                core.read_bytes(cstr, len * 2).ok().and_then(|bytes| {
+                    let units: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                        .collect();
+                    String::from_utf16(&units).ok()
+                })
+            } else {
+                core.read_bytes(cstr, len)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            };
+            if value.is_some() {
+                return value;
+            }
+        }
+        if ro_name
+            .as_deref()
+            .is_some_and(|n| n.contains("NSCFString"))
+        {
+            return None;
+        }
+    }
     let length = core.read_u64(addr + 16).unwrap_or(0) as usize;
     if length > (1 << 20) {
         return None;
