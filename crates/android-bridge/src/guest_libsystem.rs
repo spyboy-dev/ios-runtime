@@ -2163,7 +2163,18 @@ pub mod libsys_fn {
     pub const FLS: u32 = 1480;
     pub const FLSL: u32 = 1481;
     pub const FLSLL: u32 = 1482;
-    pub const LAST: u32 = 1482;
+    // minherit past find-first/last-set so no existing
+    // index moves: it had no symbol alias and answered
+    // ENOSYS, while vm_inherit already takes the same
+    // inheritance values (VM_INHERIT_SHARE..DONATE_COPY
+    // 0..=3, over that EINVAL). Range shape is the
+    // madvise one (aligned, nonzero, no wrap EINVAL,
+    // every page mapped ENOMEM). Inheritance only
+    // matters at fork, which this guest does not do,
+    // so a validated call is complete (the vm_inherit
+    // rule, stated plainly).
+    pub const MINHERIT: u32 = 1483;
+    pub const LAST: u32 = 1483;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2321,6 +2332,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_munlockall" => f::MUNLOCKALL,
         "_madvise" => f::MADVISE,
         "_mincore" => f::MINCORE,
+        "_minherit" => f::MINHERIT,
         "_getenv" => f::GETENV,
         "_setenv" => f::SETENV,
         "_unsetenv" => f::UNSETENV,
@@ -4682,6 +4694,29 @@ impl LibSysState {
             page += guest_memory::PAGE_SIZE;
         }
         // No pager: advice validated, nothing paged.
+        Ok(())
+    }
+
+    fn guest_minherit(
+        &self,
+        core: &BridgeCore,
+        addr: u64,
+        len: u64,
+        inherit: u32,
+    ) -> Result<(), i32> {
+        if inherit > 3 {
+            return Err(EINVAL);
+        }
+        let end = Self::check_lock_range(addr, len)?;
+        let mut page = addr;
+        while page < end {
+            if !self.guest_page_mapped(core, page) {
+                return Err(ENOMEM);
+            }
+            page += guest_memory::PAGE_SIZE;
+        }
+        // No fork here: inheritance validated, nothing
+        // inherited (the vm_inherit rule).
         Ok(())
     }
 
@@ -11090,14 +11125,19 @@ pub fn call_libsys_fn(
                 Err(errno) => fail(core, &mut state, gate, errno),
             }
         }
-        f::MADVISE | f::MINCORE => {
+        f::MADVISE | f::MINCORE | f::MINHERIT => {
             // madvise(addr, len, advice);
-            // mincore(addr, len, vec).
+            // mincore(addr, len, vec);
+            // minherit(addr, len, inherit).
             let mut state = cell.borrow_mut();
-            let result = if index == f::MADVISE {
-                state.libsys.guest_madvise(core, x[0], x[1], x[2] as u32)
-            } else {
-                state.libsys.guest_mincore(core, x[0], x[1], x[2])
+            let result = match index {
+                f::MADVISE => state
+                    .libsys
+                    .guest_madvise(core, x[0], x[1], x[2] as u32),
+                f::MINHERIT => state
+                    .libsys
+                    .guest_minherit(core, x[0], x[1], x[2] as u32),
+                _ => state.libsys.guest_mincore(core, x[0], x[1], x[2]),
             };
             match result {
                 Ok(()) => ret(gate, 0),
@@ -31633,7 +31673,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -31683,7 +31723,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31759,7 +31799,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31839,7 +31879,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31924,7 +31964,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -31981,7 +32021,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32025,7 +32065,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FLSLL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
@@ -32057,5 +32097,58 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::FLSL, one(1 << 40)), 41);
         assert_eq!(call(&mut core, libsys_fn::FLSLL, one(1 << 63)), 64);
         assert_eq!(call(&mut core, libsys_fn::FLS, one(1 << 40)), 0);
+    }
+
+    #[test]
+    fn minherit_family_symbols_and_guest_round_trip() {
+        assert_eq!(libsys_fn_for_symbol("_minherit"),
+                   Some(libsys_fn::MINHERIT));
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::MINHERIT));
+        assert_eq!(libsys_fn::LAST, libsys_fn::MINHERIT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let addr = call(&mut core, libsys_fn::MMAP,
+                        [0, 8192, 1 | 2, 0x0002 | 0x1000, u64::MAX,
+                         0, 0, 0, 0]);
+        assert_ne!(addr, u64::MAX);
+        // Every defined inheritance 0..=3 accepted on a
+        // live range, partial page len included.
+        for inherit in [0u64, 1, 2, 3] {
+            assert_eq!(call(&mut core, libsys_fn::MINHERIT,
+                            [addr, 8192, inherit, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, libsys_fn::MINHERIT,
+                        [addr, 1, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // Over the band (incl. -1 as int), misaligned,
+        // zero len, wrapping range: EINVAL.
+        for (a, l, inherit) in [(addr, 8192, 4),
+                                (addr, 8192, u64::MAX),
+                                (addr + 1, 4096, 0),
+                                (addr, 0, 0),
+                                (0xffff_ffff_ffff_f000, 8192, 0)] {
+            assert_eq!(call(&mut core, libsys_fn::MINHERIT,
+                            [a, l, inherit, 0, 0, 0, 0, 0, 0]),
+                       u64::MAX);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // After munmap the range is ENOMEM (madvise rule).
+        assert_eq!(call(&mut core, libsys_fn::MUNMAP,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MINHERIT,
+                        [addr, 8192, 0, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
     }
 }
