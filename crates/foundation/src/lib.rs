@@ -17954,6 +17954,133 @@ mod tests {
         }
     }
     #[test]
+    fn session_task_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLSessionTask";
+        let ov = FoundationValue::Object;
+        // Plain init: suspended, no request, response
+        // or error, zero counts, unknown expected,
+        // priority 0.5, no description or begin date.
+        let task = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", task, &[]).unwrap();
+        for selector in ["originalRequest", "currentRequest",
+            "response", "error", "taskDescription",
+            "earliestBeginDate"] {
+            assert_eq!(rt.send_message(cls, selector, task, &[])
+                .unwrap(), FoundationValue::Null, "{selector}");
+        }
+        assert_eq!(rt.send_message(cls, "taskIdentifier",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        assert_eq!(rt.send_message(cls, "countOfBytesSent",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "countOfBytesReceived",
+            task, &[]).unwrap(), FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "countOfBytesExpectedToSend", task, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls,
+            "countOfBytesExpectedToReceive", task, &[]).unwrap(),
+            FoundationValue::Int(-1));
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.5));
+        assert!(rt.send_message(cls, "progress", task, &[])
+            .unwrap().as_object().is_some());
+        // Setters hold real values; nil clears.
+        let label = rt.nsstring("gate-106");
+        rt.send_message(cls, "setTaskDescription:", task,
+            &[ov(label)]).unwrap();
+        let held = rt.send_message(cls, "taskDescription",
+            task, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(held).unwrap(), "gate-106");
+        rt.send_message(cls, "setPriority:", task,
+            &[FoundationValue::Double(0.25)]).unwrap();
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.25));
+        let date = rt.nsdate(1700000000.0);
+        rt.send_message(cls, "setEarliestBeginDate:", task,
+            &[ov(date)]).unwrap();
+        assert!(rt.send_message(cls, "earliestBeginDate",
+            task, &[]).unwrap().as_object().is_some());
+        rt.send_message(cls, "setTaskDescription:", task,
+            &[FoundationValue::Null]).unwrap();
+        rt.send_message(cls, "setEarliestBeginDate:", task,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "taskDescription",
+            task, &[]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "earliestBeginDate",
+            task, &[]).unwrap(), FoundationValue::Null);
+        // Resume and suspend move state; cancel
+        // completes with an error.
+        rt.send_message(cls, "resume", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls, "suspend", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        // Invalid values raise, nothing coerced.
+        let not_string = rt.alloc_default("NSURLRequest").unwrap();
+        for (selector, arg) in [
+            ("setTaskDescription:", ov(not_string)),
+            ("setPriority:", FoundationValue::Double(-0.1)),
+            ("setPriority:", FoundationValue::Double(1.1)),
+            ("setPriority:", FoundationValue::Double(f64::NAN)),
+            ("setEarliestBeginDate:", ov(not_string)),
+            ("setMaximumMessageSize:", FoundationValue::Int(-1)),
+        ] {
+            assert!(rt.send_message(cls, selector, task,
+                &[arg]).is_err(), "{selector} must raise");
+        }
+        assert!(rt.send_message(cls,
+            "cancelWithCloseCode:reason:", task,
+            &[FoundationValue::Int(999),
+              FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "cancelWithCloseCode:reason:", task,
+            &[FoundationValue::Int(1000),
+              ov(not_string)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendMessage:completionHandler:", task,
+            &[ov(not_string),
+              FoundationValue::GuestAddr(0)]).is_err());
+        assert!(rt.send_message(cls,
+            "sendMessage:completionHandler:", task,
+            &[FoundationValue::Null,
+              FoundationValue::GuestAddr(0)]).is_err());
+        // Failed setters held nothing new.
+        assert_eq!(rt.send_message(cls, "priority", task, &[])
+            .unwrap(), FoundationValue::Double(0.25));
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(1));
+        // Identity equality and hash; description
+        // names the concrete class and identifier.
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[ov(task)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[ov(other)]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", task,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", task, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            task, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(value).unwrap();
+        assert!(desc.contains("NSURLSessionDataTask"));
+        assert!(desc.contains("taskIdentifier: 0"));
+        assert!(desc.contains("state: 1"));
+        // Cancel completes the task with an error.
+        rt.send_message(cls, "cancel", task, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "state", task, &[])
+            .unwrap(), FoundationValue::Int(3));
+        assert!(rt.send_message(cls, "error", task, &[])
+            .unwrap().as_object().is_some());
+    }
+    #[test]
     fn session_configuration_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLSessionConfiguration";

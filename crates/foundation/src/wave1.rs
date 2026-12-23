@@ -5326,6 +5326,10 @@ fn network_classes() -> Vec<ObjCClass> {
             ("resume", "v@:"),
             ("suspend", "v@:"),
             ("cancel", "v@:"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSURLSessionDataTask", &[]),
         cls("NSURLSessionDownloadTask", &[
@@ -52477,8 +52481,41 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 106. Task identifier, request,
+        // response, error, state, byte counts,
+        // description, priority, earliest begin date,
+        // progress and delegate are real values held
+        // in-process, recorded by the session; plain
+        // init holds a suspended task with no request,
+        // response or error, zero counts sent and
+        // received, unknown expected counts, priority
+        // 0.5 and no description or begin date. A
+        // non-string task description, a priority
+        // outside 0.0-1.0 or NaN, a non-NSDate begin
+        // date, a negative maximum message size, a
+        // close code outside 1000-4999, a non-NSData
+        // close reason, or a nil or
+        // non-NSURLSessionWebSocketMessage message
+        // raises NSInvalidArgumentException; nothing
+        // is coerced. Nil description, begin date and
+        // close reason are held as none. Equality and
+        // hash are by identity; there is no copy.
         let state = self.task_state(receiver)?;
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(&format!(
+                "<{}: {:#x}> {{ taskIdentifier: {}, state: {} }}",
+                state.class_name(),
+                receiver.0,
+                state.task_id,
+                state.state,
+            )))),
             "taskIdentifier" => Ok(FoundationValue::Int(state.task_id as i64)),
             "originalRequest" | "currentRequest" => Ok(match state.request {
                 Some(id) => FoundationValue::Object(id),
@@ -52501,9 +52538,14 @@ impl FoundationRuntime {
             }
             "taskDescription" => Ok(opt_string_value(self, state.description)),
             "setTaskDescription:" => {
-                let description = a_opt_obj(args, 0)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                let description = match a_opt_obj(args, 0) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLSessionTask taskDescription must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -52514,6 +52556,11 @@ impl FoundationRuntime {
             "priority" => Ok(FoundationValue::Double(state.priority)),
             "setPriority:" => {
                 let priority = a_dbl(args, 0, selector)?;
+                if !(0.0..=1.0).contains(&priority) {
+                    return Err(provider_invalid(
+                        "NSURLSessionTask priority must be between 0.0 and 1.0",
+                    ));
+                }
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -52526,9 +52573,22 @@ impl FoundationRuntime {
                 None => FoundationValue::Null,
             }),
             "setEarliestBeginDate:" => {
-                let date = a_opt_obj(args, 0)
-                    .map(|id| self.date_value(id))
-                    .transpose()?;
+                let date = match a_opt_obj(args, 0) {
+                    Some(id) => {
+                        let value = self.date_value(id).map_err(|_| {
+                            provider_invalid(
+                                "NSURLSessionTask earliestBeginDate must be an NSDate",
+                            )
+                        })?;
+                        if !value.is_finite() {
+                            return Err(provider_invalid(
+                                "NSURLSessionTask earliestBeginDate must be an NSDate",
+                            ));
+                        }
+                        Some(value)
+                    }
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -52640,6 +52700,11 @@ impl FoundationRuntime {
             "maximumMessageSize" => Ok(FoundationValue::Int(state.maximum_message_size)),
             "setMaximumMessageSize:" => {
                 let size = a_int(args, 0, selector)?;
+                if size < 0 {
+                    return Err(provider_invalid(
+                        "NSURLSessionWebSocketTask maximumMessageSize must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
@@ -52648,6 +52713,17 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "sendMessage:completionHandler:" => {
+                match a_opt_obj(args, 0) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::WebSocketMessage { .. })
+                    ) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLSessionWebSocketTask message must be an NSURLSessionWebSocketMessage",
+                        ))
+                    }
+                }
                 let block = a_addr(args, 1);
                 let error = self.alloc(FoundationObject::Error {
                     domain: "NSURLErrorDomain".to_string(),
@@ -52680,7 +52756,24 @@ impl FoundationRuntime {
             }
             "cancelWithCloseCode:reason:" => {
                 let code = a_int(args, 0, selector)?;
-                let reason = a_opt_obj(args, 1);
+                if !(1000..=4999).contains(&code) {
+                    return Err(provider_invalid(
+                        "NSURLSessionWebSocketTask close code is out of range",
+                    ));
+                }
+                let reason = match a_opt_obj(args, 1) {
+                    Some(id) if matches!(
+                        self.objects.get(&id),
+                        Some(FoundationObject::Data(_))
+                            | Some(FoundationObject::MutableData(_))
+                    ) => Some(id),
+                    Some(_) => {
+                        return Err(provider_invalid(
+                            "NSURLSessionWebSocketTask close reason must be NSData",
+                        ))
+                    }
+                    None => None,
+                };
                 if let Some(FoundationObject::UrlSessionTask(state)) =
                     self.objects.get_mut(&receiver)
                 {
