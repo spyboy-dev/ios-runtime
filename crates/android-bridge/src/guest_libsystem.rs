@@ -2451,7 +2451,26 @@ pub mod libsys_fn {
     pub const REGEXEC: u32 = 1544;
     pub const REGFREE: u32 = 1545;
     pub const REGERROR: u32 = 1546;
-    pub const LAST: u32 = 1546;
+    // scandir/alphasort past regerror so no existing
+    // index moves: neither had a symbol alias and
+    // both answered ENOSYS. scandir reads the guest
+    // sandbox/system view like opendir (dot entries
+    // included, BSD dirent layout d_name at 21),
+    // heap-allocates each dirent plus the pointer
+    // vector so the guest frees them with free(),
+    // and honours select/compar guest callbacks via
+    // call_guest_fn with no state borrow held (the
+    // qsort mechanism; a compar of alphasort's own
+    // stub re-enters here). alphasort byte-compares
+    // the d_name of two struct dirent ** in the
+    // fixed C locale. Limits: NULL namelist still
+    // scans and answers the count but leaks the
+    // blocks (no vector is handed back), and a
+    // failing callback propagates as a bridge error
+    // like qsort, not a -1 return.
+    pub const SCANDIR: u32 = 1547;
+    pub const ALPHASORT: u32 = 1548;
+    pub const LAST: u32 = 1548;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2622,6 +2641,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_regexec" => f::REGEXEC,
         "_regfree" => f::REGFREE,
         "_regerror" => f::REGERROR,
+        "_scandir" => f::SCANDIR,
+        "_alphasort" => f::ALPHASORT,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -14254,6 +14275,186 @@ pub fn call_libsys_fn(
                 put_bytes(core, x[2] + copy as u64, &[0]);
             }
             ret(gate, text.len() as u64 + 1);
+        }
+        f::SCANDIR => {
+            // scandir(dirname, namelist, select,
+            // compar): count or -1 with errno.
+            let path = read_cstr_lossy(core, x[0]);
+            let host = {
+                let mut state = cell.borrow_mut();
+                match state
+                    .libsys
+                    .resolve_path_checked(&path, true)
+                {
+                    Ok((host, _)) => host,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                }
+            };
+            let read = match std::fs::read_dir(&host) {
+                Ok(read) => read,
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, errno_of(&e));
+                    return Ok(());
+                }
+            };
+            let mut entries: Vec<(String, u8)> =
+                vec![(".".to_string(), 4), ("..".to_string(), 4)];
+            for entry in read.flatten() {
+                let name =
+                    entry.file_name().to_string_lossy().to_string();
+                let dtype = match entry.file_type() {
+                    Ok(t) if t.is_dir() => 4,
+                    Ok(t) if t.is_symlink() => 10,
+                    Ok(t) if t.is_file() => 8,
+                    _ => 0,
+                };
+                entries.push((name, dtype));
+            }
+            // One heap dirent block per entry, BSD
+            // layout identical to readdir's.
+            let mut blocks: Vec<u64> = Vec::new();
+            let mut oom = false;
+            for (index, (name, dtype)) in
+                entries.iter().enumerate()
+            {
+                let addr = cell
+                    .borrow_mut()
+                    .libsys
+                    .heap_alloc(core, 1048, 8);
+                if addr == 0 {
+                    oom = true;
+                    break;
+                }
+                let mut b = vec![0u8; 1048];
+                let ino = name.bytes().fold(
+                    0xcbf29ce484222325u64,
+                    |h, c| {
+                        (h ^ c as u64)
+                            .wrapping_mul(0x100000001b3)
+                    },
+                );
+                b[0..8].copy_from_slice(&ino.to_le_bytes());
+                b[8..16]
+                    .copy_from_slice(&(index as u64).to_le_bytes());
+                b[16..18].copy_from_slice(&1048u16.to_le_bytes());
+                b[18..20].copy_from_slice(
+                    &(name.len() as u16).to_le_bytes(),
+                );
+                b[20] = *dtype;
+                let name_bytes = name.as_bytes();
+                let n = name_bytes.len().min(1023);
+                b[21..21 + n].copy_from_slice(&name_bytes[..n]);
+                put_bytes(core, addr, &b);
+                blocks.push(addr);
+            }
+            if oom {
+                let mut state = cell.borrow_mut();
+                for addr in blocks {
+                    state.libsys.heap_free_block(addr);
+                }
+                fail(core, &mut state, gate, ENOMEM);
+                return Ok(());
+            }
+            // select filter: guest callback, no state
+            // borrow held across the call.
+            if x[2] != 0 {
+                let mut kept: Vec<u64> = Vec::new();
+                for addr in blocks {
+                    if core.call_guest_fn(x[2], &[addr], &[])? != 0
+                    {
+                        kept.push(addr);
+                    } else {
+                        cell.borrow_mut()
+                            .libsys
+                            .heap_free_block(addr);
+                    }
+                }
+                blocks = kept;
+            }
+            // compar sort over struct dirent ** slots,
+            // same shape as qsort's callback sort.
+            if x[3] != 0 && blocks.len() > 1 {
+                let slots = core.data_alloc(16, 8);
+                let mut failure: Option<BridgeError> = None;
+                blocks.sort_by(|&a, &b| {
+                    if failure.is_some() {
+                        return std::cmp::Ordering::Equal;
+                    }
+                    put_bytes(core, slots, &a.to_le_bytes());
+                    put_bytes(
+                        core,
+                        slots + 8,
+                        &b.to_le_bytes(),
+                    );
+                    match core
+                        .call_guest_fn(x[3], &[slots, slots + 8], &[])
+                    {
+                        Ok(v) => (v as i64).cmp(&0),
+                        Err(e) => {
+                            failure = Some(e);
+                            std::cmp::Ordering::Equal
+                        }
+                    }
+                });
+                if let Some(e) = failure {
+                    return Err(e);
+                }
+            }
+            let count = blocks.len();
+            if x[1] != 0 {
+                let vector = cell.borrow_mut().libsys.heap_alloc(
+                    core,
+                    8 * (count as u64 + 1),
+                    8,
+                );
+                if vector == 0 {
+                    let mut state = cell.borrow_mut();
+                    for addr in blocks {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    fail(core, &mut state, gate, ENOMEM);
+                    return Ok(());
+                }
+                for (k, addr) in blocks.iter().enumerate() {
+                    put_bytes(
+                        core,
+                        vector + 8 * k as u64,
+                        &addr.to_le_bytes(),
+                    );
+                }
+                put_bytes(
+                    core,
+                    vector + 8 * count as u64,
+                    &0u64.to_le_bytes(),
+                );
+                put_bytes(core, x[1], &vector.to_le_bytes());
+            }
+            ret_i64(gate, count as i64);
+        }
+        f::ALPHASORT => {
+            // alphasort(a, b): a and b are struct
+            // dirent **; byte-compare d_name (C locale).
+            let name_of = |slot: u64| -> Vec<u8> {
+                let dirent = core.read_u64(slot).unwrap_or(0);
+                if dirent == 0 {
+                    Vec::new()
+                } else {
+                    read_cstr_bytes(core, dirent + 21, 1024)
+                }
+            };
+            let ord = name_of(x[0]).cmp(&name_of(x[1]));
+            ret_i64(
+                gate,
+                match ord {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                },
+            );
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -36894,7 +37095,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REGERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ALPHASORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -37071,6 +37272,106 @@ mod tests {
         call(&mut core, libsys_fn::REGFREE,
              [preg, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(exec(&mut core, &mut call, "a", 0), 2);
+    }
+
+    #[test]
+    fn scandir_alphasort_guest_round_trip() {
+        for (name, index) in [
+            ("_scandir", libsys_fn::SCANDIR),
+            ("_alphasort", libsys_fn::ALPHASORT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::ALPHASORT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-scandir-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for name in ["b.txt", "a.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        // NULL select/compar: every entry incl. dots,
+        // readdir order, NULL-terminated vector.
+        let namelist = core.data_alloc(8, 8);
+        let dir = write_cstr(&mut core, ".");
+        let count = call(&mut core, libsys_fn::SCANDIR,
+                         [dir, namelist, 0, 0, 0, 0, 0, 0, 0]) as i64;
+        assert_eq!(count, 5);
+        let vector = core.read_u64(namelist).unwrap();
+        assert_ne!(vector, 0);
+        assert_eq!(core.read_u64(vector + 8 * 5).unwrap(), 0);
+        let mut names: Vec<String> = Vec::new();
+        let mut by_name: std::collections::HashMap<String, u64> =
+            Default::default();
+        for k in 0..5u64 {
+            let dirent = core.read_u64(vector + 8 * k).unwrap();
+            let name = String::from_utf8_lossy(
+                &read_cstr_bytes(&core, dirent + 21, 1024),
+            )
+            .to_string();
+            // d_namlen at 18, d_reclen 1048 at 16.
+            let namlen = u16::from_le_bytes(
+                core.read_bytes(dirent + 18, 2).unwrap().try_into().unwrap(),
+            );
+            assert_eq!(namlen as usize, name.len());
+            by_name.insert(name.clone(), dirent);
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(names, [".", "..", "a.txt", "b.txt", "sub"]);
+        // d_type at 20: DT_DIR 4, DT_REG 8.
+        assert_eq!(core.read_bytes(by_name["sub"] + 20, 1).unwrap()[0], 4);
+        assert_eq!(core.read_bytes(by_name["a.txt"] + 20, 1).unwrap()[0], 8);
+        // alphasort over struct dirent ** slots.
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, by_name["a.txt"]);
+        core.write_u64(slots + 8, by_name["b.txt"]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots, slots + 8, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots + 8, slots, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots, slots, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        // Guest frees every block plus the vector.
+        for k in 0..5u64 {
+            let dirent = core.read_u64(vector + 8 * k).unwrap();
+            call(&mut core, libsys_fn::FREE,
+                 [dirent, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, libsys_fn::FREE,
+             [vector, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Missing directory: -1.
+        let missing = write_cstr(&mut core, "no-such-dir");
+        assert_eq!(
+            call(&mut core, libsys_fn::SCANDIR,
+                 [missing, namelist, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
 }
