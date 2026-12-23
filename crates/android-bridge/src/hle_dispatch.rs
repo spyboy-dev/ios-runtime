@@ -21845,6 +21845,170 @@ fn patch_guest_swiftcore_uniquely_referenced_tagged(
     true
 }
 
+/// Tagged native retain/release entry repair for the
+/// pinned guest libswiftCore. The v0.227.0 tester got
+/// Text resolution through the dictionary lookup and
+/// mutation helpers, then died SIGSEGV (fault 0,
+/// SI_KERNEL) at libswiftCore+0x2e6b24 (`ldr x9,[x8,#8]`
+/// in `_swift_release`), called from SwiftUI+0x8a9dfc
+/// with x0=0x4000000f02024000, the same enum-box-tagged
+/// attribute dictionary storage. The `_swift_bridgeObjectRelease`
+/// of the same storage one call earlier
+/// (SwiftUI+0x8a9db0) passed: the bridge variants mask
+/// the tag bits themselves. The native variants only
+/// refuse nil and negative (bit-63) tagged pointers
+/// (`cmp x0,#1; b.lt ret`), so a bit-62 tag reads as a
+/// large positive pointer and the refcount load faults
+/// under ndk_translation; genuine arm64 tolerates it
+/// via top-byte-ignore.
+///
+/// Every native strong retain/release entry with that
+/// shape joins the table: the x0 family (`_swift_retain`,
+/// `_swift_release`, their `_n` and nonatomic siblings)
+/// and the register-preserving `_xN` variants, whose
+/// object arrives in xN and is copied to x0 (retain) or
+/// x8 (release) by the entry word. The ObjC-aware
+/// unknownObject and bridgeObject families are
+/// untouched: they already refuse or mask tagged
+/// pointers correctly.
+///
+/// Each site branches with plain `b` to a wrapper cave
+/// in the __TEXT tail zero padding after the
+/// uniquely-referenced caves. The cave saves the
+/// object register and x30, replays the entry word
+/// (an `adrp` replay is re-encoded for the cave
+/// address; a `cmp x0,#1` replay runs before the mask
+/// so nil and negative-tagged pointers keep the body's
+/// early return, with flags intact across the mask),
+/// masks bits 63:62 out of the register the body
+/// dereferences, calls the body at site+4, and restores
+/// the object register tag-intact. Retain therefore
+/// returns the caller's original tagged pointer, and
+/// no register contract changes; masking is the
+/// identity under top-byte-ignore. Guarded on the exact
+/// entry word and all six zero cave words at every
+/// site; any mismatch refuses the whole patch.
+fn patch_guest_swiftcore_retain_release_tagged(install_name: &str, bytes: &mut [u8]) -> bool {
+    // (site, site word, cave, saved register, masked
+    // register)
+    const SITES: [(usize, u32, usize, u32, u32); 58] = [
+        (0x2e6b08, 0xf00010c8, 0x4a31d0, 0, 0),
+        (0x2e6e70, 0xf00010c8, 0x4a31e8, 0, 0),
+        (0x2e7d0c, 0xf100041f, 0x4a3200, 0, 0),
+        (0x2e7d64, 0xa9be4ff4, 0x4a3218, 0, 0),
+        (0x2e8cb0, 0xf100041f, 0x4a3230, 0, 0),
+        (0x2e8cf0, 0xaa0103e2, 0x4a3248, 0, 0),
+        (0x2e7e34, 0xf100041f, 0x4a3260, 0, 0),
+        (0x2e8da8, 0xf100041f, 0x4a3278, 0, 0),
+        (0x2e7ea4, 0xaa0103e8, 0x4a3290, 1, 8),
+        (0x2e7f34, 0xaa0203e8, 0x4a32a8, 2, 8),
+        (0x2e7fc4, 0xaa0303e8, 0x4a32c0, 3, 8),
+        (0x2e8054, 0xaa0403e8, 0x4a32d8, 4, 8),
+        (0x2e80e4, 0xaa0503e8, 0x4a32f0, 5, 8),
+        (0x2e8174, 0xaa0603e8, 0x4a3308, 6, 8),
+        (0x2e8204, 0xaa0703e8, 0x4a3320, 7, 8),
+        (0x2e8294, 0xb00010c9, 0x4a3338, 8, 8),
+        (0x2e8320, 0xaa0903e8, 0x4a3350, 9, 8),
+        (0x2e83b0, 0xaa0a03e8, 0x4a3368, 10, 8),
+        (0x2e8440, 0xaa0b03e8, 0x4a3380, 11, 8),
+        (0x2e84d0, 0xaa0c03e8, 0x4a3398, 12, 8),
+        (0x2e8560, 0xaa0d03e8, 0x4a33b0, 13, 8),
+        (0x2e85f0, 0xaa0e03e8, 0x4a33c8, 14, 8),
+        (0x2e8680, 0xaa0f03e8, 0x4a33e0, 15, 8),
+        (0x2e8710, 0xaa1303e8, 0x4a33f8, 19, 8),
+        (0x2e87a0, 0xaa1403e8, 0x4a3410, 20, 8),
+        (0x2e8830, 0xaa1503e8, 0x4a3428, 21, 8),
+        (0x2e88c0, 0xaa1603e8, 0x4a3440, 22, 8),
+        (0x2e8950, 0xaa1703e8, 0x4a3458, 23, 8),
+        (0x2e89e0, 0xaa1803e8, 0x4a3470, 24, 8),
+        (0x2e8a70, 0xaa1903e8, 0x4a3488, 25, 8),
+        (0x2e8b00, 0xaa1a03e8, 0x4a34a0, 26, 8),
+        (0x2e8b90, 0xaa1b03e8, 0x4a34b8, 27, 8),
+        (0x2e8c20, 0xaa1c03e8, 0x4a34d0, 28, 8),
+        (0x2e6efc, 0xaa0103e0, 0x4a34e8, 1, 0),
+        (0x2e6f8c, 0xaa0203e0, 0x4a3500, 2, 0),
+        (0x2e701c, 0xaa0303e0, 0x4a3518, 3, 0),
+        (0x2e70ac, 0xaa0403e0, 0x4a3530, 4, 0),
+        (0x2e713c, 0xaa0503e0, 0x4a3548, 5, 0),
+        (0x2e71cc, 0xaa0603e0, 0x4a3560, 6, 0),
+        (0x2e725c, 0xaa0703e0, 0x4a3578, 7, 0),
+        (0x2e72ec, 0xaa0803e0, 0x4a3590, 8, 0),
+        (0x2e737c, 0xaa0903e0, 0x4a35a8, 9, 0),
+        (0x2e740c, 0xaa0a03e0, 0x4a35c0, 10, 0),
+        (0x2e749c, 0xaa0b03e0, 0x4a35d8, 11, 0),
+        (0x2e752c, 0xaa0c03e0, 0x4a35f0, 12, 0),
+        (0x2e75bc, 0xaa0d03e0, 0x4a3608, 13, 0),
+        (0x2e764c, 0xaa0e03e0, 0x4a3620, 14, 0),
+        (0x2e76dc, 0xaa0f03e0, 0x4a3638, 15, 0),
+        (0x2e776c, 0xaa1303e0, 0x4a3650, 19, 0),
+        (0x2e77fc, 0xaa1403e0, 0x4a3668, 20, 0),
+        (0x2e788c, 0xaa1503e0, 0x4a3680, 21, 0),
+        (0x2e791c, 0xaa1603e0, 0x4a3698, 22, 0),
+        (0x2e79ac, 0xaa1703e0, 0x4a36b0, 23, 0),
+        (0x2e7a3c, 0xaa1803e0, 0x4a36c8, 24, 0),
+        (0x2e7acc, 0xaa1903e0, 0x4a36e0, 25, 0),
+        (0x2e7b5c, 0xaa1a03e0, 0x4a36f8, 26, 0),
+        (0x2e7bec, 0xaa1b03e0, 0x4a3710, 27, 0),
+        (0x2e7c7c, 0xaa1c03e0, 0x4a3728, 28, 0),
+    ];
+    const CAVE_WORDS: usize = 6;
+    if !install_name.ends_with("/libswiftCore.dylib") {
+        return false;
+    }
+    let word = |bytes: &[u8], off: usize| -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
+    for (site, site_word, cave, ..) in SITES {
+        if word(bytes, site) != Some(site_word) {
+            return false;
+        }
+        for i in 0..CAVE_WORDS {
+            if word(bytes, cave + i * 4) != Some(0) {
+                return false;
+            }
+        }
+    }
+    let branch = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x1400_0000 | (imm & 0x03ff_ffff)
+    };
+    let call = |from: usize, to: usize| -> u32 {
+        let imm = ((to as i64 - from as i64) / 4) as u32;
+        0x9400_0000 | (imm & 0x03ff_ffff)
+    };
+    for (site, site_word, cave, saved, masked) in SITES {
+        // Replay the entry word; an adrp replay must name
+        // the same page from the cave address.
+        let replay = if site_word & 0x9f00_0000 == 0x9000_0000 {
+            let imm = (((site_word >> 5) & 0x7_ffff) << 2) | ((site_word >> 29) & 3);
+            let imm = ((imm as i32) << 11 >> 11) as i64;
+            let target = (site as i64 & !0xfff) + (imm << 12);
+            let new_imm = ((target - ((cave + 4) as i64 & !0xfff)) >> 12) as u32;
+            (site_word & !((3 << 29) | (0x7_ffff << 5)))
+                | ((new_imm & 3) << 29)
+                | (((new_imm >> 2) & 0x7_ffff) << 5)
+        } else {
+            site_word
+        };
+        let words = [
+            0xa9bf_7be0 | saved, // stp xS,x30,[sp,#-16]!
+            replay,
+            0xd340_f400 | (masked << 5) | masked, // ubfx xM,xM,#0,#62
+            call(cave + 12, site + 4),
+            0xa8c1_7be0 | saved, // ldp xS,x30,[sp],#16
+            0xd65f_03c0,         // ret
+        ];
+        for (i, w) in words.iter().enumerate() {
+            bytes[cave + i * 4..cave + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let to_cave = branch(site, cave);
+        bytes[site..site + 4].copy_from_slice(&to_cave.to_le_bytes());
+    }
+    true
+}
+
 /// Apply an image's fixups (chained or classic dyld-info)
 /// with the shared import resolver. Both fixup layers
 /// surface the import's library ordinal and weak flag, so
@@ -26337,6 +26501,7 @@ pub fn launch_real_ipa_session_with_system(
         patch_guest_swiftui_tagged_dict_header(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_small_metadata_guard(&shipped.install_name, &mut patched);
         patch_guest_swiftcore_uniquely_referenced_tagged(&shipped.install_name, &mut patched);
+        patch_guest_swiftcore_retain_release_tagged(&shipped.install_name, &mut patched);
         let mut loader = MachOLoader::with_slide(shipped.slide)
             .map_err(|e| BridgeError::Dispatch(format!("loader: {e}")))?;
         let loaded = loader.map_image(&shipped.image, &patched).map_err(|e| {
@@ -31839,6 +32004,127 @@ mod tests {
         assert_eq!(at(&bytes, 0x3393dc), 0xf100_041f);
         // Second application refuses.
         assert!(!patch_guest_swiftcore_uniquely_referenced_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+    }
+
+    #[test]
+    fn guest_swiftcore_retain_release_tagged_patch_is_guarded() {
+        let mut bytes = vec![0u8; 0x4a3740];
+        let put = |bytes: &mut [u8], off: usize, w: u32| {
+            bytes[off..off + 4].copy_from_slice(&w.to_le_bytes());
+        };
+        put(&mut bytes, 0x2e6b08, 0xf00010c8);
+        put(&mut bytes, 0x2e6e70, 0xf00010c8);
+        put(&mut bytes, 0x2e7d0c, 0xf100041f);
+        put(&mut bytes, 0x2e7d64, 0xa9be4ff4);
+        put(&mut bytes, 0x2e8cb0, 0xf100041f);
+        put(&mut bytes, 0x2e8cf0, 0xaa0103e2);
+        put(&mut bytes, 0x2e7e34, 0xf100041f);
+        put(&mut bytes, 0x2e8da8, 0xf100041f);
+        put(&mut bytes, 0x2e7ea4, 0xaa0103e8);
+        put(&mut bytes, 0x2e7f34, 0xaa0203e8);
+        put(&mut bytes, 0x2e7fc4, 0xaa0303e8);
+        put(&mut bytes, 0x2e8054, 0xaa0403e8);
+        put(&mut bytes, 0x2e80e4, 0xaa0503e8);
+        put(&mut bytes, 0x2e8174, 0xaa0603e8);
+        put(&mut bytes, 0x2e8204, 0xaa0703e8);
+        put(&mut bytes, 0x2e8294, 0xb00010c9);
+        put(&mut bytes, 0x2e8320, 0xaa0903e8);
+        put(&mut bytes, 0x2e83b0, 0xaa0a03e8);
+        put(&mut bytes, 0x2e8440, 0xaa0b03e8);
+        put(&mut bytes, 0x2e84d0, 0xaa0c03e8);
+        put(&mut bytes, 0x2e8560, 0xaa0d03e8);
+        put(&mut bytes, 0x2e85f0, 0xaa0e03e8);
+        put(&mut bytes, 0x2e8680, 0xaa0f03e8);
+        put(&mut bytes, 0x2e8710, 0xaa1303e8);
+        put(&mut bytes, 0x2e87a0, 0xaa1403e8);
+        put(&mut bytes, 0x2e8830, 0xaa1503e8);
+        put(&mut bytes, 0x2e88c0, 0xaa1603e8);
+        put(&mut bytes, 0x2e8950, 0xaa1703e8);
+        put(&mut bytes, 0x2e89e0, 0xaa1803e8);
+        put(&mut bytes, 0x2e8a70, 0xaa1903e8);
+        put(&mut bytes, 0x2e8b00, 0xaa1a03e8);
+        put(&mut bytes, 0x2e8b90, 0xaa1b03e8);
+        put(&mut bytes, 0x2e8c20, 0xaa1c03e8);
+        put(&mut bytes, 0x2e6efc, 0xaa0103e0);
+        put(&mut bytes, 0x2e6f8c, 0xaa0203e0);
+        put(&mut bytes, 0x2e701c, 0xaa0303e0);
+        put(&mut bytes, 0x2e70ac, 0xaa0403e0);
+        put(&mut bytes, 0x2e713c, 0xaa0503e0);
+        put(&mut bytes, 0x2e71cc, 0xaa0603e0);
+        put(&mut bytes, 0x2e725c, 0xaa0703e0);
+        put(&mut bytes, 0x2e72ec, 0xaa0803e0);
+        put(&mut bytes, 0x2e737c, 0xaa0903e0);
+        put(&mut bytes, 0x2e740c, 0xaa0a03e0);
+        put(&mut bytes, 0x2e749c, 0xaa0b03e0);
+        put(&mut bytes, 0x2e752c, 0xaa0c03e0);
+        put(&mut bytes, 0x2e75bc, 0xaa0d03e0);
+        put(&mut bytes, 0x2e764c, 0xaa0e03e0);
+        put(&mut bytes, 0x2e76dc, 0xaa0f03e0);
+        put(&mut bytes, 0x2e776c, 0xaa1303e0);
+        put(&mut bytes, 0x2e77fc, 0xaa1403e0);
+        put(&mut bytes, 0x2e788c, 0xaa1503e0);
+        put(&mut bytes, 0x2e791c, 0xaa1603e0);
+        put(&mut bytes, 0x2e79ac, 0xaa1703e0);
+        put(&mut bytes, 0x2e7a3c, 0xaa1803e0);
+        put(&mut bytes, 0x2e7acc, 0xaa1903e0);
+        put(&mut bytes, 0x2e7b5c, 0xaa1a03e0);
+        put(&mut bytes, 0x2e7bec, 0xaa1b03e0);
+        put(&mut bytes, 0x2e7c7c, 0xaa1c03e0);
+        // Bridge-object release entry must stay untouched:
+        // it masks tagged pointers itself.
+        put(&mut bytes, 0x337c00, 0xf100_041f);
+        assert!(!patch_guest_swiftcore_retain_release_tagged(
+            "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
+            &mut bytes
+        ));
+        assert!(patch_guest_swiftcore_retain_release_tagged(
+            "/usr/lib/swift/libswiftCore.dylib",
+            &mut bytes
+        ));
+        let at = |bytes: &[u8], off: usize| {
+            u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+        };
+        let target = |bytes: &[u8], off: usize| {
+            let w = at(bytes, off);
+            let imm = ((w & 0x03ff_ffff) as i32) << 6 >> 6;
+            (off as i64 + imm as i64 * 4) as usize
+        };
+        // v0.227.0 crash site: _swift_release wrapper saves
+        // x0/x30, replays the adrp naming the same flag
+        // page from the cave, masks x0, calls the body,
+        // restores x0 tag-intact.
+        let (site, cave) = (0x2e6b08usize, 0x4a31d0usize);
+        assert_eq!(at(&bytes, site) & 0xfc00_0000, 0x1400_0000);
+        assert_eq!(target(&bytes, site), cave);
+        assert_eq!(at(&bytes, cave), 0xa9bf_7be0); // stp x0,x30,[sp,#-16]!
+        let adrp = at(&bytes, cave + 4);
+        assert_eq!(adrp & 0x9f00_001f, 0x9000_0008); // adrp x8
+        let imm = (((adrp >> 5) & 0x7_ffff) << 2) | ((adrp >> 29) & 3);
+        let imm = ((imm as i32) << 11 >> 11) as i64;
+        assert_eq!(((cave + 4) as i64 & !0xfff) + (imm << 12), 0x501000);
+        assert_eq!(at(&bytes, cave + 8), 0xd340_f400); // ubfx x0,x0,#0,#62
+        assert_eq!(at(&bytes, cave + 12) & 0xfc00_0000, 0x9400_0000);
+        assert_eq!(target(&bytes, cave + 12), site + 4);
+        assert_eq!(at(&bytes, cave + 16), 0xa8c1_7be0); // ldp x0,x30,[sp],#16
+        assert_eq!(at(&bytes, cave + 20), 0xd65f_03c0); // ret
+        // Nonatomic entry replays cmp x0,#1 before the mask
+        // so nil/negative-tagged keep the early return.
+        assert_eq!(at(&bytes, 0x4a3204), 0xf100_041f);
+        assert_eq!(at(&bytes, 0x4a3208), 0xd340_f400);
+        // Register variant _swift_release_x20 saves x20,
+        // replays mov x8,x20, masks x8.
+        let (site, cave) = (0x2e87a0usize, 0x4a3410usize);
+        assert_eq!(target(&bytes, site), cave);
+        assert_eq!(at(&bytes, cave), 0xa9bf_7bf4); // stp x20,x30,[sp,#-16]!
+        assert_eq!(at(&bytes, cave + 4), 0xaa14_03e8); // mov x8,x20
+        assert_eq!(at(&bytes, cave + 8), 0xd340_f508); // ubfx x8,x8,#0,#62
+        assert_eq!(at(&bytes, cave + 16), 0xa8c1_7bf4); // ldp x20,x30,[sp],#16
+        assert_eq!(at(&bytes, 0x337c00), 0xf100_041f);
+        // Second application refuses.
+        assert!(!patch_guest_swiftcore_retain_release_tagged(
             "/usr/lib/swift/libswiftCore.dylib",
             &mut bytes
         ));
