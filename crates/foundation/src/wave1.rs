@@ -5362,6 +5362,12 @@ fn network_classes() -> Vec<ObjCClass> {
             ("getCachedResponseForDataTask:completionHandler:", "v@:@ @"),
             ("storeCachedResponse:forDataTask:", "v@:@ @"),
             ("removeCachedResponseForDataTask:", "v@:@"),
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("description", "@@:"),
         ]),
         cls("NSCachedURLResponse", &[
             ("init", "@@:"),
@@ -52566,13 +52572,35 @@ impl FoundationRuntime {
         receiver: ObjectId,
         args: &[FoundationValue],
     ) -> FResult {
+        // Gate widening 101. Capacities, disk path and
+        // cached responses are real values held
+        // in-process keyed by request URL. A negative
+        // capacity, a non-string disk path, a
+        // non-NSURL directory URL, a nil or
+        // non-NSURLRequest request, or a nil or
+        // non-NSCachedURLResponse cached response
+        // raises NSInvalidArgumentException; nothing
+        // is coerced. Nil disk path and directory URL
+        // are held as none. Plain init holds the
+        // default capacities and no entries.
         match selector {
+            "init" => Ok(FoundationValue::Object(receiver)),
             "initWithMemoryCapacity:diskCapacity:diskPath:" => {
                 let memory = a_int(args, 0, selector)?;
                 let disk = a_int(args, 1, selector)?;
-                let path = a_opt_obj(args, 2)
-                    .map(|id| self.string_of(id, selector))
-                    .transpose()?;
+                if memory < 0 || disk < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
+                let path = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.string_of(id, selector).map_err(|_| {
+                        provider_invalid(
+                            "NSURLCache diskPath must be an NSString",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlCache(UrlCacheState {
                         memory_capacity: memory,
@@ -52586,9 +52614,19 @@ impl FoundationRuntime {
             "initWithMemoryCapacity:diskCapacity:directoryURL:" => {
                 let memory = a_int(args, 0, selector)?;
                 let disk = a_int(args, 1, selector)?;
-                let path = a_opt_obj(args, 2)
-                    .map(|id| self.url_file_path(id))
-                    .transpose()?;
+                if memory < 0 || disk < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
+                let path = match a_opt_obj(args, 2) {
+                    Some(id) => Some(self.url_file_path(id).map_err(|_| {
+                        provider_invalid(
+                            "NSURLCache directoryURL must be an NSURL",
+                        )
+                    })?),
+                    None => None,
+                };
                 if let Some(slot) = self.objects.get_mut(&receiver) {
                     *slot = FoundationObject::UrlCache(UrlCacheState {
                         memory_capacity: memory,
@@ -52608,6 +52646,11 @@ impl FoundationRuntime {
             }
             "setMemoryCapacity:" => {
                 let capacity = a_int(args, 0, selector)?;
+                if capacity < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlCache(state)) = self.objects.get_mut(&receiver) {
                     state.memory_capacity = capacity;
                 }
@@ -52622,6 +52665,11 @@ impl FoundationRuntime {
             }
             "setDiskCapacity:" => {
                 let capacity = a_int(args, 0, selector)?;
+                if capacity < 0 {
+                    return Err(provider_invalid(
+                        "NSURLCache capacity must not be negative",
+                    ));
+                }
                 if let Some(FoundationObject::UrlCache(state)) = self.objects.get_mut(&receiver) {
                     state.disk_capacity = capacity;
                 }
@@ -52644,20 +52692,48 @@ impl FoundationRuntime {
             }
             "currentDiskUsage" => Ok(FoundationValue::Int(0)),
             "cachedResponseForRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 Ok(match self.cache_lookup(receiver, request) {
                     Some(id) => FoundationValue::Object(id),
                     None => FoundationValue::Null,
                 })
             }
             "storeCachedResponse:forRequest:" => {
-                let cached = a_obj(args, 0, selector)?;
-                let request = a_obj(args, 1, selector)?;
+                let cached = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::CachedUrlResponse(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache cachedResponse must be an NSCachedURLResponse",
+                ))?;
+                let request = a_opt_obj(args, 1).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 self.cache_store(receiver, request, cached);
                 Ok(FoundationValue::Void)
             }
             "removeCachedResponseForRequest:" => {
-                let request = a_obj(args, 0, selector)?;
+                let request = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::UrlRequest(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache request must be an NSURLRequest",
+                ))?;
                 if let Some(key) = self.request_url_string(request) {
                     if let Some(FoundationObject::UrlCache(state)) =
                         self.objects.get_mut(&receiver)
@@ -52691,7 +52767,14 @@ impl FoundationRuntime {
                 Ok(FoundationValue::Void)
             }
             "storeCachedResponse:forDataTask:" => {
-                let cached = a_obj(args, 0, selector)?;
+                let cached = a_opt_obj(args, 0).filter(|id| {
+                    matches!(
+                        self.objects.get(id),
+                        Some(FoundationObject::CachedUrlResponse(_))
+                    )
+                }).ok_or_else(|| provider_invalid(
+                    "NSURLCache cachedResponse must be an NSCachedURLResponse",
+                ))?;
                 let task = a_obj(args, 1, selector)?;
                 if let Ok(state) = self.task_state(task) {
                     if let Some(request) = state.request {
@@ -52714,6 +52797,62 @@ impl FoundationRuntime {
                     }
                 }
                 Ok(FoundationValue::Void)
+            }
+            "isEqual:" => {
+                let other = a_opt_obj(args, 0);
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                let eq = match other.and_then(|id| self.objects.get(&id)) {
+                    Some(FoundationObject::UrlCache(other_state)) => {
+                        state.memory_capacity == other_state.memory_capacity
+                            && state.disk_capacity == other_state.disk_capacity
+                            && state.disk_path == other_state.disk_path
+                            && state.entries == other_state.entries
+                    }
+                    _ => other == Some(receiver),
+                };
+                Ok(FoundationValue::Bool(eq))
+            }
+            "hash" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                let mut hash: i64 = 1469598103934665603u64 as i64;
+                for part in [state.memory_capacity, state.disk_capacity] {
+                    hash = (hash ^ part).wrapping_mul(1099511628211);
+                }
+                for (key, cached) in &state.entries {
+                    for byte in key.bytes() {
+                        hash = (hash ^ byte as i64).wrapping_mul(1099511628211);
+                    }
+                    hash = (hash ^ cached.0 as i64).wrapping_mul(1099511628211);
+                }
+                Ok(FoundationValue::Int(hash))
+            }
+            "copy" | "copyWithZone:" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::UrlCache(state)),
+                ))
+            }
+            "description" => {
+                let state = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlCache(state)) => state.clone(),
+                    _ => return Err(missing("NSURLCache")),
+                };
+                Ok(FoundationValue::Object(self.nsstring(&format!(
+                    "<NSURLCache: {:#x}> {{ memoryCapacity: {}, diskCapacity: {}, entries: {} }}",
+                    receiver.0,
+                    state.memory_capacity,
+                    state.disk_capacity,
+                    state.entries.len(),
+                ))))
             }
             _ => Err(no_method("NSURLCache", selector)),
         }

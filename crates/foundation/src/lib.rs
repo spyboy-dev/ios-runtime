@@ -17808,6 +17808,152 @@ mod tests {
         assert_eq!(domain_of(err), "NSInvalidArgumentException");
     }
     #[test]
+    fn url_cache_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSURLCache";
+        let ov = FoundationValue::Object;
+        let url = rt.nsurl("https://example.com/data");
+        let request = rt.alloc_default("NSURLRequest").unwrap();
+        rt.send_message("NSURLRequest", "initWithURL:",
+            request, &[ov(url)]).unwrap();
+        let mime = rt.nsstring("text/plain");
+        let response = rt.alloc_default("NSURLResponse").unwrap();
+        rt.send_message("NSURLResponse",
+            "initWithURL:MIMEType:expectedContentLength:textEncodingName:",
+            response, &[ov(url), ov(mime), FoundationValue::Int(5),
+            FoundationValue::Null]).unwrap();
+        let data = rt.alloc(FoundationObject::Data(b"hello".to_vec()));
+        let cached = rt.alloc_default("NSCachedURLResponse").unwrap();
+        rt.send_message("NSCachedURLResponse",
+            "initWithResponse:data:", cached,
+            &[ov(response), ov(data)]).unwrap();
+        let path = rt.nsstring("/tmp/gate-cache");
+        let cache = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithMemoryCapacity:diskCapacity:diskPath:",
+            cache, &[FoundationValue::Int(1024),
+            FoundationValue::Int(4096), ov(path)]).unwrap();
+        assert_eq!(rt.class_name_of(cache).unwrap(), cls);
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(1024));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(4096));
+        // Empty at first; store then look up by request.
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        rt.send_message(cls, "storeCachedResponse:forRequest:",
+            cache, &[ov(cached), ov(request)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), ov(cached));
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(5));
+        assert_eq!(rt.send_message(cls, "currentDiskUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        // Capacity setters hold real values.
+        rt.send_message(cls, "setMemoryCapacity:", cache,
+            &[FoundationValue::Int(2048)]).unwrap();
+        rt.send_message(cls, "setDiskCapacity:", cache,
+            &[FoundationValue::Int(8192)]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(2048));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            cache, &[]).unwrap(), FoundationValue::Int(8192));
+        // Copy distinct and equal, same hash; description
+        // names class, capacities and entry count.
+        let copy = rt.send_message(cls, "copy", cache, &[])
+            .unwrap().as_object().unwrap();
+        assert_ne!(copy, cache);
+        assert_eq!(rt.send_message(cls, "isEqual:", cache,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "hash", cache, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap());
+        let value = rt.send_message(cls, "description",
+            cache, &[]).unwrap().as_object().unwrap();
+        let text = rt.string_value(value).unwrap();
+        assert!(text.contains("NSURLCache"));
+        assert!(text.contains("entries: 1"));
+        // Remove drops the entry; remove-all empties.
+        rt.send_message(cls, "removeCachedResponseForRequest:",
+            cache, &[ov(request)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", cache,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "isEqual:", cache,
+            &[ov(copy)]).unwrap(), FoundationValue::Bool(false));
+        rt.send_message(cls, "storeCachedResponse:forRequest:",
+            cache, &[ov(cached), ov(request)]).unwrap();
+        rt.send_message(cls, "removeAllCachedResponses",
+            cache, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "currentMemoryUsage",
+            cache, &[]).unwrap(), FoundationValue::Int(0));
+        // Plain init: default capacities, no entries.
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            plain, &[]).unwrap(),
+            FoundationValue::Int(4 * 1024 * 1024));
+        assert_eq!(rt.send_message(cls, "diskCapacity",
+            plain, &[]).unwrap(),
+            FoundationValue::Int(20 * 1024 * 1024));
+        assert_eq!(rt.send_message(cls,
+            "cachedResponseForRequest:", plain,
+            &[ov(request)]).unwrap(), FoundationValue::Null);
+        // Nil disk path held as none.
+        let bare = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls,
+            "initWithMemoryCapacity:diskCapacity:diskPath:",
+            bare, &[FoundationValue::Int(0),
+            FoundationValue::Int(0),
+            FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "memoryCapacity",
+            bare, &[]).unwrap(), FoundationValue::Int(0));
+        // Invalid input raises NSInvalidArgumentException.
+        let domain_of = |e: FoundationError| match e {
+            FoundationError::Cocoa { domain, .. } => domain,
+            other => format!("{other:?}"),
+        };
+        let not_typed = rt.alloc(FoundationObject::Array(Vec::new()));
+        for (sel, args) in [
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(-1),
+                FoundationValue::Int(0), FoundationValue::Null]),
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(-1), FoundationValue::Null]),
+            ("initWithMemoryCapacity:diskCapacity:diskPath:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(0), ov(not_typed)]),
+            ("initWithMemoryCapacity:diskCapacity:directoryURL:",
+                vec![FoundationValue::Int(0),
+                FoundationValue::Int(0), ov(path)]),
+            ("setMemoryCapacity:",
+                vec![FoundationValue::Int(-1)]),
+            ("setDiskCapacity:",
+                vec![FoundationValue::Int(-1)]),
+            ("cachedResponseForRequest:",
+                vec![FoundationValue::Null]),
+            ("cachedResponseForRequest:", vec![ov(not_typed)]),
+            ("storeCachedResponse:forRequest:",
+                vec![FoundationValue::Null, ov(request)]),
+            ("storeCachedResponse:forRequest:",
+                vec![ov(not_typed), ov(request)]),
+            ("storeCachedResponse:forRequest:",
+                vec![ov(cached), ov(not_typed)]),
+            ("removeCachedResponseForRequest:",
+                vec![ov(not_typed)]),
+        ] {
+            let bad = rt.alloc_default(cls).unwrap();
+            let err = rt.send_message(cls, sel, bad, &args)
+                .unwrap_err();
+            assert_eq!(domain_of(err),
+                "NSInvalidArgumentException");
+        }
+    }
+    #[test]
     fn url_credential_storage_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSURLCredentialStorage";

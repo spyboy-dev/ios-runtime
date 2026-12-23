@@ -3425,6 +3425,7 @@ impl FoundationRuntime {
             | "NSURLProtectionSpace"
             | "NSURLAuthenticationChallenge"
             | "NSURLCredentialStorage"
+            | "NSURLCache"
         ) {
             return None;
         }
@@ -3512,6 +3513,7 @@ impl FoundationRuntime {
             | "NSURLProtectionSpace"
             | "NSURLAuthenticationChallenge"
             | "NSURLCredentialStorage"
+            | "NSURLCache"
         ) {
             return None;
         }
