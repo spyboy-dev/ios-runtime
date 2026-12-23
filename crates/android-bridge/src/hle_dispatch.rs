@@ -1940,52 +1940,137 @@ pub(crate) fn dispatch_call(
     // Button-node diagnostics: hosting/drawing view
     // lifecycle and attributed-string construction, via
     // tap_diag so the tester log carries them (eprintln
-    // never reaches logcat). Capped so a chatty launch
-    // cannot flood the log. Whether "Increment" reaches
-    // attributed construction separates graph/style
-    // resolution dropping the Button from DisplayList
-    // filtering or layout culling it later.
+    // never reaches logcat). Separate caps per kind: the
+    // shared 240 cap was exactly consumed by 220 ATTRCALL
+    // + 20 HOSTINGCALL in v0.236.0, hiding anything later.
+    // v0.236.0 evidence: 6 attributed strings measured,
+    // 5 CGDrawingViews drawn; the first-constructed string
+    // (distinct call pattern, no removeAttribute/style
+    // pass) is measured in layout but never drawn, and
+    // the VStack top (380 = (844-6*14)/2) proves layout
+    // includes its height. So the drop is between layout
+    // measurement and drawing-view materialization.
     {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        static DIAG_CALLS: AtomicUsize = AtomicUsize::new(0);
-        let hosting = (call.class.contains("Hosting") || call.class.contains("CGDrawingView"))
-            && matches!(call.selector.as_str(), "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "removeFromSuperview" | "setCenter:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews");
+        static ATTR_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static HOST_CALLS: AtomicUsize = AtomicUsize::new(0);
+        let viewish = call.class.contains("Hosting")
+            || call.class.contains("CGDrawingView")
+            || call.class.contains("CGDrawingLayer")
+            || call.class.contains("Button")
+            || call.class.contains("Control")
+            || call.class.contains("PlatformView")
+            || call.class.contains("DisplayList");
+        let hosting = viewish
+            && matches!(call.selector.as_str(), "alloc" | "init" | "initWithFrame:" | "initWithCoder:" | "setFrame:" | "setBounds:" | "layoutSubviews" | "addSubview:" | "insertSubview:atIndex:" | "insertSubview:belowSubview:" | "insertSubview:aboveSubview:" | "removeFromSuperview" | "setCenter:" | "setHidden:" | "setAlpha:" | "drawRect:" | "sizeThatFits:" | "preferredContentSize" | "viewWillLayoutSubviews" | "viewDidLayoutSubviews");
+        // Any addSubview: whose subview is a drawing /
+        // hosting / control view, whatever the parent class:
+        // a platform-view primitive for the Button label
+        // would surface here even if its class name is new.
+        let sub_addr = call.args.ints.first().copied().unwrap_or(0);
+        let sub_class = if call.selector.starts_with("addSubview:")
+            || call.selector.starts_with("insertSubview:")
+        {
+            core.lookup_object(sub_addr)
+                .map(|(class, _)| class)
+                .or_else(|| core.object_class_name(sub_addr))
+                .or_else(|| {
+                    cell.borrow()
+                        .guest_object_classes
+                        .get(&sub_addr)
+                        .cloned()
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let sub_hosting = !hosting
+            && !sub_class.is_empty()
+            && (sub_class.contains("CGDrawing")
+                || sub_class.contains("Hosting")
+                || sub_class.contains("Button")
+                || sub_class.contains("Control")
+                || sub_class.contains("Platform"));
         let attributed = call.class.contains("AttributedString");
-        if (hosting || attributed) && DIAG_CALLS.fetch_add(1, Ordering::Relaxed) < 240 {
-            if hosting {
-                tap_diag(format!(
-                    "HOSTINGCALL class={} sel={} addr={:#x} d=({},{},{},{})",
-                    call.class,
-                    call.selector,
-                    call.object_addr,
-                    call.args.double(0),
-                    call.args.double(1),
-                    call.args.double(2),
-                    call.args.double(3)
-                ));
-            } else {
-                let text = call
-                    .args
-                    .ints
-                    .first()
-                    .copied()
-                    .filter(|a| *a != 0)
-                    .and_then(|addr| {
-                        let mut state = cell.borrow_mut();
-                        let id = state.foundation_id_of(core, addr)?;
-                        state.foundation.string_value(id)
+        if (hosting || sub_hosting)
+            && HOST_CALLS.fetch_add(1, Ordering::Relaxed) < 300
+        {
+            tap_diag(format!(
+                "HOSTINGCALL class={} sel={} addr={:#x} sub={sub_addr:#x} subcls={sub_class} d=({},{},{},{})",
+                call.class,
+                call.selector,
+                call.object_addr,
+                call.args.double(0),
+                call.args.double(1),
+                call.args.double(2),
+                call.args.double(3)
+            ));
+        } else if attributed && ATTR_CALLS.fetch_add(1, Ordering::Relaxed) < 400 {
+            // Name the string directly. The receiver's own
+            // attributed text covers every post-init send;
+            // at initWithString: the argument is a guest
+            // __SwiftString, which foundation_id_of does not
+            // resolve (that was the empty text="" on all 220
+            // v0.236.0 lines) but nsstring_value_of decodes
+            // via the SwiftString inline layout.
+            let (text, attrs) = {
+                let mut state = cell.borrow_mut();
+                let receiver_text = state
+                    .foundation_id_of(core, call.object_addr)
+                    .and_then(|id| state.foundation.attributed_text_value(id));
+                let text = receiver_text
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| {
+                        if call.selector.starts_with("initWithString") {
+                            state.nsstring_value_of(core, sub_addr)
+                        } else {
+                            None
+                        }
                     })
                     .unwrap_or_default();
-                tap_diag(format!(
-                    "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?}",
-                    call.class,
-                    call.selector,
-                    call.object_addr,
-                    call.is_class_method,
-                    call.args.ints.first().copied().unwrap_or(0),
-                    call.args.ints.get(1).copied().unwrap_or(0)
-                ));
-            }
+                let attrs = if call.selector == "initWithString:attributes:" {
+                    let dict_addr = call.args.ints.get(1).copied().unwrap_or(0);
+                    state
+                        .foundation_id_of(core, dict_addr)
+                        .and_then(|id| state.foundation.dictionary_entries(id))
+                        .map(|entries| {
+                            entries
+                                .iter()
+                                .map(|(key, value)| {
+                                    let name = state
+                                        .foundation
+                                        .string_value(*key)
+                                        .or_else(|| {
+                                            state
+                                                .foundation
+                                                .object_class_name(*key)
+                                                .ok()
+                                        })
+                                        .unwrap_or_else(|| "?".to_string());
+                                    let value_class = state
+                                        .foundation
+                                        .object_class_name(*value)
+                                        .unwrap_or_else(|_| "?".to_string());
+                                    format!("{name}:{value_class}")
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                (text, attrs)
+            };
+            tap_diag(format!(
+                "ATTRCALL class={} sel={} addr={:#x} cm={} x2={:#x} x3={:#x} text={text:?} attrs=[{attrs}]",
+                call.class,
+                call.selector,
+                call.object_addr,
+                call.is_class_method,
+                call.args.ints.first().copied().unwrap_or(0),
+                call.args.ints.get(1).copied().unwrap_or(0)
+            ));
         }
     }
     if call.class == "UITraitCollection" && !call.is_class_method {

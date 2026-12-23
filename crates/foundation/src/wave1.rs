@@ -6429,6 +6429,25 @@ impl FoundationRuntime {
         }
     }
 
+    /// The plain text of an attributed-string object, for
+    /// bridge diagnostics. string_value deliberately stays
+    /// NSString-only; this names the receiver of an
+    /// NSAttributedString send directly.
+    pub fn attributed_text_value(&self, id: ObjectId) -> Option<String> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::AttributedString { text, .. }) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// Entries of a dictionary object, for bridge helpers.
+    pub fn dictionary_entries(&self, id: ObjectId) -> Option<Vec<(ObjectId, ObjectId)>> {
+        match self.objects.get(&id) {
+            Some(FoundationObject::Dictionary { entries, .. }) => Some(entries.clone()),
+            _ => None,
+        }
+    }
+
     /// The bytes of a data object, for bridge helpers.
     pub fn data_value(&self, id: ObjectId) -> Option<Vec<u8>> {
         match self.objects.get(&id) {
