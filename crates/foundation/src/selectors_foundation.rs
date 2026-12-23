@@ -2232,6 +2232,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSRegularExpression", "useUnicodeWordBoundaries"),
     ("NSRelativeDateTimeFormatter", "localizedStringFromTimeInterval:"),
     ("NSRelativeSpecifier", "baseSpecifier"),
+    ("NSRelativeSpecifier", "initWithCoder:"),
     ("NSRelativeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"),
     ("NSRelativeSpecifier", "relativePosition"),
     ("NSRunLoop", "configureAsServer"),
@@ -3475,6 +3476,7 @@ impl FoundationRuntime {
             | "NSPropertySpecifier"
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
+            | "NSRelativeSpecifier"
         ) {
             return None;
         }
@@ -3604,6 +3606,7 @@ impl FoundationRuntime {
             | "NSPropertySpecifier"
             | "NSRangeSpecifier"
             | "NSUniqueIDSpecifier"
+            | "NSRelativeSpecifier"
         ) {
             return None;
         }
