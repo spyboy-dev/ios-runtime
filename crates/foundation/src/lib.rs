@@ -775,6 +775,15 @@ enum FoundationObject {
         components: Vec<ObjectId>,
         encoded_ports: Vec<ObjectId>,
     },
+    /// NSDistantObject (gate widening 122). Target or
+    /// local object and proxy protocol held as real
+    /// values in-process. No NSConnection is created
+    /// and no message is forwarded anywhere.
+    DistantObject {
+        target: Option<u64>,
+        local: bool,
+        protocol: Option<u64>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1816,6 +1825,9 @@ impl FoundationRuntime {
             }
             FoundationObject::PortCoder { .. } => {
                 "NSPortCoder".to_string()
+            }
+            FoundationObject::DistantObject { .. } => {
+                "NSDistantObject".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

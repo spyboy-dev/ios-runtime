@@ -4113,6 +4113,19 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSDistantObject", &[
+            ("proxyWithTarget:connection:", "@@:@@"),
+            ("proxyWithLocal:connection:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithTarget:connection:", "@@:@@"),
+            ("initWithLocal:connection:", "@@:@@"),
+            ("initWithCoder:", "@@:@"),
+            ("setProtocolForProxy:", "v@:@"),
+            ("connectionForProxy", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22341,6 +22354,11 @@ impl FoundationRuntime {
                 components: Vec::new(),
                 encoded_ports: Vec::new(),
             },
+            "NSDistantObject" => FoundationObject::DistantObject {
+                target: None,
+                local: false,
+                protocol: None,
+            },
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22639,6 +22657,9 @@ impl FoundationRuntime {
             }
             "NSPortCoder" => {
                 self.port_coder_send(selector, receiver, args)
+            }
+            "NSDistantObject" => {
+                self.distant_object_send(selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
@@ -22948,6 +22969,27 @@ impl FoundationRuntime {
                             send_port,
                             components,
                             encoded_ports: Vec::new(),
+                        },
+                    )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSDistantObject" => match selector {
+                // Gate widening 122. The factories hold
+                // the validated target or local object
+                // as a real value; a nil target or a
+                // non-nil connection raises
+                // NSInvalidArgumentException.
+                "proxyWithTarget:connection:"
+                | "proxyWithLocal:connection:" => {
+                    let (target, local) =
+                        self.distant_object_parts(
+                            selector, args)?;
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::DistantObject {
+                            target: Some(target),
+                            local,
+                            protocol: None,
                         },
                     )))
                 }
@@ -48905,6 +48947,166 @@ impl FoundationRuntime {
                 )),
             )),
             _ => Err(no_method("NSPortCoder", selector)),
+        }
+    }
+
+    fn distant_object_ref(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<Option<u64>, FoundationError> {
+        // Gate widening 122. An object reference is
+        // nil, a registry object, or a guest address;
+        // any other value raises
+        // NSInvalidArgumentException.
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(None),
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                Ok(Some(id.0))
+            }
+            Some(FoundationValue::Object(_)) => Ok(None),
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok(Some(*addr))
+            }
+            Some(FoundationValue::GuestAddr(_)) => Ok(None),
+            Some(_) => Err(provider_invalid(
+                "NSDistantObject value must be an object",
+            )),
+        }
+    }
+
+    fn distant_object_parts(
+        &self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> Result<(u64, bool), FoundationError> {
+        // Gate widening 122. The target or local
+        // object must be non-nil. The connection
+        // must be nil: no NSConnection exists
+        // in-process, so a non-nil connection
+        // raises instead of being held as a
+        // wrong-typed value.
+        let target = self
+            .distant_object_ref(args, 0)?
+            .ok_or_else(|| {
+                provider_invalid(
+                    "NSDistantObject target must be non-nil",
+                )
+            })?;
+        if self.distant_object_ref(args, 1)?.is_some() {
+            return Err(provider_invalid(
+                "NSDistantObject connection must be nil in-process",
+            ));
+        }
+        Ok((target, selector.contains("Local")))
+    }
+
+    fn distant_object_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 122. Target or local object
+        // and proxy protocol held as real values
+        // in-process. Plain init holds no target
+        // and no protocol; the target and local
+        // inits and factories hold the validated
+        // object, local marking which form made
+        // it. connectionForProxy answers nil: no
+        // NSConnection is created and no message
+        // is forwarded anywhere.
+        // setProtocolForProxy: holds the protocol
+        // reference, nil clearing it.
+        // initWithCoder: holds no target and no
+        // protocol. A nil target, a non-nil
+        // connection, or a non-object target,
+        // connection, coder or protocol raises
+        // NSInvalidArgumentException with old
+        // values staying. Identity equality and
+        // hash, no copy.
+        let (target, local, protocol) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::DistantObject {
+                    target,
+                    local,
+                    protocol,
+                }) => (*target, *local, *protocol),
+                _ => return Err(missing("NSDistantObject")),
+            };
+        match selector {
+            "init" => {
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: None,
+                        local: false,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithTarget:connection:"
+            | "initWithLocal:connection:" => {
+                let (target, local) =
+                    self.distant_object_parts(selector, args)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: Some(target),
+                        local,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.distant_object_ref(args, 0)?;
+                if let Some(slot) = self.objects.get_mut(&receiver) {
+                    *slot = FoundationObject::DistantObject {
+                        target: None,
+                        local: false,
+                        protocol: None,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "setProtocolForProxy:" => {
+                let protocol =
+                    self.distant_object_ref(args, 0)?;
+                if let Some(FoundationObject::DistantObject {
+                    protocol: slot, ..
+                }) = self.objects.get_mut(&receiver)
+                {
+                    *slot = protocol;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "connectionForProxy" => Ok(FoundationValue::Null),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSDistantObject: {:#x}> {{ target: {}, local: {}, protocol: {}, connection: none }}",
+                    receiver.0,
+                    if target.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    local,
+                    if protocol.is_some() {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method("NSDistantObject", selector)),
         }
     }
 
