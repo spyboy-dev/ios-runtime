@@ -401,8 +401,9 @@ pub struct HleState {
     pub(crate) gesture_begun: Vec<u64>,
     /// NSStringDrawingContext values by object address:
     /// (scaledLineHeight, baselineOffset, actualScaleFactor,
-    /// minimumScaleFactor, numberOfLineFragments).
-    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
+    /// minimumScaleFactor, numberOfLineFragments,
+    /// minimumTrackingAdjustment).
+    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64, f64)>,
     /// Selector batch 1 property storage: registry
     /// read-write properties served by round-trip storage
     /// where no guest IMP or host route implements them.
@@ -2618,7 +2619,7 @@ pub(crate) fn dispatch_call(
     // guest class IMPs would read zeroed ivars.
     if call.class == "NSStringDrawingContext" && !call.is_class_method {
         let mut state = cell.borrow_mut();
-        return drawing_context_dispatch(&mut state, call);
+        return drawing_context_dispatch(&mut state, core, call);
     }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
@@ -3139,7 +3140,7 @@ fn call_guest_imp(
     let indirect = return_enc.starts_with('{')
         && !matches!(
             struct_name(&return_enc).as_deref(),
-            Some("CGRect" | "CGPoint" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
+            Some("CGRect" | "CGPoint" | "CGVector" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
         )
         && type_size(&return_enc) > 16;
     let stret_dest = if indirect { call.stret_dest } else { 0 };
@@ -3183,7 +3184,7 @@ fn convert_guest_return(
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(double_at(0), double_at(1), double_at(2), double_at(3))
                 }
-                "CGPoint" | "NSPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
+                "CGPoint" | "NSPoint" | "CGVector" => MsgSendResult::Point(double_at(0), double_at(1)),
                 "CGSize" | "NSSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
                     buffer_at(0),
@@ -4004,7 +4005,7 @@ fn try_class(
     }
     if class == "NSStringDrawingContext" {
         let mut state = cell.borrow_mut();
-        return drawing_context_dispatch(&mut state, call);
+        return drawing_context_dispatch(&mut state, core, call);
     }
     if matches!(
         class,
@@ -6612,7 +6613,7 @@ fn zero_result(core: &mut BridgeCore, types: Option<&str>, call: &MsgCall) -> Ms
             let name = struct_name(enc).unwrap_or_default();
             match name.as_str() {
                 "_NSRange" | "NSRange" => MsgSendResult::Pair(u64::MAX, 0),
-                "CGPoint" | "NSPoint" => MsgSendResult::Point(0.0, 0.0),
+                "CGPoint" | "NSPoint" | "CGVector" => MsgSendResult::Point(0.0, 0.0),
                 "CGSize" | "NSSize" => MsgSendResult::Size(0.0, 0.0),
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0)
@@ -19469,13 +19470,37 @@ pub(crate) fn guest_measure_string(
 /// SwiftUI text layout reads them back for its height.
 fn drawing_context_dispatch(
     state: &mut HleState,
+    core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
     eprintln!("DRAWCTX sel={} addr={:#x} dbl0={}", call.selector, call.object_addr, call.args.double(0));
+    if call.selector == "copyWithZone:" {
+        let cloned = state
+            .drawing_contexts
+            .get(&call.object_addr)
+            .copied()
+            .unwrap_or((0.0, 0.0, 1.0, 0.0, 0, 0.0));
+        let addr = core.alloc_guest_object("NSStringDrawingContext")?;
+        state.drawing_contexts.insert(addr, cloned);
+        return Ok(MsgSendResult::Value(addr));
+    }
+    if call.selector == "description" {
+        let entry = state
+            .drawing_contexts
+            .get(&call.object_addr)
+            .copied()
+            .unwrap_or((0.0, 0.0, 1.0, 0.0, 0, 0.0));
+        let text = format!(
+            "<NSStringDrawingContext: minimumScaleFactor={} actualScaleFactor={}>",
+            entry.3, entry.2
+        );
+        let id = state.foundation.nsstring(&text);
+        return Ok(state.object_result(core, id));
+    }
     let entry = state
         .drawing_contexts
         .entry(call.object_addr)
-        .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+        .or_insert((0.0, 0.0, 1.0, 0.0, 0, 0.0));
     let result = match call.selector.as_str() {
         "init" => MsgSendResult::Value(call.object_addr),
         "scaledLineHeight" => MsgSendResult::Double(entry.0),
@@ -19493,9 +19518,26 @@ fn drawing_context_dispatch(
         "actualScaleFactor" => MsgSendResult::Double(entry.2),
         "minimumScaleFactor" => MsgSendResult::Double(entry.3),
         "setMinimumScaleFactor:" => {
-            entry.3 = call.args.double(0);
+            // Apple documents the valid
+            // range as 0...1; an invalid
+            // value is refused and the
+            // old value stays.
+            let value = call.args.double(0);
+            if (0.0..=1.0).contains(&value) {
+                entry.3 = value;
+            }
             MsgSendResult::Void
         }
+        "minimumTrackingAdjustment" => MsgSendResult::Double(entry.5),
+        "setMinimumTrackingAdjustment:" => {
+            let value = call.args.double(0);
+            if value.is_finite() {
+                entry.5 = value;
+            }
+            MsgSendResult::Void
+        }
+        "actualTrackingAdjustment" => MsgSendResult::Double(0.0),
+        "totalBounds" => MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0),
         "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
         "hasTruncatedRanges" => MsgSendResult::Value(0),
         "setWantsNumberOfLineFragments:"
@@ -19851,7 +19893,7 @@ fn string_drawing_interception(
                 let entry = state
                     .drawing_contexts
                     .entry(context_addr)
-                    .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+                    .or_insert((0.0, 0.0, 1.0, 0.0, 0, 0.0));
                 entry.0 = h;
                 entry.1 = default_draw_font().ascent() as f64;
                 entry.2 = 1.0;
