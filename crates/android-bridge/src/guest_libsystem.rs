@@ -3315,7 +3315,26 @@ pub mod libsys_fn {
     pub const LSEARCH: u32 = 1682;
     pub const INSQUE: u32 = 1683;
     pub const REMQUE: u32 = 1684;
-    pub const LAST: u32 = 1684;
+    // stdio locking family past search.h so no
+    // existing index moves: flockfile/funlockfile
+    // were NOOP_ZERO and ftrylockfile/
+    // getc_unlocked/putc_unlocked had no alias.
+    // Real semantics (see file_lock_counts and
+    // the dispatch arms): a per-FILE recursive
+    // lock count for the single guest thread
+    // (pthread_self is 1); flockfile and a
+    // successful ftrylockfile increment it,
+    // funlockfile decrements it and never below
+    // zero, ftrylockfile on an unknown/NULL
+    // FILE is nonzero/EBADF, and the unlocked
+    // getc/putc do the same byte IO as
+    // fgetc/fputc without touching the count.
+    pub const FLOCKFILE: u32 = 1685;
+    pub const FUNLOCKFILE: u32 = 1686;
+    pub const FTRYLOCKFILE: u32 = 1687;
+    pub const GETC_UNLOCKED: u32 = 1688;
+    pub const PUTC_UNLOCKED: u32 = 1689;
+    pub const LAST: u32 = 1689;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4422,7 +4441,6 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fts_children" => f::FTS_CHILDREN,
         "_fts_set" => f::FTS_SET,
         "_fts_close" => f::FTS_CLOSE,
-        "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
         "_getpwnam_r" => f::GETPWNAM_R,
         "_getpwuid_r" => f::GETPWUID_R,
         "_getgrnam_r" => f::GETGRNAM_R,
@@ -4460,6 +4478,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_lsearch" => f::LSEARCH,
         "_insque" => f::INSQUE,
         "_remque" => f::REMQUE,
+        "_flockfile" => f::FLOCKFILE,
+        "_funlockfile" => f::FUNLOCKFILE,
+        "_ftrylockfile" => f::FTRYLOCKFILE,
+        "_getc_unlocked" => f::GETC_UNLOCKED,
+        "_putc_unlocked" => f::PUTC_UNLOCKED,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
@@ -5134,6 +5157,11 @@ pub struct LibSysState {
     pipes: HashMap<u64, PipeBuf>,
     next_pipe: u64,
     files: HashMap<u64, i32>,
+    /// flockfile(3) recursive lock count per
+    /// guest FILE address; absent means zero.
+    /// Cleared by fclose so a reused address
+    /// never inherits a stale count.
+    file_lock_counts: HashMap<u64, u32>,
     file_pushback: HashMap<u64, Vec<u8>>,
     file_eof: HashSet<u64>,
     stdout_file: u64,
@@ -5564,6 +5592,7 @@ impl LibSysState {
             pipes: HashMap::new(),
             next_pipe: 1,
             files: HashMap::new(),
+            file_lock_counts: HashMap::new(),
             file_pushback: HashMap::new(),
             file_eof: HashSet::new(),
             stdout_file: 0,
