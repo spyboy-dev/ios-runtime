@@ -2874,12 +2874,50 @@ pub mod libsys_fn {
     // O_SHLOCK/O_EXLOCK lock flags this bridge has
     // no flock model for, is EINVAL with the
     // template unchanged rather than silently
-    // dropped. mkdtempat_np/mkstempsat_np/
-    // mkstemp_dprotected_np stay unmapped.
+    // dropped. mkstemp_dprotected_np stays
+    // unmapped.
     pub const MKOSTEMP: u32 = 1611;
     pub const MKOSTEMPS: u32 = 1612;
     pub const MKOSTEMPSAT_NP: u32 = 1613;
-    pub const LAST: u32 = 1613;
+    // strptime plus the remaining mk*at_np pair
+    // past mkostempsat_np so no existing index
+    // moves: all three had no symbol alias and
+    // answered ENOSYS (registry symbols only),
+    // while strftime/mktime/timegm are wired at
+    // 900/899/1609 and mkstemp/mkdtemp/mkstemps
+    // at 1309-1311 over the guest sandbox.
+    // strptime parses into a copy of the caller's
+    // struct tm: fields the format never names
+    // keep the caller's preset values, a full
+    // year/month/day (or year/day-of-year, or a
+    // week form with its weekday) recomputes
+    // wday/yday from the same calendar math
+    // fill_tm uses, and failure answers NULL
+    // with the struct untouched instead of the
+    // partial writes libSystem leaves behind.
+    // C-locale English names only (the names
+    // strftime publishes), case-insensitive,
+    // full or abbreviated; %y pivots at 69 as
+    // POSIX requires, %I without %p reads 12 as
+    // 0, %z writes tm_gmtoff and %Z writes
+    // tm_zone (gmtoff 0 only for UTC/GMT/UT/Z:
+    // the guest zone is UTC and no other zone
+    // database exists here, so an unknown name
+    // is consumed and named but never given an
+    // invented offset). A day the month does
+    // not have (Feb 30) is accepted in range
+    // and left for mktime/timegm to normalize,
+    // as libSystem leaves it. mkstempsat_np
+    // (dirfd, template, suffixlen) and
+    // mkdtempat_np (dirfd, template) ride the
+    // mkostempsat_np *at join and exclusive
+    // create (0600 file, 0700 directory),
+    // writing back only the relative name;
+    // mkdtempat_np failure is NULL, not -1.
+    pub const STRPTIME: u32 = 1614;
+    pub const MKSTEMPSAT_NP: u32 = 1615;
+    pub const MKDTEMPAT_NP: u32 = 1616;
+    pub const LAST: u32 = 1616;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3516,6 +3554,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mkostemp" => f::MKOSTEMP,
         "_mkostemps" => f::MKOSTEMPS,
         "_mkostempsat_np" => f::MKOSTEMPSAT_NP,
+        "_strptime" => f::STRPTIME,
+        "_mkstempsat_np" => f::MKSTEMPSAT_NP,
+        "_mkdtempat_np" => f::MKDTEMPAT_NP,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -11643,7 +11684,9 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
 /// relative template against it through the *at
 /// join (EBADF unknown, ENOTDIR not a directory,
 /// absolute template ignores the dirfd), and writes
-/// back only the relative generated name.
+/// back only the relative generated name;
+/// mkstempsat_np/mkdtempat_np are the same join
+/// without oflags (see 1614-1616).
 fn mktemp_guest(
     state: &mut HleState,
     core: &mut BridgeCore,
@@ -11657,7 +11700,8 @@ fn mktemp_guest(
     // mkostemp (template, oflags), mkostemps
     // (template, suffixlen, oflags),
     // mkostempsat_np (dirfd, template, suffixlen,
-    // oflags).
+    // oflags), mkstempsat_np (dirfd, template,
+    // suffixlen), mkdtempat_np (dirfd, template).
     let (dirfd, addr, suffixlen, oflags) = match index {
         f::MKSTEMPS => (None, x[0], x[1] as i32, 0),
         f::MKOSTEMP => (None, x[0], 0, x[1] as i32),
@@ -11665,6 +11709,10 @@ fn mktemp_guest(
         f::MKOSTEMPSAT_NP => {
             (Some(x[0] as i32), x[1], x[2] as i32, x[3] as i32)
         }
+        f::MKSTEMPSAT_NP => {
+            (Some(x[0] as i32), x[1], x[2] as i32, 0)
+        }
+        f::MKDTEMPAT_NP => (Some(x[0] as i32), x[1], 0, 0),
         _ => (None, x[0], 0, 0),
     };
     // Darwin oflags this bridge can honour exactly:
@@ -11728,7 +11776,7 @@ fn mktemp_guest(
         if under_system {
             return Err(EROFS);
         }
-        let created: Result<i64, i32> = if index == f::MKDTEMP {
+        let created: Result<i64, i32> = if matches!(index, f::MKDTEMP | f::MKDTEMPAT_NP) {
             match std::fs::create_dir(&host) {
                 Ok(()) => {
                     let _ = std::fs::set_permissions(
@@ -11782,7 +11830,7 @@ fn mktemp_guest(
                     // Buffer turned unwritable after the
                     // probe: undo the creation rather
                     // than leak an unnamed entry.
-                    if index == f::MKDTEMP {
+                    if matches!(index, f::MKDTEMP | f::MKDTEMPAT_NP) {
                         let _ = std::fs::remove_dir(&host);
                     } else {
                         state.libsys.fds.remove(&(value as i32));
@@ -21117,6 +21165,19 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::STRPTIME => {
+            // See the STRPTIME index comment:
+            // pointer to the first unparsed byte,
+            // NULL on mismatch with tm untouched.
+            match strptime_guest(core, x[0], x[1], x[2]) {
+                Ok(consumed) => ret(gate, x[0] + consumed),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                }
+            }
+        }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
             let mut state = cell.borrow_mut();
@@ -22059,14 +22120,15 @@ fn call_libsys_fn_tail(
             }
         }
         f::MKSTEMP | f::MKSTEMPS | f::MKOSTEMP
-        | f::MKOSTEMPS | f::MKOSTEMPSAT_NP => {
+        | f::MKOSTEMPS | f::MKOSTEMPSAT_NP
+        | f::MKSTEMPSAT_NP => {
             let mut state = cell.borrow_mut();
             match mktemp_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
-        f::MKDTEMP | f::MKTEMP => {
+        f::MKDTEMP | f::MKTEMP | f::MKDTEMPAT_NP => {
             // Pointer returns: failure is NULL with
             // errno set, not the -1 fail() writes.
             let mut state = cell.borrow_mut();
@@ -26798,6 +26860,527 @@ fn format_asctime(tm: [i32; 9]) -> Option<String> {
         sec,
         year + 1900
     ))
+}
+
+/// strptime over the caller's struct tm; see the
+/// STRPTIME index comment. Returns bytes consumed
+/// from the input, or a Darwin errno (EFAULT for a
+/// NULL/unreadable argument, EINVAL for a format
+/// mismatch or out-of-range field) with the struct
+/// untouched.
+fn strptime_guest(
+    core: &mut BridgeCore,
+    buf: u64,
+    format: u64,
+    tm_addr: u64,
+) -> Result<u64, i32> {
+    if buf == 0 || format == 0 || tm_addr == 0
+        || guest_bytes(core, tm_addr, 36).len() < 36
+    {
+        return Err(EFAULT);
+    }
+    let input = core.read_cstr(buf).map_err(|_| EFAULT)?;
+    let format = core.read_cstr(format).map_err(|_| EFAULT)?;
+    let mut state = StrptimeState {
+        tm: read_tm(core, tm_addr),
+        ..Default::default()
+    };
+    let consumed = strptime_parse(
+        input.as_bytes(),
+        0,
+        format.as_bytes(),
+        &mut state,
+    )
+    .ok_or(EINVAL)?;
+    // %I/%l with %p in either order; no %p reads
+    // 12 as 0, as libSystem does.
+    if let Some(hour12) = state.hour12 {
+        let mut hour = hour12 % 12;
+        if state.pm == Some(true) {
+            hour += 12;
+        }
+        state.tm[2] = hour;
+    }
+    strptime_derive(&mut state);
+    let mut bytes = [0u8; 36];
+    for (i, value) in state.tm.iter().enumerate() {
+        bytes[i * 4..i * 4 + 4]
+            .copy_from_slice(&value.to_le_bytes());
+    }
+    core.write_bytes(tm_addr, &bytes).map_err(|_| EFAULT)?;
+    if let Some(gmtoff) = state.gmtoff {
+        core.write_bytes(tm_addr + 40, &gmtoff.to_le_bytes())
+            .map_err(|_| EFAULT)?;
+    }
+    if let Some(zone) = state.zone {
+        let addr = core.data_alloc(zone.len() as u64 + 1, 1);
+        write_cstr(core, addr, &zone, zone.len() + 1);
+        core.write_u64(tm_addr + 48, addr);
+    }
+    Ok(consumed as u64)
+}
+
+#[derive(Default)]
+struct StrptimeState {
+    tm: [i32; 9],
+    year_set: bool,
+    mon_set: bool,
+    mday_set: bool,
+    yday_set: bool,
+    wday_set: bool,
+    hour12: Option<i32>,
+    pm: Option<bool>,
+    century: Option<i64>,
+    year2: Option<i64>,
+    iso_year: Option<i64>,
+    week_sun: Option<i64>,
+    week_mon: Option<i64>,
+    week_iso: Option<i64>,
+    gmtoff: Option<i64>,
+    zone: Option<String>,
+}
+
+/// Recompute the fields the parsed date determines:
+/// wday/yday from a full date, mon/mday/wday from
+/// year + day-of-year, and the whole date from a
+/// week form (%U/%W with year and weekday, %V with
+/// ISO year and weekday). A preset field the format
+/// never named is otherwise left alone.
+fn strptime_derive(state: &mut StrptimeState) {
+    if let (Some(iso_year), Some(week), true) =
+        (state.iso_year, state.week_iso, state.wday_set)
+    {
+        // Jan 4 is always in ISO week 1.
+        let jan4 = days_from_civil(iso_year, 1, 4);
+        let jan4_wday = (jan4 + 4).rem_euclid(7);
+        let monday = jan4 - (jan4_wday + 6).rem_euclid(7);
+        let days = monday + (week - 1) * 7
+            + (state.tm[6] as i64 + 6).rem_euclid(7);
+        let (year, month, day) = civil_from_days(days);
+        if let Ok(year) = i32::try_from(year - 1900) {
+            state.tm[5] = year;
+            state.tm[4] = month as i32 - 1;
+            state.tm[3] = day as i32;
+            state.tm[7] =
+                (days - days_from_civil(year as i64 + 1900, 1, 1))
+                    as i32;
+            state.year_set = true;
+            state.mon_set = true;
+            state.mday_set = true;
+            state.yday_set = true;
+        }
+        return;
+    }
+    if state.year_set && state.wday_set
+        && (state.week_sun.is_some() || state.week_mon.is_some())
+        && !state.mon_set && !state.mday_set && !state.yday_set
+    {
+        let year = state.tm[5] as i64 + 1900;
+        let jan1_wday =
+            (days_from_civil(year, 1, 1) + 4).rem_euclid(7);
+        let yday = if let Some(week) = state.week_sun {
+            if week == 0 {
+                state.tm[6] as i64 - jan1_wday
+            } else {
+                week * 7 + state.tm[6] as i64 - 7
+            }
+        } else {
+            let week = state.week_mon.unwrap();
+            let wday_mon = (state.tm[6] as i64 + 6).rem_euclid(7);
+            let jan1_mon = (jan1_wday + 6).rem_euclid(7);
+            if week == 0 {
+                wday_mon - jan1_mon
+            } else {
+                week * 7 + wday_mon - 7
+            }
+        };
+        if yday >= 0 {
+            state.tm[7] = yday as i32;
+            state.yday_set = true;
+        }
+    }
+    if state.year_set && state.yday_set
+        && !(state.mon_set && state.mday_set)
+    {
+        let year = state.tm[5] as i64 + 1900;
+        let days =
+            days_from_civil(year, 1, 1) + state.tm[7] as i64;
+        let (norm_year, month, day) = civil_from_days(days);
+        if let Ok(norm_year) = i32::try_from(norm_year - 1900) {
+            state.tm[5] = norm_year;
+            state.tm[4] = month as i32 - 1;
+            state.tm[3] = day as i32;
+            state.tm[6] = (days + 4).rem_euclid(7) as i32;
+            state.mon_set = true;
+            state.mday_set = true;
+        }
+        return;
+    }
+    if state.year_set && state.mon_set && state.mday_set {
+        let year = state.tm[5] as i64 + 1900;
+        let days = days_from_civil(
+            year,
+            state.tm[4] as u32 + 1,
+            state.tm[3] as u32,
+        );
+        state.tm[6] = (days + 4).rem_euclid(7) as i32;
+        state.tm[7] =
+            (days - days_from_civil(year, 1, 1)) as i32;
+    }
+}
+
+fn strptime_skip_space(input: &[u8], mut pos: usize) -> usize {
+    while pos < input.len() && input[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    pos
+}
+
+/// A bounded decimal field: leading whitespace is
+/// skipped (the space-padded forms need it, the
+/// zero-padded forms tolerate it), at most `max`
+/// digits, value inside `lo..=hi`.
+fn strptime_number(
+    input: &[u8],
+    pos: usize,
+    max: usize,
+    lo: i64,
+    hi: i64,
+) -> Option<(i64, usize)> {
+    let mut pos = strptime_skip_space(input, pos);
+    let start = pos;
+    let mut value: i128 = 0;
+    while pos < input.len()
+        && pos - start < max
+        && input[pos].is_ascii_digit()
+    {
+        value = value * 10 + (input[pos] - b'0') as i128;
+        pos += 1;
+    }
+    if pos == start || value < lo as i128 || value > hi as i128 {
+        return None;
+    }
+    Some((value as i64, pos))
+}
+
+/// The longest case-insensitive name match at `pos`
+/// (full or abbreviated), returning its index.
+fn strptime_name(
+    input: &[u8],
+    pos: usize,
+    names: &[&str],
+) -> Option<(usize, usize)> {
+    let pos = strptime_skip_space(input, pos);
+    let mut best: Option<(usize, usize)> = None;
+    for (index, name) in names.iter().enumerate() {
+        let end = pos + name.len();
+        if end <= input.len()
+            && input[pos..end].eq_ignore_ascii_case(name.as_bytes())
+            && best.map(|(_, len)| name.len() > len).unwrap_or(true)
+        {
+            best = Some((index, name.len()));
+        }
+    }
+    best.map(|(index, len)| (index, pos + len))
+}
+
+fn strptime_parse(
+    input: &[u8],
+    mut pos: usize,
+    format: &[u8],
+    state: &mut StrptimeState,
+) -> Option<usize> {
+    let weekdays = [
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
+        "Friday", "Saturday", "Sun", "Mon", "Tue", "Wed", "Thu",
+        "Fri", "Sat",
+    ];
+    let months = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November",
+        "December", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut i = 0;
+    while i < format.len() {
+        let c = format[i];
+        i += 1;
+        if c.is_ascii_whitespace() {
+            pos = strptime_skip_space(input, pos);
+            continue;
+        }
+        if c != b'%' {
+            if pos >= input.len() || input[pos] != c {
+                return None;
+            }
+            pos += 1;
+            continue;
+        }
+        if i >= format.len() {
+            return None;
+        }
+        // %E/%O locale modifiers and %-/%_/%0 padding
+        // modifiers name the same field here.
+        while i < format.len()
+            && matches!(format[i], b'E' | b'O' | b'-' | b'_' | b'0')
+        {
+            i += 1;
+        }
+        if i >= format.len() {
+            return None;
+        }
+        let directive = format[i];
+        i += 1;
+        // Composite directives expand in place.
+        let composite: Option<&[u8]> = match directive {
+            b'c' => Some(b"%a %b %e %H:%M:%S %Y"),
+            b'D' | b'x' => Some(b"%m/%d/%y"),
+            b'F' => Some(b"%Y-%m-%d"),
+            b'R' => Some(b"%H:%M"),
+            b'r' => Some(b"%I:%M:%S %p"),
+            b'T' | b'X' => Some(b"%H:%M:%S"),
+            b'v' => Some(b"%e-%b-%Y"),
+            _ => None,
+        };
+        if let Some(expansion) = composite {
+            pos = strptime_parse(input, pos, expansion, state)?;
+            continue;
+        }
+        match directive {
+            b'%' => {
+                if pos >= input.len() || input[pos] != b'%' {
+                    return None;
+                }
+                pos += 1;
+            }
+            b'n' | b't' => {
+                pos = strptime_skip_space(input, pos);
+            }
+            b'a' | b'A' => {
+                let (index, next) =
+                    strptime_name(input, pos, &weekdays)?;
+                state.tm[6] = (index % 7) as i32;
+                state.wday_set = true;
+                pos = next;
+            }
+            b'b' | b'B' | b'h' => {
+                let (index, next) =
+                    strptime_name(input, pos, &months)?;
+                state.tm[4] = (index % 12) as i32;
+                state.mon_set = true;
+                pos = next;
+            }
+            b'p' | b'P' => {
+                let (index, next) =
+                    strptime_name(input, pos, &["AM", "PM"])?;
+                state.pm = Some(index == 1);
+                pos = next;
+            }
+            b'Z' => {
+                let start = strptime_skip_space(input, pos);
+                let mut end = start;
+                while end < input.len()
+                    && (input[end].is_ascii_alphabetic()
+                        || matches!(input[end], b'+' | b'-')
+                            && end > start)
+                {
+                    end += 1;
+                }
+                if end == start {
+                    return None;
+                }
+                let zone = String::from_utf8_lossy(
+                    &input[start..end],
+                )
+                .into_owned();
+                if ["UTC", "GMT", "UT", "Z"]
+                    .iter()
+                    .any(|name| zone.eq_ignore_ascii_case(name))
+                {
+                    state.gmtoff = Some(0);
+                }
+                state.zone = Some(zone);
+                pos = end;
+            }
+            b'z' => {
+                let start = strptime_skip_space(input, pos);
+                if start < input.len()
+                    && matches!(input[start], b'Z' | b'z')
+                {
+                    state.gmtoff = Some(0);
+                    pos = start + 1;
+                    continue;
+                }
+                if start >= input.len()
+                    || !matches!(input[start], b'+' | b'-')
+                {
+                    return None;
+                }
+                let sign =
+                    if input[start] == b'-' { -1 } else { 1 };
+                let (hour, mut next) = strptime_number(
+                    input,
+                    start + 1,
+                    2,
+                    0,
+                    23,
+                )?;
+                // strptime_number skipped any space
+                // after the sign; that is not a zone.
+                if next - start < 3 {
+                    return None;
+                }
+                let mut minute = 0;
+                if next < input.len() && input[next] == b':' {
+                    let (value, after) = strptime_number(
+                        input,
+                        next + 1,
+                        2,
+                        0,
+                        59,
+                    )?;
+                    minute = value;
+                    next = after;
+                } else if next + 1 < input.len()
+                    && input[next].is_ascii_digit()
+                    && input[next + 1].is_ascii_digit()
+                {
+                    let (value, after) =
+                        strptime_number(input, next, 2, 0, 59)?;
+                    minute = value;
+                    next = after;
+                }
+                state.gmtoff =
+                    Some(sign * (hour * 3600 + minute * 60));
+                pos = next;
+            }
+            b's' => {
+                let mut start = strptime_skip_space(input, pos);
+                let negative = start < input.len()
+                    && input[start] == b'-';
+                if negative
+                    || start < input.len() && input[start] == b'+'
+                {
+                    start += 1;
+                }
+                let (value, next) = strptime_number(
+                    input,
+                    start,
+                    18,
+                    0,
+                    i64::MAX,
+                )?;
+                let epoch = if negative { -value } else { value };
+                state.tm = tm_fields_from_epoch(epoch);
+                state.year_set = true;
+                state.mon_set = true;
+                state.mday_set = true;
+                state.yday_set = true;
+                state.wday_set = true;
+                pos = next;
+            }
+            _ => {
+                // Numeric directives. %Y/%G take four
+                // digits when another directive follows
+                // directly (concatenated fields), more
+                // when a literal or the end bounds them.
+                let (max, lo, hi): (usize, i64, i64) =
+                    match directive {
+                        b'd' | b'e' => (2, 1, 31),
+                        b'H' | b'k' => (2, 0, 23),
+                        b'I' | b'l' => (2, 1, 12),
+                        b'j' => (3, 1, 366),
+                        b'm' => (2, 1, 12),
+                        b'M' => (2, 0, 59),
+                        b'S' => (2, 0, 60),
+                        b'u' => (1, 1, 7),
+                        b'w' => (1, 0, 6),
+                        b'U' | b'W' => (2, 0, 53),
+                        b'V' => (2, 1, 53),
+                        b'C' | b'y' | b'g' => (2, 0, 99),
+                        b'Y' | b'G' => {
+                            if i < format.len() && format[i] == b'%' {
+                                (4, 0, 9999)
+                            } else {
+                                (9, 0, 999_999_999)
+                            }
+                        }
+                        _ => return None,
+                    };
+                let (value, next) =
+                    strptime_number(input, pos, max, lo, hi)?;
+                pos = next;
+                match directive {
+                    b'd' | b'e' => {
+                        state.tm[3] = value as i32;
+                        state.mday_set = true;
+                    }
+                    b'H' | b'k' => {
+                        state.tm[2] = value as i32;
+                        state.hour12 = None;
+                    }
+                    b'I' | b'l' => {
+                        state.hour12 = Some(value as i32);
+                    }
+                    b'j' => {
+                        state.tm[7] = value as i32 - 1;
+                        state.yday_set = true;
+                    }
+                    b'm' => {
+                        state.tm[4] = value as i32 - 1;
+                        state.mon_set = true;
+                    }
+                    b'M' => state.tm[1] = value as i32,
+                    b'S' => state.tm[0] = value as i32,
+                    b'u' => {
+                        state.tm[6] = (value % 7) as i32;
+                        state.wday_set = true;
+                    }
+                    b'w' => {
+                        state.tm[6] = value as i32;
+                        state.wday_set = true;
+                    }
+                    b'U' => state.week_sun = Some(value),
+                    b'W' => state.week_mon = Some(value),
+                    b'V' => state.week_iso = Some(value),
+                    b'C' => {
+                        state.century = Some(value);
+                        let year = value * 100
+                            + state.year2.unwrap_or(0);
+                        state.tm[5] = (year - 1900) as i32;
+                        state.year_set = true;
+                    }
+                    b'y' => {
+                        state.year2 = Some(value);
+                        let year = match state.century {
+                            Some(century) => century * 100 + value,
+                            None if value >= 69 => 1900 + value,
+                            None => 2000 + value,
+                        };
+                        state.tm[5] = (year - 1900) as i32;
+                        state.year_set = true;
+                    }
+                    b'g' => {
+                        state.iso_year = Some(if value >= 69 {
+                            1900 + value
+                        } else {
+                            2000 + value
+                        });
+                    }
+                    b'Y' => {
+                        state.century = None;
+                        state.year2 = None;
+                        state.tm[5] =
+                            i32::try_from(value - 1900).ok()?;
+                        state.year_set = true;
+                    }
+                    b'G' => state.iso_year = Some(value),
+                    _ => return None,
+                }
+            }
+        }
+    }
+    Some(pos)
 }
 
 fn cxx_string_read(core: &BridgeCore, addr: u64) -> String {
@@ -33599,9 +34182,10 @@ mod tests {
     fn mktemp_family_symbols_and_guest_round_trip() {
         // mkstemp/mkdtemp/mkstemps had no alias and
         // answered ENOSYS; mktemp was ENOSYS_FAIL.
-        // The remaining _np at-variants stay
-        // ENOSYS, never guessed (mkostemp landed
-        // later at 1611-1613).
+        // mkstemp_dprotected_np stays ENOSYS,
+        // never guessed (mkostemp landed later
+        // at 1611-1613, the other at-variants
+        // at 1615-1616).
         for (symbol, index) in [
             ("_mkstemp", libsys_fn::MKSTEMP),
             ("_mkdtemp", libsys_fn::MKDTEMP),
@@ -33613,11 +34197,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in [
-            "mkdtempat_np",
-            "mkstempsat_np",
-            "mkstemp_dprotected_np",
-        ] {
+        for name in ["mkstemp_dprotected_np"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -40266,7 +40846,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40454,7 +41034,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40558,7 +41138,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40747,7 +41327,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40886,7 +41466,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41192,7 +41772,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41404,7 +41984,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41519,7 +42099,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41628,7 +42208,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41785,7 +42365,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41872,7 +42452,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41985,7 +42565,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42148,7 +42728,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42272,7 +42852,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42385,7 +42965,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -42574,4 +43154,282 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), EFAULT);
     }
+    #[test]
+    fn strptime_mkstempsat_mkdtempat_guest_round_trip() {
+        // All three had no alias and answered
+        // ENOSYS (registry symbols only).
+        for (symbol, index) in [
+            ("_strptime", libsys_fn::STRPTIME),
+            ("_mkstempsat_np", libsys_fn::MKSTEMPSAT_NP),
+            ("_mkdtempat_np", libsys_fn::MKDTEMPAT_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let tm = core.data_alloc(56, 8);
+        let write_tm = |core: &mut BridgeCore, fields: [i32; 9]| {
+            for (i, value) in fields.iter().enumerate() {
+                put_bytes(core, tm + (i * 4) as u64, &value.to_le_bytes());
+            }
+        };
+        let parse = |core: &mut BridgeCore,
+                     input: &str,
+                     format: &str|
+         -> (i64, u64) {
+            let buf = put(core, input);
+            let fmt = put(core, format);
+            let ret = call(
+                core,
+                libsys_fn::STRPTIME,
+                [buf, fmt, tm, 0, 0, 0, 0, 0, 0],
+            );
+            (ret, buf)
+        };
+
+        // Full date/time: wday/yday recomputed
+        // (2023-11-14 was a Tuesday, day 318), the
+        // return points past the last parsed byte,
+        // and timegm inverts it to the epoch.
+        write_tm(&mut core, [0; 9]);
+        let (ret, buf) = parse(
+            &mut core,
+            "2023-11-14 22:13:20",
+            "%Y-%m-%d %H:%M:%S",
+        );
+        assert_eq!(ret as u64, buf + 19);
+        assert_eq!(
+            read_tm(&core, tm),
+            [20, 13, 22, 14, 10, 123, 2, 317, 0]
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::TIMEGM, [tm, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1_700_000_000
+        );
+        // Trailing input is left for the caller.
+        write_tm(&mut core, [0; 9]);
+        let (ret, buf) = parse(&mut core, "2023-11-14xyz", "%F");
+        assert_eq!(ret as u64, buf + 10);
+        assert_eq!(read_tm(&core, tm)[3..6], [14, 10, 123]);
+        // Names full/abbreviated, any case, %r
+        // 12-hour with %p, %e space-padded day.
+        write_tm(&mut core, [0; 9]);
+        let (ret, _) = parse(
+            &mut core,
+            "tuesday NOVEMBER 14 2023 10:13:20 PM",
+            "%A %B %e %Y %r",
+        );
+        assert!(ret != 0);
+        assert_eq!(
+            read_tm(&core, tm),
+            [20, 13, 22, 14, 10, 123, 2, 317, 0]
+        );
+        // %y pivot: 69 is 1969, 68 is 2068; %C+%y
+        // combine in either order.
+        for (input, format, year) in [
+            ("14 Nov 69", "%d %b %y", 69),
+            ("14 Nov 68", "%d %b %y", 168),
+            ("20 23", "%C %y", 123),
+            ("23 20", "%y %C", 123),
+        ] {
+            write_tm(&mut core, [0; 9]);
+            assert!(parse(&mut core, input, format).0 != 0, "{input}");
+            assert_eq!(read_tm(&core, tm)[5], year, "{input}");
+        }
+        // %I without %p reads 12 as 0; with AM/PM
+        // in either order it converts.
+        for (input, format, hour) in [
+            ("12", "%I", 0),
+            ("12 AM", "%I %p", 0),
+            ("12 PM", "%I %p", 12),
+            ("PM 01", "%p %I", 13),
+        ] {
+            write_tm(&mut core, [0; 9]);
+            assert!(parse(&mut core, input, format).0 != 0, "{input}");
+            assert_eq!(read_tm(&core, tm)[2], hour, "{input}");
+        }
+        // Preset fields the format never names
+        // survive; only the named field moves.
+        write_tm(&mut core, [1, 2, 3, 4, 5, 6, 0, 7, 1]);
+        assert!(parse(&mut core, "2023", "%Y").0 != 0);
+        assert_eq!(read_tm(&core, tm), [1, 2, 3, 4, 5, 123, 0, 7, 1]);
+        // Year + day-of-year derives the date;
+        // ISO week and %U week forms do too.
+        write_tm(&mut core, [0; 9]);
+        assert!(parse(&mut core, "2023 318", "%Y %j").0 != 0);
+        assert_eq!(read_tm(&core, tm)[3..8], [14, 10, 123, 2, 317]);
+        write_tm(&mut core, [0; 9]);
+        assert!(parse(&mut core, "2023-W46-2", "%G-W%V-%u").0 != 0);
+        assert_eq!(read_tm(&core, tm)[3..8], [14, 10, 123, 2, 317]);
+        write_tm(&mut core, [0; 9]);
+        assert!(parse(&mut core, "2023 45 3", "%Y %U %w").0 != 0);
+        assert_eq!(read_tm(&core, tm)[3..8], [8, 10, 123, 3, 311]);
+        // %z writes tm_gmtoff, %Z names tm_zone;
+        // an unknown zone gets no invented offset.
+        write_tm(&mut core, [0; 9]);
+        put_bytes(&mut core, tm + 40, &777i64.to_le_bytes());
+        assert!(parse(&mut core, "+05:30", "%z").0 != 0);
+        assert_eq!(
+            i64::from_le_bytes(
+                core.read_bytes(tm + 40, 8).unwrap().try_into().unwrap()
+            ),
+            19800
+        );
+        assert!(parse(&mut core, "PST", "%Z").0 != 0);
+        let zone = core.read_u64(tm + 48).unwrap();
+        assert_eq!(read_cstr_lossy(&core, zone), "PST");
+        assert_eq!(
+            i64::from_le_bytes(
+                core.read_bytes(tm + 40, 8).unwrap().try_into().unwrap()
+            ),
+            19800
+        );
+        assert!(parse(&mut core, "UTC", "%Z").0 != 0);
+        assert_eq!(
+            i64::from_le_bytes(
+                core.read_bytes(tm + 40, 8).unwrap().try_into().unwrap()
+            ),
+            0
+        );
+        // Failure is NULL/EINVAL with the struct
+        // untouched: out-of-range field, literal
+        // mismatch, unknown directive, short input.
+        for (input, format) in [
+            ("2023-13-14", "%F"),
+            ("2023/11/14", "%F"),
+            ("x", "%Q"),
+            ("2023-11", "%F"),
+            ("24", "%H"),
+        ] {
+            write_tm(&mut core, [9; 9]);
+            assert_eq!(parse(&mut core, input, format).0, 0, "{input}");
+            assert_eq!(errno(&cell, &mut core), EINVAL, "{input}");
+            assert_eq!(read_tm(&core, tm), [9; 9], "{input}");
+        }
+        // NULL arguments are NULL/EFAULT.
+        let buf = put(&mut core, "2023");
+        let fmt = put(&mut core, "%Y");
+        for x in [
+            [0, fmt, tm, 0, 0, 0, 0, 0, 0],
+            [buf, 0, tm, 0, 0, 0, 0, 0, 0],
+            [buf, fmt, 0, 0, 0, 0, 0, 0, 0],
+        ] {
+            assert_eq!(call(&mut core, libsys_fn::STRPTIME, x), 0);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+
+        // mkstempsat_np: relative template against
+        // a /tmp dirfd, suffix kept, only the
+        // relative name written back.
+        let dir_path = put(&mut core, "/tmp");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [dir_path, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 3, "dirfd {dirfd}");
+        let tmpl = put(&mut core, "mkssat-test-XXXXXX.log");
+        let fd = call(
+            &mut core,
+            libsys_fn::MKSTEMPSAT_NP,
+            [dirfd as u64, tmpl, 4, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "mkstempsat_np fd {fd}");
+        let rel = read_cstr_lossy(&core, tmpl);
+        assert!(
+            rel.starts_with("mkssat-test-")
+                && rel.ends_with(".log")
+                && !rel.contains("XXXXXX")
+                && !rel.contains('/'),
+            "{rel}"
+        );
+        let full = put(&mut core, &format!("/tmp/{rel}"));
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // mkdtempat_np: real directory under the
+        // dirfd, relative name back, rmdir removes.
+        let tmpl = put(&mut core, "mkdsat-test-XXXXXX");
+        let ret = call(
+            &mut core,
+            libsys_fn::MKDTEMPAT_NP,
+            [dirfd as u64, tmpl, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(ret as u64, tmpl);
+        let rel = read_cstr_lossy(&core, tmpl);
+        assert!(
+            rel.starts_with("mkdsat-test-")
+                && !rel.contains("XXXXXX")
+                && !rel.contains('/'),
+            "{rel}"
+        );
+        let full = put(&mut core, &format!("/tmp/{rel}"));
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::RMDIR, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Bad dirfd: mkstempsat_np -1/EBADF,
+        // mkdtempat_np NULL/EBADF (not -1),
+        // templates unchanged both times.
+        let tmpl = put(&mut core, "mksat-bad-XXXXXX");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKSTEMPSAT_NP,
+                [9999, tmpl, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(read_cstr_lossy(&core, tmpl), "mksat-bad-XXXXXX");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKDTEMPAT_NP,
+                [9999, tmpl, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(read_cstr_lossy(&core, tmpl), "mksat-bad-XXXXXX");
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
 }
