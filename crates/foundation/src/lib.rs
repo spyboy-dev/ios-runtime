@@ -1250,6 +1250,31 @@ enum FoundationObject {
         collect_exhaustively: i64,
         disabled_pointers: Vec<u64>,
     },
+    /// NSMorphology (gate widening
+    /// 164). Grammatical gender,
+    /// number and part of speech
+    /// held as real enum values
+    /// in-process, plus one custom
+    /// pronoun held by language
+    /// (guest pronoun and language
+    /// opaque by address). The
+    /// read-only definiteness,
+    /// determination, grammatical
+    /// case, grammatical person and
+    /// pronoun type answer notSet:
+    /// no pronoun or user profile
+    /// here derives them, and
+    /// userMorphology is a fresh
+    /// unspecified instance.
+    Morphology {
+        gender: i64,
+        number: i64,
+        part_of_speech: i64,
+        custom_pronoun: Option<ObjectId>,
+        custom_pronoun_addr: u64,
+        custom_language: Option<String>,
+        custom_language_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1664,6 +1689,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSCalendarDate" => "NSDate",
         "NSExtensionContext" => "NSObject",
         "NSGarbageCollector" => "NSObject",
+        "NSMorphology" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2413,6 +2439,9 @@ impl FoundationRuntime {
             FoundationObject::GarbageCollector {
                 ..
             } => "NSGarbageCollector".to_string(),
+            FoundationObject::Morphology {
+                ..
+            } => "NSMorphology".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

@@ -5539,6 +5539,31 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSMorphology", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("userMorphology", "@@:"),
+            ("grammaticalGender", "q@:"),
+            ("setGrammaticalGender:", "v@:q"),
+            ("number", "q@:"),
+            ("setNumber:", "v@:q"),
+            ("partOfSpeech", "q@:"),
+            ("setPartOfSpeech:", "v@:q"),
+            ("definiteness", "q@:"),
+            ("determination", "q@:"),
+            ("grammaticalCase", "q@:"),
+            ("grammaticalPerson", "q@:"),
+            ("pronounType", "q@:"),
+            ("isUnspecified", "c@:"),
+            ("unspecified", "c@:"),
+            ("customPronounForLanguage:", "@@:@"),
+            ("setCustomPronoun:forLanguage:error:", "c@:@@^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24574,6 +24599,9 @@ impl FoundationRuntime {
             "NSGarbageCollector" => {
                 Self::garbage_collector_state()
             }
+            "NSMorphology" => {
+                Self::morphology_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25011,6 +25039,10 @@ impl FoundationRuntime {
             }
             "NSGarbageCollector" => {
                 self.garbage_collector_send(
+                    selector, receiver, args)
+            }
+            "NSMorphology" => {
+                self.morphology_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -26053,6 +26085,15 @@ impl FoundationRuntime {
             "NSCalendarDate" => {
                 self.calendar_date_class(selector, args)
             }
+            "NSMorphology" => match selector {
+                // No user profile here:
+                // a fresh unspecified
+                // instance every call.
+                "userMorphology" => Ok(FoundationValue::Object(
+                    self.alloc(Self::morphology_state()),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
             "NSGarbageCollector" => match selector {
                 "defaultCollector" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -59547,6 +59588,330 @@ impl FoundationRuntime {
                 ),
             ))),
             _ => Err(no_method("NSGarbageCollector", selector)),
+        }
+    }
+
+
+    fn morphology_state() -> FoundationObject {
+        FoundationObject::Morphology {
+            gender: 0,
+            number: 0,
+            part_of_speech: 0,
+            custom_pronoun: None,
+            custom_pronoun_addr: 0,
+            custom_language: None,
+            custom_language_addr: 0,
+        }
+    }
+
+    fn morphology_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 164.
+        // NSMorphology holds
+        // grammatical gender, number
+        // and part of speech as real
+        // enum values in-process, plus
+        // one custom pronoun held by
+        // language (guest pronoun and
+        // language opaque by address).
+        // Definiteness, determination,
+        // grammatical case,
+        // grammatical person and
+        // pronoun type answer notSet:
+        // no pronoun or user profile
+        // here derives them, and
+        // userMorphology is a fresh
+        // unspecified instance. Enum
+        // values outside the known
+        // cases, a nil or wrong-type
+        // language or pronoun, and a
+        // nil or wrong-type coder
+        // raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::Morphology {
+                gender,
+                number,
+                part_of_speech,
+                custom_pronoun,
+                custom_pronoun_addr,
+                custom_language,
+                custom_language_addr,
+            }) => (
+                *gender,
+                *number,
+                *part_of_speech,
+                *custom_pronoun,
+                *custom_pronoun_addr,
+                custom_language.clone(),
+                *custom_language_addr,
+            ),
+            _ => return Err(missing("NSMorphology")),
+        };
+        let (gender, number, part_of_speech, custom_pronoun,
+            custom_pronoun_addr, custom_language,
+            custom_language_addr) = state;
+        let mut next = FoundationObject::Morphology {
+            gender,
+            number,
+            part_of_speech,
+            custom_pronoun,
+            custom_pronoun_addr,
+            custom_language: custom_language.clone(),
+            custom_language_addr,
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A language argument: a host
+        // string held for real, a
+        // guest string held opaque,
+        // nil or anything else raises.
+        let language_arg = |rt: &Self,
+                            index: usize|
+         -> Result<(Option<String>, u64), FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    match rt.string_value(*id) {
+                        Some(text) if !text.is_empty() => {
+                            Ok((Some(text), 0))
+                        }
+                        _ => Err(provider_invalid(
+                            "NSMorphology language must be an NSString",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok((None, *a))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok((Some(text.clone()), 0))
+                }
+                _ => Err(provider_invalid(
+                    "NSMorphology language must be an NSString",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::morphology_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a)) if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::morphology_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "userMorphology" => Ok(FoundationValue::Object(
+                self.alloc(Self::morphology_state()),
+            )),
+            "grammaticalGender" => Ok(FoundationValue::Int(gender)),
+            "number" => Ok(FoundationValue::Int(number)),
+            "partOfSpeech" => {
+                Ok(FoundationValue::Int(part_of_speech))
+            }
+            "setGrammaticalGender:" | "setNumber:"
+            | "setPartOfSpeech:" => {
+                // Known cases: gender
+                // notSet/feminine/
+                // masculine/neuter,
+                // number notSet through
+                // zero, part of speech
+                // notSet through letter.
+                let limit = match selector {
+                    "setGrammaticalGender:" => 3,
+                    "setNumber:" => 6,
+                    _ => 14,
+                };
+                let value = a_int(args, 0, selector)?;
+                if !(0..=limit).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSMorphology enum value out of range",
+                    ));
+                }
+                if let FoundationObject::Morphology {
+                    gender,
+                    number,
+                    part_of_speech,
+                    ..
+                } = &mut next
+                {
+                    match selector {
+                        "setGrammaticalGender:" => *gender = value,
+                        "setNumber:" => *number = value,
+                        _ => *part_of_speech = value,
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // Read-only here: no pronoun
+            // or user profile derives
+            // these, so each answers
+            // notSet (0).
+            "definiteness" | "determination"
+            | "grammaticalCase" | "grammaticalPerson"
+            | "pronounType" => Ok(FoundationValue::Int(0)),
+            "isUnspecified" | "unspecified" => {
+                Ok(FoundationValue::Bool(
+                    gender == 0
+                        && number == 0
+                        && part_of_speech == 0
+                        && custom_pronoun.is_none()
+                        && custom_pronoun_addr == 0,
+                ))
+            }
+            "customPronounForLanguage:" => {
+                let (language, language_addr) =
+                    language_arg(self, 0)?;
+                let held = match (&language, language_addr) {
+                    (Some(text), _) => {
+                        custom_language.as_deref()
+                            == Some(text.as_str())
+                    }
+                    (None, addr) => {
+                        addr != 0 && addr == custom_language_addr
+                    }
+                };
+                if !held {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(match custom_pronoun {
+                    Some(id) => FoundationValue::Object(id),
+                    None if custom_pronoun_addr != 0 => {
+                        FoundationValue::GuestAddr(
+                            custom_pronoun_addr,
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setCustomPronoun:forLanguage:error:" => {
+                // A nil pronoun clears the
+                // held one for the
+                // language; a host or guest
+                // pronoun is held opaque.
+                // The error out-pointer is
+                // never written on success.
+                let (pronoun, pronoun_addr) = match args.first() {
+                    None | Some(FoundationValue::Null) => (None, 0),
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology custom pronoun must be an object",
+                        ))
+                    }
+                };
+                let (language, language_addr) =
+                    language_arg(self, 1)?;
+                match args.get(2) {
+                    None | Some(FoundationValue::Null) => {}
+                    Some(FoundationValue::GuestAddr(_)) => {}
+                    Some(FoundationValue::Int(_)) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology error must be a pointer",
+                        ))
+                    }
+                }
+                if let FoundationObject::Morphology {
+                    custom_pronoun,
+                    custom_pronoun_addr,
+                    custom_language,
+                    custom_language_addr,
+                    ..
+                } = &mut next
+                {
+                    *custom_pronoun = pronoun;
+                    *custom_pronoun_addr = pronoun_addr;
+                    *custom_language = language;
+                    *custom_language_addr = language_addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(next),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Morphology {
+                            gender: other_gender,
+                            number: other_number,
+                            part_of_speech: other_pos,
+                            custom_pronoun: other_pronoun,
+                            custom_pronoun_addr: other_pronoun_addr,
+                            custom_language: other_language,
+                            custom_language_addr: other_language_addr,
+                        }) => {
+                            *other_gender == gender
+                                && *other_number == number
+                                && *other_pos == part_of_speech
+                                && *other_pronoun == custom_pronoun
+                                && *other_pronoun_addr
+                                    == custom_pronoun_addr
+                                && *other_language == custom_language
+                                && *other_language_addr
+                                    == custom_language_addr
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                gender
+                    .wrapping_mul(31)
+                    .wrapping_add(number)
+                    .wrapping_mul(31)
+                    .wrapping_add(part_of_speech)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMorphology: {:#x}> {{ gender: {}, number: {}, partOfSpeech: {}, customPronounLanguage: {} }}",
+                    receiver.0,
+                    gender,
+                    number,
+                    part_of_speech,
+                    custom_language.as_deref().unwrap_or("none"),
+                ),
+            ))),
+            _ => Err(no_method("NSMorphology", selector)),
         }
     }
 
