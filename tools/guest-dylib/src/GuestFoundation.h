@@ -5222,6 +5222,69 @@ typedef NSInteger NSGrammaticalPronounType;
     error:(NSError **)error;
 @end
 
+// NSMorphologyCustomPronoun:
+// NSObject subclass holding the
+// five pronoun forms as real
+// strings in-process (guest
+// forms opaque by address), nil
+// unset, a nil setter clears.
+// Supported languages are the
+// grammatical-agreement ones
+// modelled here (en, es, fr,
+// it, pt, de); required keys
+// are the five form names for a
+// supported language, an empty
+// set otherwise. Empty or
+// wrong-type form, language or
+// coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears. Value
+// equality and hash; copy makes
+// an equal instance.
+@interface NSMorphologyCustomPronoun : NSObject
++ (BOOL)isSupportedForLanguage:(NSString *)language;
++ (NSSet *)requiredKeysForLanguage:
+    (NSString *)language;
+- (NSString *)subjectForm;
+- (void)setSubjectForm:(NSString *)form;
+- (NSString *)objectForm;
+- (void)setObjectForm:(NSString *)form;
+- (NSString *)possessiveForm;
+- (void)setPossessiveForm:(NSString *)form;
+- (NSString *)possessiveAdjectiveForm;
+- (void)setPossessiveAdjectiveForm:(NSString *)form;
+- (NSString *)reflexiveForm;
+- (void)setReflexiveForm:(NSString *)form;
+@end
+
+// NSMorphologyPronoun: NSObject
+// subclass holding pronoun
+// string plus morphology and
+// dependent morphology as real
+// values in-process (guest
+// values opaque by address).
+// Plain and coder init hold
+// nils; the designated init
+// holds what it was given, the
+// dependent may be nil. Empty
+// or wrong-type pronoun, a
+// non-NSMorphology host
+// morphology, or a nil or
+// wrong-type coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Value equality and hash; copy
+// makes an equal instance.
+@interface NSMorphologyPronoun : NSObject
+- (id)initWithPronoun:(NSString *)pronoun
+    morphology:(NSMorphology *)morphology
+    dependentMorphology:(NSMorphology *)dependent;
+- (NSString *)pronoun;
+- (NSMorphology *)morphology;
+- (NSMorphology *)dependentMorphology;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
