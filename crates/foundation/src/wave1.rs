@@ -14,7 +14,8 @@ use crate::values::{NSDecimalNumber, NSDecimalNumberHandler};
 use crate::{
     class_entry, format_double, foundation_superclass, json, method,
     numbers_equal, number_string, plist, AttrRun, FoundationError, FoundationObject,
-    FoundationRuntime, FoundationValue, NumberValue, ObjectId, ParagraphFields, ValuePayload,
+    FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
+    ParagraphFields, UrlHandleState, UserNotificationState, ValuePayload,
 };
 use objc_runtime::ObjCClass;
 use std::path::{Path, PathBuf};
@@ -5648,6 +5649,82 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
             ("debugDescription", "@@:"),
+        ]),
+        cls("NSURLHandle", &[
+            ("init", "@@:"),
+            ("initWithURL:cached:", "@@:@c"),
+            ("canInitWithURL:", "c@:@"),
+            ("cachedHandleForURL:", "@@:@"),
+            ("registerURLHandleClass:", "v@:#"),
+            ("status", "q@:"),
+            ("failureReason", "@@:"),
+            ("resourceData", "@@:"),
+            ("availableResourceData", "@@:"),
+            ("expectedResourceDataSize", "q@:"),
+            ("loadInForeground", "c@:"),
+            ("loadInBackground", "v@:"),
+            ("beginLoadInBackground", "v@:"),
+            ("cancelLoadInBackground", "v@:"),
+            ("endLoadInBackground", "v@:"),
+            ("flushCachedData", "v@:"),
+            ("didLoadBytes:loadComplete:", "v@:@c"),
+            ("backgroundLoadDidFailWithReason:", "v@:@"),
+            ("addClient:", "v@:@"),
+            ("removeClient:", "v@:@"),
+            ("propertyForKey:", "@@:@"),
+            ("propertyForKeyIfAvailable:", "@@:@"),
+            ("writeProperty:forKey:", "c@:@@"),
+            ("writeData:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotification", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("identifier", "@@:"),
+            ("setIdentifier:", "v@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("subtitle", "@@:"),
+            ("setSubtitle:", "v@:@"),
+            ("informativeText", "@@:"),
+            ("setInformativeText:", "v@:@"),
+            ("contentImage", "@@:"),
+            ("setContentImage:", "v@:@"),
+            ("soundName", "@@:"),
+            ("setSoundName:", "v@:@"),
+            ("deliveryDate", "@@:"),
+            ("setDeliveryDate:", "v@:@"),
+            ("deliveryRepeatInterval", "@@:"),
+            ("setDeliveryRepeatInterval:", "v@:@"),
+            ("deliveryTimeZone", "@@:"),
+            ("setDeliveryTimeZone:", "v@:@"),
+            ("actualDeliveryDate", "@@:"),
+            ("isPresented", "c@:"),
+            ("isRemote", "c@:"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("actionButtonTitle", "@@:"),
+            ("setActionButtonTitle:", "v@:@"),
+            ("otherButtonTitle", "@@:"),
+            ("setOtherButtonTitle:", "v@:@"),
+            ("hasActionButton", "c@:"),
+            ("setHasActionButton:", "v@:c"),
+            ("hasReplyButton", "c@:"),
+            ("setHasReplyButton:", "v@:c"),
+            ("responsePlaceholder", "@@:"),
+            ("setResponsePlaceholder:", "v@:@"),
+            ("response", "@@:"),
+            ("activationType", "q@:"),
+            ("additionalActions", "@@:"),
+            ("setAdditionalActions:", "v@:@"),
+            ("additionalActivationAction", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
         ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
@@ -24697,6 +24774,10 @@ impl FoundationRuntime {
                 Self::presentation_intent_state()
             }
             "NSProxy" => Self::proxy_state(),
+            "NSURLHandle" => Self::url_handle_state(),
+            "NSUserNotification" => {
+                Self::user_notification_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25154,6 +25235,13 @@ impl FoundationRuntime {
             }
             "NSProxy" => {
                 self.proxy_send(selector, receiver, args)
+            }
+            "NSURLHandle" => {
+                self.url_handle_send(selector, receiver, args)
+            }
+            "NSUserNotification" => {
+                self.user_notification_send(
+                    selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
@@ -26218,6 +26306,9 @@ impl FoundationRuntime {
                 ),
                 _ => Err(no_method(class, selector)),
             },
+            "NSURLHandle" => {
+                self.url_handle_class(selector, args)
+            }
             "NSGarbageCollector" => match selector {
                 "defaultCollector" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -61390,6 +61481,1143 @@ impl FoundationRuntime {
                 )))
             }
             _ => Err(no_method("NSProxy", selector)),
+        }
+    }
+
+    fn url_handle_state() -> FoundationObject {
+        FoundationObject::UrlHandle(UrlHandleState::default())
+    }
+
+    /// An NSURL argument as (url string, guest address).
+    /// A host argument must be an NSURL; nil is an error
+    /// unless `allow_nil`, a guest URL stays opaque.
+    fn url_handle_url_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        allow_nil: bool,
+    ) -> Result<(Option<String>, u64), FoundationError> {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) if allow_nil => {
+                Ok((None, 0))
+            }
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Url(parts)) => {
+                        Ok((Some(parts.string.clone()), 0))
+                    }
+                    _ => Err(provider_invalid(
+                        "NSURLHandle URL must be an NSURL",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSURLHandle URL must be an NSURL",
+            )),
+        }
+    }
+
+    /// Whether this runtime can really load `url`: file and
+    /// data URLs only. No network load is faked.
+    fn url_handle_can_load(url: &str) -> bool {
+        let scheme = url
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        scheme == "file" || scheme == "data"
+    }
+
+    /// The bytes a data URL carries, or None when the URL
+    /// is not a well-formed data URL.
+    fn url_handle_data_bytes(url: &str) -> Option<Vec<u8>> {
+        let rest = url.get(5..)?;
+        if !url[..5].eq_ignore_ascii_case("data:") {
+            return None;
+        }
+        let (meta, payload) = rest.split_once(',')?;
+        if meta
+            .rsplit(';')
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("base64"))
+        {
+            let mut out = Vec::new();
+            let mut acc: u32 = 0;
+            let mut bits = 0u32;
+            for byte in payload.bytes() {
+                let value = match byte {
+                    b'A'..=b'Z' => byte - b'A',
+                    b'a'..=b'z' => byte - b'a' + 26,
+                    b'0'..=b'9' => byte - b'0' + 52,
+                    b'+' => 62,
+                    b'/' => 63,
+                    b'=' => break,
+                    b'\n' | b'\r' | b' ' | b'\t' => continue,
+                    _ => return None,
+                } as u32;
+                acc = (acc << 6) | value;
+                bits += 6;
+                if bits >= 8 {
+                    bits -= 8;
+                    out.push((acc >> bits) as u8);
+                }
+            }
+            Some(out)
+        } else {
+            Some(percent_decode_bytes(payload))
+        }
+    }
+
+    /// Really load the handle's URL in-process. File URLs
+    /// read the real file under the sandbox, data URLs
+    /// decode their payload; anything else fails with a
+    /// reason instead of a faked success.
+    fn url_handle_load(&mut self, receiver: ObjectId) -> bool {
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlHandle(state)) => {
+                state.clone()
+            }
+            _ => return false,
+        };
+        if state.status == 1 {
+            return true;
+        }
+        let result: Result<Vec<u8>, String> = match &state.url {
+            None if state.url_addr != 0 => Err(
+                "guest URL is opaque to this runtime".to_string(),
+            ),
+            None => Err("handle has no URL".to_string()),
+            Some(url) => {
+                let scheme = url
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                match scheme.as_str() {
+                    "data" => Self::url_handle_data_bytes(url)
+                        .ok_or_else(|| {
+                            "malformed data URL".to_string()
+                        }),
+                    "file" => {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| {
+                                    match rest.find('/') {
+                                        Some(i) => &rest[i..],
+                                        None => rest,
+                                    }
+                                })
+                                .unwrap_or(""),
+                        );
+                        match self.resolve_path(&path) {
+                            Ok(resolved) => {
+                                std::fs::read(&resolved).map_err(
+                                    |error| {
+                                        format!(
+                                            "cannot read {path}: {error}"
+                                        )
+                                    },
+                                )
+                            }
+                            Err(_) => Err(format!(
+                                "cannot resolve {path} in the sandbox"
+                            )),
+                        }
+                    }
+                    _ => Err(format!(
+                        "no loader for scheme {scheme} in this runtime"
+                    )),
+                }
+            }
+        };
+        let mut next = state;
+        next.loads += 1;
+        next.background = false;
+        let loaded = match result {
+            Ok(bytes) => {
+                next.expected_size = bytes.len() as i64;
+                next.data = bytes;
+                next.status = 1;
+                next.failure_reason = None;
+                true
+            }
+            Err(reason) => {
+                next.status = 3;
+                next.failure_reason = Some(reason);
+                false
+            }
+        };
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::UrlHandle(next);
+        }
+        loaded
+    }
+
+    fn url_handle_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 169. URL, cache flag, status,
+        // loaded bytes, properties and clients are real
+        // values (guest URL, property values and clients
+        // opaque by address). Loading is real for file
+        // and data URLs in the sandbox; other schemes
+        // fail honestly. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlHandle(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSURLHandle")),
+        };
+        let save = |rt: &mut Self, next: UrlHandleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UrlHandle(next);
+            }
+        };
+        let data_arg = |rt: &Self,
+                        index: usize|
+         -> Result<Vec<u8>, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    rt.data_value(*id).ok_or_else(|| {
+                        provider_invalid(
+                            "NSURLHandle data must be an NSData",
+                        )
+                    })
+                }
+                Some(FoundationValue::Bytes(bytes)) => {
+                    Ok(bytes.clone())
+                }
+                _ => Err(provider_invalid(
+                    "NSURLHandle data must be an NSData",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UrlHandleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:cached:" => {
+                let (url, url_addr) =
+                    self.url_handle_url_arg(args, 0, false)?;
+                let cached = a_bool(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSURLHandle cached must be a BOOL",
+                        )
+                    })?;
+                let mut next = UrlHandleState::default();
+                next.url = url;
+                next.url_addr = url_addr;
+                next.cached = cached;
+                save(self, next);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "status" => Ok(FoundationValue::Int(state.status)),
+            "failureReason" => Ok(match &state.failure_reason {
+                Some(reason) => {
+                    FoundationValue::Object(self.nsstring(reason))
+                }
+                None => FoundationValue::Null,
+            }),
+            "expectedResourceDataSize" => {
+                if state.expected_size >= 0 {
+                    return Ok(FoundationValue::Int(
+                        state.expected_size,
+                    ));
+                }
+                let size = match &state.url {
+                    Some(url)
+                        if url
+                            .get(..5)
+                            .is_some_and(|head| {
+                                head.eq_ignore_ascii_case("data:")
+                            }) =>
+                    {
+                        Self::url_handle_data_bytes(url)
+                            .map(|bytes| bytes.len() as i64)
+                    }
+                    Some(url)
+                        if url
+                            .get(..5)
+                            .is_some_and(|head| {
+                                head.eq_ignore_ascii_case("file:")
+                            }) =>
+                    {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| match rest.find('/') {
+                                    Some(i) => &rest[i..],
+                                    None => rest,
+                                })
+                                .unwrap_or(""),
+                        );
+                        self.resolve_path(&path)
+                            .ok()
+                            .and_then(|resolved| {
+                                std::fs::metadata(resolved).ok()
+                            })
+                            .map(|meta| meta.len() as i64)
+                    }
+                    _ => None,
+                };
+                Ok(FoundationValue::Int(size.unwrap_or(-1)))
+            }
+            "availableResourceData" => {
+                if state.data.is_empty() && state.status != 1 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Data(state.data.clone()),
+                    )))
+                }
+            }
+            "resourceData" => {
+                if state.status != 1
+                    && !self.url_handle_load(receiver)
+                {
+                    return Ok(FoundationValue::Null);
+                }
+                let data = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlHandle(next)) => {
+                        next.data.clone()
+                    }
+                    _ => Vec::new(),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(data)),
+                ))
+            }
+            "loadInForeground" => Ok(FoundationValue::Bool(
+                self.url_handle_load(receiver),
+            )),
+            "beginLoadInBackground" => {
+                if state.status != 1 && state.status != 2 {
+                    let mut next = state;
+                    next.status = 2;
+                    next.background = true;
+                    next.failure_reason = None;
+                    save(self, next);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "loadInBackground" => {
+                if state.status != 1 {
+                    let mut next = state;
+                    next.status = 2;
+                    next.background = true;
+                    save(self, next);
+                    self.url_handle_load(receiver);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancelLoadInBackground"
+            | "endLoadInBackground" => {
+                let mut next = state;
+                if next.status == 2 {
+                    next.status = 0;
+                }
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "flushCachedData" => {
+                let mut next = state;
+                next.data = Vec::new();
+                next.status = 0;
+                next.failure_reason = None;
+                next.expected_size = -1;
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "didLoadBytes:loadComplete:" => {
+                let bytes = data_arg(self, 0)?;
+                let complete = a_bool(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSURLHandle loadComplete must be a BOOL",
+                        )
+                    })?;
+                let mut next = state;
+                next.data.extend_from_slice(&bytes);
+                next.status = if complete { 1 } else { 2 };
+                if complete {
+                    next.expected_size = next.data.len() as i64;
+                    next.failure_reason = None;
+                    next.background = false;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "backgroundLoadDidFailWithReason:" => {
+                let reason = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        "background load failed".to_string()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle failure reason must be an NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle failure reason must be an NSString",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.status = 3;
+                next.failure_reason = Some(reason);
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "addClient:" | "removeClient:" => {
+                let client = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle client must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                if selector == "addClient:" {
+                    if !next.clients.contains(&client) {
+                        next.clients.push(client);
+                    }
+                } else {
+                    next.clients.retain(|held| held != &client);
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "propertyForKey:" | "propertyForKeyIfAvailable:" => {
+                // propertyForKey: is documented at index 0;
+                // read the key from the first argument.
+                let key = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle property key must be a non-empty NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property key must be a non-empty NSString",
+                        ))
+                    }
+                };
+                let held = state
+                    .properties
+                    .iter()
+                    .find(|(held_key, _)| held_key == &key)
+                    .map(|(_, value)| value.clone());
+                if held.is_none()
+                    && selector == "propertyForKey:"
+                    && state.status == 0
+                {
+                    self.url_handle_load(receiver);
+                    let reloaded = match self.objects.get(&receiver)
+                    {
+                        Some(FoundationObject::UrlHandle(next)) => {
+                            next.properties
+                                .iter()
+                                .find(|(held_key, _)| {
+                                    held_key == &key
+                                })
+                                .map(|(_, value)| value.clone())
+                        }
+                        _ => None,
+                    };
+                    return Ok(match reloaded {
+                        Some(value) => match value.id {
+                            Some(id) => FoundationValue::Object(id),
+                            None if value.addr != 0 => {
+                                FoundationValue::GuestAddr(value.addr)
+                            }
+                            None => FoundationValue::Null,
+                        },
+                        None => FoundationValue::Null,
+                    });
+                }
+                Ok(match held {
+                    Some(value) => match value.id {
+                        Some(id) => FoundationValue::Object(id),
+                        None if value.addr != 0 => {
+                            FoundationValue::GuestAddr(value.addr)
+                        }
+                        None => FoundationValue::Null,
+                    },
+                    None => FoundationValue::Null,
+                })
+            }
+            "writeProperty:forKey:" => {
+                let key = match args.get(1) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle property key must be a non-empty NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property key must be a non-empty NSString",
+                        ))
+                    }
+                };
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => None,
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        Some(OptObj {
+                            id: None,
+                            addr: *a,
+                        })
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        let id = self.nsstring(text);
+                        Some(OptObj {
+                            id: Some(id),
+                            addr: 0,
+                        })
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property value must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.properties
+                    .retain(|(held_key, _)| held_key != &key);
+                if let Some(value) = value {
+                    next.properties.push((key, value));
+                }
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "writeData:" => {
+                let bytes = data_arg(self, 0)?;
+                // A file URL is really written in the
+                // sandbox; other URLs hold the bytes as
+                // the resource data. Nothing is sent to a
+                // network that does not exist here.
+                if let Some(url) = &state.url {
+                    if url.get(..5).is_some_and(|head| {
+                        head.eq_ignore_ascii_case("file:")
+                    }) {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| match rest.find('/') {
+                                    Some(i) => &rest[i..],
+                                    None => rest,
+                                })
+                                .unwrap_or(""),
+                        );
+                        let resolved = self
+                            .resolve_path_intermediates(&path)
+                            .map_err(|_| {
+                                provider_invalid(
+                                    "NSURLHandle cannot resolve the file URL in the sandbox",
+                                )
+                            })?;
+                        if let Some(parent) = resolved.parent() {
+                            let _ =
+                                std::fs::create_dir_all(parent);
+                        }
+                        std::fs::write(&resolved, &bytes)
+                            .map_err(|error| {
+                                provider_invalid(&format!(
+                                    "NSURLHandle cannot write {path}: {error}"
+                                ))
+                            })?;
+                    }
+                } else if state.url_addr != 0 {
+                    return Err(provider_invalid(
+                        "NSURLHandle guest URL is opaque to this runtime",
+                    ));
+                }
+                let mut next = state;
+                next.expected_size = bytes.len() as i64;
+                next.data = bytes;
+                next.status = 1;
+                next.failure_reason = None;
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSURLHandle: {:#x}> {{ url: {}, cached: {}, status: {}, dataLength: {}, clients: {}, loads: {} }}",
+                    receiver.0,
+                    state.url.as_deref().unwrap_or("none"),
+                    state.cached,
+                    state.status,
+                    state.data.len(),
+                    state.clients.len(),
+                    state.loads,
+                )),
+            )),
+            _ => Err(no_method("NSURLHandle", selector)),
+        }
+    }
+
+    fn url_handle_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "canInitWithURL:" => {
+                let (url, _) =
+                    self.url_handle_url_arg(args, 0, true)?;
+                Ok(FoundationValue::Bool(
+                    url.as_deref()
+                        .is_some_and(Self::url_handle_can_load),
+                ))
+            }
+            "cachedHandleForURL:" => {
+                let (url, _) =
+                    self.url_handle_url_arg(args, 0, true)?;
+                let Some(url) = url else {
+                    return Ok(FoundationValue::Null);
+                };
+                let found = self
+                    .objects
+                    .iter()
+                    .filter_map(|(id, object)| match object {
+                        FoundationObject::UrlHandle(state)
+                            if state.cached
+                                && state.url.as_deref()
+                                    == Some(url.as_str()) =>
+                        {
+                            Some(*id)
+                        }
+                        _ => None,
+                    })
+                    .min_by_key(|id| id.0);
+                Ok(match found {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "registerURLHandleClass:" => {
+                let addr = a_addr(args, 0);
+                if addr == 0 {
+                    return Err(provider_invalid(
+                        "NSURLHandle registered class must not be nil",
+                    ));
+                }
+                if !self
+                    .registered_url_handle_classes
+                    .contains(&addr)
+                {
+                    self.registered_url_handle_classes.push(addr);
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLHandle", selector)),
+        }
+    }
+
+    fn user_notification_state() -> FoundationObject {
+        FoundationObject::UserNotification(
+            UserNotificationState::default(),
+        )
+    }
+
+    fn user_notification_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 170. The writable fields are real
+        // values (guest strings and objects opaque by
+        // address); nil clears a field, a wrong-type host
+        // value raises NSInvalidArgumentException with the
+        // old value staying. Delivery facts are read-only
+        // and stay undelivered: no notification daemon
+        // exists here and none is faked. Identity equality
+        // and hash; copy makes an equal-fields instance.
+        // Other objects' selectors do not leak onto it.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotification(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSUserNotification")),
+        };
+        let save = |rt: &mut Self, next: UserNotificationState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserNotification(next);
+            }
+        };
+        let text_arg = |rt: &Self,
+                        field: &str|
+         -> Result<OptText, FoundationError> {
+            match args.first() {
+                None | Some(FoundationValue::Null) => {
+                    Ok(OptText::default())
+                }
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(&format!(
+                            "NSUserNotification {field} must be an NSString"
+                        ))),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => Ok(OptText {
+                    text: Some(text.clone()),
+                    addr: 0,
+                }),
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotification {field} must be an NSString"
+                ))),
+            }
+        };
+        // kind: 0 date, 1 date components, 2 time zone,
+        // 3 dictionary, 4 action array, 5 image.
+        let obj_arg = |rt: &Self,
+                       field: &str,
+                       kind: i64|
+         -> Result<OptObj, FoundationError> {
+            match args.first() {
+                None | Some(FoundationValue::Null) => {
+                    Ok(OptObj::default())
+                }
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    let ok = match (kind, rt.objects.get(id)) {
+                        (
+                            0,
+                            Some(FoundationObject::Date(_)),
+                        )
+                        | (
+                            0,
+                            Some(
+                                FoundationObject::CalendarDate {
+                                    ..
+                                },
+                            ),
+                        )
+                        | (
+                            1,
+                            Some(
+                                FoundationObject::DateComponents(_),
+                            ),
+                        )
+                        | (
+                            2,
+                            Some(FoundationObject::TimeZone {
+                                ..
+                            }),
+                        )
+                        | (
+                            3,
+                            Some(FoundationObject::Dictionary {
+                                ..
+                            }),
+                        )
+                        | (
+                            4,
+                            Some(FoundationObject::Array(_)),
+                        )
+                        | (
+                            4,
+                            Some(
+                                FoundationObject::MutableArray(_),
+                            ),
+                        ) => true,
+                        (5, Some(object)) => !matches!(
+                            object,
+                            FoundationObject::String(_)
+                                | FoundationObject::MutableString(_)
+                                | FoundationObject::Number(_)
+                                | FoundationObject::Data(_)
+                                | FoundationObject::MutableData(_)
+                                | FoundationObject::Date(_)
+                                | FoundationObject::Array(_)
+                                | FoundationObject::MutableArray(_)
+                                | FoundationObject::Dictionary { .. }
+                        ),
+                        _ => false,
+                    };
+                    // An action array may not hold plain
+                    // strings or numbers.
+                    let ok = ok
+                        && !(kind == 4
+                            && rt
+                                .array_items(*id)
+                                .map(|items| {
+                                    items.iter().any(|item| {
+                                        matches!(
+                                            rt.objects.get(item),
+                                            Some(
+                                                FoundationObject::String(_)
+                                            ) | Some(
+                                                FoundationObject::Number(_)
+                                            )
+                                        )
+                                    })
+                                })
+                                .unwrap_or(true));
+                    if ok {
+                        Ok(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    } else {
+                        Err(provider_invalid(&format!(
+                            "NSUserNotification {field} has the wrong type"
+                        )))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok(OptObj {
+                        id: None,
+                        addr: *a,
+                    })
+                }
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotification {field} has the wrong type"
+                ))),
+            }
+        };
+        let bool_arg = |field: &str| -> Result<bool, FoundationError> {
+            a_bool(args, 0, selector).map_err(|_| {
+                provider_invalid(&format!(
+                    "NSUserNotification {field} must be a BOOL"
+                ))
+            })
+        };
+        let text_value = |rt: &mut Self, held: &OptText| {
+            match &held.text {
+                Some(text) => {
+                    FoundationValue::Object(rt.nsstring(text))
+                }
+                None if held.addr != 0 => {
+                    FoundationValue::GuestAddr(held.addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        let obj_value = |held: &OptObj| match held.id {
+            Some(id) => FoundationValue::Object(id),
+            None if held.addr != 0 => {
+                FoundationValue::GuestAddr(held.addr)
+            }
+            None => FoundationValue::Null,
+        };
+        match selector {
+            "init" => {
+                save(self, UserNotificationState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotification coder must be an object",
+                        ))
+                    }
+                }
+                save(self, UserNotificationState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => {
+                Ok(text_value(self, &state.identifier.clone()))
+            }
+            "setIdentifier:" => {
+                let value = text_arg(self, "identifier")?;
+                let mut next = state;
+                next.identifier = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "title" => Ok(text_value(self, &state.title.clone())),
+            "setTitle:" => {
+                let value = text_arg(self, "title")?;
+                let mut next = state;
+                next.title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "subtitle" => {
+                Ok(text_value(self, &state.subtitle.clone()))
+            }
+            "setSubtitle:" => {
+                let value = text_arg(self, "subtitle")?;
+                let mut next = state;
+                next.subtitle = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "informativeText" => Ok(text_value(
+                self,
+                &state.informative_text.clone(),
+            )),
+            "setInformativeText:" => {
+                let value = text_arg(self, "informativeText")?;
+                let mut next = state;
+                next.informative_text = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "contentImage" => {
+                Ok(obj_value(&state.content_image))
+            }
+            "setContentImage:" => {
+                let value = obj_arg(self, "contentImage", 5)?;
+                let mut next = state;
+                next.content_image = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "soundName" => {
+                Ok(text_value(self, &state.sound_name.clone()))
+            }
+            "setSoundName:" => {
+                let value = text_arg(self, "soundName")?;
+                let mut next = state;
+                next.sound_name = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryDate" => {
+                Ok(obj_value(&state.delivery_date))
+            }
+            "setDeliveryDate:" => {
+                let value = obj_arg(self, "deliveryDate", 0)?;
+                let mut next = state;
+                next.delivery_date = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryRepeatInterval" => {
+                Ok(obj_value(&state.delivery_repeat_interval))
+            }
+            "setDeliveryRepeatInterval:" => {
+                let value =
+                    obj_arg(self, "deliveryRepeatInterval", 1)?;
+                let mut next = state;
+                next.delivery_repeat_interval = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryTimeZone" => {
+                Ok(obj_value(&state.delivery_time_zone))
+            }
+            "setDeliveryTimeZone:" => {
+                let value = obj_arg(self, "deliveryTimeZone", 2)?;
+                let mut next = state;
+                next.delivery_time_zone = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "actualDeliveryDate" => {
+                Ok(obj_value(&state.actual_delivery_date))
+            }
+            "isPresented" => {
+                Ok(FoundationValue::Bool(state.presented))
+            }
+            "isRemote" => {
+                Ok(FoundationValue::Bool(state.remote))
+            }
+            "userInfo" => Ok(obj_value(&state.user_info)),
+            "setUserInfo:" => {
+                let value = obj_arg(self, "userInfo", 3)?;
+                let mut next = state;
+                next.user_info = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "actionButtonTitle" => Ok(text_value(
+                self,
+                &state.action_button_title.clone(),
+            )),
+            "setActionButtonTitle:" => {
+                let value = text_arg(self, "actionButtonTitle")?;
+                let mut next = state;
+                next.action_button_title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "otherButtonTitle" => Ok(text_value(
+                self,
+                &state.other_button_title.clone(),
+            )),
+            "setOtherButtonTitle:" => {
+                let value = text_arg(self, "otherButtonTitle")?;
+                let mut next = state;
+                next.other_button_title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "hasActionButton" => {
+                Ok(FoundationValue::Bool(state.has_action_button))
+            }
+            "setHasActionButton:" => {
+                let value = bool_arg("hasActionButton")?;
+                let mut next = state;
+                next.has_action_button = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "hasReplyButton" => {
+                Ok(FoundationValue::Bool(state.has_reply_button))
+            }
+            "setHasReplyButton:" => {
+                let value = bool_arg("hasReplyButton")?;
+                let mut next = state;
+                next.has_reply_button = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "responsePlaceholder" => Ok(text_value(
+                self,
+                &state.response_placeholder.clone(),
+            )),
+            "setResponsePlaceholder:" => {
+                let value = text_arg(self, "responsePlaceholder")?;
+                let mut next = state;
+                next.response_placeholder = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "response" => Ok(obj_value(&state.response)),
+            "activationType" => {
+                Ok(FoundationValue::Int(state.activation_type))
+            }
+            "additionalActions" => {
+                Ok(obj_value(&state.additional_actions))
+            }
+            "setAdditionalActions:" => {
+                let value = obj_arg(self, "additionalActions", 4)?;
+                let mut next = state;
+                next.additional_actions = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "additionalActivationAction" => {
+                Ok(obj_value(&state.additional_activation_action))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UserNotification(state)),
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotification: {:#x}> {{ identifier: {}, title: {}, subtitle: {}, informativeText: {}, hasActionButton: {}, hasReplyButton: {}, isPresented: {}, activationType: {} }}",
+                    receiver.0,
+                    state.identifier.text.as_deref().unwrap_or("none"),
+                    state.title.text.as_deref().unwrap_or("none"),
+                    state.subtitle.text.as_deref().unwrap_or("none"),
+                    state
+                        .informative_text
+                        .text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.has_action_button,
+                    state.has_reply_button,
+                    state.presented,
+                    state.activation_type,
+                )),
+            )),
+            _ => Err(no_method("NSUserNotification", selector)),
         }
     }
 

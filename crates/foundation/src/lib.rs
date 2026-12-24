@@ -183,6 +183,116 @@ pub struct UrlParts {
     pub path: String,
 }
 
+/// An optional text value: host string contents, or a guest
+/// string held opaque by address.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct OptText {
+    pub text: Option<String>,
+    pub addr: u64,
+}
+
+/// An optional object value: a host object, or a guest object
+/// held opaque by address.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct OptObj {
+    pub id: Option<ObjectId>,
+    pub addr: u64,
+}
+
+/// NSURLHandle state (gate widening 169). Status values are
+/// NSURLHandleStatus: notLoaded 0, loadSucceeded 1,
+/// loadInProgress 2, loadFailed 3.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UrlHandleState {
+    pub url: Option<String>,
+    pub url_addr: u64,
+    pub cached: bool,
+    pub status: i64,
+    pub failure_reason: Option<String>,
+    pub data: Vec<u8>,
+    pub expected_size: i64,
+    pub properties: Vec<(String, OptObj)>,
+    pub clients: Vec<OptObj>,
+    pub background: bool,
+    pub loads: i64,
+}
+
+impl Default for UrlHandleState {
+    fn default() -> Self {
+        Self {
+            url: None,
+            url_addr: 0,
+            cached: false,
+            status: 0,
+            failure_reason: None,
+            data: Vec::new(),
+            expected_size: -1,
+            properties: Vec::new(),
+            clients: Vec::new(),
+            background: false,
+            loads: 0,
+        }
+    }
+}
+
+/// NSUserNotification state (gate widening 170). Read-only
+/// delivery facts stay at their undelivered defaults: there
+/// is no notification center daemon here and none is faked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UserNotificationState {
+    pub identifier: OptText,
+    pub title: OptText,
+    pub subtitle: OptText,
+    pub informative_text: OptText,
+    pub content_image: OptObj,
+    pub sound_name: OptText,
+    pub delivery_date: OptObj,
+    pub delivery_repeat_interval: OptObj,
+    pub delivery_time_zone: OptObj,
+    pub user_info: OptObj,
+    pub action_button_title: OptText,
+    pub other_button_title: OptText,
+    pub has_action_button: bool,
+    pub has_reply_button: bool,
+    pub response_placeholder: OptText,
+    pub additional_actions: OptObj,
+    pub actual_delivery_date: OptObj,
+    pub presented: bool,
+    pub remote: bool,
+    pub response: OptObj,
+    pub activation_type: i64,
+    pub additional_activation_action: OptObj,
+}
+
+impl Default for UserNotificationState {
+    fn default() -> Self {
+        Self {
+            identifier: OptText::default(),
+            title: OptText::default(),
+            subtitle: OptText::default(),
+            informative_text: OptText::default(),
+            content_image: OptObj::default(),
+            sound_name: OptText::default(),
+            delivery_date: OptObj::default(),
+            delivery_repeat_interval: OptObj::default(),
+            delivery_time_zone: OptObj::default(),
+            user_info: OptObj::default(),
+            action_button_title: OptText::default(),
+            other_button_title: OptText::default(),
+            has_action_button: true,
+            has_reply_button: false,
+            response_placeholder: OptText::default(),
+            additional_actions: OptObj::default(),
+            actual_delivery_date: OptObj::default(),
+            presented: false,
+            remote: false,
+            response: OptObj::default(),
+            activation_type: 0,
+            additional_activation_action: OptObj::default(),
+        }
+    }
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1359,6 +1469,20 @@ enum FoundationObject {
         forwards: i64,
         signature_queries: i64,
     },
+    /// NSURLHandle (gate widening 169). URL, cache flag,
+    /// load status, loaded bytes, properties and clients
+    /// held as real values in-process (guest URL, property
+    /// values and clients opaque by address). Loading is
+    /// real for file and data URLs inside the sandbox;
+    /// other schemes fail honestly, no network load is
+    /// faked.
+    UrlHandle(UrlHandleState),
+    /// NSUserNotification (gate widening 170). The writable
+    /// notification fields held as real values in-process
+    /// (guest strings and objects opaque by address).
+    /// Delivery facts are read-only and stay undelivered:
+    /// no notification daemon exists here.
+    UserNotification(UserNotificationState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1777,6 +1901,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMorphologyCustomPronoun" => "NSObject",
         "NSMorphologyPronoun" => "NSObject",
         "NSPresentationIntent" => "NSObject",
+        "NSURLHandle" => "NSObject",
+        "NSUserNotification" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -1974,6 +2100,8 @@ pub struct FoundationRuntime {
     pub(crate) next_activity_id: u64,
     /// Guest NSURLProtocol subclasses registered by address.
     pub(crate) registered_protocol_classes: Vec<u64>,
+    /// Guest NSURLHandle subclasses registered by address.
+    pub(crate) registered_url_handle_classes: Vec<u64>,
     /// NSURLProtocol properties by request, key and value.
     pub(crate) protocol_properties: Vec<(ObjectId, String, ObjectId)>,
     /// The default time zone name (setDefaultTimeZone:).
@@ -2083,6 +2211,7 @@ impl FoundationRuntime {
             mutation_counters: HashMap::new(),
             next_activity_id: 1,
             registered_protocol_classes: Vec::new(),
+            registered_url_handle_classes: Vec::new(),
             protocol_properties: Vec::new(),
             default_time_zone: None,
             shared_url_cache: None,
@@ -2540,6 +2669,12 @@ impl FoundationRuntime {
             } => "NSPresentationIntent".to_string(),
             FoundationObject::Proxy { .. } => {
                 "NSProxy".to_string()
+            }
+            FoundationObject::UrlHandle(_) => {
+                "NSURLHandle".to_string()
+            }
+            FoundationObject::UserNotification(_) => {
+                "NSUserNotification".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
