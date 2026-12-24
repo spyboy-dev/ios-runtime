@@ -4882,6 +4882,116 @@ enum {
     : NSScriptObjectSpecifier
 @end
 
+// NSAppleEventDescriptor: NSObject
+// subclass holding descriptor type
+// FourCC, data bytes and
+// list/record/event items and
+// attributes as real values
+// in-process; a guest descriptor is
+// held opaque by address. Plain
+// init is the null descriptor.
+// String data is UTF-16BE, numbers
+// and codes big-endian, dates
+// seconds since 1904. Item indexes
+// are 1-based; insert at 0 appends.
+// aeDesc answers NULL and sending
+// answers nil: no AEDesc is built
+// and no Apple Event is sent to any
+// process. Nil or wrong-type
+// values, zero codes or keywords,
+// or out-of-range indexes raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality and
+// hash are by identity; no copy.
+typedef unsigned int AEDescType;
+typedef unsigned int AEKeyword;
+@interface NSAppleEventDescriptor : NSObject
++ (NSAppleEventDescriptor *)null;
++ (NSAppleEventDescriptor *)list;
++ (NSAppleEventDescriptor *)record;
++ (NSAppleEventDescriptor *)currentProcess;
++ (NSAppleEventDescriptor *)
+    descriptorWithDescriptorType:(AEDescType)type
+    bytes:(const void *)bytes
+    length:(NSUInteger)length;
++ (NSAppleEventDescriptor *)
+    descriptorWithDescriptorType:(AEDescType)type
+    data:(NSData *)data;
++ (NSAppleEventDescriptor *)
+    appleEventWithEventClass:(AEDescType)eventClass
+    eventID:(AEDescType)eventID
+    targetDescriptor:(NSAppleEventDescriptor *)target
+    returnID:(NSInteger)returnID
+    transactionID:(NSInteger)transactionID;
+- (instancetype)initWithString:(NSString *)string;
+- (instancetype)initWithInt32:(int)value;
+- (instancetype)initWithBoolean:(BOOL)value;
+- (instancetype)initWithDouble:(double)value;
+- (instancetype)initWithEnumCode:(AEDescType)code;
+- (instancetype)initWithTypeCode:(AEDescType)code;
+- (instancetype)initWithDate:(NSDate *)date;
+- (instancetype)initWithFileURL:(NSURL *)url;
+- (instancetype)initWithApplicationURL:(NSURL *)url;
+- (instancetype)
+    initWithBundleIdentifier:(NSString *)identifier;
+- (instancetype)initWithProcessIdentifier:(int)pid;
+- (instancetype)
+    initWithDescriptorType:(AEDescType)type
+    bytes:(const void *)bytes
+    length:(NSUInteger)length;
+- (instancetype)
+    initWithDescriptorType:(AEDescType)type
+    data:(NSData *)data;
+- (instancetype)
+    initWithEventClass:(AEDescType)eventClass
+    eventID:(AEDescType)eventID
+    targetDescriptor:(NSAppleEventDescriptor *)target
+    returnID:(NSInteger)returnID
+    transactionID:(NSInteger)transactionID;
+- (AEDescType)descriptorType;
+- (NSData *)data;
+- (const void *)aeDesc;
+- (BOOL)booleanValue;
+- (int)int32Value;
+- (double)doubleValue;
+- (AEDescType)enumCodeValue;
+- (AEDescType)typeCodeValue;
+- (NSString *)stringValue;
+- (NSDate *)dateValue;
+- (NSURL *)fileURLValue;
+- (BOOL)isRecordDescriptor;
+- (NSInteger)numberOfItems;
+- (AEDescType)eventClass;
+- (AEDescType)eventID;
+- (NSInteger)returnID;
+- (NSInteger)transactionID;
+- (NSAppleEventDescriptor *)atIndex:(NSInteger)index;
+- (AEKeyword)keywordForDescriptorAt:(NSInteger)index;
+- (NSAppleEventDescriptor *)
+    forKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    paramDescriptorForKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    attributeDescriptorForKeyword:(AEKeyword)keyword;
+- (void)insert:(NSAppleEventDescriptor *)descriptor
+    at:(NSInteger)index;
+- (void)removeAt:(NSInteger)index;
+- (void)setDescriptor:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)setParam:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)setAttribute:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)removeWithKeyword:(AEKeyword)keyword;
+- (void)removeParamDescriptorWithKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    coerceToDescriptorType:(AEDescType)type;
+- (NSAppleEventDescriptor *)
+    sendEventOptions:(NSUInteger)options
+    timeout:(double)timeout;
+@end
+
 // NSPositionalSpecifier: NSObject
 // subclass, not an
 // NSScriptObjectSpecifier. Held
