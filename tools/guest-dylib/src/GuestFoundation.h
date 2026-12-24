@@ -5053,6 +5053,121 @@ typedef NSInteger
     (NSAppleEventManagerSuspensionID)suspensionID;
 @end
 
+typedef double NSTimeInterval;
+typedef NSInteger NSComparisonResult;
+
+// NSDate: host Foundation class;
+// only the selectors guest
+// surfaces need are declared
+// here. NSCalendarDate below
+// subclasses it.
+@interface NSDate : NSObject
++ (NSDate *)date;
++ (NSDate *)dateWithTimeIntervalSince1970:
+    (NSTimeInterval)interval;
++ (NSDate *)dateWithTimeIntervalSinceReferenceDate:
+    (NSTimeInterval)interval;
++ (NSDate *)distantPast;
++ (NSDate *)distantFuture;
+- (NSTimeInterval)timeIntervalSince1970;
+- (NSTimeInterval)timeIntervalSinceReferenceDate;
+- (NSTimeInterval)timeIntervalSinceDate:
+    (NSDate *)anotherDate;
+- (NSDate *)dateByAddingTimeInterval:
+    (NSTimeInterval)interval;
+- (NSComparisonResult)compare:(NSDate *)other;
+- (BOOL)isEqualToDate:(NSDate *)otherDate;
+@end
+
+// NSCalendarDate: NSDate subclass
+// holding reference-date seconds,
+// calendar format text and a time
+// zone name as real values
+// in-process; a guest format or
+// time zone is held opaque by
+// address, rendering uses the
+// default format and components
+// are computed at GMT for a guest
+// zone. Components, adding,
+// parsing and formatting with the
+// classic percent tokens are
+// computed for real in the held
+// zone. A string that does not
+// parse answers nil with old
+// values staying. Nil or
+// wrong-type string, format, time
+// zone, locale or coder, and
+// out-of-range components, raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by seconds.
+@interface NSCalendarDate : NSDate
++ (NSCalendarDate *)calendarDate;
++ (NSCalendarDate *)dateWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format;
++ (NSCalendarDate *)dateWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format
+    locale:(NSLocale *)locale;
++ (NSCalendarDate *)dateWithYear:(NSInteger)year
+    month:(NSUInteger)month
+    day:(NSUInteger)day
+    hour:(NSUInteger)hour
+    minute:(NSUInteger)minute
+    second:(NSUInteger)second
+    timeZone:(NSTimeZone *)aTimeZone;
+- (instancetype)initWithString:
+    (NSString *)description;
+- (instancetype)initWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format;
+- (instancetype)initWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format
+    locale:(NSLocale *)locale;
+- (instancetype)initWithYear:(NSInteger)year
+    month:(NSUInteger)month
+    day:(NSUInteger)day
+    hour:(NSUInteger)hour
+    minute:(NSUInteger)minute
+    second:(NSUInteger)second
+    timeZone:(NSTimeZone *)aTimeZone;
+- (NSString *)calendarFormat;
+- (void)setCalendarFormat:(NSString *)format;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)aTimeZone;
+- (NSInteger)yearOfCommonEra;
+- (NSInteger)monthOfYear;
+- (NSInteger)dayOfMonth;
+- (NSInteger)dayOfWeek;
+- (NSInteger)dayOfYear;
+- (NSInteger)dayOfCommonEra;
+- (NSInteger)hourOfDay;
+- (NSInteger)minuteOfHour;
+- (NSInteger)secondOfMinute;
+- (NSCalendarDate *)dateByAddingYears:
+        (NSInteger)years
+    months:(NSInteger)months
+    days:(NSInteger)days
+    hours:(NSInteger)hours
+    minutes:(NSInteger)minutes
+    seconds:(NSInteger)seconds;
+- (void)years:(NSInteger *)years
+    months:(NSInteger *)months
+    days:(NSInteger *)days
+    hours:(NSInteger *)hours
+    minutes:(NSInteger *)minutes
+    seconds:(NSInteger *)seconds
+    sinceDate:(NSCalendarDate *)date;
+- (NSString *)descriptionWithCalendarFormat:
+    (NSString *)format;
+- (NSString *)descriptionWithCalendarFormat:
+        (NSString *)format
+    locale:(NSLocale *)locale;
+@end
+
 // NSAppleScript: NSObject subclass
 // holding source text (guest
 // source opaque by address) and
