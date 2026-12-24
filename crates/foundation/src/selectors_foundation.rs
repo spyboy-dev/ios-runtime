@@ -3489,6 +3489,7 @@ impl FoundationRuntime {
             | "NSCloneCommand"
             | "NSDeleteCommand"
             | "NSMoveCommand"
+            | "NSSetCommand"
         ) {
             return None;
         }
@@ -3628,6 +3629,7 @@ impl FoundationRuntime {
             | "NSCloneCommand"
             | "NSDeleteCommand"
             | "NSMoveCommand"
+            | "NSSetCommand"
         ) {
             return None;
         }
