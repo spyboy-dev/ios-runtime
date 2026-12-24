@@ -3420,7 +3420,28 @@ pub mod libsys_fn {
     pub const THREAD_GET_MACH_VOUCHER: u32 = 1703;
     pub const THREAD_SET_MACH_VOUCHER: u32 = 1704;
     pub const THREAD_SWAP_MACH_VOUCHER: u32 = 1705;
-    pub const LAST: u32 = 1705;
+    // mach_port_allocate_qos/full past the
+    // voucher family so no existing index
+    // moves. Both were registry-only.
+    // qos(task, right, &qos, &name);
+    // full(task, right, proto, &qos, &name).
+    // mach_port_qos_t is two words: flags
+    // (bit 0 name, bit 1 prealloc) and len.
+    // name set: *name on entry is the
+    // requested name (exists 13, null/dead
+    // 4, unreachable name 6); clear: the
+    // namespace picks. prealloc/len is a
+    // queue preallocation hint; the queue
+    // itself is unlimited (mach_ipc doc),
+    // so it is accepted and not stored.
+    // full's proto, when non-null, must be
+    // allocated (else 15) and its qlimit
+    // override carries to the new port.
+    // Task null 4, non-self 16, null qos
+    // or name out 4, bad right 17.
+    pub const MACH_PORT_ALLOCATE_QOS: u32 = 1706;
+    pub const MACH_PORT_ALLOCATE_FULL: u32 = 1707;
+    pub const LAST: u32 = 1707;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4319,6 +4340,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         // (no verified control/state constants,
         // the vm_purgable_control rule).
         "_mach_port_allocate" | "__kernelrpc_mach_port_allocate_trap" => f::MACH_PORT_ALLOCATE,
+        "_mach_port_allocate_qos" => f::MACH_PORT_ALLOCATE_QOS,
+        "_mach_port_allocate_full" => f::MACH_PORT_ALLOCATE_FULL,
         "_mach_port_deallocate" | "__kernelrpc_mach_port_deallocate_trap" => f::MACH_PORT_DEALLOCATE,
         "_mach_port_insert_right" | "__kernelrpc_mach_port_insert_right_trap" => f::MACH_PORT_INSERT_RIGHT,
         "_mach_port_mod_refs" | "__kernelrpc_mach_port_mod_refs_trap" => f::MACH_PORT_MOD_REFS,
