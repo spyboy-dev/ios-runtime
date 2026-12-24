@@ -5632,6 +5632,9 @@ fn service_classes() -> Vec<ObjCClass> {
             ("description", "@@:"),
         ]),
         cls("NSProxy", &[
+            ("alloc", "@@:"),
+            ("allocWithZone:", "@@:^^v"),
+            ("new", "@@:"),
             ("init", "@@:"),
             ("dealloc", "v@:"),
             ("finalize", "v@:"),
@@ -26208,7 +26211,7 @@ impl FoundationRuntime {
                 self.presentation_intent_class(selector, args)
             }
             "NSProxy" => match selector {
-                "alloc" | "allocWithZone:" => Ok(
+                "alloc" | "allocWithZone:" | "new" => Ok(
                     FoundationValue::Object(
                         self.alloc(Self::proxy_state()),
                     ),

@@ -22872,6 +22872,534 @@ mod tests {
         }
     }
     #[test]
+    fn presentation_intent_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPresentationIntent";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        for (sel, want) in [
+            ("intentKind", 0),
+            ("identity", 0),
+            ("indentationLevel", 0),
+            ("headerLevel", 0),
+            ("ordinal", 0),
+            ("columnCount", 0),
+            ("row", 0),
+            ("column", 0),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        for sel in ["parentIntent", "languageHint"] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Nested header inside a
+        // block quote: kind, level,
+        // identity, parent, depth.
+        let quote = rt
+            .send_class_message(
+                cls,
+                "blockQuoteIntentWithIdentity:nestedInsideIntent:",
+                &[iv(10), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let header = rt
+            .send_class_message(
+                cls,
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                &[iv(11), iv(2), ov(quote)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        for (sel, want) in [
+            ("intentKind", 1),
+            ("identity", 11),
+            ("headerLevel", 2),
+            ("indentationLevel", 1),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, header, &[])
+                    .unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "parentIntent", header, &[])
+                .unwrap(),
+            ov(quote)
+        );
+        // Equivalence ignores
+        // identity and parent;
+        // equality does not.
+        let other_header = rt
+            .send_class_message(
+                cls,
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                &[iv(99), iv(2), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEquivalentToPresentationIntent:",
+                header,
+                &[ov(other_header)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                header,
+                &[ov(other_header)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Copy equal, same hash.
+        let copy = rt
+            .send_message(cls, "copy", header, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, header);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", header, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", header, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        let text = rt
+            .send_message(cls, "description", header, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("kind: 1"), "{text}");
+        assert!(text.contains("headerLevel: 2"), "{text}");
+        // List item, code block with
+        // hint, table alignments.
+        let item = rt
+            .send_class_message(
+                cls,
+                "listItemIntentWithIdentity:ordinal:nestedInsideIntent:",
+                &[iv(12), iv(3), ov(quote)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "ordinal", item, &[])
+                .unwrap(),
+            iv(3)
+        );
+        let hint = rt.nsstring("swift");
+        let code = rt
+            .send_class_message(
+                cls,
+                "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:",
+                &[iv(13), ov(hint), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let back = rt
+            .send_message(cls, "languageHint", code, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "swift");
+        let alignment_ids: Vec<ObjectId> = [0i64, 1, 2]
+            .iter()
+            .map(|v| {
+                rt.alloc(FoundationObject::Number(
+                    NumberValue::Int(*v),
+                ))
+            })
+            .collect();
+        let alignments =
+            rt.alloc(FoundationObject::Array(alignment_ids));
+        let table = rt
+            .send_class_message(
+                cls,
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                &[
+                    iv(14),
+                    iv(3),
+                    ov(alignments),
+                    FoundationValue::Null,
+                ],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "columnCount", table, &[])
+                .unwrap(),
+            iv(3)
+        );
+        let back = rt
+            .send_message(cls, "columnAlignments", table, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSArray", "count", back, &[])
+                .unwrap(),
+            iv(3)
+        );
+        // Nil alignments are all
+        // left; guest values opaque.
+        let bare_table = rt
+            .send_class_message(
+                cls,
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                &[
+                    iv(15),
+                    iv(2),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0x3333),
+                ],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "parentIntent", bare_table, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3333)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "indentationLevel",
+                bare_table,
+                &[],
+            )
+            .unwrap(),
+            iv(1)
+        );
+        // Remaining factories and
+        // row/column.
+        for (sel, kind) in [
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                0,
+            ),
+            (
+                "orderedListIntentWithIdentity:nestedInsideIntent:",
+                2,
+            ),
+            (
+                "unorderedListIntentWithIdentity:nestedInsideIntent:",
+                3,
+            ),
+            (
+                "tableHeaderRowIntentWithIdentity:nestedInsideIntent:",
+                8,
+            ),
+            (
+                "thematicBreakIntentWithIdentity:nestedInsideIntent:",
+                11,
+            ),
+        ] {
+            let made = rt
+                .send_class_message(
+                    cls,
+                    sel,
+                    &[iv(20), FoundationValue::Null],
+                )
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(
+                rt.send_message(cls, "intentKind", made, &[])
+                    .unwrap(),
+                iv(kind),
+                "{sel}"
+            );
+        }
+        let row_intent = rt
+            .send_class_message(
+                cls,
+                "tableRowIntentWithIdentity:row:nestedInsideIntent:",
+                &[iv(21), iv(4), ov(table)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "row", row_intent, &[])
+                .unwrap(),
+            iv(4)
+        );
+        let cell = rt
+            .send_class_message(
+                cls,
+                "tableCellIntentWithIdentity:column:nestedInsideIntent:",
+                &[iv(22), iv(1), ov(row_intent)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "column", cell, &[]).unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(cls, "indentationLevel", cell, &[])
+                .unwrap(),
+            iv(2)
+        );
+        // Invalid values raise.
+        let empty = rt.nsstring("");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            (
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                vec![iv(1), iv(0), FoundationValue::Null],
+            ),
+            (
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                vec![iv(1), iv(7), FoundationValue::Null],
+            ),
+            (
+                "listItemIntentWithIdentity:ordinal:nestedInsideIntent:",
+                vec![iv(1), iv(0), FoundationValue::Null],
+            ),
+            (
+                "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:",
+                vec![iv(1), ov(empty), FoundationValue::Null],
+            ),
+            (
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                vec![
+                    iv(1),
+                    iv(2),
+                    ov(alignments),
+                    FoundationValue::Null,
+                ],
+            ),
+            (
+                "tableRowIntentWithIdentity:row:nestedInsideIntent:",
+                vec![iv(1), iv(-1), FoundationValue::Null],
+            ),
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                vec![iv(1), ov(hint)],
+            ),
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                vec![ov(hint), FoundationValue::Null],
+            ),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_class_message(cls, sel, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                plain,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEquivalentToPresentationIntent:",
+                header,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["pronoun", "subjectForm", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, plain, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn proxy_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProxy";
+        let ov = FoundationValue::Object;
+        // Root class: no superclass.
+        assert_eq!(foundation_superclass(cls), None);
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        for sel in [
+            "isProxy",
+            "allowsWeakReference",
+            "retainWeakReference",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, proxy, &[]).unwrap(),
+                FoundationValue::Bool(true),
+                "{sel}"
+            );
+        }
+        // Identity equality and hash,
+        // no copy.
+        let other = rt
+            .send_class_message(cls, "alloc", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(other, proxy);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", proxy, &[ov(proxy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", proxy, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert!(rt
+            .send_message(cls, "copy", proxy, &[])
+            .is_err());
+        // Responds only to its own
+        // selectors.
+        for (name, want) in [
+            ("forwardInvocation:", true),
+            ("methodSignatureForSelector:", true),
+            ("description", true),
+            ("pronoun", false),
+            ("subjectForm", false),
+            ("count", false),
+        ] {
+            assert_eq!(
+                rt.send_message(
+                    cls,
+                    "respondsToSelector:",
+                    proxy,
+                    &[FoundationValue::String(
+                        name.to_string(),
+                    )],
+                )
+                .unwrap(),
+                FoundationValue::Bool(want),
+                "{name}"
+            );
+        }
+        // No signature invented; the
+        // query is counted.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "methodSignatureForSelector:",
+                proxy,
+                &[FoundationValue::String(
+                    "count".to_string(),
+                )],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Forwarding raises; the
+        // attempt is counted.
+        let invocation =
+            rt.alloc_default("NSInvocation").unwrap_or(proxy);
+        assert!(rt
+            .send_message(
+                cls,
+                "forwardInvocation:",
+                proxy,
+                &[ov(invocation)],
+            )
+            .is_err());
+        let text = rt
+            .send_message(cls, "description", proxy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("forwards: 1"), "{text}");
+        assert!(
+            text.contains("signatureQueries: 1"),
+            "{text}"
+        );
+        // Nil invocation or selector
+        // raises, counts stay.
+        assert!(rt
+            .send_message(
+                cls,
+                "forwardInvocation:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "methodSignatureForSelector:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        // Re-init clears counts;
+        // finalize and dealloc are
+        // no-ops.
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        rt.send_message(cls, "finalize", proxy, &[])
+            .unwrap();
+        rt.send_message(cls, "dealloc", proxy, &[]).unwrap();
+        let text = rt
+            .send_message(cls, "debugDescription", proxy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("forwards: 0"), "{text}");
+        for sel in ["pronoun", "intentKind", "count"] {
+            assert!(
+                rt.send_message(cls, sel, proxy, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
