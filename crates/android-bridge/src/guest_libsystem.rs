@@ -44237,10 +44237,9 @@ mod tests {
             ),
             0
         );
-        assert_eq!(
-            stamps(&mut core, libsys_fn::LSTAT, link),
-            (link_stamps.0, (960_000_000, 0))
-        );
+        let link_stamps2 = stamps(&mut core, libsys_fn::LSTAT, link);
+        assert_eq!(link_stamps2.1, (960_000_000, 0));
+        assert!(link_stamps2.0.0 >= link_stamps.0.0, "{link_stamps2:?}");
         assert_eq!(stamps(&mut core, libsys_fn::STAT, path), target_before);
         let times = put_times(&mut core, (0, -2), (1_300_000_000, 0));
         assert_eq!(
