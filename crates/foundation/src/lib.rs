@@ -513,6 +513,41 @@ impl Default for KeyValueObservationState {
     }
 }
 
+/// NSKeyValueSharedObserversSnapshot state
+/// (gate widening 185). Opaque snapshot of
+/// shared KVO observers: Apple exposes no
+/// public accessors for its contents, and
+/// no observer is invented here. The
+/// initialized flag and observer count are
+/// held as real values; a plain init in
+/// this process, where no shared observers
+/// are registered through a snapshot,
+/// holds an empty snapshot.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct KeyValueSharedObserversSnapshotState {
+    pub initialized: bool,
+    pub observers: u64,
+}
+
+/// NSPurgeableData state (gate widening
+/// 186). NSMutableData subclass adopting
+/// NSDiscardableContent: real bytes held
+/// with a content access count and a
+/// discarded flag. A fresh init starts
+/// accessed (count one); beginContentAccess
+/// answers false once discarded and counts
+/// up otherwise, endContentAccess counts
+/// down to zero, and discardContentIfPossible
+/// drops the bytes only at zero access.
+/// Byte access while not accessed raises,
+/// as Apple documents.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct PurgeableDataState {
+    pub bytes: Vec<u8>,
+    pub access_count: u64,
+    pub discarded: bool,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1756,6 +1791,16 @@ enum FoundationObject {
     /// 184). Valid flag held; invalidate is
     /// idempotent, no callback faked.
     KeyValueObservation(KeyValueObservationState),
+    /// NSKeyValueSharedObserversSnapshot
+    /// (gate widening 185). Opaque empty
+    /// snapshot; no observer invented.
+    KeyValueSharedObserversSnapshot(
+        KeyValueSharedObserversSnapshotState,
+    ),
+    /// NSPurgeableData (gate widening 186).
+    /// Real bytes, access count and
+    /// discarded flag held.
+    PurgeableData(PurgeableDataState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2190,6 +2235,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSLocalizedNumberFormatRule" => "NSObject",
         "NSFileSecurity" => "NSObject",
         "NSKeyValueObservation" => "NSObject",
+        "NSKeyValueSharedObserversSnapshot" => "NSObject",
+        "NSPurgeableData" => "NSMutableData",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -3004,6 +3051,14 @@ impl FoundationRuntime {
             }
             FoundationObject::KeyValueObservation(_) => {
                 "NSKeyValueObservation".to_string()
+            }
+            FoundationObject::KeyValueSharedObserversSnapshot(
+                _,
+            ) => {
+                "NSKeyValueSharedObserversSnapshot".to_string()
+            }
+            FoundationObject::PurgeableData(_) => {
+                "NSPurgeableData".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
@@ -4030,6 +4085,14 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Data(b)) => Some(b.clone()),
             Some(FoundationObject::MutableData(b)) => Some(b.clone()),
+            // Purgeable bytes are only
+            // readable while accessed and
+            // not discarded.
+            Some(FoundationObject::PurgeableData(state))
+                if !state.discarded && state.access_count > 0 =>
+            {
+                Some(state.bytes.clone())
+            }
             _ => None,
         }
     }

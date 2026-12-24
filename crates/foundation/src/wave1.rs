@@ -20,6 +20,8 @@ use crate::{
     InflectionRuleExplicitState, InflectionRuleState,
     LocalizedNumberFormatRuleState, TermOfAddressState,
     FileSecurityState, KeyValueObservationState,
+    KeyValueSharedObserversSnapshotState,
+    PurgeableDataState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5934,6 +5936,36 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSKeyValueSharedObserversSnapshot", &[
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPurgeableData", &[
+            ("init", "@@:"),
+            ("initWithLength:", "@@:Q"),
+            ("initWithCapacity:", "@@:Q"),
+            ("initWithData:", "@@:@"),
+            ("data", "@@:"),
+            ("dataWithLength:", "@@:Q"),
+            ("dataWithData:", "@@:@"),
+            ("length", "Q@:"),
+            ("appendData:", "v@:@"),
+            ("setData:", "v@:@"),
+            ("setLength:", "v@:Q"),
+            ("increaseLengthBy:", "v@:Q"),
+            ("isEqualToData:", "c@:@"),
+            ("beginContentAccess", "c@:"),
+            ("endContentAccess", "v@:"),
+            ("discardContentIfPossible", "v@:"),
+            ("isContentDiscarded", "c@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -9124,6 +9156,14 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Data(b)) => Some(b.clone()),
             Some(FoundationObject::MutableData(b)) => Some(b.clone()),
+            // Purgeable bytes are only
+            // readable while accessed and
+            // not discarded.
+            Some(FoundationObject::PurgeableData(state))
+                if !state.discarded && state.access_count > 0 =>
+            {
+                Some(state.bytes.clone())
+            }
             _ => None,
         }
     }
@@ -15130,6 +15170,10 @@ impl FoundationRuntime {
             match slot {
                 FoundationObject::Data(b) => *b = bytes,
                 FoundationObject::MutableData(b) => *b = bytes,
+                FoundationObject::PurgeableData(state) => {
+                    state.bytes = bytes;
+                    state.discarded = false;
+                }
                 _ => *slot = FoundationObject::Data(bytes),
             }
         }
@@ -25026,6 +25070,12 @@ impl FoundationRuntime {
             "NSKeyValueObservation" => {
                 Self::key_value_observation_state()
             }
+            "NSKeyValueSharedObserversSnapshot" => {
+                Self::key_value_shared_observers_snapshot_state()
+            }
+            "NSPurgeableData" => {
+                Self::purgeable_data_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25546,6 +25596,14 @@ impl FoundationRuntime {
                 self.key_value_observation_send(
                     selector, receiver, args)
             }
+            "NSKeyValueSharedObserversSnapshot" => {
+                self.key_value_shared_observers_snapshot_send(
+                    selector, receiver, args)
+            }
+            "NSPurgeableData" => {
+                self.purgeable_data_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25656,6 +25714,9 @@ impl FoundationRuntime {
                 }
                 _ => Err(no_method(class, selector)),
             },
+            "NSPurgeableData" => {
+                self.purgeable_data_class(selector, args)
+            }
             "NSNotificationCenter" => match selector {
                 "defaultCenter" => Ok(FoundationValue::Object(self.get_or_make_singleton(
                     "notificationCenter",
@@ -65725,6 +65786,395 @@ impl FoundationRuntime {
                     receiver.0,
                     state.valid,
                     state.invalidations,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn key_value_shared_observers_snapshot_state(
+    ) -> FoundationObject {
+        FoundationObject::KeyValueSharedObserversSnapshot(
+            KeyValueSharedObserversSnapshotState::default(),
+        )
+    }
+
+    fn key_value_shared_observers_snapshot_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 185. Opaque
+        // snapshot of shared KVO
+        // observers: Apple exposes no
+        // public accessors for its
+        // contents and no observer is
+        // invented here. Initialized
+        // flag and observer count are
+        // held as real values; plain
+        // init holds an empty snapshot,
+        // as no shared observers are
+        // registered through a snapshot
+        // in this process. Identity
+        // equality and hash, no copy.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSKeyValueSharedObserversSnapshot";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::KeyValueSharedObserversSnapshot(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::KeyValueSharedObserversSnapshot(
+                        KeyValueSharedObserversSnapshotState {
+                            initialized: true,
+                            observers: 0,
+                        },
+                    );
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSKeyValueSharedObserversSnapshot: {:#x}> {{ initialized: {}, observers: {} }}",
+                    receiver.0,
+                    state.initialized,
+                    state.observers,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn purgeable_data_state() -> FoundationObject {
+        FoundationObject::PurgeableData(
+            PurgeableDataState::default(),
+        )
+    }
+
+    fn purgeable_data_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Inherited data constructors
+        // keep the purgeable class and
+        // start accessed, count one.
+        let class = "NSPurgeableData";
+        let bytes = match selector {
+            "data" => Vec::new(),
+            "dataWithLength:" => {
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(FoundationError::Cocoa {
+                        domain:
+                            "NSInvalidArgumentException"
+                                .to_string(),
+                        code: 0,
+                        description: format!(
+                            "{class} {selector} length {length}"
+                        ),
+                    });
+                }
+                vec![0u8; length as usize]
+            }
+            "dataWithData:" => {
+                let id = a_obj(args, 0, selector)?;
+                match self.data_value(id) {
+                    Some(bytes) => bytes,
+                    None => {
+                        return Err(FoundationError::Cocoa {
+                            domain:
+                                "NSInvalidArgumentException"
+                                    .to_string(),
+                            code: 0,
+                            description: format!(
+                                "{class} {selector} needs NSData"
+                            ),
+                        })
+                    }
+                }
+            }
+            _ => return Err(no_method(class, selector)),
+        };
+        Ok(FoundationValue::Object(self.alloc(
+            FoundationObject::PurgeableData(
+                PurgeableDataState {
+                    bytes,
+                    access_count: 1,
+                    discarded: false,
+                },
+            ),
+        )))
+    }
+
+    fn purgeable_data_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 186.
+        // NSMutableData subclass
+        // adopting NSDiscardableContent:
+        // real bytes, access count and
+        // discarded flag held as real
+        // values. Fresh init starts
+        // accessed at count one.
+        // beginContentAccess counts up
+        // and answers true, or answers
+        // false once discarded.
+        // endContentAccess counts down
+        // to zero. discardContentIfPossible
+        // drops the bytes only at zero
+        // access. Byte access (length,
+        // mutation, equality, hash,
+        // copy) while not accessed
+        // raises NSInvalidArgumentException
+        // with old values staying, as
+        // Apple documents. Nil or
+        // wrong-type data and negative
+        // lengths raise the same way.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSPurgeableData";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::PurgeableData(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let invalid = |what: &str| {
+            FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException"
+                    .to_string(),
+                code: 0,
+                description: format!(
+                    "{class} {selector} {what}"
+                ),
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: PurgeableDataState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::PurgeableData(next);
+            }
+        };
+        let accessed = !state.discarded
+            && state.access_count > 0;
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes: Vec::new(),
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithLength:" | "initWithCapacity:" => {
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(invalid("bad length"));
+                }
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes: if selector
+                            == "initWithLength:"
+                        {
+                            vec![0u8; length as usize]
+                        } else {
+                            Vec::new()
+                        },
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithData:" => {
+                let id = a_obj(args, 0, selector)
+                    .map_err(|_| invalid("needs NSData"))?;
+                let bytes = self
+                    .data_value(id)
+                    .ok_or_else(|| invalid("needs NSData"))?;
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes,
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "beginContentAccess" => {
+                if state.discarded {
+                    Ok(FoundationValue::Bool(false))
+                } else {
+                    let mut next = state.clone();
+                    next.access_count =
+                        next.access_count.saturating_add(1);
+                    save(self, next);
+                    Ok(FoundationValue::Bool(true))
+                }
+            }
+            "endContentAccess" => {
+                let mut next = state.clone();
+                next.access_count =
+                    next.access_count.saturating_sub(1);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "discardContentIfPossible" => {
+                if state.access_count == 0
+                    && !state.discarded
+                {
+                    save(
+                        self,
+                        PurgeableDataState {
+                            bytes: Vec::new(),
+                            access_count: 0,
+                            discarded: true,
+                        },
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isContentDiscarded" => {
+                Ok(FoundationValue::Bool(state.discarded))
+            }
+            "length" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                Ok(FoundationValue::Int(
+                    state.bytes.len() as i64,
+                ))
+            }
+            "appendData:" | "setData:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let id = a_obj(args, 0, selector)
+                    .map_err(|_| invalid("needs NSData"))?;
+                let other = self
+                    .data_value(id)
+                    .ok_or_else(|| invalid("needs NSData"))?;
+                let mut next = state.clone();
+                if selector == "appendData:" {
+                    next.bytes.extend(other);
+                } else {
+                    next.bytes = other;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "setLength:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(invalid("bad length"));
+                }
+                let mut next = state.clone();
+                next.bytes.resize(length as usize, 0);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "increaseLengthBy:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let extra = a_int(args, 0, selector)?;
+                if extra < 0
+                    || state.bytes.len() as i64 + extra
+                        > 64 * 1024 * 1024
+                {
+                    return Err(invalid("bad length"));
+                }
+                let mut next = state.clone();
+                let target =
+                    next.bytes.len() + extra as usize;
+                next.bytes.resize(target, 0);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqualToData:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let other = a_opt_obj(args, 0)
+                    .and_then(|id| self.data_value(id));
+                Ok(FoundationValue::Bool(
+                    other.is_some_and(|o| state.bytes == o),
+                ))
+            }
+            "isEqual:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                if a_opt_obj(args, 0) == Some(receiver) {
+                    return Ok(FoundationValue::Bool(true));
+                }
+                let other = a_opt_obj(args, 0)
+                    .and_then(|id| self.data_value(id));
+                Ok(FoundationValue::Bool(
+                    other.is_some_and(|o| state.bytes == o),
+                ))
+            }
+            "hash" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                // Same FNV-1a shape the
+                // NSData hash path uses.
+                let mut hash: u64 =
+                    0xcbf29ce484222325;
+                for byte in &state.bytes {
+                    hash ^= *byte as u64;
+                    hash = hash
+                        .wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Data(
+                        state.bytes.clone(),
+                    ),
+                )))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPurgeableData: {:#x}> {{ length: {}, accessCount: {}, discarded: {} }}",
+                    receiver.0,
+                    state.bytes.len(),
+                    state.access_count,
+                    state.discarded,
                 )),
             )),
             _ => Err(no_method(class, selector)),
