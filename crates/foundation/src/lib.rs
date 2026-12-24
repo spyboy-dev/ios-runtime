@@ -7358,7 +7358,7 @@ mod tests {
     }
 
     #[test]
-    fn advance_run_loop_coalesces_repeating_timer() {
+    fn advance_run_loop_coalescing_coalesces_repeating_timer() {
         // v0.246.0 post-tap crash shape: guest time catches
         // up to wall time in one multi-second step, and a
         // 60 Hz repeating timer must fire once for the
@@ -7376,12 +7376,12 @@ mod tests {
             ],
         ));
         let now = rt.now_reference();
-        assert!(rt.advance_run_loop(now + 6.0));
+        assert!(rt.advance_run_loop_coalescing(now + 6.0));
         let timers = rt.take_pending_timers();
         assert_eq!(timers.len(), 1, "one coalesced firing, not ~360");
         assert_eq!(timers[0].block, 778);
         // Rescheduled past the limit: not due again at once.
-        assert!(!rt.advance_run_loop(now + 6.0));
+        assert!(!rt.advance_run_loop_coalescing(now + 6.0));
         assert!(rt.take_pending_timers().is_empty());
     }
 

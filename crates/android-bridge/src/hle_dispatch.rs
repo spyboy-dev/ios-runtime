@@ -26675,6 +26675,7 @@ fn bridge_tick(
     cell: &HleCell,
     core: &mut BridgeCore,
     ms: u64,
+    coalesce_timers: bool,
 ) -> Result<usize, BridgeError> {
     let now_ms = {
         let mut state = cell.borrow_mut();
@@ -26697,7 +26698,11 @@ fn bridge_tick(
         let virtual_now = base + (now as f64) / 1000.0;
         state.foundation.set_now_override(Some(virtual_now));
         let limit = state.foundation.now_reference();
-        state.foundation.advance_run_loop(limit);
+        if coalesce_timers {
+            state.foundation.advance_run_loop_coalescing(limit);
+        } else {
+            state.foundation.advance_run_loop(limit);
+        }
         // Stepper auto-repeat while held.
         if let Some(touch) = state.touch_state.as_ref() {
             if let Some(control_view) = touch.control_view {
@@ -30581,7 +30586,7 @@ pub struct RealAppSession {
 /// due, and each present rescheduled it further out.
 /// The full elapsed step brings the guest clock back to
 /// wall time in the first post-touch present; repeating
-/// timers coalesce in `advance_run_loop`, so the catch-up
+/// timers coalesce in the present's advance, so the catch-up
 /// jump cannot burst one firing per missed interval
 /// (the v0.246.0 post-tap SIGSEGV followed ~850 ms steps
 /// queueing dozens of repeating-timer firings per
@@ -30698,7 +30703,7 @@ impl RealAppSession {
         let tick_step_ms = touch_window_tick_step_ms(self.last_present_fire_ns, fire_ns);
         self.last_present_fire_ns = Some(fire_ns);
         if self.state.borrow().pacer.touch_window_active(fire_ns) {
-            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, tick_step_ms) {
+            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, tick_step_ms, true) {
                 self.guest_presses += presses as u64;
             }
         }
@@ -31204,7 +31209,7 @@ impl RealAppSession {
         }
         let _guard = self.bridge.activate();
         for turn in 1..=turns {
-            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100)
+            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100, false)
                 .unwrap_or(0);
             self.guest_presses += presses as u64;
             crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
@@ -31315,7 +31320,7 @@ impl RealAppSession {
     pub fn tick(&mut self, ms: u64) -> Result<bool, String> {
         let _guard = self.bridge.activate();
         let presses =
-            bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
+            bridge_tick(&self.state, &mut self.bridge.core, ms, false).map_err(|e| e.to_string())?;
         self.guest_presses += presses as u64;
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         self.run_loop_turn();
