@@ -1317,6 +1317,48 @@ enum FoundationObject {
         dependent: Option<ObjectId>,
         dependent_addr: u64,
     },
+    /// NSPresentationIntent (gate
+    /// widening 167). Kind, identity
+    /// and the kind parameters held
+    /// as real values in-process
+    /// (guest parent, language hint
+    /// and alignments opaque by
+    /// address). Kinds: paragraph 0,
+    /// header 1, orderedList 2,
+    /// unorderedList 3, listItem 4,
+    /// codeBlock 5, blockQuote 6,
+    /// table 7, tableHeaderRow 8,
+    /// tableRow 9, tableCell 10,
+    /// thematicBreak 11.
+    PresentationIntent {
+        kind: i64,
+        identity: i64,
+        parent: Option<ObjectId>,
+        parent_addr: u64,
+        header_level: i64,
+        ordinal: i64,
+        language_hint: Option<String>,
+        language_hint_addr: u64,
+        column_count: i64,
+        alignments: Vec<i64>,
+        alignments_addr: u64,
+        row: i64,
+        column: i64,
+    },
+    /// NSProxy (gate widening 168).
+    /// A root class, not an NSObject
+    /// subclass. The base proxy
+    /// forwards nothing: a forward
+    /// attempt is counted and then
+    /// raises, and no method
+    /// signature is invented for a
+    /// selector it does not
+    /// implement. Subclasses that
+    /// forward override both.
+    Proxy {
+        forwards: i64,
+        signature_queries: i64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1655,7 +1697,7 @@ fn is_mutable_counterpart(receiver_class: &str, defining_class: &str) -> bool {
 
 pub fn foundation_superclass(name: &str) -> Option<&'static str> {
     Some(match name {
-        "NSObject" => return None,
+        "NSObject" | "NSProxy" => return None,
         "NSMutableString" => "NSString",
         "NSDecimalNumber" => "NSNumber",
         "NSNumber" => "NSValue",
@@ -1734,6 +1776,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMorphology" => "NSObject",
         "NSMorphologyCustomPronoun" => "NSObject",
         "NSMorphologyPronoun" => "NSObject",
+        "NSPresentationIntent" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2492,6 +2535,12 @@ impl FoundationRuntime {
             FoundationObject::MorphologyPronoun {
                 ..
             } => "NSMorphologyPronoun".to_string(),
+            FoundationObject::PresentationIntent {
+                ..
+            } => "NSPresentationIntent".to_string(),
+            FoundationObject::Proxy { .. } => {
+                "NSProxy".to_string()
+            }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

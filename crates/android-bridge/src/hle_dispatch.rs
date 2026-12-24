@@ -3298,7 +3298,12 @@ fn basics(
             }
             "conformsToProtocol:" => Ok(MsgSendResult::Value(0)),
             "self" => Ok(MsgSendResult::Value(call.object_addr)),
-            "isProxy" => Ok(MsgSendResult::Value(0)),
+            "isProxy" => Ok(MsgSendResult::Value(u64::from(
+                matches!(
+                    call.class.as_str(),
+                    "NSProxy" | "NSDistantObject" | "NSProtocolChecker"
+                ),
+            ))),
             "zone" => Ok(MsgSendResult::Value(0)),
             "performSelector:" | "performSelector:withObject:"
             | "performSelector:withObject:withObject:" => {

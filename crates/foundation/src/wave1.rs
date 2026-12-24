@@ -5598,6 +5598,54 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSPresentationIntent", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("paragraphIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("headerIntentWithIdentity:level:nestedInsideIntent:", "@@:qq@"),
+            ("orderedListIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("unorderedListIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("listItemIntentWithIdentity:ordinal:nestedInsideIntent:", "@@:qq@"),
+            ("codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:", "@@:q@@"),
+            ("blockQuoteIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:", "@@:qq@@"),
+            ("tableHeaderRowIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("tableRowIntentWithIdentity:row:nestedInsideIntent:", "@@:qq@"),
+            ("tableCellIntentWithIdentity:column:nestedInsideIntent:", "@@:qq@"),
+            ("thematicBreakIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("identity", "q@:"),
+            ("intentKind", "q@:"),
+            ("parentIntent", "@@:"),
+            ("indentationLevel", "q@:"),
+            ("headerLevel", "q@:"),
+            ("ordinal", "q@:"),
+            ("languageHint", "@@:"),
+            ("columnCount", "q@:"),
+            ("columnAlignments", "@@:"),
+            ("row", "q@:"),
+            ("column", "q@:"),
+            ("isEquivalentToPresentationIntent:", "c@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSProxy", &[
+            ("init", "@@:"),
+            ("dealloc", "v@:"),
+            ("finalize", "v@:"),
+            ("forwardInvocation:", "v@:@"),
+            ("methodSignatureForSelector:", "@@::"),
+            ("respondsToSelector:", "c@::"),
+            ("allowsWeakReference", "c@:"),
+            ("retainWeakReference", "c@:"),
+            ("isProxy", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("debugDescription", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24642,6 +24690,10 @@ impl FoundationRuntime {
             "NSMorphologyPronoun" => {
                 Self::morphology_pronoun_state()
             }
+            "NSPresentationIntent" => {
+                Self::presentation_intent_state()
+            }
+            "NSProxy" => Self::proxy_state(),
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25092,6 +25144,13 @@ impl FoundationRuntime {
             "NSMorphologyPronoun" => {
                 self.morphology_pronoun_send(
                     selector, receiver, args)
+            }
+            "NSPresentationIntent" => {
+                self.presentation_intent_send(
+                    selector, receiver, args)
+            }
+            "NSProxy" => {
+                self.proxy_send(selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
@@ -26145,6 +26204,17 @@ impl FoundationRuntime {
             "NSMorphologyCustomPronoun" => {
                 self.morphology_custom_pronoun_class(selector, args)
             }
+            "NSPresentationIntent" => {
+                self.presentation_intent_class(selector, args)
+            }
+            "NSProxy" => match selector {
+                "alloc" | "allocWithZone:" => Ok(
+                    FoundationValue::Object(
+                        self.alloc(Self::proxy_state()),
+                    ),
+                ),
+                _ => Err(no_method(class, selector)),
+            },
             "NSGarbageCollector" => match selector {
                 "defaultCollector" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -60611,6 +60681,712 @@ impl FoundationRuntime {
                 "NSMorphologyPronoun",
                 selector,
             )),
+        }
+    }
+
+    fn presentation_intent_state() -> FoundationObject {
+        FoundationObject::PresentationIntent {
+            kind: 0,
+            identity: 0,
+            parent: None,
+            parent_addr: 0,
+            header_level: 0,
+            ordinal: 0,
+            language_hint: None,
+            language_hint_addr: 0,
+            column_count: 0,
+            alignments: Vec::new(),
+            alignments_addr: 0,
+            row: 0,
+            column: 0,
+        }
+    }
+
+    fn presentation_intent_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 167 class
+        // side: the twelve intent
+        // factories. Identity is any
+        // integer; the nested parent
+        // may be nil, a host intent or
+        // a guest intent opaque by
+        // address. Header level is
+        // 1-6, list ordinal at least
+        // 1, table column count at
+        // least 1 with alignments nil
+        // (all left) or one alignment
+        // 0-2 per column, row and
+        // column at least 0, language
+        // hint nil or a non-empty
+        // string. Bad values raise
+        // NSInvalidArgumentException.
+        let kind: i64 = match selector {
+            "paragraphIntentWithIdentity:nestedInsideIntent:" => 0,
+            "headerIntentWithIdentity:level:nestedInsideIntent:" => 1,
+            "orderedListIntentWithIdentity:nestedInsideIntent:" => 2,
+            "unorderedListIntentWithIdentity:nestedInsideIntent:" => 3,
+            "listItemIntentWithIdentity:ordinal:nestedInsideIntent:" => 4,
+            "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:" => 5,
+            "blockQuoteIntentWithIdentity:nestedInsideIntent:" => 6,
+            "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:" => 7,
+            "tableHeaderRowIntentWithIdentity:nestedInsideIntent:" => 8,
+            "tableRowIntentWithIdentity:row:nestedInsideIntent:" => 9,
+            "tableCellIntentWithIdentity:column:nestedInsideIntent:" => 10,
+            "thematicBreakIntentWithIdentity:nestedInsideIntent:" => 11,
+            _ => {
+                return Err(no_method(
+                    "NSPresentationIntent",
+                    selector,
+                ))
+            }
+        };
+        let identity = a_int(args, 0, selector).map_err(|_| {
+            provider_invalid(
+                "NSPresentationIntent identity must be an integer",
+            )
+        })?;
+        let parent_index = match kind {
+            1 | 4 | 5 | 9 | 10 => 2,
+            7 => 3,
+            _ => 1,
+        };
+        let (parent, parent_addr) =
+            match args.get(parent_index) {
+                None | Some(FoundationValue::Null) => (None, 0),
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match self.objects.get(id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                ..
+                            },
+                        ) => (Some(*id), 0),
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSPresentationIntent parent must be an NSPresentationIntent",
+                            ))
+                        }
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    (None, *a)
+                }
+                _ => {
+                    return Err(provider_invalid(
+                        "NSPresentationIntent parent must be an NSPresentationIntent",
+                    ))
+                }
+            };
+        let mut state = Self::presentation_intent_state();
+        let bad = |what: &str| {
+            provider_invalid(match what {
+                "level" => {
+                    "NSPresentationIntent header level must be 1-6"
+                }
+                "ordinal" => {
+                    "NSPresentationIntent ordinal must be at least 1"
+                }
+                "hint" => {
+                    "NSPresentationIntent language hint must be an NSString"
+                }
+                "columns" => {
+                    "NSPresentationIntent column count and alignments must match"
+                }
+                _ => {
+                    "NSPresentationIntent row and column must be at least 0"
+                }
+            })
+        };
+        if let FoundationObject::PresentationIntent {
+            kind: k,
+            identity: i,
+            parent: p,
+            parent_addr: pa,
+            header_level,
+            ordinal,
+            language_hint,
+            language_hint_addr,
+            column_count,
+            alignments,
+            alignments_addr,
+            row,
+            column,
+        } = &mut state
+        {
+            *k = kind;
+            *i = identity;
+            *p = parent;
+            *pa = parent_addr;
+            match kind {
+                1 => {
+                    let level =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if !(1..=6).contains(&level) {
+                        return Err(bad("level"));
+                    }
+                    *header_level = level;
+                }
+                4 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if value < 1 {
+                        return Err(bad("ordinal"));
+                    }
+                    *ordinal = value;
+                }
+                5 => match args.get(1) {
+                    None | Some(FoundationValue::Null) => {}
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => {
+                                *language_hint = Some(text);
+                            }
+                            _ => return Err(bad("hint")),
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        *language_hint_addr = *a;
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        *language_hint = Some(text.clone());
+                    }
+                    _ => return Err(bad("hint")),
+                },
+                7 => {
+                    let count =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if count < 1 {
+                        return Err(bad("columns"));
+                    }
+                    *column_count = count;
+                    match args.get(2) {
+                        None | Some(FoundationValue::Null) => {
+                            *alignments =
+                                vec![0; count as usize];
+                        }
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            let items = self
+                                .array_items(*id)
+                                .map_err(|_| bad("columns"))?;
+                            if items.len() != count as usize {
+                                return Err(bad("columns"));
+                            }
+                            let mut values = Vec::new();
+                            for item in items {
+                                let value = self
+                                    .number_value(item)
+                                    .map_err(|_| bad("columns"))?
+                                    .as_i64();
+                                if !(0..=2).contains(&value) {
+                                    return Err(bad("columns"));
+                                }
+                                values.push(value);
+                            }
+                            *alignments = values;
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            *alignments_addr = *a;
+                        }
+                        _ => return Err(bad("columns")),
+                    }
+                }
+                9 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(-1);
+                    if value < 0 {
+                        return Err(bad("row"));
+                    }
+                    *row = value;
+                }
+                10 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(-1);
+                    if value < 0 {
+                        return Err(bad("row"));
+                    }
+                    *column = value;
+                }
+                _ => {}
+            }
+        }
+        Ok(FoundationValue::Object(self.alloc(state)))
+    }
+
+    fn presentation_intent_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 167. Plain
+        // init is a paragraph with
+        // identity 0 and no parent;
+        // coder init resets the same
+        // way. Indentation level is
+        // the parent chain depth.
+        // Equivalence compares kind
+        // and kind parameters only,
+        // not identity or parent;
+        // equality also compares
+        // identity and parent. Copy
+        // makes an equal instance.
+        // Other objects' selectors do
+        // not leak onto it.
+        if selector.contains("IntentWithIdentity:") {
+            return self
+                .presentation_intent_class(selector, args);
+        }
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::PresentationIntent {
+                kind,
+                identity,
+                parent,
+                parent_addr,
+                header_level,
+                ordinal,
+                language_hint,
+                language_hint_addr,
+                column_count,
+                alignments,
+                alignments_addr,
+                row,
+                column,
+            }) => (
+                *kind,
+                *identity,
+                *parent,
+                *parent_addr,
+                *header_level,
+                *ordinal,
+                language_hint.clone(),
+                *language_hint_addr,
+                *column_count,
+                alignments.clone(),
+                *alignments_addr,
+                *row,
+                *column,
+            ),
+            _ => {
+                return Err(missing("NSPresentationIntent"))
+            }
+        };
+        let (kind, identity, parent, parent_addr,
+            header_level, ordinal, language_hint,
+            language_hint_addr, column_count, alignments,
+            alignments_addr, row, column) = state;
+        let make = |s: &(
+            i64,
+            i64,
+            Option<ObjectId>,
+            u64,
+            i64,
+            i64,
+            Option<String>,
+            u64,
+            i64,
+            Vec<i64>,
+            u64,
+            i64,
+            i64,
+        )| {
+            FoundationObject::PresentationIntent {
+                kind: s.0,
+                identity: s.1,
+                parent: s.2,
+                parent_addr: s.3,
+                header_level: s.4,
+                ordinal: s.5,
+                language_hint: s.6.clone(),
+                language_hint_addr: s.7,
+                column_count: s.8,
+                alignments: s.9.clone(),
+                alignments_addr: s.10,
+                row: s.11,
+                column: s.12,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    Self::presentation_intent_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSPresentationIntent coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    Self::presentation_intent_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identity" => Ok(FoundationValue::Int(identity)),
+            "intentKind" => Ok(FoundationValue::Int(kind)),
+            "parentIntent" => Ok(match parent {
+                Some(id) => FoundationValue::Object(id),
+                None if parent_addr != 0 => {
+                    FoundationValue::GuestAddr(parent_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "indentationLevel" => {
+                let mut level: i64 = 0;
+                let mut current = parent;
+                if parent_addr != 0 {
+                    level = 1;
+                }
+                for _ in 0..32 {
+                    let Some(id) = current else { break };
+                    level += 1;
+                    current = match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                parent,
+                                parent_addr,
+                                ..
+                            },
+                        ) => {
+                            if *parent_addr != 0 {
+                                level += 1;
+                            }
+                            *parent
+                        }
+                        _ => None,
+                    };
+                }
+                Ok(FoundationValue::Int(level))
+            }
+            "headerLevel" => {
+                Ok(FoundationValue::Int(header_level))
+            }
+            "ordinal" => Ok(FoundationValue::Int(ordinal)),
+            "languageHint" => Ok(match &language_hint {
+                Some(text) => {
+                    FoundationValue::Object(self.nsstring(text))
+                }
+                None if language_hint_addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        language_hint_addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "columnCount" => {
+                Ok(FoundationValue::Int(column_count))
+            }
+            "columnAlignments" => {
+                if alignments_addr != 0 {
+                    return Ok(FoundationValue::GuestAddr(
+                        alignments_addr,
+                    ));
+                }
+                let ids = alignments
+                    .iter()
+                    .map(|v| {
+                        self.alloc(FoundationObject::Number(
+                            NumberValue::Int(*v),
+                        ))
+                    })
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(ids)),
+                ))
+            }
+            "row" => Ok(FoundationValue::Int(row)),
+            "column" => Ok(FoundationValue::Int(column)),
+            "isEquivalentToPresentationIntent:"
+            | "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                kind: ok,
+                                identity: oi,
+                                parent: op,
+                                parent_addr: opa,
+                                header_level: ohl,
+                                ordinal: oo,
+                                language_hint: olh,
+                                language_hint_addr: olha,
+                                column_count: occ,
+                                alignments: oa,
+                                alignments_addr: oaa,
+                                row: orow,
+                                column: ocol,
+                            },
+                        ) => {
+                            let equivalent = *ok == kind
+                                && *ohl == header_level
+                                && *oo == ordinal
+                                && *olh == language_hint
+                                && *olha == language_hint_addr
+                                && *occ == column_count
+                                && *oa == alignments
+                                && *oaa == alignments_addr
+                                && *orow == row
+                                && *ocol == column;
+                            if selector == "isEqual:" {
+                                equivalent
+                                    && *oi == identity
+                                    && *op == parent
+                                    && *opa == parent_addr
+                            } else {
+                                equivalent
+                            }
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(self.alloc(make(&(
+                    kind,
+                    identity,
+                    parent,
+                    parent_addr,
+                    header_level,
+                    ordinal,
+                    language_hint.clone(),
+                    language_hint_addr,
+                    column_count,
+                    alignments.clone(),
+                    alignments_addr,
+                    row,
+                    column,
+                )))))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                kind.wrapping_mul(31)
+                    .wrapping_add(identity)
+                    .wrapping_mul(31)
+                    .wrapping_add(header_level)
+                    .wrapping_mul(31)
+                    .wrapping_add(ordinal)
+                    .wrapping_mul(31)
+                    .wrapping_add(column_count)
+                    .wrapping_mul(31)
+                    .wrapping_add(row)
+                    .wrapping_mul(31)
+                    .wrapping_add(column)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPresentationIntent: {:#x}> {{ kind: {}, identity: {}, parent: {}, headerLevel: {}, ordinal: {}, languageHint: {}, columnCount: {}, row: {}, column: {} }}",
+                    receiver.0,
+                    kind,
+                    identity,
+                    if parent.is_some() || parent_addr != 0 {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    header_level,
+                    ordinal,
+                    language_hint.as_deref().unwrap_or("none"),
+                    column_count,
+                    row,
+                    column,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSPresentationIntent",
+                selector,
+            )),
+        }
+    }
+
+    fn proxy_state() -> FoundationObject {
+        FoundationObject::Proxy {
+            forwards: 0,
+            signature_queries: 0,
+        }
+    }
+
+    fn proxy_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 168. NSProxy
+        // is a root class: no NSObject
+        // superclass, identity
+        // equality and hash, no copy.
+        // The base proxy forwards
+        // nothing: forwardInvocation
+        // counts the attempt and
+        // raises, and
+        // methodSignatureForSelector
+        // counts the query and answers
+        // nil instead of inventing a
+        // signature. Weak references
+        // are allowed. Other objects'
+        // selectors do not leak onto
+        // it.
+        let (forwards, signature_queries) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::Proxy {
+                    forwards,
+                    signature_queries,
+                }) => (*forwards, *signature_queries),
+                _ => return Err(missing("NSProxy")),
+            };
+        let save = |rt: &mut Self, f: i64, s: i64| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::Proxy {
+                    forwards: f,
+                    signature_queries: s,
+                };
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, 0, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "dealloc" | "finalize" => {
+                Ok(FoundationValue::Void)
+            }
+            "forwardInvocation:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy invocation must be an object",
+                        ))
+                    }
+                }
+                save(self, forwards + 1, signature_queries);
+                Err(provider_invalid(
+                    "NSProxy does not forward invocations",
+                ))
+            }
+            "methodSignatureForSelector:" => {
+                match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() => {}
+                    Some(FoundationValue::Int(v)) if *v != 0 => {}
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy selector must not be nil",
+                        ))
+                    }
+                }
+                save(self, forwards, signature_queries + 1);
+                Ok(FoundationValue::Null)
+            }
+            "respondsToSelector:" | "respondsTo:" => {
+                let known = match args.first() {
+                    Some(FoundationValue::String(text)) => {
+                        matches!(
+                            text.as_str(),
+                            "init"
+                                | "dealloc"
+                                | "finalize"
+                                | "forwardInvocation:"
+                                | "methodSignatureForSelector:"
+                                | "respondsToSelector:"
+                                | "allowsWeakReference"
+                                | "retainWeakReference"
+                                | "isProxy"
+                                | "isEqual:"
+                                | "hash"
+                                | "description"
+                                | "debugDescription"
+                                | "class"
+                                | "superclass"
+                                | "self"
+                                | "retain"
+                                | "release"
+                                | "autorelease"
+                                | "retainCount"
+                                | "isKindOfClass:"
+                                | "isMemberOfClass:"
+                                | "conformsToProtocol:"
+                        )
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        false
+                    }
+                    Some(FoundationValue::Int(v)) if *v != 0 => {
+                        false
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy selector must not be nil",
+                        ))
+                    }
+                };
+                Ok(FoundationValue::Bool(known))
+            }
+            "allowsWeakReference"
+            | "retainWeakReference"
+            | "isProxy" => Ok(FoundationValue::Bool(true)),
+            "retain" | "autorelease" => {
+                Ok(FoundationValue::Object(receiver))
+            }
+            "release" => Ok(FoundationValue::Void),
+            "retainCount" => Ok(FoundationValue::Int(1)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" | "debugDescription" => {
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSProxy: {:#x}> {{ forwards: {}, signatureQueries: {} }}",
+                        receiver.0, forwards, signature_queries,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSProxy", selector)),
         }
     }
 
