@@ -4384,6 +4384,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSCloneCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -23020,6 +23054,8 @@ impl FoundationRuntime {
                     direct_parameter_addr: 0,
                     receivers_specifier: None,
                     receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
                     apple_event: None,
                     apple_event_addr: 0,
                     script_error_number: 0,
@@ -23044,6 +23080,8 @@ impl FoundationRuntime {
                     direct_parameter_addr: 0,
                     receivers_specifier: None,
                     receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
                     apple_event: None,
                     apple_event_addr: 0,
                     script_error_number: 0,
@@ -23068,6 +23106,8 @@ impl FoundationRuntime {
                     direct_parameter_addr: 0,
                     receivers_specifier: None,
                     receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
                     apple_event: None,
                     apple_event_addr: 0,
                     script_error_number: 0,
@@ -23092,6 +23132,8 @@ impl FoundationRuntime {
                     direct_parameter_addr: 0,
                     receivers_specifier: None,
                     receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
                     apple_event: None,
                     apple_event_addr: 0,
                     script_error_number: 0,
@@ -23104,6 +23146,32 @@ impl FoundationRuntime {
                     result: None,
                     result_addr: 0,
                     command_kind: 3,
+                }
+            }
+            "NSCloneCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 4,
                 }
             }
             "NSScriptCommandDescription" => {
@@ -23845,7 +23913,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" => {
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -52653,6 +52721,8 @@ impl FoundationRuntime {
                 direct_parameter_addr,
                 receivers_specifier,
                 receivers_specifier_addr,
+                key_specifier,
+                key_specifier_addr,
                 apple_event,
                 apple_event_addr,
                 script_error_number,
@@ -52674,6 +52744,8 @@ impl FoundationRuntime {
                 *direct_parameter_addr,
                 *receivers_specifier,
                 *receivers_specifier_addr,
+                *key_specifier,
+                *key_specifier_addr,
                 *apple_event,
                 *apple_event_addr,
                 *script_error_number,
@@ -52693,7 +52765,8 @@ impl FoundationRuntime {
             command_description_addr, arguments,
             arguments_addr, direct_parameter,
             direct_parameter_addr, receivers_specifier,
-            receivers_specifier_addr, apple_event,
+            receivers_specifier_addr, key_specifier,
+            key_specifier_addr, apple_event,
             apple_event_addr, script_error_number,
             script_error_string, offending_descriptor,
             offending_descriptor_addr,
@@ -52705,6 +52778,7 @@ impl FoundationRuntime {
             1 => "NSCountCommand",
             2 => "NSExistsCommand",
             3 => "NSGetCommand",
+            4 => "NSCloneCommand",
             _ => "NSScriptCommand",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -52761,6 +52835,8 @@ impl FoundationRuntime {
                         direct_parameter_addr: 0,
                         receivers_specifier: None,
                         receivers_specifier_addr: 0,
+                        key_specifier: None,
+                        key_specifier_addr: 0,
                         apple_event: None,
                         apple_event_addr: 0,
                         script_error_number: 0,
@@ -52815,6 +52891,16 @@ impl FoundationRuntime {
                 receivers_specifier,
                 receivers_specifier_addr,
             )),
+            "keySpecifier" => {
+                if command_kind != 4 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(
+                    key_specifier,
+                    key_specifier_addr,
+                ))
+            }
             "scriptErrorOffendingObjectDescriptor" => {
                 Ok(held(
                     offending_descriptor,
@@ -52854,6 +52940,45 @@ impl FoundationRuntime {
                 };
                 let (id, addr) =
                     object_arg(args, false, what)?;
+                // NSCloneCommand
+                // setReceiversSpecifier:
+                // splits a host specifier:
+                // its container specifier
+                // becomes the receivers
+                // specifier and the passed
+                // specifier itself becomes
+                // the key specifier. A
+                // guest or non-specifier
+                // value cannot be split
+                // in-process and is held
+                // as both; nil clears
+                // both. No object graph
+                // is evaluated.
+                let split = if selector
+                    == "setReceiversSpecifier:"
+                    && command_kind == 4
+                {
+                    let receivers = match id {
+                        Some(spec) => match self
+                            .objects
+                            .get(&spec)
+                        {
+                            Some(FoundationObject::ScriptObjectSpecifier {
+                                container_specifier,
+                                container_specifier_addr,
+                                ..
+                            }) => (
+                                *container_specifier,
+                                *container_specifier_addr,
+                            ),
+                            _ => (id, addr),
+                        },
+                        None => (id, addr),
+                    };
+                    Some((receivers, (id, addr)))
+                } else {
+                    None
+                };
                 if let Some(
                     FoundationObject::ScriptCommand {
                         apple_event: ae,
@@ -52864,6 +52989,8 @@ impl FoundationRuntime {
                         direct_parameter_addr: dp_addr,
                         receivers_specifier: rs,
                         receivers_specifier_addr: rs_addr,
+                        key_specifier: ks,
+                        key_specifier_addr: ks_addr,
                         offending_descriptor: od,
                         offending_descriptor_addr: od_addr,
                         expected_type_descriptor: et,
@@ -52881,7 +53008,7 @@ impl FoundationRuntime {
                             (dp, dp_addr)
                         }
                         "setReceiversSpecifier:" => {
-                            (rs, rs_addr)
+                            (&mut *rs, &mut *rs_addr)
                         }
                         "setScriptErrorOffendingObjectDescriptor:" => {
                             (od, od_addr)
@@ -52890,6 +53017,16 @@ impl FoundationRuntime {
                     };
                     *slot = id;
                     *addr_slot = addr;
+                    if let Some((
+                        (recv, recv_addr),
+                        (key, key_addr),
+                    )) = split
+                    {
+                        *rs = recv;
+                        *rs_addr = recv_addr;
+                        *ks = key;
+                        *ks_addr = key_addr;
+                    }
                 }
                 Ok(FoundationValue::Void)
             }
@@ -52982,6 +53119,18 @@ impl FoundationRuntime {
                     Ok(FoundationValue::Object(
                         self.nsarray(&items),
                     ))
+                } else if command_kind == 4 {
+                    // NSCloneCommand has no
+                    // scriptable object graph
+                    // in-process to clone
+                    // into, so execution
+                    // answers nil and
+                    // nothing is cloned; the
+                    // held key and receivers
+                    // specifiers stay as
+                    // split. No Apple Event
+                    // is built or sent.
+                    Ok(FoundationValue::Null)
                 } else {
                     Ok(FoundationValue::Null)
                 }
@@ -53095,7 +53244,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {} }}",
                     class_name,
                     receiver.0,
                     if command_description.is_some()
@@ -53176,6 +53325,27 @@ impl FoundationRuntime {
                     } else {
                         "n/a"
                     },
+                    if command_kind == 4
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 4 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 4
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 4 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    "n/a",
                 )),
             )),
             _ => Err(no_method(
@@ -53618,6 +53788,8 @@ impl FoundationRuntime {
                         direct_parameter_addr: 0,
                         receivers_specifier: None,
                         receivers_specifier_addr: 0,
+                        key_specifier: None,
+                        key_specifier_addr: 0,
                         apple_event: None,
                         apple_event_addr: 0,
                         script_error_number: 0,

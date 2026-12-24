@@ -3486,6 +3486,7 @@ impl FoundationRuntime {
             | "NSCountCommand"
             | "NSExistsCommand"
             | "NSGetCommand"
+            | "NSCloneCommand"
         ) {
             return None;
         }
@@ -3622,6 +3623,7 @@ impl FoundationRuntime {
             | "NSCountCommand"
             | "NSExistsCommand"
             | "NSGetCommand"
+            | "NSCloneCommand"
         ) {
             return None;
         }

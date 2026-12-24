@@ -900,6 +900,12 @@ enum FoundationObject {
         direct_parameter_addr: u64,
         receivers_specifier: Option<ObjectId>,
         receivers_specifier_addr: u64,
+        /// Key specifier split out by
+        /// NSCloneCommand (gate widening
+        /// 150) setReceiversSpecifier:;
+        /// none for other kinds.
+        key_specifier: Option<ObjectId>,
+        key_specifier_addr: u64,
         apple_event: Option<ObjectId>,
         apple_event_addr: u64,
         script_error_number: i64,
@@ -914,7 +920,8 @@ enum FoundationObject {
         /// 0 base, 1 NSCountCommand
         /// (gate widening 147), 2
         /// NSExistsCommand (148), 3
-        /// NSGetCommand (149).
+        /// NSGetCommand (149), 4
+        /// NSCloneCommand (150).
         command_kind: i64,
     },
     /// NSScriptCommandDescription (gate
@@ -1515,6 +1522,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
+        "NSCloneCommand" => "NSScriptCommand",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2192,6 +2200,7 @@ impl FoundationRuntime {
                 1 => "NSCountCommand".to_string(),
                 2 => "NSExistsCommand".to_string(),
                 3 => "NSGetCommand".to_string(),
+                4 => "NSCloneCommand".to_string(),
                 _ => "NSScriptCommand".to_string(),
             },
             FoundationObject::ScriptCommandDescription {
