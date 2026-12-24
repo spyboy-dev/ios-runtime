@@ -2650,7 +2650,33 @@ pub mod libsys_fn {
     // is EFAULT. Success returns 0, failure
     // -1 with errno set.
     pub const GETHOSTUUID: u32 = 1578;
-    pub const LAST: u32 = 1578;
+    // mkfifo/mknod family past gethostuuid so
+    // no existing index moves: none had a
+    // symbol alias and all answered ENOSYS
+    // (registry symbols only), while mkdir
+    // already creates real sandbox entries.
+    // mkfifo creates a real FIFO in the guest
+    // sandbox at the modelled path (host
+    // mkfifo, permission bits from mode; the
+    // guest has no umask model, so the host
+    // process mask applies on top, the same
+    // limit mkdir states). mknod with S_IFIFO
+    // is mkfifo, with S_IFREG or no type bits
+    // a regular file created exclusively,
+    // with S_IFCHR/S_IFBLK EPERM (device
+    // nodes need the superuser, guest uid 501
+    // is not), and with S_IFDIR/S_IFLNK/
+    // S_IFSOCK or unknown type bits EINVAL,
+    // as Darwin answers. The *at forms take a
+    // dirfd through the same at_guest_path
+    // rule as mkdirat. Existing path EEXIST,
+    // missing parent ENOENT, system image
+    // EROFS, NULL path EFAULT, empty ENOENT.
+    pub const MKFIFO: u32 = 1579;
+    pub const MKFIFOAT: u32 = 1580;
+    pub const MKNOD: u32 = 1581;
+    pub const MKNODAT: u32 = 1582;
+    pub const LAST: u32 = 1582;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2853,6 +2879,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_endnetgrent" => f::ENDNETGRENT,
         "_innetgr" => f::INNETGR,
         "_gethostuuid" => f::GETHOSTUUID,
+        "_mkfifo" => f::MKFIFO,
+        "_mkfifoat" => f::MKFIFOAT,
+        "_mknod" => f::MKNOD,
+        "_mknodat" => f::MKNODAT,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -20300,6 +20330,96 @@ fn call_libsys_fn_tail(
             match core.write_bytes(x[0], &uuid) {
                 Ok(()) => ret(gate, 0),
                 Err(_) => fail(core, &mut state, gate, EFAULT),
+            }
+        }
+        f::MKFIFO | f::MKFIFOAT | f::MKNOD | f::MKNODAT => {
+            // mkfifo(path, mode), mkfifoat(dirfd,
+            // path, mode), mknod(path, mode, dev),
+            // mknodat(dirfd, path, mode, dev): see
+            // the index comment for the model.
+            let at = matches!(index, f::MKFIFOAT | f::MKNODAT);
+            let (path_addr, mode) = if at {
+                (x[1], x[2] as u32)
+            } else {
+                (x[0], x[1] as u32)
+            };
+            let mut state = cell.borrow_mut();
+            if path_addr == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, path_addr);
+            let guest = if at {
+                match at_guest_path(&state, x[0] as i32, &path) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                }
+            } else if path.is_empty() {
+                fail(core, &mut state, gate, ENOENT);
+                return Ok(());
+            } else {
+                path
+            };
+            let fifo_mode = if matches!(index, f::MKFIFO | f::MKFIFOAT) {
+                Some(mode & 0o777)
+            } else {
+                match mode & 0o170_000 {
+                    0o010_000 => Some(mode & 0o777),
+                    0 | 0o100_000 => None,
+                    0o020_000 | 0o060_000 => {
+                        fail(core, &mut state, gate, EPERM);
+                        return Ok(());
+                    }
+                    _ => {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                }
+            };
+            let (host, under_system) =
+                match state.libsys.resolve_path_checked(&guest, false) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                };
+            if under_system {
+                fail(core, &mut state, gate, EROFS);
+                return Ok(());
+            }
+            let result = match fifo_mode {
+                Some(perm) => {
+                    let cpath = std::ffi::CString::new(
+                        host.as_os_str().as_encoded_bytes(),
+                    );
+                    match cpath {
+                        Ok(cpath) => {
+                            let rc = unsafe {
+                                libc::mkfifo(cpath.as_ptr(), perm as libc::mode_t)
+                            };
+                            if rc == 0 {
+                                Ok(())
+                            } else {
+                                Err(errno_of(&std::io::Error::last_os_error()))
+                            }
+                        }
+                        Err(_) => Err(EINVAL),
+                    }
+                }
+                None => std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&host)
+                    .map(|_| ())
+                    .map_err(|e| errno_of(&e)),
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => fail(core, &mut state, gate, e),
             }
         }
         // --- sockets (network-egress slice) ---
@@ -39362,7 +39482,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39550,7 +39670,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39654,7 +39774,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39843,7 +39963,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39982,7 +40102,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40288,7 +40408,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40500,7 +40620,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40615,7 +40735,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
