@@ -46320,7 +46320,7 @@ mod tests {
         let fd = call(
             &mut core,
             libsys_fn::SHM_OPEN,
-            [name, 0x200 | 0x800 | 2, 0o600, 0, 0, 0, 0, 0],
+            [name, 0x200 | 0x800 | 2, 0o600, 0, 0, 0, 0, 0, 0],
         );
         assert!(fd >= 3, "shm fd {fd}");
         let data = put(&mut core, "shared-bytes");
@@ -46337,7 +46337,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::SHM_OPEN,
-                [name, 0x200 | 0x800 | 2, 0o600, 0, 0, 0, 0, 0]
+                [name, 0x200 | 0x800 | 2, 0o600, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -46401,7 +46401,7 @@ mod tests {
                 call(
                     &mut core,
                     libsys_fn::SHM_OPEN,
-                    [addr, 0x200 | 2, 0o600, 0, 0, 0, 0, 0]
+                    [addr, 0x200 | 2, 0o600, 0, 0, 0, 0, 0, 0]
                 ),
                 -1,
                 "name {bad}"
@@ -46417,7 +46417,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::SHM_OPEN,
-                [name, 0x200 | 0x8 | 2, 0o600, 0, 0, 0, 0, 0]
+                [name, 0x200 | 0x8 | 2, 0o600, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
