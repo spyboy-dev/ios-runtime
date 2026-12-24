@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.241.0 (2026-12-24)
+
+SwiftUI tap crash fix: the Text.Resolved append closure reads the attribute dictionary count and bucket array through the Cocoa-tagged storage pointer on the swift_once-done fast path (0x8a991c/0x8a9938, 0x8a9984/0x8a999c); only the once-path site was masked, so the v0.240.0 centre tap faulted on the tag bits the emulator does not ignore. The four exact sites now mask the base into x16 in caves, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.240.0 (2026-12-24)
 
 SwiftUI insert fix: guest subclass hierarchy is merged into isKindOfClass:/superclass answers, so CGDrawingView and _UIHostingView keep their UIView ancestry instead of flattening to NSObject, and the bridged __SwiftString form of the Increment button label decodes. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
