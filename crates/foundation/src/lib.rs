@@ -19987,6 +19987,141 @@ mod tests {
     #[test]
     #[test]
     #[test]
+    fn exists_command_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSExistsCommand";
+        let ov = FoundationValue::Object;
+        let cmd = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        for sel in ["commandDescription", "arguments",
+            "directParameter", "receiversSpecifier",
+            "appleEvent"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let exists = rt.send_message(cls,
+            "executeCommand", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSNumber",
+            "boolValue", exists, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSExistsCommand"));
+        assert!(desc.contains("exists: false"));
+        let parent = rt.alloc_default(
+            "NSScriptObjectSpecifier").unwrap();
+        rt.send_message("NSScriptObjectSpecifier",
+            "init", parent, &[]).unwrap();
+        rt.send_message(cls, "setReceiversSpecifier:",
+            cmd, &[ov(parent)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "receiversSpecifier", cmd, &[]).unwrap(),
+            ov(parent));
+        let receivers = rt.send_message(cls,
+            "evaluatedReceivers", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSArray", "count",
+            receivers, &[]).unwrap(),
+            FoundationValue::Int(1));
+        for sel in ["executeCommand", "execute",
+            "performDefaultImplementation"] {
+            let exists = rt.send_message(cls, sel, cmd,
+                &[]).unwrap().as_object().unwrap();
+            assert_eq!(rt.send_message("NSNumber",
+                "boolValue", exists, &[]).unwrap(),
+                FoundationValue::Bool(true));
+        }
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("exists: true"));
+        // Guest receivers specifier
+        // held opaque still exists.
+        rt.send_message(cls, "setReceiversSpecifier:",
+            cmd, &[FoundationValue::GuestAddr(0x1234)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls,
+            "receiversSpecifier", cmd, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        let exists = rt.send_message(cls,
+            "executeCommand", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSNumber",
+            "boolValue", exists, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setReceiversSpecifier:",
+            cmd, &[ov(parent)]).unwrap();
+        let cmd_desc = rt.alloc_default(
+            "NSScriptCommandDescription").unwrap();
+        rt.send_message("NSScriptCommandDescription",
+            "init", cmd_desc, &[]).unwrap();
+        rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[ov(cmd_desc)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "commandDescription", cmd, &[]).unwrap(),
+            ov(cmd_desc));
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setReceiversSpecifier:",
+            cmd, &[ov(parent)]).unwrap();
+        rt.send_message(cls, "setScriptErrorNumber:",
+            cmd, &[FoundationValue::Int(7)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(7));
+        assert!(rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[FoundationValue::Null]).is_err());
+        assert!(rt.send_message(cls,
+            "setReceiversSpecifier:", cmd,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setScriptErrorNumber:", cmd,
+            &[ov(parent)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            cmd, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls,
+            "receiversSpecifier", cmd, &[]).unwrap(),
+            ov(parent));
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(7));
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "receiversSpecifier", cmd, &[]).unwrap(),
+            FoundationValue::Null);
+        let exists = rt.send_message(cls,
+            "executeCommand", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSNumber",
+            "boolValue", exists, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        for sel in ["keySpecifier", "saveOptions",
+            "createClassDescription", "intValue"] {
+            assert!(rt.send_message(cls, sel, cmd,
+                &[]).is_err());
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(cmd)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", cmd,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn count_command_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSCountCommand";
