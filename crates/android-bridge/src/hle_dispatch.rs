@@ -22307,8 +22307,22 @@ fn patch_guest_swiftui_tagged_dict_storage(install_name: &str, bytes: &mut [u8])
 fn patch_guest_swiftui_tagged_dict_header(install_name: &str, bytes: &mut [u8]) -> bool {
     // (site, site word, cave, base register); the cave
     // replays the site word with x16 as base register.
-    const SITES: [(usize, u32, usize, u32); 28] = [
+    const SITES: [(usize, u32, usize, u32); 32] = [
         (0x8a9c48, 0xf9400b28, 0xaf8500, 25),
+        // v0.240.0 centre tap: the same closure's
+        // swift_once-done fast path reads the count and
+        // bucket array through x25 at 0x8a991c/0x8a9938
+        // (and again at 0x8a9984/0x8a999c for the second
+        // lookup) without the once call that routed the
+        // first render through the patched 0x8a9c48 site.
+        // x25 is the Cocoa-tagged attribute dictionary
+        // (0x4000000f0204ac00) from enumerateAttributes;
+        // caves sit in the free tail padding after the
+        // dictionary-storage caves.
+        (0x8a991c, 0xf9400b28, 0xafbe30, 25),
+        (0x8a9938, 0xf9401f28, 0xafbe3c, 25),
+        (0x8a9984, 0xf9400b28, 0xafbe48, 25),
+        (0x8a999c, 0xf9401f28, 0xafbe54, 25),
         (0x38fb04, 0xf9401694, 0xaf850c, 20),
         (0x38faa8, 0xf9401680, 0xaf8518, 20),
         (0x391834, 0x91010299, 0xaf8524, 20),
@@ -32175,6 +32189,10 @@ mod tests {
         // function's x30 and hung leaf functions in their
         // tail (v0.221.0/v0.222.0 launch hang).
         put(&mut bytes, 0x8a9c48, 0xf9400b28);
+        put(&mut bytes, 0x8a991c, 0xf9400b28);
+        put(&mut bytes, 0x8a9938, 0xf9401f28);
+        put(&mut bytes, 0x8a9984, 0xf9400b28);
+        put(&mut bytes, 0x8a999c, 0xf9401f28);
         put(&mut bytes, 0x38fb04, 0xf9401694);
         put(&mut bytes, 0x38faa8, 0xf9401680);
         put(&mut bytes, 0x391834, 0x91010299);
@@ -32222,6 +32240,12 @@ mod tests {
         // replay the load, and branch back to site+4.
         for (site, cave, ubfx, replay) in [
             (0x8a9c48usize, 0xaf8500usize, 0xd340_f730u32, 0xf940_0a08u32),
+            // v0.240.0 tap crash: once-done fast-path
+            // count/bucket loads through tagged x25.
+            (0x8a991c, 0xafbe30, 0xd340_f730, 0xf940_0a08),
+            (0x8a9938, 0xafbe3c, 0xd340_f730, 0xf940_1e08),
+            (0x8a9984, 0xafbe48, 0xd340_f730, 0xf940_0a08),
+            (0x8a999c, 0xafbe54, 0xd340_f730, 0xf940_1e08),
             (0x38fb04, 0xaf850c, 0xd340_f690, 0xf940_1614),
             // v0.226.0 crash: ldrb w8,[x20,#32] replayed
             // through masked x16, x20 tag intact.
