@@ -5841,6 +5841,44 @@ typedef NSInteger NSGrammaticalPronounType;
 + (NSLocalizedNumberFormatRule *)automatic;
 @end
 
+// NSFileSecurity: NSObject
+// subclass, opaque file
+// security descriptor holding
+// the initialized flag as a
+// real value. Apple exposes no
+// public accessors for its ACL
+// contents and none is invented
+// here. Plain and coder init
+// set the flag, copy makes a
+// fresh instance carrying it,
+// supportsSecureCoding answers
+// true. A nil or wrong-type
+// coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash.
+@interface NSFileSecurity : NSObject
+- (id)copyWithZone:(void *)zone;
++ (BOOL)supportsSecureCoding;
+- (BOOL)supportsSecureCoding;
+@end
+
+// NSKeyValueObservation:
+// NSObject subclass holding the
+// valid flag and invalidation
+// count as real values. Plain
+// init resets to valid;
+// invalidate is idempotent,
+// flipping valid once and
+// counting once. No observed
+// object is held here, so no
+// KVO callback is faked.
+// Identity equality and hash,
+// no copy.
+@interface NSKeyValueObservation : NSObject
+- (void)invalidate;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
