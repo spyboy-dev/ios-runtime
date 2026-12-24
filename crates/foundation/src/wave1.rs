@@ -64158,7 +64158,11 @@ impl FoundationRuntime {
             "executeWithCompletionHandler:"
             | "executeCompletionHandler:" => {
                 let handler = match args.first() {
-                    None | Some(FoundationValue::Null) => {
+                    // Nil block: GuestAddr(0), see
+                    // script_task_handler_arg.
+                    None
+                    | Some(FoundationValue::Null)
+                    | Some(FoundationValue::GuestAddr(0)) => {
                         OptObj::default()
                     }
                     Some(FoundationValue::Object(id))
@@ -64289,7 +64293,13 @@ impl FoundationRuntime {
         class: &str,
     ) -> Result<OptObj, FoundationError> {
         match arg {
-            None | Some(FoundationValue::Null) => {
+            // A nil block arrives from the guest as
+            // GuestAddr(0): block args (@?) convert by
+            // address, unlike object args which become
+            // Null when nil.
+            None
+            | Some(FoundationValue::Null)
+            | Some(FoundationValue::GuestAddr(0)) => {
                 Ok(OptObj::default())
             }
             Some(FoundationValue::Object(id))
