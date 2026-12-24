@@ -5045,6 +5045,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("shared", "@@:"),
             ("sharedAppleEventManager", "@@:"),
         ]),
+        cls("NSAppleScript", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSource:", "@@:@"),
+            ("initWithContentsOfURL:error:", "@@:@^@"),
+            ("initWithContentsOf:error:", "@@:@^@"),
+            ("source", "@@:"),
+            ("richTextSource", "@@:"),
+            ("isCompiled", "c@:"),
+            ("compileAndReturnError:", "c@:^^@"),
+            ("executeAndReturnError:", "@@:^^@"),
+            ("executeAppleEvent:error:", "@@:@^^@"),
+            ("errorAppName", "@@:"),
+            ("errorBriefMessage", "@@:"),
+            ("errorMessage", "@@:"),
+            ("errorNumber", "q@:"),
+            ("errorRange", "{NSRange=QQ}@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24065,6 +24086,9 @@ impl FoundationRuntime {
             "NSAppleEventManager" => {
                 Self::apple_event_manager_state()
             }
+            "NSAppleScript" => {
+                Self::apple_script_state(None, 0, None)
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24486,6 +24510,10 @@ impl FoundationRuntime {
             }
             "NSAppleEventManager" => {
                 self.apple_event_manager_send(
+                    selector, receiver, args)
+            }
+            "NSAppleScript" => {
+                self.apple_script_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -57392,6 +57420,358 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSAppleEventManager", selector)),
+        }
+    }
+
+
+    fn apple_script_state(
+        source: Option<String>,
+        source_addr: u64,
+        url: Option<String>,
+    ) -> FoundationObject {
+        FoundationObject::AppleScript {
+            source,
+            source_addr,
+            url,
+            compiled: false,
+        }
+    }
+
+    fn apple_script_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 160.
+        // NSAppleScript holds real
+        // source text (a guest source
+        // string is held opaque by
+        // address, never claimed as a
+        // host object) and the held
+        // contents URL text in-process.
+        // Plain init holds no source.
+        // initWithContentsOfURL:error:
+        // and initWithContentsOf:error:
+        // read a readable file URL's
+        // contents as the held source
+        // for real; an unreadable,
+        // non-file or guest URL answers
+        // nil with old values staying,
+        // as Apple's failing init does,
+        // and no error dictionary is
+        // written through the out
+        // pointer. richTextSource is an
+        // NSAttributedString of the held
+        // host source text. There is no
+        // OSA/AppleScript component
+        // here: isCompiled stays NO,
+        // compileAndReturnError: answers
+        // NO, executeAndReturnError: and
+        // executeAppleEvent:error:
+        // answer nil, and no script is
+        // compiled or executed and no
+        // Apple Event is built or sent.
+        // The error-info selectors hold
+        // no error: nil messages, number
+        // 0, range {0, 0}. A nil or
+        // wrong-type source, URL or
+        // coder, or a nil or wrong-type
+        // Apple Event descriptor raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let replace = |rt: &mut Self, state| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+            FoundationValue::Object(receiver)
+        };
+        match selector {
+            "init" => Ok(replace(
+                self,
+                Self::apple_script_state(None, 0, None),
+            )),
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript coder must be an object",
+                        ))
+                    }
+                }
+                Ok(replace(
+                    self,
+                    Self::apple_script_state(
+                        None, 0, None),
+                ))
+            }
+            "initWithSource:" => {
+                let (source, source_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            match self.string_value(*id) {
+                                Some(text) => {
+                                    (Some(text), 0)
+                                }
+                                None => {
+                                    return Err(
+                                        provider_invalid(
+                                        "NSAppleScript source must be an NSString",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSAppleScript source must be an NSString",
+                            ))
+                        }
+                    };
+                Ok(replace(
+                    self,
+                    Self::apple_script_state(
+                        source, source_addr, None),
+                ))
+            }
+            "initWithContentsOfURL:error:"
+            | "initWithContentsOf:error:" => {
+                let id = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        *id
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        // A guest URL's contents
+                        // are not readable here:
+                        // failing init, old stays.
+                        return Ok(FoundationValue::Null);
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript contents URL must be an NSURL",
+                        ))
+                    }
+                };
+                let url = match self
+                    .nsurl_absolute_string(id)
+                {
+                    Ok(text) if !text.is_empty() => text,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript contents URL must be an NSURL",
+                        ))
+                    }
+                };
+                let contents = match (
+                    self.nsurl_scheme(id)
+                        .ok()
+                        .flatten()
+                        .as_deref(),
+                    self.nsurl_path(id).ok(),
+                ) {
+                    (Some("file"), Some(path))
+                        if !path.is_empty() =>
+                    {
+                        std::fs::read_to_string(&path).ok()
+                    }
+                    _ => None,
+                };
+                match contents {
+                    Some(text) => Ok(replace(
+                        self,
+                        Self::apple_script_state(
+                            Some(text),
+                            0,
+                            Some(url),
+                        ),
+                    )),
+                    // Unreadable or non-file
+                    // URL: failing init answers
+                    // nil, old values staying,
+                    // no error dictionary
+                    // written.
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "source" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        source,
+                        source_addr,
+                        ..
+                    }) => {
+                        let (source, addr) =
+                            (source.clone(), *source_addr);
+                        Ok(match source {
+                            Some(text) => {
+                                FoundationValue::Object(
+                                    self.nsstring(&text),
+                                )
+                            }
+                            None if addr != 0 => {
+                                FoundationValue::GuestAddr(
+                                    addr,
+                                )
+                            }
+                            None => FoundationValue::Null,
+                        })
+                    }
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "richTextSource" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        source: Some(text),
+                        ..
+                    }) => {
+                        let text = text.clone();
+                        Ok(FoundationValue::Object(
+                            self.alloc(
+                                FoundationObject::AttributedString {
+                                    text,
+                                    runs: Vec::new(),
+                                    mutable: false,
+                                },
+                            ),
+                        ))
+                    }
+                    Some(FoundationObject::AppleScript {
+                        ..
+                    }) => Ok(FoundationValue::Null),
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "isCompiled" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        compiled,
+                        ..
+                    }) => Ok(FoundationValue::Bool(
+                        *compiled,
+                    )),
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "compileAndReturnError:" => {
+                // No OSA component: nothing
+                // is compiled, no error
+                // dictionary is written.
+                Ok(FoundationValue::Bool(false))
+            }
+            "executeAndReturnError:" => {
+                // No OSA component: nothing
+                // is executed.
+                Ok(FoundationValue::Null)
+            }
+            "executeAppleEvent:error:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        if !matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::AppleEventDescriptor { .. }
+                            )
+                        ) {
+                            return Err(provider_invalid(
+                                "NSAppleScript Apple Event must be an NSAppleEventDescriptor",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript Apple Event must be an NSAppleEventDescriptor",
+                        ))
+                    }
+                }
+                // No OSA component: the
+                // event is not executed and
+                // no Apple Event is sent.
+                Ok(FoundationValue::Null)
+            }
+            "errorAppName" | "errorBriefMessage"
+            | "errorMessage" => {
+                Ok(FoundationValue::Null)
+            }
+            "errorNumber" => {
+                Ok(FoundationValue::Int(0))
+            }
+            "errorRange" => Ok(FoundationValue::Range {
+                location: 0,
+                length: 0,
+            }),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let (source_len, has_url, compiled) =
+                    match self.objects.get(&receiver) {
+                        Some(
+                            FoundationObject::AppleScript {
+                                source,
+                                source_addr,
+                                url,
+                                compiled,
+                            },
+                        ) => (
+                            source
+                                .as_ref()
+                                .map(|s| s.len())
+                                .unwrap_or(0),
+                            url.is_some()
+                                || *source_addr != 0,
+                            *compiled,
+                        ),
+                        _ => {
+                            return Err(missing(
+                                "NSAppleScript",
+                            ))
+                        }
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleScript: {:#x}> {{ sourceLength: {}, url: {}, compiled: {} }}",
+                        receiver.0,
+                        source_len,
+                        if has_url {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        compiled,
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleScript", selector)),
         }
     }
 

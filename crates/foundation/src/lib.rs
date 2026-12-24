@@ -1172,6 +1172,21 @@ enum FoundationObject {
         )>,
         next_suspension: i64,
     },
+    /// NSAppleScript (gate widening
+    /// 160). Held source text (guest
+    /// source opaque by address) and
+    /// held contents URL text as real
+    /// values in-process. There is no
+    /// OSA/AppleScript component
+    /// here: nothing is compiled or
+    /// executed and no Apple Event is
+    /// built or sent.
+    AppleScript {
+        source: Option<String>,
+        source_addr: u64,
+        url: Option<String>,
+        compiled: bool,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1582,6 +1597,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSPositionalSpecifier" => "NSObject",
         "NSAppleEventDescriptor" => "NSObject",
         "NSAppleEventManager" => "NSObject",
+        "NSAppleScript" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2319,6 +2335,9 @@ impl FoundationRuntime {
             FoundationObject::AppleEventManager {
                 ..
             } => "NSAppleEventManager".to_string(),
+            FoundationObject::AppleScript {
+                ..
+            } => "NSAppleScript".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
