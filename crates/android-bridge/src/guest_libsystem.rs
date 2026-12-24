@@ -3334,7 +3334,32 @@ pub mod libsys_fn {
     pub const FTRYLOCKFILE: u32 = 1687;
     pub const GETC_UNLOCKED: u32 = 1688;
     pub const PUTC_UNLOCKED: u32 = 1689;
-    pub const LAST: u32 = 1689;
+    // stdio line family past the locking family
+    // so no existing index moves; none had an
+    // alias. getchar_unlocked/putchar_unlocked
+    // are the stdin/stdout byte IO of
+    // getc_unlocked/putc_unlocked without
+    // touching the lock count. getdelim reads
+    // through its delimiter into a caller
+    // buffer it grows (realloc semantics: the
+    // old heap block is freed, *lineptr/*n
+    // updated), NUL-terminates, and answers
+    // the byte count excluding the NUL, or -1
+    // on EOF with no bytes / on error.
+    // fgetln returns a per-FILE internal buffer
+    // plus its length (newline included when
+    // present, no NUL guarantee in the length);
+    // the buffer is reused and overwritten by
+    // the next fgetln on the same FILE and
+    // freed by fclose. Honest limit: other
+    // stdio calls on that FILE do not
+    // invalidate it here, which is stronger
+    // than BSD requires, never weaker.
+    pub const GETCHAR_UNLOCKED: u32 = 1690;
+    pub const PUTCHAR_UNLOCKED: u32 = 1691;
+    pub const GETDELIM: u32 = 1692;
+    pub const FGETLN: u32 = 1693;
+    pub const LAST: u32 = 1693;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4483,6 +4508,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ftrylockfile" => f::FTRYLOCKFILE,
         "_getc_unlocked" => f::GETC_UNLOCKED,
         "_putc_unlocked" => f::PUTC_UNLOCKED,
+        "_getchar_unlocked" => f::GETCHAR_UNLOCKED,
+        "_putchar_unlocked" => f::PUTCHAR_UNLOCKED,
+        "_getdelim" => f::GETDELIM,
+        "_fgetln" => f::FGETLN,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
@@ -5162,6 +5191,11 @@ pub struct LibSysState {
     /// Cleared by fclose so a reused address
     /// never inherits a stale count.
     file_lock_counts: HashMap<u64, u32>,
+    /// fgetln(3) internal buffer per guest FILE
+    /// address: (heap block, capacity). Reused
+    /// across calls on that FILE, grown as
+    /// needed, freed and cleared by fclose.
+    fgetln_buffers: HashMap<u64, (u64, u64)>,
     file_pushback: HashMap<u64, Vec<u8>>,
     file_eof: HashSet<u64>,
     stdout_file: u64,
@@ -5593,6 +5627,7 @@ impl LibSysState {
             next_pipe: 1,
             files: HashMap::new(),
             file_lock_counts: HashMap::new(),
+            fgetln_buffers: HashMap::new(),
             file_pushback: HashMap::new(),
             file_eof: HashSet::new(),
             stdout_file: 0,
