@@ -2946,7 +2946,32 @@ pub mod libsys_fn {
     pub const MKSTEMP_DPROTECTED_NP: u32 = 1617;
     pub const OPEN_DPROTECTED_NP: u32 = 1618;
     pub const OPENAT_DPROTECTED_NP: u32 = 1619;
-    pub const LAST: u32 = 1619;
+    // Nanosecond timestamp family past the
+    // dprotected trio so no existing index moves:
+    // utimensat/futimens/lutimes had no symbol
+    // alias and answered ENOSYS (registry symbols
+    // only), while utimes/futimes share the old
+    // UTIMES stub at 946. Real semantics over the
+    // guest sandbox host files: NULL times sets
+    // both stamps to now, Darwin UTIME_NOW (-1)
+    // and UTIME_OMIT (-2) in tv_nsec translate to
+    // the host sentinels (Linux/Android use
+    // (1<<30)-1/-2, never the Darwin values), a
+    // tv_nsec outside 0..1e9 or a lutimes tv_usec
+    // outside 0..1e6 is EINVAL with nothing
+    // changed, and the only utimensat flag is
+    // AT_SYMLINK_NOFOLLOW (0x20) -- any other bit
+    // is EINVAL, never ignored. lutimes always
+    // stamps the link itself, as does utimensat
+    // with NOFOLLOW; without it the target is
+    // stamped. futimens takes a File or Dir
+    // descriptor; kinds with no host inode
+    // (pipe/socket/kqueue/stdio) are EBADF.
+    // System-image paths stay read-only (EROFS).
+    pub const UTIMENSAT: u32 = 1620;
+    pub const FUTIMENS: u32 = 1621;
+    pub const LUTIMES: u32 = 1622;
+    pub const LAST: u32 = 1622;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3589,6 +3614,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mkstemp_dprotected_np" => f::MKSTEMP_DPROTECTED_NP,
         "_open_dprotected_np" => f::OPEN_DPROTECTED_NP,
         "_openat_dprotected_np" => f::OPENAT_DPROTECTED_NP,
+        "_utimensat" => f::UTIMENSAT,
+        "_futimens" => f::FUTIMENS,
+        "_lutimes" => f::LUTIMES,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -11748,6 +11776,194 @@ fn dprotected_open_guest(
     Ok(fd as i64)
 }
 
+/// Host errno from a failed utimensat/futimens call,
+/// mapped to Darwin numbering (the values that differ:
+/// host ENAMETOOLONG 36 and ELOOP 40).
+fn host_time_errno() -> i32 {
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(1) => EPERM,
+        Some(2) => ENOENT,
+        Some(9) => EBADF,
+        Some(13) => EACCES,
+        Some(20) => ENOTDIR,
+        Some(21) => EISDIR,
+        Some(22) => EINVAL,
+        Some(30) => EROFS,
+        Some(36) => ENAMETOOLONG,
+        Some(40) => ELOOP,
+        _ => EIO,
+    }
+}
+
+/// Copy in a guest `timespec[2]` (or, for lutimes, a
+/// `timeval[2]` whose tv_usec is a 32-bit suseconds_t)
+/// as host timespecs. NULL stays NULL (both stamps
+/// become now). Darwin UTIME_NOW (-1) / UTIME_OMIT
+/// (-2) in tv_nsec translate to the host sentinels
+/// (1<<30)-1 / (1<<30)-2 with tv_sec ignored, as
+/// POSIX requires; any other out-of-range sub-second
+/// field is EINVAL before anything is touched.
+fn parse_guest_times(
+    core: &BridgeCore,
+    addr: u64,
+    timeval: bool,
+) -> Result<Option<[libc::timespec; 2]>, i32> {
+    if addr == 0 {
+        return Ok(None);
+    }
+    let bytes = core.read_bytes(addr, 32).map_err(|_| EFAULT)?;
+    let get_i64 = |off: usize| {
+        i64::from_le_bytes(bytes[off..off + 8].try_into().unwrap())
+    };
+    let mut out = [libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    }; 2];
+    for i in 0..2 {
+        let sec = get_i64(i * 16);
+        if timeval {
+            let usec = i32::from_le_bytes(
+                bytes[i * 16 + 8..i * 16 + 12].try_into().unwrap(),
+            );
+            if !(0..1_000_000).contains(&usec) {
+                return Err(EINVAL);
+            }
+            out[i] = libc::timespec {
+                tv_sec: sec as libc::time_t,
+                tv_nsec: (usec as i64 * 1000) as libc::c_long,
+            };
+        } else {
+            let nsec = get_i64(i * 16 + 8);
+            out[i] = match nsec {
+                -1 => libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: (1 << 30) - 1,
+                },
+                -2 => libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: (1 << 30) - 2,
+                },
+                0..=999_999_999 => libc::timespec {
+                    tv_sec: sec as libc::time_t,
+                    tv_nsec: nsec as libc::c_long,
+                },
+                _ => return Err(EINVAL),
+            };
+        }
+    }
+    Ok(Some(out))
+}
+
+/// utimensat(dirfd, path, times, flags),
+/// futimens(fd, times), and lutimes(path, times)
+/// over the guest sandbox host files (see the
+/// 1620-1622 index comment). Path forms resolve
+/// through the symlink-aware checked resolver,
+/// following the final link unless NOFOLLOW (or
+/// lutimes, which never follows); the system image
+/// is EROFS. futimens stamps the open File through
+/// its host descriptor, a Dir through its host
+/// path, and answers EBADF for descriptor kinds
+/// with no host inode.
+fn utimens_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let stamp_path = |host: &PathBuf,
+                      times: &Option<[libc::timespec; 2]>,
+                      nofollow: bool|
+     -> Result<i64, i32> {
+        let cpath =
+            std::ffi::CString::new(host.as_os_str().as_bytes())
+                .map_err(|_| EINVAL)?;
+        let ptr = match times {
+            Some(t) => t.as_ptr(),
+            None => std::ptr::null(),
+        };
+        let flags = if nofollow {
+            libc::AT_SYMLINK_NOFOLLOW
+        } else {
+            0
+        };
+        let rc = unsafe {
+            libc::utimensat(libc::AT_FDCWD, cpath.as_ptr(), ptr, flags)
+        };
+        if rc == 0 {
+            Ok(0)
+        } else {
+            Err(host_time_errno())
+        }
+    };
+    match index {
+        f::FUTIMENS => {
+            let times = parse_guest_times(core, x[1], false)?;
+            enum Target {
+                Raw(i32),
+                Dir(PathBuf),
+            }
+            let target = match state.libsys.fds.get(&(x[0] as i32)) {
+                Some(Fd::File(file)) => Target::Raw(file.as_raw_fd()),
+                Some(Fd::Dir(path)) => Target::Dir(path.clone()),
+                _ => return Err(EBADF),
+            };
+            match target {
+                Target::Dir(path) => stamp_path(&path, &times, false),
+                Target::Raw(raw) => {
+                    let ptr = match &times {
+                        Some(t) => t.as_ptr(),
+                        None => std::ptr::null(),
+                    };
+                    let rc = unsafe { libc::futimens(raw, ptr) };
+                    if rc == 0 {
+                        Ok(0)
+                    } else {
+                        Err(host_time_errno())
+                    }
+                }
+            }
+        }
+        f::LUTIMES => {
+            let times = parse_guest_times(core, x[1], true)?;
+            if x[0] == 0 {
+                return Err(EFAULT);
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&path, false)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            stamp_path(&host, &times, true)
+        }
+        _ => {
+            // UTIMENSAT
+            let flags = x[3] as i32;
+            if flags & !darwin_kernel::files::AT_SYMLINK_NOFOLLOW != 0 {
+                return Err(EINVAL);
+            }
+            let nofollow =
+                flags & darwin_kernel::files::AT_SYMLINK_NOFOLLOW != 0;
+            let times = parse_guest_times(core, x[2], false)?;
+            if x[1] == 0 {
+                return Err(EFAULT);
+            }
+            let path = read_cstr_lossy(core, x[1]);
+            let guest = at_guest_path(state, x[0] as i32, &path)?;
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, !nofollow)?;
+            if under_system {
+                return Err(EROFS);
+            }
+            stamp_path(&host, &times, nofollow)
+        }
+    }
+}
+
 /// mkstemp/mkdtemp/mkstemps/mktemp over the guest
 /// sandbox filesystem. The template must carry at
 /// least six trailing X characters (before the
@@ -14848,6 +15064,13 @@ pub fn call_libsys_fn(
         f::OPEN_DPROTECTED_NP | f::OPENAT_DPROTECTED_NP => {
             let mut state = cell.borrow_mut();
             match dprotected_open_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::UTIMENSAT | f::FUTIMENS | f::LUTIMES => {
+            let mut state = cell.borrow_mut();
+            match utimens_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -40937,7 +41160,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41125,7 +41348,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41229,7 +41452,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41418,7 +41641,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41557,7 +41780,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41863,7 +42086,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42075,7 +42298,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42190,7 +42413,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42299,7 +42522,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -42456,7 +42679,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42543,7 +42766,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42656,7 +42879,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42819,7 +43042,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42943,7 +43166,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43056,7 +43279,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43259,7 +43482,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43537,7 +43760,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43738,6 +43961,305 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
         call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn utimens_family_guest_round_trip() {
+        // All three had no alias and answered
+        // ENOSYS (registry symbols only).
+        for (symbol, index) in [
+            ("_utimensat", libsys_fn::UTIMENSAT),
+            ("_futimens", libsys_fn::FUTIMENS),
+            ("_lutimes", libsys_fn::LUTIMES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        // timespec[2] / timeval[2] buffer (16-byte
+        // stride either way; timeval sub-second is
+        // the 32-bit field at +8).
+        let put_times = |core: &mut BridgeCore,
+                         a: (i64, i64),
+                         m: (i64, i64)|
+         -> u64 {
+            let addr = core.data_alloc(32, 8);
+            let mut b = [0u8; 32];
+            b[0..8].copy_from_slice(&a.0.to_le_bytes());
+            b[8..16].copy_from_slice(&a.1.to_le_bytes());
+            b[16..24].copy_from_slice(&m.0.to_le_bytes());
+            b[24..32].copy_from_slice(&m.1.to_le_bytes());
+            core.write_bytes(addr, &b).unwrap();
+            addr
+        };
+        // (atime, mtime) as (sec, nsec) pairs from a
+        // stat/lstat buffer (fill_stat offsets).
+        let stamps = |core: &mut BridgeCore,
+                      index: u32,
+                      path: u64|
+         -> ((i64, i64), (i64, i64)) {
+            let buf = core.data_alloc(144, 8);
+            assert_eq!(
+                call(core, index, [path, buf, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            let b = core.read_bytes(buf, 144).unwrap();
+            let get = |off: usize| {
+                i64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+            };
+            ((get(32), get(40)), (get(48), get(56)))
+        };
+        let at_fdcwd = (-2i64) as u64;
+
+        let path = put(&mut core, "/tmp/utimens-test.txt");
+        call(&mut core, libsys_fn::UNLINK, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let fd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [path, 0x200 | 2, 0o644, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "create fd {fd}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // Explicit nanosecond stamps land exactly.
+        let times = put_times(
+            &mut core,
+            (1_000_000_000, 123_456_000),
+            (1_100_000_000, 987_654_000),
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, times, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            stamps(&mut core, libsys_fn::STAT, path),
+            ((1_000_000_000, 123_456_000), (1_100_000_000, 987_654_000))
+        );
+        // UTIME_OMIT (-2) leaves atime, mtime moves.
+        let times = put_times(&mut core, (0, -2), (1_200_000_000, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, times, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            stamps(&mut core, libsys_fn::STAT, path),
+            ((1_000_000_000, 123_456_000), (1_200_000_000, 0))
+        );
+        // UTIME_NOW (-1) stamps mtime to now only.
+        let times = put_times(&mut core, (0, -2), (0, -1));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, times, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let (atime, mtime) = stamps(&mut core, libsys_fn::STAT, path);
+        assert_eq!(atime, (1_000_000_000, 123_456_000));
+        assert!(mtime.0 > 1_700_000_000, "now mtime {mtime:?}");
+        // NULL times stamps both to now.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let (atime, mtime) = stamps(&mut core, libsys_fn::STAT, path);
+        assert!(atime.0 > 1_700_000_000 && mtime.0 > 1_700_000_000);
+        // Errors change nothing: bad nsec, bad flag,
+        // NULL path, missing file, bad dirfd.
+        let before = stamps(&mut core, libsys_fn::STAT, path);
+        let bad = put_times(&mut core, (0, 1_000_000_000), (0, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, bad, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let good = put_times(&mut core, (1, 0), (1, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, path, good, 0x40, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, 0, good, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let missing = put(&mut core, "/tmp/utimens-missing.txt");
+        call(&mut core, libsys_fn::UNLINK, [missing, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, missing, good, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let rel = put(&mut core, "utimens-test.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [9999, rel, good, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(stamps(&mut core, libsys_fn::STAT, path), before);
+
+        // futimens stamps through the open descriptor.
+        let fd = call(&mut core, libsys_fn::OPEN, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "reopen fd {fd}");
+        let times = put_times(
+            &mut core,
+            (1_000_000_001, 0),
+            (1_100_000_001, 500_000_000),
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FUTIMENS,
+                [fd as u64, times, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            stamps(&mut core, libsys_fn::STAT, path),
+            ((1_000_000_001, 0), (1_100_000_001, 500_000_000))
+        );
+        let bad = put_times(&mut core, (0, -3), (0, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FUTIMENS,
+                [fd as u64, bad, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FUTIMENS,
+                [9999, times, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+
+        // lutimes and NOFOLLOW stamp the link itself;
+        // the target keeps its stamps, and a
+        // following utimensat stamps the target only.
+        let link = put(&mut core, "/tmp/utimens-link");
+        call(&mut core, libsys_fn::UNLINK, [link, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SYMLINK,
+                [path, link, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let target_before = stamps(&mut core, libsys_fn::STAT, path);
+        let tv = put_times(&mut core, (900_000_000, 250_000), (950_000_000, 500_000));
+        assert_eq!(
+            call(&mut core, libsys_fn::LUTIMES, [link, tv, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            stamps(&mut core, libsys_fn::LSTAT, link),
+            ((900_000_000, 250_000_000), (950_000_000, 500_000_000))
+        );
+        assert_eq!(stamps(&mut core, libsys_fn::STAT, path), target_before);
+        let times = put_times(&mut core, (0, -2), (960_000_000, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, link, times, 0x20, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            stamps(&mut core, libsys_fn::LSTAT, link),
+            ((900_000_000, 250_000_000), (960_000_000, 0))
+        );
+        assert_eq!(stamps(&mut core, libsys_fn::STAT, path), target_before);
+        let times = put_times(&mut core, (0, -2), (1_300_000_000, 0));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [at_fdcwd, link, times, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(stamps(&mut core, libsys_fn::STAT, path).1, (1_300_000_000, 0));
+        assert_eq!(stamps(&mut core, libsys_fn::LSTAT, link).1, (960_000_000, 0));
+        // Bad tv_usec is EINVAL, link unchanged.
+        let tv = put_times(&mut core, (1, 1_000_000), (1, 0));
+        assert_eq!(
+            call(&mut core, libsys_fn::LUTIMES, [link, tv, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(stamps(&mut core, libsys_fn::LSTAT, link).1, (960_000_000, 0));
+
+        call(&mut core, libsys_fn::UNLINK, [link, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::UNLINK, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
 }
