@@ -5631,6 +5631,63 @@ typedef NSInteger NSGrammaticalPronounType;
     (void (^)(NSError *error))handler;
 @end
 
+// NSUserUnixTask: NSUserScriptTask
+// subclass holding scriptURL, the
+// standard input/output/error file
+// handles and the last execute
+// arguments as real values (guest
+// objects opaque by address). No
+// user script task service exists
+// here: execute records the
+// attempt, arguments and handler,
+// it does not run the script, read
+// or write the handles, or call
+// the handler with an invented
+// result. Nil handles clear; a
+// wrong-type handle, arguments,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserUnixTask : NSUserScriptTask
+- (NSFileHandle *)standardInput;
+- (void)setStandardInput:
+    (NSFileHandle *)standardInput;
+- (NSFileHandle *)standardOutput;
+- (void)setStandardOutput:
+    (NSFileHandle *)standardOutput;
+- (NSFileHandle *)standardError;
+- (void)setStandardError:
+    (NSFileHandle *)standardError;
+- (void)executeWithArguments:
+    (NSArray *)arguments
+    completionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
+// NSUserAppleScriptTask:
+// NSUserScriptTask subclass
+// holding scriptURL and the last
+// execute Apple event as real
+// values (guest objects opaque by
+// address). No user script task
+// service exists here: execute
+// records the attempt, event and
+// handler, it does not run the
+// script or call the handler with
+// an invented result. A nil event
+// is allowed; a wrong-type event,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserAppleScriptTask : NSUserScriptTask
+- (void)executeWithAppleEvent:
+    (NSAppleEventDescriptor *)event
+    completionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
