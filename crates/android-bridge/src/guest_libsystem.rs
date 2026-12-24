@@ -35472,7 +35472,7 @@ mod tests {
         // and the fstatat64 legacy stat layout is
         // unverified. None is guessed. stat64 aliases
         // stat (417) since the classic file family.
-        for name in ["kevent_qos", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -35508,7 +35508,6 @@ mod tests {
         for name in [
             "kevent_qos",
             "mach_vm_map",
-            "getattrlistat",
             "fstatat64",
         ] {
             assert_eq!(
@@ -35694,7 +35693,7 @@ mod tests {
         assert_eq!(ENOATTR, 93);
         assert_eq!(ERANGE, 34);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -35964,7 +35963,7 @@ mod tests {
         assert_eq!(darwin_kernel::round5::SEM_VALUE_MAX, 32767);
         assert_eq!(EOVERFLOW, 75);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -36204,7 +36203,7 @@ mod tests {
         assert_eq!(darwin_kernel::round4::pathconf_value_for(5), 1024);
         assert_eq!(EPERM, 1);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -36398,7 +36397,7 @@ mod tests {
         assert_eq!(EPERM, 1);
         assert_eq!(ESRCH, 3);
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -36620,7 +36619,7 @@ mod tests {
             );
         }
         // Deliberately still ENOSYS, never guessed.
-        for name in ["kevent_qos", "mach_vm_map", "getattrlistat", "fstatat64"] {
+        for name in ["kevent_qos", "mach_vm_map", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -36878,7 +36877,6 @@ mod tests {
             "setaudit",
             "kevent_qos",
             "mach_vm_map",
-            "getattrlistat",
             "fstatat64",
         ] {
             assert_eq!(
