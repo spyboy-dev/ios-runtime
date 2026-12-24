@@ -20149,6 +20149,180 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn create_command_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSCreateCommand";
+        let ov = FoundationValue::Object;
+        let cmd = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        for sel in ["commandDescription", "arguments",
+            "directParameter", "receiversSpecifier",
+            "createClassDescription", "appleEvent"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let resolved = rt.send_message(cls,
+            "resolvedKeyDictionary", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary",
+            "count", resolved, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        for sel in ["executeCommand", "execute",
+            "performDefaultImplementation"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSCreateCommand"));
+        assert!(desc.contains("create: none"));
+        // CreateClassDescription and
+        // KeyDictionary arguments held
+        // for real.
+        let class_desc = rt.alloc_default(
+            "NSScriptClassDescription").unwrap();
+        rt.send_message("NSScriptClassDescription",
+            "init", class_desc, &[]).unwrap();
+        let name_key = rt.nsstring("name");
+        let name_val = rt.nsstring("gate");
+        let key_dict = rt.nsdictionary(
+            &[(name_key, name_val)]).unwrap();
+        let ccd_key = rt.nsstring(
+            "CreateClassDescription");
+        let kd_key = rt.nsstring("KeyDictionary");
+        let args = rt.nsdictionary(&[
+            (ccd_key, class_desc),
+            (kd_key, key_dict),
+        ]).unwrap();
+        rt.send_message(cls, "setArguments:", cmd,
+            &[ov(args)]).unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), ov(args));
+        assert_eq!(rt.send_message(cls,
+            "createClassDescription", cmd, &[])
+            .unwrap(), ov(class_desc));
+        assert_eq!(rt.send_message(cls,
+            "resolvedKeyDictionary", cmd, &[])
+            .unwrap(), ov(key_dict));
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("create: held"));
+        // Guest arguments held opaque:
+        // nil class description, empty
+        // resolved dictionary.
+        rt.send_message(cls, "setArguments:", cmd,
+            &[FoundationValue::GuestAddr(0x1234)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls,
+            "createClassDescription", cmd, &[])
+            .unwrap(), FoundationValue::Null);
+        let resolved = rt.send_message(cls,
+            "resolvedKeyDictionary", cmd, &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message("NSDictionary",
+            "count", resolved, &[]).unwrap(),
+            FoundationValue::Int(0));
+        rt.send_message(cls, "setArguments:", cmd,
+            &[ov(args)]).unwrap();
+        let cmd_desc = rt.alloc_default(
+            "NSScriptCommandDescription").unwrap();
+        rt.send_message("NSScriptCommandDescription",
+            "init", cmd_desc, &[]).unwrap();
+        rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[ov(cmd_desc)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "commandDescription", cmd, &[]).unwrap(),
+            ov(cmd_desc));
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setScriptErrorNumber:",
+            cmd, &[FoundationValue::Int(7)]).unwrap();
+        assert!(rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[FoundationValue::Null]).is_err());
+        // Wrong-typed entries and
+        // non-dictionary arguments raise,
+        // old arguments stay.
+        let ccd_key = rt.nsstring(
+            "CreateClassDescription");
+        let bad = rt.nsdictionary(
+            &[(ccd_key, cmd_desc)]).unwrap();
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(bad)]).is_err());
+        let kd_key = rt.nsstring("KeyDictionary");
+        let text = rt.nsstring("gate");
+        let bad = rt.nsdictionary(
+            &[(kd_key, text)]).unwrap();
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(bad)]).is_err());
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(cmd_desc)]).is_err());
+        assert!(rt.send_message(cls,
+            "setReceiversSpecifier:", cmd,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setScriptErrorNumber:", cmd,
+            &[ov(cmd_desc)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            cmd, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), ov(args));
+        assert_eq!(rt.send_message(cls,
+            "createClassDescription", cmd, &[])
+            .unwrap(), ov(class_desc));
+        assert_eq!(rt.send_message(cls,
+            "resolvedKeyDictionary", cmd, &[])
+            .unwrap(), ov(key_dict));
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(7));
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "createClassDescription", cmd, &[])
+            .unwrap(), FoundationValue::Null);
+        for sel in ["keySpecifier", "saveOptions",
+            "intValue"] {
+            assert!(rt.send_message(cls, sel, cmd,
+                &[]).is_err());
+        }
+        // Create selectors do not leak
+        // onto the base command.
+        let base = rt.alloc_default(
+            "NSScriptCommand").unwrap();
+        rt.send_message("NSScriptCommand", "init",
+            base, &[]).unwrap();
+        for sel in ["createClassDescription",
+            "resolvedKeyDictionary"] {
+            assert!(rt.send_message("NSScriptCommand",
+                sel, base, &[]).is_err());
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(cmd)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", cmd,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn close_command_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSCloseCommand";
