@@ -21745,6 +21745,262 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    #[test]
+    fn apple_event_descriptor_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleEventDescriptor";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let fourcc = |s: &str| {
+            let b = s.as_bytes();
+            iv(((b[0] as i64) << 24)
+                | ((b[1] as i64) << 16)
+                | ((b[2] as i64) << 8)
+                | b[3] as i64)
+        };
+        let d = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("null"));
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            d, &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "isRecordDescriptor",
+            d, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "aeDesc", d, &[])
+            .unwrap(), iv(0));
+        let text = rt.nsstring("hello");
+        rt.send_message(cls, "initWithString:", d,
+            &[ov(text)]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("utxt"));
+        let back = rt.send_message(cls, "stringValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "hello");
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap().len(), 10);
+        rt.send_message(cls, "initWithInt32:", d, &[iv(-7)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(-7));
+        assert_eq!(rt.send_message(cls, "booleanValue", d,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        let coerced = rt.send_message(cls,
+            "coerceToDescriptorType:", d, &[fourcc("utxt")])
+            .unwrap().as_object().unwrap();
+        let back = rt.send_message(cls, "stringValue",
+            coerced, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "-7");
+        assert_eq!(rt.send_message(cls,
+            "coerceToDescriptorType:", d, &[fourcc("list")])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "initWithDouble:", d,
+            &[FoundationValue::Double(2.5)]).unwrap();
+        assert_eq!(rt.send_message(cls, "doubleValue", d,
+            &[]).unwrap(), FoundationValue::Double(2.5));
+        rt.send_message(cls, "initWithBoolean:", d,
+            &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(1));
+        rt.send_message(cls, "initWithEnumCode:", d,
+            &[fourcc("yes ")]).unwrap();
+        assert_eq!(rt.send_message(cls, "enumCodeValue", d,
+            &[]).unwrap(), fourcc("yes "));
+        rt.send_message(cls, "initWithTypeCode:", d,
+            &[fourcc("docu")]).unwrap();
+        assert_eq!(rt.send_message(cls, "typeCodeValue", d,
+            &[]).unwrap(), fourcc("docu"));
+        let date = rt.nsdate(1_700_000_000.0);
+        rt.send_message(cls, "initWithDate:", d, &[ov(date)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("ldt "));
+        let back = rt.send_message(cls, "dateValue", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdate_interval(back).unwrap(),
+            1_700_000_000.0);
+        let url = rt.nsurl("file:///tmp/a.txt");
+        rt.send_message(cls, "initWithFileURL:", d,
+            &[ov(url)]).unwrap();
+        let back = rt.send_message(cls, "fileURLValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsurl_absolute_string(back).unwrap(),
+            "file:///tmp/a.txt");
+        let bundle = rt.nsstring("com.example.app");
+        rt.send_message(cls, "initWithBundleIdentifier:", d,
+            &[ov(bundle)]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("bund"));
+        rt.send_message(cls, "initWithProcessIdentifier:",
+            d, &[iv(4242)]).unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(4242));
+        let raw = rt.nsdata(&[1, 2, 3]);
+        rt.send_message(cls,
+            "initWithDescriptorType:data:", d,
+            &[fourcc("blob"), ov(raw)]).unwrap();
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap(),
+            vec![1, 2, 3]);
+        rt.send_message(cls,
+            "initWithDescriptorType:bytes:length:", d,
+            &[fourcc("blob"),
+              FoundationValue::Bytes(vec![9, 8, 7, 6]),
+              iv(3)]).unwrap();
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap(),
+            vec![9, 8, 7]);
+        // List, record and event containers.
+        let list = rt.send_class_message(cls, "list", &[])
+            .unwrap().as_object().unwrap();
+        let item = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithString:", item,
+            &[ov(text)]).unwrap();
+        rt.send_message(cls, "insert:at:", list,
+            &[ov(item), iv(0)]).unwrap();
+        rt.send_message(cls, "insert:at:", list,
+            &[FoundationValue::GuestAddr(0x1234), iv(1)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            list, &[]).unwrap(), iv(2));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(1)]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(2)]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(3)]).unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "removeAt:", list, &[iv(1)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            list, &[]).unwrap(), iv(1));
+        let record = rt.send_class_message(cls, "record", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isRecordDescriptor",
+            record, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setDescriptor:forKeyword:",
+            record, &[ov(item), fourcc("name")]).unwrap();
+        assert_eq!(rt.send_message(cls, "forKeyword:",
+            record, &[fourcc("name")]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls,
+            "keywordForDescriptorAt:", record, &[iv(1)])
+            .unwrap(), fourcc("name"));
+        rt.send_message(cls, "removeWithKeyword:", record,
+            &[fourcc("name")]).unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            record, &[]).unwrap(), iv(0));
+        let target = rt.send_class_message(cls,
+            "currentProcess", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            target, &[]).unwrap(), fourcc("psn "));
+        let event = rt.send_class_message(cls,
+            "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:",
+            &[fourcc("core"), fourcc("getd"), ov(target),
+              iv(-1), iv(0)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "eventClass", event,
+            &[]).unwrap(), fourcc("core"));
+        assert_eq!(rt.send_message(cls, "eventID", event,
+            &[]).unwrap(), fourcc("getd"));
+        assert_eq!(rt.send_message(cls, "returnID", event,
+            &[]).unwrap(), iv(-1));
+        rt.send_message(cls, "setParam:forKeyword:", event,
+            &[ov(item), fourcc("----")]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "paramDescriptorForKeyword:", event,
+            &[fourcc("----")]).unwrap(), ov(item));
+        rt.send_message(cls, "setAttribute:forKeyword:",
+            event, &[ov(item), fourcc("subj")]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "attributeDescriptorForKeyword:", event,
+            &[fourcc("subj")]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls,
+            "sendEventOptions:timeout:", event,
+            &[iv(1), FoundationValue::Double(5.0)])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls,
+            "removeParamDescriptorWithKeyword:", event,
+            &[fourcc("----")]).unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            event, &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "eventClass", event,
+            &[]).unwrap(), fourcc("core"));
+        let null_d = rt.send_class_message(cls, "null", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            null_d, &[]).unwrap(), fourcc("null"));
+        let desc = rt.send_message(cls, "description",
+            event, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSAppleEventDescriptor"));
+        assert!(desc.contains("type: aevt"));
+        // Invalid values raise, old values stay.
+        rt.send_message(cls, "initWithString:", d,
+            &[ov(text)]).unwrap();
+        let five = rt.nsnumber_int(5);
+        for (sel, args) in [
+            ("initWithString:", vec![FoundationValue::Null]),
+            ("initWithString:", vec![ov(five)]),
+            ("initWithDate:", vec![ov(text)]),
+            ("initWithFileURL:", vec![ov(text)]),
+            ("initWithBundleIdentifier:",
+             vec![ov(rt.nsstring(""))]),
+            ("initWithProcessIdentifier:", vec![iv(0)]),
+            ("initWithEnumCode:", vec![iv(0)]),
+            ("initWithDescriptorType:data:",
+             vec![iv(0), ov(raw)]),
+            ("initWithDescriptorType:data:",
+             vec![fourcc("blob"), ov(text)]),
+            ("initWithDescriptorType:bytes:length:",
+             vec![fourcc("blob"),
+                  FoundationValue::Bytes(vec![1]), iv(-1)]),
+            ("initWithAEDescNoCopy:", vec![iv(0)]),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+            ("insert:at:", vec![ov(item), iv(0)]),
+            ("setParam:forKeyword:",
+             vec![ov(item), fourcc("----")]),
+            ("removeAt:", vec![iv(1)]),
+        ] {
+            assert!(rt.send_message(cls, sel, d, &args)
+                .is_err(), "{sel}");
+        }
+        assert!(rt.send_message(cls, "insert:at:", list,
+            &[ov(five), iv(0)]).is_err());
+        assert!(rt.send_message(cls, "insert:at:", list,
+            &[ov(item), iv(9)]).is_err());
+        assert!(rt.send_message(cls, "removeAt:", list,
+            &[iv(9)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDescriptor:forKeyword:", record,
+            &[ov(item), iv(0)]).is_err());
+        let back = rt.send_message(cls, "stringValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "hello");
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("null"));
+        for sel in ["index", "key", "saveOptions",
+            "objectsByEvaluatingSpecifier", "intValue",
+            "copy"] {
+            assert!(rt.send_message(cls, sel, d, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", d,
+            &[ov(d)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", d,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", d, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn random_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSRandomSpecifier";
