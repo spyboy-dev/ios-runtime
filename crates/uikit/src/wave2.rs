@@ -246,6 +246,8 @@ pub struct Wave2State {
     pub shortcut_items: HashMap<u64, ShortcutItemState>,
     pub cubic_timings: HashMap<u64, CubicTimingState>,
     pub spring_timings: HashMap<u64, SpringTimingState>,
+    pub accelerations: HashMap<u64, AccelerationState>,
+    pub accelerometers: HashMap<u64, AccelerometerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1741,6 +1743,33 @@ impl Default for SpringTimingState {
             initial_velocity: (0.0, 0.0),
         }
     }
+}
+
+/// A UIAcceleration (gate widening
+/// 190). Real values only: the
+/// timestamp and x/y/z components
+/// in g's as given. No motion
+/// sample is invented here.
+#[derive(Debug, Clone, Default)]
+pub struct AccelerationState {
+    pub timestamp: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// A UIAccelerometer (gate widening
+/// 191). The shared singleton holds
+/// a weak delegate reference (the
+/// handle only, never retained)
+/// and the update interval as set.
+/// No sensor is read and no
+/// accelerometer:didAccelerate:
+/// event is faked or delivered.
+#[derive(Debug, Clone, Default)]
+pub struct AccelerometerState {
+    pub delegate: ObjRef,
+    pub update_interval: f64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7206,6 +7235,10 @@ impl UIKitRuntime {
             Some("UICubicTimingParameters")
         } else if w.spring_timings.contains_key(&handle) {
             Some("UISpringTimingParameters")
+        } else if w.accelerations.contains_key(&handle) {
+            Some("UIAcceleration")
+        } else if w.accelerometers.contains_key(&handle) {
+            Some("UIAccelerometer")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

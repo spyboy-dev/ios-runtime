@@ -15,6 +15,7 @@ use coregraphics::CGImage;
 pub const APP_HANDLE: u64 = 0x5ca1_0001;
 pub const DEVICE_HANDLE: u64 = 0x5ca1_0002;
 pub const GENERAL_PASTEBOARD_HANDLE: u64 = 0x5ca1_0003;
+pub const ACCELEROMETER_HANDLE: u64 = 0x5ca1_0004;
 
 fn dv_int(v: i64) -> DispatchValue {
     DispatchValue::Int(v as u64)
@@ -4581,6 +4582,141 @@ fn spring_timing_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn acceleration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 190. Real
+    // timestamp and x/y/z held as
+    // given; no motion sample is
+    // invented. The value init is
+    // the internal construction
+    // path a real sensor delivery
+    // would use; public properties
+    // stay read-only.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .accelerations
+                .insert(handle, AccelerationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTimestamp:x:y:z:" => {
+            rt.wave2.accelerations.insert(
+                handle,
+                AccelerationState {
+                    timestamp: float_arg(args, 0),
+                    x: float_arg(args, 1),
+                    y: float_arg(args, 2),
+                    z: float_arg(args, 3),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "timestamp" => DispatchValue::Double(
+            rt.wave2
+                .accelerations
+                .get(&handle)
+                .map(|s| s.timestamp)
+                .unwrap_or(0.0),
+        ),
+        "x" => DispatchValue::Double(
+            rt.wave2
+                .accelerations
+                .get(&handle)
+                .map(|s| s.x)
+                .unwrap_or(0.0),
+        ),
+        "y" => DispatchValue::Double(
+            rt.wave2
+                .accelerations
+                .get(&handle)
+                .map(|s| s.y)
+                .unwrap_or(0.0),
+        ),
+        "z" => DispatchValue::Double(
+            rt.wave2
+                .accelerations
+                .get(&handle)
+                .map(|s| s.z)
+                .unwrap_or(0.0),
+        ),
+        "description" => {
+            let s = rt
+                .wave2
+                .accelerations
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UIAcceleration: timestamp={} x={} y={} z={}>",
+                s.timestamp, s.x, s.y, s.z
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn accelerometer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 191. Shared
+    // singleton, weak-held delegate
+    // and update interval held as
+    // set. No sensor is read and no
+    // accelerometer:didAccelerate:
+    // event is faked or delivered.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .accelerometers
+                .entry(handle)
+                .or_insert_with(AccelerometerState::default);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => ref_value(
+            rt.wave2
+                .accelerometers
+                .get(&handle)
+                .map(|s| s.delegate)
+                .unwrap_or_default(),
+        ),
+        "setDelegate:" => {
+            rt.wave2
+                .accelerometers
+                .entry(handle)
+                .or_insert_with(AccelerometerState::default)
+                .delegate = ref_arg(args, 0);
+            DispatchValue::Void
+        }
+        "updateInterval" => DispatchValue::Double(
+            rt.wave2
+                .accelerometers
+                .get(&handle)
+                .map(|s| s.update_interval)
+                .unwrap_or(0.0),
+        ),
+        "setUpdateInterval:" => {
+            rt.wave2
+                .accelerometers
+                .entry(handle)
+                .or_insert_with(AccelerometerState::default)
+                .update_interval = float_arg(args, 0);
+            DispatchValue::Void
+        }
+        "description" => {
+            let s = rt
+                .wave2
+                .accelerometers
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UIAccelerometer: updateInterval={} delegate={}>",
+                s.update_interval, s.delegate.id
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6013,6 +6149,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SpringTimingState::default);
     }
+    if rt.class_inherits(class_name, "UIAcceleration") {
+        rt.wave2
+            .accelerations
+            .entry(handle)
+            .or_insert_with(AccelerationState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccelerometer") {
+        rt.wave2
+            .accelerometers
+            .entry(handle)
+            .or_insert_with(AccelerometerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -6103,6 +6251,13 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         ("UIScreen", "mainScreen") => DispatchValue::Object(MAIN_SCREEN_HANDLE),
         ("UIScreen", "screens") => DispatchValue::Objects(vec![MAIN_SCREEN_HANDLE]),
         ("UIPasteboard", "generalPasteboard") => DispatchValue::Object(GENERAL_PASTEBOARD_HANDLE),
+        ("UIAccelerometer", "sharedAccelerometer") => {
+            rt.wave2
+                .accelerometers
+                .entry(ACCELEROMETER_HANDLE)
+                .or_insert_with(AccelerometerState::default);
+            DispatchValue::Object(ACCELEROMETER_HANDLE)
+        }
         ("UIPasteboard", "pasteboardWithName:create:") => {
             let name = text_arg(args, 0);
             let existing = rt
@@ -6982,6 +7137,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.spring_timings.contains_key(&object) {
         return spring_timing_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.accelerations.contains_key(&object) {
+        return acceleration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.accelerometers.contains_key(&object) {
+        return accelerometer_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -7982,6 +8143,26 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("cubicTimingParameters", "@@:"),
             ("springTimingParameters", "@@:"),
             ("copyWithZone:", "@@:^v"),
+            ("description", "@@:"),
+        ],
+        "UIAcceleration" => vec![
+            ("init", "@@:"),
+            ("initWithTimestamp:x:y:z:", "@@:dddd"),
+            ("initWithCoder:", "@@:@"),
+            ("timestamp", "d@:"),
+            ("x", "d@:"),
+            ("y", "d@:"),
+            ("z", "d@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccelerometer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("sharedAccelerometer", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("updateInterval", "d@:"),
+            ("setUpdateInterval:", "v@:d"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

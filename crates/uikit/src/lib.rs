@@ -3751,6 +3751,8 @@ impl UIKitRuntime {
             ("ContentUnavailableView", Some("UIView")),
             ("UICubicTimingParameters", Some("NSObject")),
             ("UISpringTimingParameters", Some("NSObject")),
+            ("UIAcceleration", Some("NSObject")),
+            ("UIAccelerometer", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
