@@ -293,6 +293,29 @@ impl Default for UserNotificationState {
     }
 }
 
+/// NSUserNotificationAction state (gate widening 171).
+/// Identifier and title are read-only after init (guest
+/// strings opaque by address).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserNotificationActionState {
+    pub identifier: OptText,
+    pub title: OptText,
+}
+
+/// NSUserNotificationCenter state (gate widening 172).
+/// Scheduled and delivered notifications and the delegate
+/// held as real values in this process only (guest objects
+/// opaque by address). There is no notification daemon
+/// here: scheduling records the notification, it does not
+/// fire at its delivery date, and no delegate callback is
+/// faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserNotificationCenterState {
+    pub delegate: OptObj,
+    pub scheduled: Vec<OptObj>,
+    pub delivered: Vec<OptObj>,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1483,6 +1506,13 @@ enum FoundationObject {
     /// Delivery facts are read-only and stay undelivered:
     /// no notification daemon exists here.
     UserNotification(UserNotificationState),
+    /// NSUserNotificationAction (gate widening 171).
+    UserNotificationAction(UserNotificationActionState),
+    /// NSUserNotificationCenter (gate widening 172).
+    /// In-process scheduled/delivered lists and delegate;
+    /// no notification daemon, no faked firing or delegate
+    /// callbacks.
+    UserNotificationCenter(UserNotificationCenterState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1903,6 +1933,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSPresentationIntent" => "NSObject",
         "NSURLHandle" => "NSObject",
         "NSUserNotification" => "NSObject",
+        "NSUserNotificationAction" => "NSObject",
+        "NSUserNotificationCenter" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2675,6 +2707,12 @@ impl FoundationRuntime {
             }
             FoundationObject::UserNotification(_) => {
                 "NSUserNotification".to_string()
+            }
+            FoundationObject::UserNotificationAction(_) => {
+                "NSUserNotificationAction".to_string()
+            }
+            FoundationObject::UserNotificationCenter(_) => {
+                "NSUserNotificationCenter".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

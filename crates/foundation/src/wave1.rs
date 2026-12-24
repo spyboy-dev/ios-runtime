@@ -15,7 +15,8 @@ use crate::{
     class_entry, format_double, foundation_superclass, json, method,
     numbers_equal, number_string, plist, AttrRun, FoundationError, FoundationObject,
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
-    ParagraphFields, UrlHandleState, UserNotificationState, ValuePayload,
+    ParagraphFields, UrlHandleState, UserNotificationActionState,
+    UserNotificationCenterState, UserNotificationState, ValuePayload,
 };
 use objc_runtime::ObjCClass;
 use std::path::{Path, PathBuf};
@@ -5722,6 +5723,36 @@ fn service_classes() -> Vec<ObjCClass> {
             ("additionalActivationAction", "@@:"),
             ("copy", "@@:"),
             ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotificationAction", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:title:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("identifier", "@@:"),
+            ("title", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotificationCenter", &[
+            ("defaultUserNotificationCenter", "@@:"),
+            ("default", "@@:"),
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("deliverNotification:", "v@:@"),
+            ("deliver:", "v@:@"),
+            ("scheduleNotification:", "v@:@"),
+            ("scheduledNotifications", "@@:"),
+            ("deliveredNotifications", "@@:"),
+            ("removeScheduledNotification:", "v@:@"),
+            ("removeDeliveredNotification:", "v@:@"),
+            ("removeAllDeliveredNotifications", "v@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24778,6 +24809,12 @@ impl FoundationRuntime {
             "NSUserNotification" => {
                 Self::user_notification_state()
             }
+            "NSUserNotificationAction" => {
+                Self::user_notification_action_state()
+            }
+            "NSUserNotificationCenter" => {
+                Self::user_notification_center_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25241,6 +25278,14 @@ impl FoundationRuntime {
             }
             "NSUserNotification" => {
                 self.user_notification_send(
+                    selector, receiver, args)
+            }
+            "NSUserNotificationAction" => {
+                self.user_notification_action_send(
+                    selector, receiver, args)
+            }
+            "NSUserNotificationCenter" => {
+                self.user_notification_center_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -26309,6 +26354,17 @@ impl FoundationRuntime {
             "NSURLHandle" => {
                 self.url_handle_class(selector, args)
             }
+            "NSUserNotificationCenter" => match selector {
+                "defaultUserNotificationCenter" | "default" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "userNotificationCenter",
+                            Self::user_notification_center_state(),
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSGarbageCollector" => match selector {
                 "defaultCollector" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -62618,6 +62674,444 @@ impl FoundationRuntime {
                 )),
             )),
             _ => Err(no_method("NSUserNotification", selector)),
+        }
+    }
+
+    fn user_notification_action_state() -> FoundationObject {
+        FoundationObject::UserNotificationAction(
+            UserNotificationActionState::default(),
+        )
+    }
+
+    fn user_notification_action_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 171. Identifier and title are
+        // read-only after init, held as real values (guest
+        // strings opaque by address). Plain and coder init
+        // leave both nil; the designated init requires two
+        // strings, a nil or wrong-type value raises
+        // NSInvalidArgumentException with old values
+        // staying. Identity equality and hash; copy makes
+        // an equal-fields instance. Other objects'
+        // selectors do not leak onto it.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotificationAction(
+                state,
+            )) => state.clone(),
+            _ => {
+                return Err(missing(
+                    "NSUserNotificationAction",
+                ))
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: UserNotificationActionState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserNotificationAction(next);
+            }
+        };
+        let text_arg = |rt: &Self,
+                        index: usize,
+                        field: &str|
+         -> Result<OptText, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(&format!(
+                            "NSUserNotificationAction {field} must be an NSString"
+                        ))),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => {
+                    Ok(OptText {
+                        text: Some(text.clone()),
+                        addr: 0,
+                    })
+                }
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotificationAction {field} must be an NSString"
+                ))),
+            }
+        };
+        let text_value = |rt: &mut Self, held: &OptText| {
+            match &held.text {
+                Some(text) => {
+                    FoundationValue::Object(rt.nsstring(text))
+                }
+                None if held.addr != 0 => {
+                    FoundationValue::GuestAddr(held.addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserNotificationActionState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithIdentifier:title:" => {
+                let identifier =
+                    text_arg(self, 0, "identifier")?;
+                let title = text_arg(self, 1, "title")?;
+                save(
+                    self,
+                    UserNotificationActionState {
+                        identifier,
+                        title,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotificationAction coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    UserNotificationActionState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => {
+                Ok(text_value(self, &state.identifier.clone()))
+            }
+            "title" => {
+                Ok(text_value(self, &state.title.clone()))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::UserNotificationAction(
+                        state,
+                    ),
+                )))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotificationAction: {:#x}> {{ identifier: {}, title: {} }}",
+                    receiver.0,
+                    state
+                        .identifier
+                        .text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.title.text.as_deref().unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserNotificationAction",
+                selector,
+            )),
+        }
+    }
+
+    fn user_notification_center_state() -> FoundationObject {
+        FoundationObject::UserNotificationCenter(
+            UserNotificationCenterState::default(),
+        )
+    }
+
+    fn user_notification_center_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 172. Scheduled and delivered
+        // notifications and the delegate are real values
+        // in this process (guest objects opaque by
+        // address); the default center is one shared
+        // instance. There is no notification daemon here:
+        // scheduling records the notification and does not
+        // fire it at its delivery date, delivering moves
+        // it to the delivered list and marks it presented
+        // in-process, and no delegate callback is faked.
+        // A nil or wrong-type notification or delegate
+        // raises NSInvalidArgumentException with old
+        // values staying. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotificationCenter(
+                state,
+            )) => state.clone(),
+            _ => {
+                return Err(missing(
+                    "NSUserNotificationCenter",
+                ))
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: UserNotificationCenterState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserNotificationCenter(next);
+            }
+        };
+        // A notification argument: a host
+        // NSUserNotification, or a guest object opaque by
+        // address (held with a placeholder host instance
+        // so list arrays can carry it). Anything else,
+        // including nil, raises.
+        let note_arg = |rt: &mut Self|
+         -> Result<OptObj, FoundationError> {
+            match args.first() {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    if matches!(
+                        rt.objects.get(id),
+                        Some(
+                            FoundationObject::UserNotification(_)
+                        )
+                    ) {
+                        Ok(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    } else {
+                        Err(provider_invalid(
+                            "NSUserNotificationCenter notification must be an NSUserNotification",
+                        ))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    let placeholder = rt.alloc(
+                        Self::user_notification_state(),
+                    );
+                    Ok(OptObj {
+                        id: Some(placeholder),
+                        addr: *a,
+                    })
+                }
+                _ => Err(provider_invalid(
+                    "NSUserNotificationCenter notification must be an NSUserNotification",
+                )),
+            }
+        };
+        let same = |a: &OptObj, b: &OptObj| {
+            (a.addr != 0 && a.addr == b.addr)
+                || (a.addr == 0
+                    && b.addr == 0
+                    && a.id.is_some()
+                    && a.id == b.id)
+        };
+        let list_value = |rt: &mut Self, list: &[OptObj]| {
+            let ids: Vec<ObjectId> =
+                list.iter().filter_map(|held| held.id).collect();
+            FoundationValue::Object(
+                rt.alloc(FoundationObject::Array(ids)),
+            )
+        };
+        // Mark a host notification presented or not, with
+        // its actual delivery date.
+        let mark = |rt: &mut Self,
+                    held: &OptObj,
+                    presented: bool| {
+            if let Some(id) = held.id {
+                let date = if presented {
+                    let now = rt.now_reference();
+                    Some(OptObj {
+                        id: Some(rt.alloc(
+                            FoundationObject::Date(now),
+                        )),
+                        addr: 0,
+                    })
+                } else {
+                    None
+                };
+                if let Some(FoundationObject::UserNotification(
+                    note,
+                )) = rt.objects.get_mut(&id)
+                {
+                    note.presented = presented;
+                    if let Some(date) = date {
+                        note.actual_delivery_date = date;
+                    } else if !presented {
+                        note.actual_delivery_date =
+                            OptObj::default();
+                    }
+                }
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserNotificationCenterState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(match state.delegate.id {
+                Some(id) => FoundationValue::Object(id),
+                None if state.delegate.addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        state.delegate.addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "setDelegate:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotificationCenter delegate must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.delegate = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "scheduleNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                if !next
+                    .scheduled
+                    .iter()
+                    .any(|held| same(held, &note))
+                {
+                    next.scheduled.push(note);
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliverNotification:" | "deliver:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                next.scheduled
+                    .retain(|held| !same(held, &note));
+                if !next
+                    .delivered
+                    .iter()
+                    .any(|held| same(held, &note))
+                {
+                    next.delivered.push(note.clone());
+                }
+                save(self, next);
+                mark(self, &note, true);
+                Ok(FoundationValue::Void)
+            }
+            "scheduledNotifications" => {
+                Ok(list_value(self, &state.scheduled.clone()))
+            }
+            "deliveredNotifications" => {
+                Ok(list_value(self, &state.delivered.clone()))
+            }
+            "removeScheduledNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                next.scheduled
+                    .retain(|held| !same(held, &note));
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "removeDeliveredNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                let was = next
+                    .delivered
+                    .iter()
+                    .any(|held| same(held, &note));
+                next.delivered
+                    .retain(|held| !same(held, &note));
+                save(self, next);
+                if was {
+                    mark(self, &note, false);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeAllDeliveredNotifications" => {
+                let removed = state.delivered.clone();
+                let mut next = state;
+                next.delivered.clear();
+                save(self, next);
+                for held in &removed {
+                    mark(self, held, false);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotificationCenter: {:#x}> {{ scheduled: {}, delivered: {}, delegate: {} }}",
+                    receiver.0,
+                    state.scheduled.len(),
+                    state.delivered.len(),
+                    if state.delegate.id.is_some()
+                        || state.delegate.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserNotificationCenter",
+                selector,
+            )),
         }
     }
 
