@@ -11190,6 +11190,246 @@ mod tests {
             .is_err());
     }
 
+    #[test]
+    fn screen_mode_and_dictation_phrase_hold_real_values() {
+        // Gate widening 192+193.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain init: zero size,
+        // square pixels, no mode
+        // invented.
+        let plain = alloc(&mut rt, "UIScreenMode");
+        send(&mut rt, "UIScreenMode", "init", plain, &[]);
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", plain, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "pixelAspectRatio", plain, &[]),
+            DispatchValue::Double(1.0)
+        );
+
+        // Value init holds size and
+        // ratio exactly, per object.
+        let mode = alloc(&mut rt, "UIScreenMode");
+        send(
+            &mut rt,
+            "UIScreenMode",
+            "initWithSize:pixelAspectRatio:",
+            mode,
+            &[
+                DispatchArg::Size(CGSize::new(1170.0, 2532.0)),
+                DispatchArg::Number(1.0),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", mode, &[]),
+            DispatchValue::Size(CGSize::new(1170.0, 2532.0))
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", plain, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0))
+        );
+        // Read-only: no setters or
+        // copy leak.
+        assert!(rt
+            .dispatch_value(
+                "UIScreenMode",
+                "setSize:",
+                mode,
+                &[DispatchArg::Size(CGSize::new(1.0, 1.0))],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIScreenMode", "copyWithZone:", mode, &[])
+            .is_err());
+        // Identity equality and hash.
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIScreenMode",
+                "isEqual:",
+                mode,
+                &[DispatchArg::Object(mode)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIScreenMode",
+                "isEqual:",
+                mode,
+                &[DispatchArg::Object(plain)],
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "hash", mode, &[]),
+            DispatchValue::Int(mode)
+        );
+
+        // Invalid size or ratio
+        // raises and old values stay.
+        for args in [
+            vec![
+                DispatchArg::Size(CGSize::new(-1.0, 100.0)),
+                DispatchArg::Number(1.0),
+            ],
+            vec![
+                DispatchArg::Size(CGSize::new(100.0, 100.0)),
+                DispatchArg::Number(0.0),
+            ],
+            vec![
+                DispatchArg::Size(CGSize::new(100.0, 100.0)),
+                DispatchArg::Number(-2.0),
+            ],
+        ] {
+            let err = rt
+                .dispatch_value(
+                    "UIScreenMode",
+                    "initWithSize:pixelAspectRatio:",
+                    mode,
+                    &args,
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(&mut rt, "UIScreenMode", "size", mode, &[]),
+                DispatchValue::Size(CGSize::new(1170.0, 2532.0))
+            );
+            assert_eq!(
+                send(&mut rt, "UIScreenMode", "pixelAspectRatio", mode, &[]),
+                DispatchValue::Double(1.0)
+            );
+        }
+
+        // Plain dictation phrase:
+        // empty text, no alternatives
+        // invented.
+        let empty = alloc(&mut rt, "UIDictationPhrase");
+        send(&mut rt, "UIDictationPhrase", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "alternativeInterpretations",
+                empty,
+                &[],
+            ),
+            DispatchValue::Texts(Vec::new())
+        );
+
+        // Value init holds text and
+        // alternatives exactly.
+        let phrase = alloc(&mut rt, "UIDictationPhrase");
+        send(
+            &mut rt,
+            "UIDictationPhrase",
+            "initWithText:alternativeInterpretations:",
+            phrase,
+            &[
+                DispatchArg::Text("hello world".to_string()),
+                DispatchArg::Texts(vec![
+                    "hello word".to_string(),
+                    "hullo world".to_string(),
+                ]),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", phrase, &[]),
+            DispatchValue::Text("hello world".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "alternativeInterpretations",
+                phrase,
+                &[],
+            ),
+            DispatchValue::Texts(vec![
+                "hello word".to_string(),
+                "hullo world".to_string(),
+            ])
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        // Read-only, identity, no copy,
+        // and screen-mode selectors
+        // do not leak onto a phrase.
+        assert!(rt
+            .dispatch_value(
+                "UIDictationPhrase",
+                "setText:",
+                phrase,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIDictationPhrase", "copyWithZone:", phrase, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIDictationPhrase", "pixelAspectRatio", phrase, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "isEqual:",
+                phrase,
+                &[DispatchArg::Object(phrase)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "hash", phrase, &[]),
+            DispatchValue::Int(phrase)
+        );
+
+        // Nil text raises and the old
+        // values stay.
+        let err = rt
+            .dispatch_value(
+                "UIDictationPhrase",
+                "initWithText:alternativeInterpretations:",
+                phrase,
+                &[DispatchArg::Object(0), DispatchArg::Texts(Vec::new())],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", phrase, &[]),
+            DispatchValue::Text("hello world".to_string())
+        );
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
