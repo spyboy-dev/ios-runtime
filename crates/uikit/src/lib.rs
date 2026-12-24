@@ -11044,6 +11044,150 @@ mod tests {
             .is_err());
     }
 
+    #[test]
+    fn acceleration_and_accelerometer_hold_real_values() {
+        // Gate widening 190+191.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain init: zero sample,
+        // nothing invented.
+        let plain = alloc(&mut rt, "UIAcceleration");
+        send(&mut rt, "UIAcceleration", "init", plain, &[]);
+        for sel in ["timestamp", "x", "y", "z"] {
+            assert_eq!(
+                send(&mut rt, "UIAcceleration", sel, plain, &[]),
+                DispatchValue::Double(0.0)
+            );
+        }
+
+        // Value init holds timestamp
+        // and x/y/z exactly, per
+        // object.
+        let sample = alloc(&mut rt, "UIAcceleration");
+        send(
+            &mut rt,
+            "UIAcceleration",
+            "initWithTimestamp:x:y:z:",
+            sample,
+            &[
+                DispatchArg::Number(1234.5),
+                DispatchArg::Number(0.25),
+                DispatchArg::Number(-0.5),
+                DispatchArg::Number(-0.75),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "timestamp", sample, &[]),
+            DispatchValue::Double(1234.5)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "x", sample, &[]),
+            DispatchValue::Double(0.25)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "y", sample, &[]),
+            DispatchValue::Double(-0.5)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "z", sample, &[]),
+            DispatchValue::Double(-0.75)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "x", plain, &[]),
+            DispatchValue::Double(0.0)
+        );
+        // Read-only: no setters leak.
+        assert!(rt
+            .dispatch_value("UIAcceleration", "setX:", sample, &[DispatchArg::Number(9.0)])
+            .is_err());
+
+        // Shared accelerometer is one
+        // singleton; delegate and
+        // interval held as set.
+        let shared = match rt
+            .dispatch_class("UIAccelerometer", "sharedAccelerometer", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        let again = match rt
+            .dispatch_class("UIAccelerometer", "sharedAccelerometer", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared again: {other:?}"),
+        };
+        assert_eq!(shared, again);
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "updateInterval", shared, &[]),
+            DispatchValue::Double(0.0)
+        );
+        let delegate = alloc(&mut rt, "UIAcceleration");
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setDelegate:",
+            shared,
+            &[DispatchArg::Object(delegate)],
+        );
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setUpdateInterval:",
+            shared,
+            &[DispatchArg::Number(0.05)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(delegate)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "updateInterval", shared, &[]),
+            DispatchValue::Double(0.05)
+        );
+        // Clearing delegate and
+        // interval holds too; no
+        // event selector exists.
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setDelegate:",
+            shared,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(0)
+        );
+        assert!(rt
+            .dispatch_value(
+                "UIAccelerometer",
+                "accelerometer:didAccelerate:",
+                shared,
+                &[DispatchArg::Object(shared), DispatchArg::Object(sample)],
+            )
+            .is_err());
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
