@@ -2303,7 +2303,527 @@ pub mod libsys_fn {
     pub const MEMCCPY: u32 = 1515;
     pub const STPNCPY: u32 = 1516;
     pub const STRSEP: u32 = 1517;
-    pub const LAST: u32 = 1517;
+    // Multibyte/wide conversion completion past
+    // strsep so no existing index moves: none of the
+    // seven had a symbol alias and all answered
+    // ENOSYS, while mbrtowc/wcrtomb/mbstowcs/wcstombs
+    // already run the same UTF-8 conversion. The
+    // encoding is stateless, so mblen/mbtowc/wctomb
+    // answer 0 for a NULL string, mbrlen answers 0
+    // for NULL and -2 for an incomplete sequence
+    // (mbtowc/mblen fold incomplete into -1/EILSEQ),
+    // and mbsinit always reports the initial state.
+    // btowc/wctob convert only single-byte (ASCII)
+    // values; anything else is WEOF/EOF.
+    pub const MBLEN: u32 = 1518;
+    pub const MBTOWC: u32 = 1519;
+    pub const WCTOMB: u32 = 1520;
+    pub const MBRLEN: u32 = 1521;
+    pub const MBSINIT: u32 = 1522;
+    pub const BTOWC: u32 = 1523;
+    pub const WCTOB: u32 = 1524;
+    // Secure-memory family past wctob so no existing
+    // index moves: none of the six had a symbol alias
+    // and all answered ENOSYS, while bzero/memcmp/
+    // calloc/realloc/free already run the same heap.
+    // explicit_bzero zeroes like bzero (the bridge
+    // never elides the write). timingsafe_bcmp
+    // answers 0 equal / 1 different and
+    // timingsafe_memcmp the first differing byte
+    // difference, both scanning the whole span.
+    // reallocarray is realloc with nmemb*size
+    // overflow answering NULL/ENOMEM and the original
+    // block untouched. recallocarray additionally
+    // zeroes newly grown memory and the discarded
+    // tail/old block; oldnmemb*size overflow with a
+    // non-NULL ptr answers NULL/EINVAL. freezero
+    // zeroes the given span, then frees the whole
+    // block; NULL is a no-op. Bridge limit: NULL or
+    // unmapped spans read as zeroes and zeroing stops
+    // at the first unwritable chunk, like bcmp/bzero.
+    pub const EXPLICIT_BZERO: u32 = 1525;
+    pub const TIMINGSAFE_BCMP: u32 = 1526;
+    pub const TIMINGSAFE_MEMCMP: u32 = 1527;
+    pub const REALLOCARRAY: u32 = 1528;
+    pub const RECALLOCARRAY: u32 = 1529;
+    pub const FREEZERO: u32 = 1530;
+    // rand/srand + getopt/getopt_long past freezero
+    // so no existing index moves: none of the four
+    // had a symbol alias and all answered ENOSYS,
+    // while random/srandom, rand_r, and the rand48
+    // family already answer. rand is a documented
+    // model, not a claimed Darwin sequence (no
+    // local header proves Darwin's): its own 48-bit
+    // LCG state with the POSIX rand48 constants,
+    // srand(seed) seeds (seed<<16)|0x330E, rand
+    // answers X>>17 in [0, 2^31), and the unseeded
+    // state is srand(1), so a seeded guest is
+    // deterministic and srand never disturbs the
+    // rand48 family's state. getopt/getopt_long
+    // run over the caller's guest argv with real
+    // optind/optopt/opterr/optarg/optreset globals
+    // (stable data-symbol slots synced both ways,
+    // so a guest writing optind/optreset resets
+    // the scan): BSD shape, no permutation, the
+    // scan stops at the first non-option, "--"
+    // terminates, clusters and attached/separate
+    // required arguments work, a leading ':' in
+    // the optstring suppresses diagnostics and
+    // answers ':' for a missing argument, unknown
+    // options answer '?' with optopt set, and
+    // diagnostics go to guest stderr when opterr
+    // is set. getopt_long adds unambiguous-prefix
+    // long options, --name=value, optional
+    // arguments only via '=', flag/val handling,
+    // and longindex. Limits: no GNU permutation,
+    // no "W;" semi-long form, optind<=0 or
+    // optreset resets to a fresh scan.
+    pub const RAND_FN: u32 = 1531;
+    pub const SRAND: u32 = 1532;
+    pub const GETOPT: u32 = 1533;
+    pub const GETOPT_LONG: u32 = 1534;
+    // Collation + fnmatch + getopt_long_only past
+    // getopt_long so no existing index moves: none
+    // of the six had a symbol alias and all answered
+    // ENOSYS. The guest locale model is fixed "C"
+    // (setlocale always answers "C"), so collation
+    // is honestly byte/wchar order: strcoll is
+    // strcmp order, wcscoll compares 32-bit wchar_t
+    // values, and strxfrm/wcsxfrm are the identity
+    // transform (copy truncated to n-1 plus the
+    // terminator, answer the full length needed).
+    // fnmatch implements *, ?, bracket classes with
+    // ranges, negation and [:class:] forms, and
+    // backslash quoting, under FNM_PATHNAME 0x01,
+    // FNM_NOESCAPE 0x02, FNM_PERIOD 0x04,
+    // FNM_LEADING_DIR 0x08 and FNM_CASEFOLD 0x10
+    // (ASCII fold, C locale); answers 0 or
+    // FNM_NOMATCH 1. Limits: no FNM_EXTGLOB
+    // +(...) forms and no [. .]/[= =] collating
+    // elements (those bytes match literally), and
+    // NULL/unreadable pattern or string reads as
+    // empty, the bridge string limit.
+    // getopt_long_only adds single-dash long
+    // options to getopt_long: an exact long match
+    // wins, otherwise a first character that is a
+    // short option parses as a short cluster,
+    // otherwise an unambiguous long prefix wins,
+    // and anything else answers '?' as an unknown
+    // or ambiguous long option.
+    pub const STRCOLL: u32 = 1535;
+    pub const STRXFRM: u32 = 1536;
+    pub const WCSCOLL: u32 = 1537;
+    pub const WCSXFRM: u32 = 1538;
+    pub const FNMATCH: u32 = 1539;
+    pub const GETOPT_LONG_ONLY: u32 = 1540;
+    // glob/globfree + regcomp/regexec/regfree/
+    // regerror past getopt_long_only so no existing
+    // index moves: none of the six had a symbol
+    // alias and all answered ENOSYS. glob walks the
+    // guest sandbox/system view component by
+    // component over guest_fnmatch (BSD glob_t:
+    // gl_pathc 0, gl_matchc 8, gl_offs 16, gl_flags
+    // 24, gl_pathv 32, gl_errfunc 40; BSD flag
+    // values, GLOB_NOMATCH -3). BRACE, TILDE (~ and
+    // ~/ via guest HOME), MARK, DOOFFS, APPEND,
+    // NOCHECK, NOMAGIC, NOSORT, NOESCAPE and QUOTE
+    // are honoured; a leading dot needs a literal
+    // dot. Limits: errfunc is never invoked (the
+    // bridge cannot call back into the guest here;
+    // GLOB_ERR answers GLOB_ABORTED on an unreadable
+    // directory instead), ALTDIRFUNC callbacks are
+    // ignored in favour of the sandbox, and ~user
+    // is left literal. The regex family is a
+    // backtracking engine over BRE and ERE with
+    // groups, alternation, intervals, classes,
+    // backreferences and REG_ICASE/NOSUB/NEWLINE/
+    // NOSPEC/PEND plus REG_NOTBOL/NOTEOL/STARTEND;
+    // compiled state is keyed by the guest regex_t
+    // address (re_magic 0, re_nsub 8). Leftmost
+    // match wins and the longest overall match at
+    // that start is kept; submatch disambiguation
+    // is greedy order, not full POSIX longest-
+    // submatch rules, and a step budget bounds
+    // pathological patterns.
+    pub const GLOB: u32 = 1541;
+    pub const GLOBFREE: u32 = 1542;
+    pub const REGCOMP: u32 = 1543;
+    pub const REGEXEC: u32 = 1544;
+    pub const REGFREE: u32 = 1545;
+    pub const REGERROR: u32 = 1546;
+    // scandir/alphasort past regerror so no existing
+    // index moves: neither had a symbol alias and
+    // both answered ENOSYS. scandir reads the guest
+    // sandbox/system view like opendir (dot entries
+    // included, BSD dirent layout d_name at 21),
+    // heap-allocates each dirent plus the pointer
+    // vector so the guest frees them with free(),
+    // and honours select/compar guest callbacks via
+    // call_guest_fn with no state borrow held (the
+    // qsort mechanism; a compar of alphasort's own
+    // stub re-enters here). alphasort byte-compares
+    // the d_name of two struct dirent ** in the
+    // fixed C locale. Limits: NULL namelist still
+    // scans and answers the count but leaks the
+    // blocks (no vector is handed back), and a
+    // failing callback propagates as a bridge error
+    // like qsort, not a -1 return.
+    pub const SCANDIR: u32 = 1547;
+    pub const ALPHASORT: u32 = 1548;
+    // wordexp/wordfree past alphasort so no existing
+    // index moves: neither had a symbol alias and both
+    // answered ENOSYS (registry symbols only).
+    // wordexp does tilde (~/HOME, ~user literal: no
+    // passwd model), parameter expansion ($VAR,
+    // ${VAR} with -/:-/=/:=/?/:?/+/:+ and ${#VAR},
+    // $$/$?/$#/$0..$9/$*/$@/$-/$!), integer
+    // arithmetic $(( )), single/double quotes and
+    // backslash, IFS field splitting of unquoted
+    // expansions, and pathname expansion over the
+    // guest sandbox/system view (no match stays
+    // literal, POSIX). WRDE_DOOFFS/APPEND/REUSE/
+    // UNDEF honoured; allocations tracked in
+    // glob_allocs keyed by the wordexp_t address.
+    // Limits: there is no shell in the bridge, so
+    // command substitution ($( ) and backquotes)
+    // always answers WRDE_CMDSUB, with or without
+    // WRDE_NOCMD, instead of faking output;
+    // ${VAR#pat}-style pattern removal and
+    // ${VAR/pat/rep} answer WRDE_SYNTAX; on error
+    // the wordexp_t is left untouched (POSIX leaves
+    // it unspecified). gai_strerror was already
+    // wired at 1053 with a handler covering every
+    // EAI code getaddrinfo/getnameinfo return here.
+    pub const WORDEXP: u32 = 1549;
+    pub const WORDFREE: u32 = 1550;
+    // ftw/nftw past wordfree so no existing index
+    // moves: neither had a symbol alias and both
+    // answered ENOSYS (registry symbols only). The
+    // walk runs over the guest sandbox/system view
+    // (each guest path resolved like stat/lstat),
+    // Darwin typeflags FTW_F 0, FTW_D 1, FTW_DNR 2,
+    // FTW_NS 3, FTW_SL 4, FTW_DP 5, FTW_SLN 6 and
+    // flags FTW_PHYS 0x01, FTW_MOUNT 0x02,
+    // FTW_DEPTH 0x04, FTW_CHDIR 0x08; struct FTW is
+    // {int base, int level}, the stat buffer is the
+    // same 144-byte layout stat fills, and the guest
+    // callback runs via call_guest_fn with no state
+    // borrow held (the qsort/scandir mechanism), a
+    // nonzero callback return stopping the walk and
+    // becoming the result. Limits: the tree is
+    // snapshotted before the first callback, so
+    // callback mutations do not affect the walk;
+    // FTW_CHDIR is accepted but the bridge cwd model
+    // does not move (paths stay as constructed);
+    // nopenfd holds no fd per level here (transient
+    // read_dir only), so any positive value is
+    // accepted; ancestor cycles report FTW_DNR
+    // instead of descending, depth caps at 512 and
+    // the snapshot at 1,000,000 visits (ENOMEM); a
+    // failing callback propagates as a bridge error
+    // like qsort, not a -1 return.
+    pub const FTW: u32 = 1551;
+    pub const NFTW: u32 = 1552;
+    // gethostbyname/getservbyname family past nftw
+    // so no existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only; _endhostent is not in the
+    // registry and stays unwired). Same resolver
+    // model as getaddrinfo/getnameinfo, no fake DNS
+    // daemon: the modelled /etc/hosts table
+    // (localhost, broadcasthost, ip6 localhost)
+    // answers first, numeric literals answer
+    // directly, other names go to the host resolver
+    // through guest_sockets::resolve, and reverse
+    // lookups answer localhost/broadcasthost or the
+    // numeric string, never an invented name.
+    // Services are the getaddrinfo service table
+    // with real tcp/udp variants and aliases;
+    // s_port is network byte order. Results live in
+    // one static hostent/servent buffer each,
+    // overwritten by the next call like libSystem;
+    // gethostent/getservent iterate the modelled
+    // tables, sethostent/setservent rewind,
+    // endservent closes (the next getservent
+    // reopens from the top). Failures set the
+    // _h_errno data slot (HOST_NOT_FOUND 1,
+    // TRY_AGAIN 2, NO_RECOVERY 3, NO_DATA 4,
+    // NETDB_INTERNAL -1) and hstrerror names them.
+    // Limits: no NIS/LDAP/mDNS search domains, the
+    // stayopen argument holds no file open, and a
+    // name the host resolver answers with both
+    // families still returns only the requested
+    // family (gethostbyname is IPv4-only, as on
+    // Darwin).
+    pub const GETHOSTBYNAME: u32 = 1553;
+    pub const GETHOSTBYNAME2: u32 = 1554;
+    pub const GETHOSTBYADDR: u32 = 1555;
+    pub const GETHOSTENT: u32 = 1556;
+    pub const SETHOSTENT: u32 = 1557;
+    pub const GETSERVBYNAME: u32 = 1558;
+    pub const GETSERVBYPORT: u32 = 1559;
+    pub const GETSERVENT: u32 = 1560;
+    pub const SETSERVENT: u32 = 1561;
+    pub const ENDSERVENT: u32 = 1562;
+    pub const HSTRERROR: u32 = 1563;
+    // getproto/getnet family past hstrerror so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). Modelled /etc/protocols and
+    // /etc/networks tables in the same style as
+    // the hosts/services tables above: real
+    // protocol numbers with their uppercase
+    // aliases, and the BSD short-form network
+    // numbers (loopback 127, link-local 169.254)
+    // as inet_network folds them, so n_net is
+    // the host-order network number and
+    // getnetbyaddr takes that same number with
+    // AF_INET (the only n_addrtype modelled).
+    // Results live in one static protoent/netent
+    // buffer each, overwritten by the next call
+    // like libSystem; getprotoent/getnetent
+    // iterate the modelled tables,
+    // setprotoent/setnetent rewind,
+    // endprotoent/endnetent close (the next
+    // get*ent reopens from the top). Unknown
+    // name/number/network answers NULL; h_errno
+    // is not set, as for services. Limits: the
+    // tables are the common entries, not the
+    // full files, and the stayopen argument
+    // holds no file open.
+    pub const GETPROTOBYNAME: u32 = 1564;
+    pub const GETPROTOBYNUMBER: u32 = 1565;
+    pub const GETPROTOENT: u32 = 1566;
+    pub const SETPROTOENT: u32 = 1567;
+    pub const ENDPROTOENT: u32 = 1568;
+    pub const GETNETBYNAME: u32 = 1569;
+    pub const GETNETBYADDR: u32 = 1570;
+    pub const GETNETENT: u32 = 1571;
+    pub const SETNETENT: u32 = 1572;
+    pub const ENDNETENT: u32 = 1573;
+    // netgrent family past endnetent so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). There is no netgroup
+    // database on device (no /etc/netgroup, no
+    // NIS/LDAP directory), so the honest model
+    // is an empty one, matching BSD/Darwin
+    // behaviour for a group that does not
+    // exist: setnetgrent fails (-1, ENOENT;
+    // EINVAL for NULL), getnetgrent answers 0
+    // (end of entries) and NULLs any non-NULL
+    // host/user/domain out-pointers, innetgr
+    // answers 0 (not a member; NULL host, user
+    // or domain are wildcards but match
+    // nothing in an empty database), and
+    // endnetgrent is a no-op. Limit: a guest
+    // that ships its own netgroup data gets
+    // no entries back; nothing is invented.
+    pub const GETNETGRENT: u32 = 1574;
+    pub const SETNETGRENT: u32 = 1575;
+    pub const ENDNETGRENT: u32 = 1576;
+    pub const INNETGR: u32 = 1577;
+    // gethostuuid past innetgr so no existing
+    // index moves: it had no symbol alias and
+    // answered ENOSYS (registry symbol and the
+    // darwin-kernel syscall table only). There
+    // is no per-install device identity source
+    // in the bridge (no Android ID, no hardware
+    // serial), so the UUID is deterministic:
+    // an FNV-1a name hash (version-5 shape, the
+    // identifierForVendor style) over the
+    // modelled host identity gethostname,
+    // uname and gethostid already publish
+    // (hostname iphone plus host_id). It is
+    // stable across calls and runs, and the
+    // same on every install of this guest host;
+    // that limit is stated, nothing per-device
+    // is invented. The UUID is always available
+    // at once, so the wait timeout never
+    // expires and never sleeps: a NULL wait
+    // (wait indefinitely on Darwin) and a zero
+    // wait (poll) both succeed immediately. A
+    // non-NULL wait is validated as Darwin
+    // does: unreadable is EFAULT, a negative
+    // tv_sec/tv_nsec or tv_nsec >= 1e9 is
+    // EINVAL. A NULL or unwritable id buffer
+    // is EFAULT. Success returns 0, failure
+    // -1 with errno set.
+    pub const GETHOSTUUID: u32 = 1578;
+    // mkfifo/mknod family past gethostuuid so
+    // no existing index moves: none had a
+    // symbol alias and all answered ENOSYS
+    // (registry symbols only), while mkdir
+    // already creates real sandbox entries.
+    // mkfifo creates a real FIFO in the guest
+    // sandbox at the modelled path (host
+    // mkfifo, permission bits from mode; the
+    // guest has no umask model, so the host
+    // process mask applies on top, the same
+    // limit mkdir states). mknod with S_IFIFO
+    // is mkfifo, with S_IFREG or no type bits
+    // a regular file created exclusively,
+    // with S_IFCHR/S_IFBLK EPERM (device
+    // nodes need the superuser, guest uid 501
+    // is not), and with S_IFDIR/S_IFLNK/
+    // S_IFSOCK or unknown type bits EINVAL,
+    // as Darwin answers. The *at forms take a
+    // dirfd through the same at_guest_path
+    // rule as mkdirat. Existing path EEXIST,
+    // missing parent ENOENT, system image
+    // EROFS, NULL path EFAULT, empty ENOENT.
+    pub const MKFIFO: u32 = 1579;
+    pub const MKFIFOAT: u32 = 1580;
+    pub const MKNOD: u32 = 1581;
+    pub const MKNODAT: u32 = 1582;
+    // umask past mknodat so no existing index
+    // moves: it had no symbol alias and
+    // answered ENOSYS (registry symbol and the
+    // darwin-kernel syscall table only), while
+    // creation handlers stated there was no
+    // umask model. The mask is guest state,
+    // seeded 022 (the Darwin process default),
+    // set from the permission bits of the
+    // argument (other bits are dropped, as
+    // Darwin keeps only 0777), and the previous
+    // mask is returned; umask never fails.
+    // Limit: the creation handlers do not yet
+    // apply the guest mask (open/mkdir ignore
+    // the mode argument, mkfifo passes its
+    // permission bits to the host, whose own
+    // process mask applies on top), so the
+    // mask is tracked and reported exactly but
+    // does not yet narrow created modes.
+    pub const UMASK: u32 = 1583;
+    // usershell family past umask so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). The modelled /etc/shells
+    // holds the one shell this guest publishes
+    // everywhere else, /bin/sh (the SHELL
+    // environment and the passwd shell for uid
+    // 501); no other shell exists in the guest
+    // system image, so none is invented.
+    // getusershell returns each entry once in
+    // a static buffer, then NULL;
+    // setusershell rewinds, endusershell
+    // closes (the next getusershell reopens
+    // from the top, as for the netdb
+    // iterations). Limit: a guest expecting
+    // the full Darwin /etc/shells list sees
+    // only the shell that can actually run.
+    pub const GETUSERSHELL: u32 = 1584;
+    pub const SETUSERSHELL: u32 = 1585;
+    pub const ENDUSERSHELL: u32 = 1586;
+    // Non-reentrant passwd/group family past
+    // endusershell so no existing index moves:
+    // none had a symbol alias and all answered
+    // ENOSYS (registry symbols only; the _r
+    // forms are wired at 924-927). The modelled
+    // databases hold exactly the identity this
+    // guest publishes everywhere else: user
+    // mobile (uid 501, gid 20, the container
+    // home and /bin/sh the _r form reports)
+    // and group staff (gid 20, member mobile).
+    // No other user or group exists in the
+    // guest, so none is invented: an unknown
+    // name or id answers NULL with errno
+    // ENOENT, a NULL name NULL with EFAULT.
+    // Results live in one static passwd/group
+    // buffer each, overwritten by the next
+    // call like libSystem, and the getpwent/
+    // getgrent iterations share those buffers,
+    // returning the one entry once then NULL;
+    // setpwent/setpassent/setgrent rewind,
+    // endpwent/endgrent close (the next get
+    // reopens from the top, as for the netdb
+    // iterations). pw_passwd/gr_passwd are
+    // "*" (the Darwin shadow marker, no hash
+    // exists here) and pw_class is empty.
+    // Limit: supplementary gids 12/61 in the
+    // identity set have no group-database
+    // entry in this model, so getgrgid for
+    // them answers NULL/ENOENT even though
+    // getgroups lists them.
+    pub const GETPWNAM: u32 = 1587;
+    pub const GETPWUID: u32 = 1588;
+    pub const GETGRNAM: u32 = 1589;
+    pub const GETGRGID: u32 = 1590;
+    pub const GETPWENT: u32 = 1591;
+    pub const SETPWENT: u32 = 1592;
+    pub const ENDPWENT: u32 = 1593;
+    pub const GETGRENT: u32 = 1594;
+    pub const SETGRENT: u32 = 1595;
+    pub const ENDGRENT: u32 = 1596;
+    pub const SETPASSENT: u32 = 1597;
+    // asctime/ctime family past setpassent so
+    // no existing index moves: none had a
+    // symbol alias and all answered ENOSYS
+    // (registry symbols only), while gmtime,
+    // localtime, mktime and strftime are wired
+    // at 897-900. The format is the C-locale
+    // Darwin one, "Thu Jan  1 00:00:00 1970\n"
+    // (day space-padded, trailing newline);
+    // there is no locale model, so the English
+    // abbreviations strftime already publishes
+    // are the only ones. ctime is
+    // asctime(localtime(t)) and inherits the
+    // localtime model: the guest zone is UTC
+    // (fill_tm, tzset a no-op), so ctime and
+    // gmtime agree. asctime/ctime share one
+    // static buffer, overwritten by the next
+    // call like libSystem; the _r forms write
+    // the caller's buffer, which Darwin
+    // requires to hold at least 26 bytes. A
+    // NULL tm, time_t or buffer answers NULL
+    // with EFAULT, an out-of-range tm field
+    // (sec past 60, mon past 11, wday past 6
+    // and the like) NULL with EINVAL instead
+    // of the C standard's undefined result,
+    // and a year that cannot fit the 26-byte
+    // _r contract NULL with EOVERFLOW; the
+    // static buffer is larger, so asctime and
+    // ctime still print such years in full.
+    pub const ASCTIME: u32 = 1598;
+    pub const ASCTIME_R: u32 = 1599;
+    pub const CTIME: u32 = 1600;
+    pub const CTIME_R: u32 = 1601;
+    // cf* termios struct family past ctime_r so
+    // no existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only), while tcgetattr/tcsetattr
+    // are wired at 1294-1295 over the no-terminal
+    // model (open fd ENOTTY, buffer untouched).
+    // These six never touch an fd: they read and
+    // write the caller's own struct termios in
+    // guest memory (Darwin layout, 72 bytes:
+    // four 8-byte tcflag_t, c_cc[20] at 32,
+    // 8-byte c_ispeed at 56, c_ospeed at 64), so
+    // they are exact without inventing a tty.
+    // Speeds are the Darwin B* values (the baud
+    // rate itself); a speed outside that table is
+    // EINVAL with the struct untouched, as POSIX
+    // allows, instead of storing a rate no Darwin
+    // terminal accepts. cfsetispeed with speed 0
+    // copies c_ospeed (the BSD rule: input speed
+    // 0 means same as output); cfsetospeed and
+    // cfsetspeed store 0 as B0. cfmakeraw applies
+    // the Darwin raw-mode flag clearing and sets
+    // c_cc[VMIN]=1, c_cc[VTIME]=0, leaving the
+    // speeds and every other c_cc byte alone. A
+    // NULL or unreadable struct is EFAULT
+    // (getters answer 0, setters -1, cfmakeraw
+    // writes nothing). Limit: a raw termios built
+    // here still cannot be applied, tcsetattr
+    // keeps answering ENOTTY; nothing pretends a
+    // terminal exists.
+    pub const CFGETISPEED: u32 = 1602;
+    pub const CFGETOSPEED: u32 = 1603;
+    pub const CFSETISPEED: u32 = 1604;
+    pub const CFSETOSPEED: u32 = 1605;
+    pub const CFSETSPEED: u32 = 1606;
+    pub const CFMAKERAW: u32 = 1607;
+    pub const LAST: u32 = 1607;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2445,6 +2965,96 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_memccpy" => f::MEMCCPY,
         "_stpncpy" => f::STPNCPY,
         "_strsep" => f::STRSEP,
+        "_mblen" => f::MBLEN,
+        "_mbtowc" => f::MBTOWC,
+        "_wctomb" => f::WCTOMB,
+        "_mbrlen" => f::MBRLEN,
+        "_mbsinit" => f::MBSINIT,
+        "_btowc" => f::BTOWC,
+        "_wctob" => f::WCTOB,
+        "_explicit_bzero" => f::EXPLICIT_BZERO,
+        "_timingsafe_bcmp" => f::TIMINGSAFE_BCMP,
+        "_timingsafe_memcmp" => f::TIMINGSAFE_MEMCMP,
+        "_reallocarray" => f::REALLOCARRAY,
+        "_recallocarray" => f::RECALLOCARRAY,
+        "_freezero" => f::FREEZERO,
+        "_rand" => f::RAND_FN,
+        "_srand" => f::SRAND,
+        "_getopt" => f::GETOPT,
+        "_getopt_long" => f::GETOPT_LONG,
+        "_strcoll" => f::STRCOLL,
+        "_strxfrm" => f::STRXFRM,
+        "_wcscoll" => f::WCSCOLL,
+        "_wcsxfrm" => f::WCSXFRM,
+        "_fnmatch" => f::FNMATCH,
+        "_getopt_long_only" => f::GETOPT_LONG_ONLY,
+        "_glob" => f::GLOB,
+        "_globfree" => f::GLOBFREE,
+        "_regcomp" => f::REGCOMP,
+        "_regexec" => f::REGEXEC,
+        "_regfree" => f::REGFREE,
+        "_regerror" => f::REGERROR,
+        "_scandir" => f::SCANDIR,
+        "_alphasort" => f::ALPHASORT,
+        "_wordexp" => f::WORDEXP,
+        "_wordfree" => f::WORDFREE,
+        "_ftw" => f::FTW,
+        "_nftw" => f::NFTW,
+        "_gethostbyname" => f::GETHOSTBYNAME,
+        "_gethostbyname2" => f::GETHOSTBYNAME2,
+        "_gethostbyaddr" => f::GETHOSTBYADDR,
+        "_gethostent" => f::GETHOSTENT,
+        "_sethostent" => f::SETHOSTENT,
+        "_getservbyname" => f::GETSERVBYNAME,
+        "_getservbyport" => f::GETSERVBYPORT,
+        "_getservent" => f::GETSERVENT,
+        "_setservent" => f::SETSERVENT,
+        "_endservent" => f::ENDSERVENT,
+        "_hstrerror" => f::HSTRERROR,
+        "_getprotobyname" => f::GETPROTOBYNAME,
+        "_getprotobynumber" => f::GETPROTOBYNUMBER,
+        "_getprotoent" => f::GETPROTOENT,
+        "_setprotoent" => f::SETPROTOENT,
+        "_endprotoent" => f::ENDPROTOENT,
+        "_getnetbyname" => f::GETNETBYNAME,
+        "_getnetbyaddr" => f::GETNETBYADDR,
+        "_getnetent" => f::GETNETENT,
+        "_setnetent" => f::SETNETENT,
+        "_endnetent" => f::ENDNETENT,
+        "_getnetgrent" => f::GETNETGRENT,
+        "_setnetgrent" => f::SETNETGRENT,
+        "_endnetgrent" => f::ENDNETGRENT,
+        "_innetgr" => f::INNETGR,
+        "_gethostuuid" => f::GETHOSTUUID,
+        "_mkfifo" => f::MKFIFO,
+        "_mkfifoat" => f::MKFIFOAT,
+        "_mknod" => f::MKNOD,
+        "_mknodat" => f::MKNODAT,
+        "_umask" => f::UMASK,
+        "_getusershell" => f::GETUSERSHELL,
+        "_setusershell" => f::SETUSERSHELL,
+        "_endusershell" => f::ENDUSERSHELL,
+        "_getpwnam" => f::GETPWNAM,
+        "_getpwuid" => f::GETPWUID,
+        "_getgrnam" => f::GETGRNAM,
+        "_getgrgid" => f::GETGRGID,
+        "_getpwent" => f::GETPWENT,
+        "_setpwent" => f::SETPWENT,
+        "_endpwent" => f::ENDPWENT,
+        "_getgrent" => f::GETGRENT,
+        "_setgrent" => f::SETGRENT,
+        "_endgrent" => f::ENDGRENT,
+        "_setpassent" => f::SETPASSENT,
+        "_asctime" => f::ASCTIME,
+        "_asctime_r" => f::ASCTIME_R,
+        "_ctime" => f::CTIME,
+        "_ctime_r" => f::CTIME_R,
+        "_cfgetispeed" => f::CFGETISPEED,
+        "_cfgetospeed" => f::CFGETOSPEED,
+        "_cfsetispeed" => f::CFSETISPEED,
+        "_cfsetospeed" => f::CFSETOSPEED,
+        "_cfsetspeed" => f::CFSETSPEED,
+        "_cfmakeraw" => f::CFMAKERAW,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -3836,6 +4446,11 @@ pub struct LibSysState {
     hostname: String,
     domain_name: String,
     host_id: i64,
+    /// Guest file mode creation mask (umask):
+    /// seeded 022, guest-owned after that; see
+    /// the UMASK index comment for the
+    /// creation-mode limit.
+    umask_value: u32,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -3915,6 +4530,69 @@ pub struct LibSysState {
     rand48_c: u64,
     /// seed48's static old-seed return buffer.
     rand48_seed_buf: u64,
+    /// rand/srand modelled state: its own 48-bit
+    /// LCG X (POSIX rand48 constants), seeded
+    /// (1<<16)|0x330E until srand moves it, kept
+    /// apart from the rand48 family's state.
+    rand_x48: u64,
+    /// getopt globals and scan state: optind
+    /// starts at 1, opterr at 1, getopt_next is
+    /// the next cluster character inside the
+    /// current argv element (0 between elements).
+    /// The *_slot fields are the stable guest
+    /// addresses of the data symbols, 0 until
+    /// first resolved, synced in/out per call.
+    optind: i32,
+    optopt: i32,
+    opterr: i32,
+    optreset: i32,
+    optarg: u64,
+    getopt_next: u64,
+    optind_slot: u64,
+    optopt_slot: u64,
+    opterr_slot: u64,
+    optreset_slot: u64,
+    optarg_slot: u64,
+    /// netdb static result buffers (hostent 32
+    /// bytes, servent 32 bytes, protoent 24
+    /// bytes, netent 24 bytes), allocated once
+    /// and overwritten per call; iteration
+    /// cursors into the modelled hosts/services/
+    /// protocols/networks tables; the _h_errno
+    /// data slot, 0 until first resolved or set.
+    netdb_hostent: u64,
+    netdb_servent: u64,
+    netdb_protoent: u64,
+    netdb_netent: u64,
+    hostent_cursor: usize,
+    servent_cursor: usize,
+    protoent_cursor: usize,
+    netent_cursor: usize,
+    /// getusershell iteration cursor into the
+    /// modelled /etc/shells and its static
+    /// result buffer, allocated once; 0 until
+    /// first use.
+    usershell_cursor: usize,
+    usershell_addr: u64,
+    /// getpwent/getgrent iteration cursors and
+    /// the static passwd/group result buffers,
+    /// allocated once; 0 until first use.
+    pwent_cursor: usize,
+    grent_cursor: usize,
+    passwd_addr: u64,
+    group_addr: u64,
+    /// asctime/ctime static result buffer,
+    /// allocated once; 0 until first use.
+    asctime_addr: u64,
+    h_errno_slot: u64,
+    /// glob(3) allocations by guest glob_t address:
+    /// (pathv vector, string blocks, gl_offs), so
+    /// APPEND and globfree free exactly what glob
+    /// allocated.
+    glob_allocs: HashMap<u64, (u64, Vec<u64>, u64)>,
+    /// regcomp(3) compiled patterns by guest
+    /// regex_t address; regfree drops the entry.
+    regex_compiled: HashMap<u64, CompiledRegex>,
     /// Guest scheduling policy/priority (sched_*):
     /// SCHED_OTHER (1) at the normal user priority
     /// 31 until setscheduler/setparam move them.
@@ -4178,6 +4856,7 @@ impl LibSysState {
                 }
                 ((hash & 0x7fff_ffff) as i64).max(1)
             },
+            umask_value: 0o022,
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -4238,6 +4917,36 @@ impl LibSysState {
             rand48_a: 0x5deece66d,
             rand48_c: 0xb,
             rand48_seed_buf: 0,
+            rand_x48: (1 << 16) | 0x330e,
+            optind: 1,
+            optopt: 0,
+            opterr: 1,
+            optreset: 0,
+            optarg: 0,
+            getopt_next: 0,
+            optind_slot: 0,
+            optopt_slot: 0,
+            opterr_slot: 0,
+            optreset_slot: 0,
+            optarg_slot: 0,
+            netdb_hostent: 0,
+            netdb_servent: 0,
+            netdb_protoent: 0,
+            netdb_netent: 0,
+            hostent_cursor: 0,
+            servent_cursor: 0,
+            protoent_cursor: 0,
+            netent_cursor: 0,
+            usershell_cursor: 0,
+            usershell_addr: 0,
+            pwent_cursor: 0,
+            grent_cursor: 0,
+            passwd_addr: 0,
+            group_addr: 0,
+            asctime_addr: 0,
+            h_errno_slot: 0,
+            glob_allocs: HashMap::new(),
+            regex_compiled: HashMap::new(),
             sched_policy: 1,
             sched_priority: 31,
             pthread_concurrency: 0,
@@ -4966,6 +5675,54 @@ impl LibSysState {
         self.environ_slot
     }
 
+    /// Allocate the getopt global slots once and
+    /// publish the current values into them.
+    fn ensure_getopt_slots(&mut self, core: &mut BridgeCore) {
+        if self.optind_slot == 0 {
+            self.optind_slot = core.data_alloc(4, 4);
+            self.optopt_slot = core.data_alloc(4, 4);
+            self.opterr_slot = core.data_alloc(4, 4);
+            self.optreset_slot = core.data_alloc(4, 4);
+            self.optarg_slot = core.data_alloc(8, 8);
+            self.getopt_sync_out(core);
+        }
+    }
+
+    fn getopt_sync_out(&mut self, core: &mut BridgeCore) {
+        if self.optind_slot != 0 {
+            put_bytes(core, self.optind_slot, &self.optind.to_le_bytes());
+            put_bytes(core, self.optopt_slot, &self.optopt.to_le_bytes());
+            put_bytes(core, self.opterr_slot, &self.opterr.to_le_bytes());
+            put_bytes(
+                core,
+                self.optreset_slot,
+                &self.optreset.to_le_bytes(),
+            );
+            core.write_u64(self.optarg_slot, self.optarg);
+        }
+    }
+
+    /// Pick up guest writes to the getopt globals
+    /// (optind=1 / optreset=1 resets, opterr=0
+    /// silences) before a scan step.
+    fn getopt_sync_in(&mut self, core: &BridgeCore) {
+        if self.optind_slot != 0 {
+            let read_i32 = |addr: u64| -> i32 {
+                let b = guest_bytes(core, addr, 4);
+                if b.len() == 4 {
+                    i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                } else {
+                    0
+                }
+            };
+            self.optind = read_i32(self.optind_slot);
+            self.optopt = read_i32(self.optopt_slot);
+            self.opterr = read_i32(self.opterr_slot);
+            self.optreset = read_i32(self.optreset_slot);
+            self.optarg = core.read_u64(self.optarg_slot).unwrap_or(0);
+        }
+    }
+
     /// Host-side read of one guest environment variable:
     /// the value `getenv` would return, or `None` when
     /// unset.
@@ -5435,6 +6192,7 @@ const EPERM: i32 = 1;
 const ESRCH: i32 = 3;
 const ECHILD: i32 = 10;
 const ENOSPC: i32 = 28;
+const EILSEQ: i32 = 92;
 
 
 /// Strict dotted-decimal IPv4 for inet_pton: four
@@ -5675,6 +6433,2116 @@ fn find_subslice(haystack: &[u8], needle: &[u8], fold_case: bool) -> Option<usiz
         .find(|&i| haystack[i..i + needle.len()].iter().zip(needle).all(|(&a, &b)| eq(a, b)))
 }
 
+
+/// Guest wide string as 32-bit wchar_t values,
+/// terminator excluded. NULL or unreadable reads
+/// as empty, the bridge string limit.
+fn read_wide_string(core: &BridgeCore, addr: u64) -> Vec<i32> {
+    let mut out = Vec::new();
+    if addr == 0 {
+        return out;
+    }
+    while out.len() < (1 << 20) {
+        let b = guest_bytes(core, addr + 4 * out.len() as u64, 4);
+        if b.len() < 4 {
+            break;
+        }
+        let wc = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        if wc == 0 {
+            break;
+        }
+        out.push(wc);
+    }
+    out
+}
+
+enum FnTok {
+    Lit(u8),
+    Any,
+    Star,
+    Class {
+        negated: bool,
+        ranges: Vec<(u8, u8)>,
+        classes: Vec<&'static [u8]>,
+    },
+}
+
+fn fnmatch_posix_class(name: &[u8]) -> Option<&'static [u8]> {
+    Some(match name {
+        b"alnum" => b"alnum",
+        b"alpha" => b"alpha",
+        b"blank" => b"blank",
+        b"cntrl" => b"cntrl",
+        b"digit" => b"digit",
+        b"graph" => b"graph",
+        b"lower" => b"lower",
+        b"print" => b"print",
+        b"punct" => b"punct",
+        b"space" => b"space",
+        b"upper" => b"upper",
+        b"xdigit" => b"xdigit",
+        _ => return None,
+    })
+}
+
+fn fnmatch_class_has(class: &[u8], c: u8) -> bool {
+    // ASCII, the C-locale classes.
+    match class {
+        b"alnum" => c.is_ascii_alphanumeric(),
+        b"alpha" => c.is_ascii_alphabetic(),
+        b"blank" => c == b' ' || c == b'\t',
+        b"cntrl" => c.is_ascii_control(),
+        b"digit" => c.is_ascii_digit(),
+        b"graph" => c.is_ascii_graphic(),
+        b"lower" => c.is_ascii_lowercase(),
+        b"print" => (0x20..=0x7e).contains(&c),
+        b"punct" => c.is_ascii_punctuation(),
+        b"space" => c.is_ascii_whitespace(),
+        b"upper" => c.is_ascii_uppercase(),
+        b"xdigit" => c.is_ascii_hexdigit(),
+        _ => false,
+    }
+}
+
+/// fnmatch(3) over raw bytes: *, ?, bracket
+/// classes (ranges, !/^ negation, [:class:]),
+/// backslash quoting unless FNM_NOESCAPE.
+/// FNM_PATHNAME keeps wildcards off '/', FNM_PERIOD
+/// keeps them off a leading '.' (at the start, or
+/// after '/' under FNM_PATHNAME), FNM_CASEFOLD
+/// folds ASCII, FNM_LEADING_DIR accepts a match
+/// ending at a '/'. Dynamic programming, so star
+/// backtracking stays polynomial.
+fn guest_fnmatch(pattern: &[u8], text: &[u8], flags: i32) -> bool {
+    if guest_fnmatch_full(pattern, text, flags) {
+        return true;
+    }
+    // FNM_LEADING_DIR: a match ending at a '/'.
+    flags & 0x08 != 0
+        && (0..text.len()).any(|k| {
+            text[k] == b'/'
+                && guest_fnmatch_full(pattern, &text[..k], flags)
+        })
+}
+
+fn guest_fnmatch_full(pattern: &[u8], text: &[u8], flags: i32) -> bool {
+    const PATHNAME: i32 = 0x01;
+    const NOESCAPE: i32 = 0x02;
+    const PERIOD: i32 = 0x04;
+    const LEADING_DIR: i32 = 0x08;
+    const CASEFOLD: i32 = 0x10;
+    let noescape = flags & NOESCAPE != 0;
+    let mut toks: Vec<FnTok> = Vec::new();
+    let mut i = 0usize;
+    while i < pattern.len() {
+        match pattern[i] {
+            b'*' => {
+                if !matches!(toks.last(), Some(FnTok::Star)) {
+                    toks.push(FnTok::Star);
+                }
+                i += 1;
+            }
+            b'?' => {
+                toks.push(FnTok::Any);
+                i += 1;
+            }
+            b'\\' if !noescape && i + 1 < pattern.len() => {
+                toks.push(FnTok::Lit(pattern[i + 1]));
+                i += 2;
+            }
+            b'[' => {
+                let mut j = i + 1;
+                let negated = j < pattern.len()
+                    && (pattern[j] == b'!' || pattern[j] == b'^');
+                if negated {
+                    j += 1;
+                }
+                let content_start = j;
+                if j < pattern.len() && pattern[j] == b']' {
+                    j += 1;
+                }
+                while j < pattern.len() && pattern[j] != b']' {
+                    // A [:class:] form may contain ']'
+                    // only as its closing ":]".
+                    if pattern[j] == b'['
+                        && pattern.get(j + 1) == Some(&b':')
+                    {
+                        if let Some(end) = pattern[j + 2..]
+                            .windows(2)
+                            .position(|w| w == b":]")
+                        {
+                            j += 2 + end + 2;
+                            continue;
+                        }
+                    }
+                    j += 1;
+                }
+                if j >= pattern.len() {
+                    // Unterminated: '[' is literal.
+                    toks.push(FnTok::Lit(b'['));
+                    i += 1;
+                    continue;
+                }
+                let content = &pattern[content_start..j];
+                let mut ranges: Vec<(u8, u8)> = Vec::new();
+                let mut classes: Vec<&'static [u8]> = Vec::new();
+                let mut k = 0usize;
+                let mut read_char = |k: &mut usize| -> u8 {
+                    let mut c = content[*k];
+                    *k += 1;
+                    if c == b'\\' && !noescape && *k < content.len() {
+                        c = content[*k];
+                        *k += 1;
+                    }
+                    c
+                };
+                while k < content.len() {
+                    if content[k] == b'['
+                        && content.get(k + 1) == Some(&b':')
+                    {
+                        if let Some(end) = content[k + 2..]
+                            .windows(2)
+                            .position(|w| w == b":]")
+                        {
+                            if let Some(class) = fnmatch_posix_class(
+                                &content[k + 2..k + 2 + end],
+                            ) {
+                                classes.push(class);
+                                k += 2 + end + 2;
+                                continue;
+                            }
+                        }
+                    }
+                    let lo = read_char(&mut k);
+                    if k + 1 < content.len() && content[k] == b'-' {
+                        k += 1;
+                        let hi = read_char(&mut k);
+                        ranges.push((lo.min(hi), lo.max(hi)));
+                    } else {
+                        ranges.push((lo, lo));
+                    }
+                }
+                toks.push(FnTok::Class { negated, ranges, classes });
+                i = j + 1;
+            }
+            c => {
+                toks.push(FnTok::Lit(c));
+                i += 1;
+            }
+        }
+    }
+    let fold = |c: u8| {
+        if flags & CASEFOLD != 0 {
+            c.to_ascii_lowercase()
+        } else {
+            c
+        }
+    };
+    let wildcard_ok = |pos: usize| -> bool {
+        let c = text[pos];
+        if flags & PATHNAME != 0 && c == b'/' {
+            return false;
+        }
+        if flags & PERIOD != 0
+            && c == b'.'
+            && (pos == 0
+                || (flags & PATHNAME != 0 && text[pos - 1] == b'/'))
+        {
+            return false;
+        }
+        true
+    };
+    let leading_period = |pos: usize| -> bool {
+        text[pos] == b'.'
+            && (pos == 0
+                || (flags & PATHNAME != 0 && text[pos - 1] == b'/'))
+    };
+    let single_ok = |t: usize, tok: &FnTok, pos: usize| -> bool {
+        let c = text[pos];
+        match tok {
+            FnTok::Lit(lit) => {
+                // FNM_PERIOD: a leading '.' matches
+                // only a literal '.' at the start of
+                // a pattern component, so "*.txt"
+                // does not match ".txt" by the star
+                // matching empty.
+                if flags & PERIOD != 0
+                    && leading_period(pos)
+                    && !(t == 0
+                        || matches!(
+                            toks.get(t.wrapping_sub(1)),
+                            Some(FnTok::Lit(b'/'))
+                        ))
+                {
+                    return false;
+                }
+                fold(*lit) == fold(c)
+            }
+            FnTok::Any => wildcard_ok(pos),
+            FnTok::Star => false,
+            FnTok::Class { negated, ranges, classes } => {
+                if !wildcard_ok(pos) {
+                    return false;
+                }
+                let mut inside = ranges
+                    .iter()
+                    .any(|&(lo, hi)| lo <= c && c <= hi)
+                    || classes
+                        .iter()
+                        .any(|class| fnmatch_class_has(class, c));
+                if flags & CASEFOLD != 0 && !inside {
+                    let swapped = if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c.to_ascii_lowercase()
+                    };
+                    inside = ranges
+                        .iter()
+                        .any(|&(lo, hi)| lo <= swapped && swapped <= hi)
+                        || classes.iter().any(|class| {
+                            fnmatch_class_has(class, swapped)
+                        });
+                }
+                inside != *negated
+            }
+        }
+    };
+    // dp[t][pos]: toks[t..] matches text[pos..].
+    let (nt, ns) = (toks.len(), text.len());
+    let mut dp = vec![vec![false; ns + 1]; nt + 1];
+    dp[nt][ns] = true;
+    for t in (0..nt).rev() {
+        for pos in (0..=ns).rev() {
+            dp[t][pos] = match &toks[t] {
+                FnTok::Star => {
+                    dp[t + 1][pos]
+                        || (pos < ns
+                            && wildcard_ok(pos)
+                            && dp[t][pos + 1])
+                }
+                tok => {
+                    pos < ns && single_ok(t, tok, pos) && dp[t + 1][pos + 1]
+                }
+            };
+        }
+    }
+    let _ = LEADING_DIR;
+    dp[0][0]
+}
+
+/// glob(3) brace expansion: {a,b} alternatives,
+/// nestable, a brace group without a top-level
+/// comma stays literal (csh rule), backslash
+/// quotes braces/commas unless NOESCAPE.
+fn glob_brace_expand(pattern: &[u8], noescape: bool) -> Vec<Vec<u8>> {
+    fn expand(pat: &[u8], noescape: bool, out: &mut Vec<Vec<u8>>) {
+        if out.len() >= 1024 {
+            return;
+        }
+        let mut i = 0usize;
+        while i < pat.len() {
+            if pat[i] == b'\\' && !noescape {
+                i += 2;
+                continue;
+            }
+            if pat[i] == b'{' {
+                // Find the matching close and the
+                // top-level commas inside.
+                let mut depth = 0i32;
+                let mut commas: Vec<usize> = Vec::new();
+                let mut j = i;
+                while j < pat.len() {
+                    match pat[j] {
+                        b'\\' if !noescape => j += 1,
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        b',' if depth == 1 => commas.push(j),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if j < pat.len() && !commas.is_empty() {
+                    let mut bounds = vec![i];
+                    bounds.extend(commas.iter().copied());
+                    bounds.push(j);
+                    for w in bounds.windows(2) {
+                        let mut next = pat[..i].to_vec();
+                        next.extend_from_slice(&pat[w[0] + 1..w[1]]);
+                        next.extend_from_slice(&pat[j + 1..]);
+                        expand(&next, noescape, out);
+                    }
+                    return;
+                }
+            }
+            i += 1;
+        }
+        out.push(pat.to_vec());
+    }
+    let mut out = Vec::new();
+    expand(pattern, noescape, &mut out);
+    out
+}
+
+fn glob_component_magic(comp: &[u8], noescape: bool) -> bool {
+    let mut i = 0usize;
+    while i < comp.len() {
+        match comp[i] {
+            b'\\' if !noescape => i += 1,
+            b'*' | b'?' => return true,
+            b'[' => {
+                // A '[' only counts with a closing ']'
+                // holding at least one character.
+                let mut j = i + 1;
+                if j < comp.len() && (comp[j] == b'!' || comp[j] == b'^') {
+                    j += 1;
+                }
+                if j < comp.len() && comp[j] == b']' {
+                    j += 1;
+                }
+                while j < comp.len() && comp[j] != b']' {
+                    j += 1;
+                }
+                if j < comp.len() && j > i + 1 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+fn glob_unescape(comp: &[u8], noescape: bool) -> Vec<u8> {
+    if noescape {
+        return comp.to_vec();
+    }
+    let mut out = Vec::with_capacity(comp.len());
+    let mut i = 0usize;
+    while i < comp.len() {
+        if comp[i] == b'\\' && i + 1 < comp.len() {
+            i += 1;
+        }
+        out.push(comp[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Expand one (brace-free) glob pattern over the
+/// guest filesystem view. Returns (matches,
+/// aborted): aborted is set when GLOB_ERR meets a
+/// directory that exists but cannot be read.
+/// Relative patterns root at the guest root, the
+/// cwd this bridge reports, and results keep the
+/// pattern's form.
+fn glob_expand_one(
+    state: &mut LibSysState,
+    pattern: &[u8],
+    flags: i32,
+) -> (Vec<String>, bool) {
+    const GLOB_ERR: i32 = 0x0004;
+    const GLOB_MARK: i32 = 0x0008;
+    const GLOB_NOSORT: i32 = 0x0020;
+    const GLOB_NOESCAPE: i32 = 0x2000;
+    const GLOB_QUOTE: i32 = 0x0400;
+    let noescape = flags & GLOB_NOESCAPE != 0;
+    let mut pat = pattern.to_vec();
+    // GLOB_TILDE: ~ and ~/ expand to the guest
+    // HOME; ~user has no passwd model and stays
+    // literal.
+    if flags & 0x0800 != 0
+        && pat.first() == Some(&b'~')
+        && (pat.len() == 1 || pat[1] == b'/')
+    {
+        let home = state
+            .env
+            .get("HOME")
+            .cloned()
+            .unwrap_or_else(|| "/".to_string());
+        let mut next = home.trim_end_matches('/').as_bytes().to_vec();
+        if next.is_empty() {
+            next.push(b'/');
+        }
+        next.extend_from_slice(&pat[1..]);
+        pat = next;
+    }
+    let trailing_slash = pat.len() > 1 && pat.last() == Some(&b'/');
+    let absolute = pat.first() == Some(&b'/');
+    let components: Vec<&[u8]> = pat
+        .split(|&c| c == b'/')
+        .filter(|c| !c.is_empty())
+        .collect();
+    if components.is_empty() {
+        // "/" or the empty pattern: the root itself
+        // matches, empty matches nothing.
+        return if absolute {
+            (vec!["/".to_string()], false)
+        } else {
+            (Vec::new(), false)
+        };
+    }
+    let mut current: Vec<String> =
+        vec![if absolute { "/".into() } else { String::new() }];
+    let mut aborted = false;
+    for (ci, comp) in components.iter().enumerate() {
+        let last = ci + 1 == components.len();
+        let mut next: Vec<String> = Vec::new();
+        if glob_component_magic(comp, noescape) {
+            let fn_flags = 0x01 /* FNM_PATHNAME */
+                | 0x04 /* FNM_PERIOD */
+                | if noescape { 0x02 } else { 0 };
+            for cand in &current {
+                let dir = if cand.is_empty() { "/" } else { cand };
+                let host = match state.resolve_path_checked(dir, true) {
+                    Ok((host, _)) => host,
+                    Err(_) => continue,
+                };
+                let read = match std::fs::read_dir(&host) {
+                    Ok(read) => read,
+                    Err(_) => {
+                        if flags & GLOB_ERR != 0
+                            && host.is_dir()
+                        {
+                            aborted = true;
+                        }
+                        continue;
+                    }
+                };
+                let mut names: Vec<String> = read
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|name| {
+                        guest_fnmatch(comp, name.as_bytes(), fn_flags)
+                    })
+                    .collect();
+                if flags & GLOB_NOSORT == 0 {
+                    names.sort();
+                }
+                for name in names {
+                    let shown = if flags & GLOB_QUOTE != 0 {
+                        let mut q = String::new();
+                        for ch in name.chars() {
+                            if "*?[]\\".contains(ch) {
+                                q.push('\\');
+                            }
+                            q.push(ch);
+                        }
+                        q
+                    } else {
+                        name
+                    };
+                    next.push(join_guest(cand, &shown));
+                }
+            }
+        } else {
+            let literal =
+                String::from_utf8_lossy(&glob_unescape(comp, noescape))
+                    .to_string();
+            for cand in &current {
+                let joined = join_guest(cand, &literal);
+                let exists = state
+                    .resolve_path_checked(&joined, false)
+                    .map(|(host, _)| {
+                        std::fs::symlink_metadata(&host).is_ok()
+                    })
+                    .unwrap_or(false);
+                if exists {
+                    next.push(joined);
+                }
+            }
+        }
+        if !last || trailing_slash {
+            next.retain(|cand| {
+                state
+                    .resolve_path_checked(cand, true)
+                    .map(|(host, _)| host.is_dir())
+                    .unwrap_or(false)
+            });
+        }
+        current = next;
+        if current.is_empty() || aborted {
+            break;
+        }
+    }
+    if trailing_slash || flags & GLOB_MARK != 0 {
+        for cand in current.iter_mut() {
+            let is_dir = state
+                .resolve_path_checked(cand, true)
+                .map(|(host, _)| host.is_dir())
+                .unwrap_or(false);
+            if is_dir && !cand.ends_with('/') {
+                cand.push('/');
+            }
+        }
+    }
+    if flags & GLOB_NOSORT == 0 {
+        current.sort();
+    }
+    (current, aborted)
+}
+
+fn join_guest(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+// --- wordexp/wordfree ---
+
+const WRDE_NOSPACE: i32 = 1;
+const WRDE_BADCHAR: i32 = 2;
+const WRDE_BADVAL: i32 = 3;
+const WRDE_CMDSUB: i32 = 4;
+const WRDE_SYNTAX: i32 = 5;
+const WRDE_DOOFFS: i32 = 0x01;
+const WRDE_APPEND: i32 = 0x02;
+const WRDE_NOCMD: i32 = 0x04;
+const WRDE_REUSE: i32 = 0x08;
+const WRDE_SHOWERR: i32 = 0x10;
+const WRDE_UNDEF: i32 = 0x20;
+
+/// One wordexp field under construction: bytes with
+/// a per-byte flag for pathname-expansion magic.
+/// Only unquoted literal text carries active magic;
+/// quoted text and expansion results never glob.
+type WordField = Vec<(u8, bool)>;
+
+struct WordExpander<'a> {
+    state: &'a mut LibSysState,
+    flags: i32,
+    ifs: Vec<u8>,
+    fields: Vec<WordField>,
+    current: Option<WordField>,
+}
+
+impl WordExpander<'_> {
+    fn push_byte(&mut self, b: u8, magic: bool) {
+        self.current
+            .get_or_insert_with(Vec::new)
+            .push((b, magic));
+    }
+
+    fn end_field(&mut self) {
+        if let Some(field) = self.current.take() {
+            self.fields.push(field);
+        }
+    }
+
+    /// Append an expansion result. Quoted results
+    /// join the current field whole; unquoted
+    /// results split on IFS (runs of IFS whitespace
+    /// collapse, other IFS bytes delimit singly,
+    /// matching shell field splitting closely
+    /// enough for the fixed guest environment).
+    fn append_expansion(&mut self, text: &[u8], quoted: bool) {
+        if quoted {
+            if self.current.is_none() {
+                self.current = Some(Vec::new());
+            }
+            for &b in text {
+                self.push_byte(b, false);
+            }
+            return;
+        }
+        for &b in text {
+            if self.ifs.contains(&b) {
+                self.end_field();
+            } else {
+                self.push_byte(b, false);
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<String> {
+        self.state.env.get(name).cloned()
+    }
+
+    /// Expand a $-construct starting at input[*i]
+    /// (the '$'), appending to the current field.
+    /// `quoted` is true inside double quotes.
+    fn expand_dollar(
+        &mut self,
+        input: &[u8],
+        i: &mut usize,
+        quoted: bool,
+    ) -> Result<(), i32> {
+        let rest = &input[*i + 1..];
+        if rest.is_empty() {
+            self.push_byte(b'$', false);
+            *i += 1;
+            return Ok(());
+        }
+        match rest[0] {
+            b'(' => {
+                if rest.get(1) == Some(&b'(') {
+                    // Arithmetic $(( expr )): find the
+                    // closing )) at paren depth zero.
+                    let start = *i + 3;
+                    let mut depth = 0i32;
+                    let mut j = start;
+                    let mut end = None;
+                    while j < input.len() {
+                        match input[j] {
+                            b'(' => depth += 1,
+                            b')' => {
+                                if depth == 0
+                                    && input.get(j + 1)
+                                        == Some(&b')')
+                                {
+                                    end = Some(j);
+                                    break;
+                                }
+                                depth -= 1;
+                                if depth < 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let Some(end) = end else {
+                        return Err(WRDE_SYNTAX);
+                    };
+                    let value = self.eval_arith(
+                        &input[start..end],
+                    )?;
+                    self.append_expansion(
+                        value.to_string().as_bytes(),
+                        quoted,
+                    );
+                    *i = end + 2;
+                    Ok(())
+                } else {
+                    // Command substitution: no shell
+                    // in the bridge, never faked.
+                    Err(WRDE_CMDSUB)
+                }
+            }
+            b'{' => {
+                let start = *i + 2;
+                let mut depth = 1i32;
+                let mut j = start;
+                while j < input.len() && depth > 0 {
+                    match input[j] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if depth != 0 {
+                    return Err(WRDE_SYNTAX);
+                }
+                let inner = &input[start..j - 1];
+                let value = self.expand_braced(inner)?;
+                self.append_expansion(
+                    value.as_bytes(),
+                    quoted,
+                );
+                *i = j;
+                Ok(())
+            }
+            b'$' | b'?' | b'#' | b'*' | b'@' | b'-'
+            | b'!' | b'0'..=b'9' => {
+                let value = match rest[0] {
+                    b'$' => std::process::id().to_string(),
+                    b'?' | b'#' => "0".to_string(),
+                    _ => String::new(),
+                };
+                self.append_expansion(
+                    value.as_bytes(),
+                    quoted,
+                );
+                *i += 2;
+                Ok(())
+            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'_' => {
+                let mut j = *i + 1;
+                while j < input.len()
+                    && (input[j].is_ascii_alphanumeric()
+                        || input[j] == b'_')
+                {
+                    j += 1;
+                }
+                let name =
+                    String::from_utf8_lossy(&input[*i + 1..j])
+                        .to_string();
+                match self.lookup(&name) {
+                    Some(value) => self.append_expansion(
+                        value.as_bytes(),
+                        quoted,
+                    ),
+                    None => {
+                        if self.flags & WRDE_UNDEF != 0 {
+                            return Err(WRDE_BADVAL);
+                        }
+                        self.append_expansion(b"", quoted);
+                    }
+                }
+                *i = j;
+                Ok(())
+            }
+            _ => {
+                self.push_byte(b'$', false);
+                *i += 1;
+                Ok(())
+            }
+        }
+    }
+
+    /// ${...} body: NAME, #NAME, and NAME with one
+    /// of -/:-/=/:=/?/:?/+/:+ plus a word that is
+    /// itself expanded (no field splitting or
+    /// globbing inside, as in the shell).
+    fn expand_braced(
+        &mut self,
+        inner: &[u8],
+    ) -> Result<String, i32> {
+        if inner.first() == Some(&b'#')
+            && inner.len() > 1
+            && inner[1..]
+                .iter()
+                .all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            let name =
+                String::from_utf8_lossy(&inner[1..]).to_string();
+            return match self.lookup(&name) {
+                Some(value) => Ok(value.len().to_string()),
+                None => {
+                    if self.flags & WRDE_UNDEF != 0 {
+                        Err(WRDE_BADVAL)
+                    } else {
+                        Ok("0".to_string())
+                    }
+                }
+            };
+        }
+        let mut j = 0usize;
+        while j < inner.len()
+            && (inner[j].is_ascii_alphanumeric()
+                || inner[j] == b'_')
+        {
+            j += 1;
+        }
+        if j == 0 {
+            return Err(WRDE_SYNTAX);
+        }
+        let name =
+            String::from_utf8_lossy(&inner[..j]).to_string();
+        let value = self.lookup(&name);
+        if j == inner.len() {
+            return match value {
+                Some(value) => Ok(value),
+                None => {
+                    if self.flags & WRDE_UNDEF != 0 {
+                        Err(WRDE_BADVAL)
+                    } else {
+                        Ok(String::new())
+                    }
+                }
+            };
+        }
+        let (colon, op, word) = if inner[j] == b':'
+            && j + 1 < inner.len()
+            && b"-=?+".contains(&inner[j + 1])
+        {
+            (true, inner[j + 1], &inner[j + 2..])
+        } else if b"-=?+".contains(&inner[j]) {
+            (false, inner[j], &inner[j + 1..])
+        } else {
+            // Pattern removal/substitution and
+            // friends are not implemented; say so
+            // instead of expanding wrongly.
+            return Err(WRDE_SYNTAX);
+        };
+        let set = value.is_some();
+        let nonempty =
+            value.as_deref().is_some_and(|v| !v.is_empty());
+        let triggered = if colon { !nonempty } else { !set };
+        match op {
+            b'-' => {
+                if triggered {
+                    self.expand_word(word)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'=' => {
+                if triggered {
+                    let expanded = self.expand_word(word)?;
+                    self.state
+                        .env
+                        .insert(name, expanded.clone());
+                    self.state.environ_slot = 0;
+                    self.state.envp_addr = 0;
+                    Ok(expanded)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'?' => {
+                if triggered {
+                    Err(WRDE_BADVAL)
+                } else {
+                    Ok(value.unwrap_or_default())
+                }
+            }
+            b'+' => {
+                if triggered {
+                    Ok(String::new())
+                } else {
+                    self.expand_word(word)
+                }
+            }
+            _ => Err(WRDE_SYNTAX),
+        }
+    }
+
+    /// Expand a ${...} word part to a plain string:
+    /// quotes, escapes and nested $ constructs, no
+    /// splitting, no globbing, no bad-char rule.
+    fn expand_word(
+        &mut self,
+        input: &[u8],
+    ) -> Result<String, i32> {
+        let saved_fields = std::mem::take(&mut self.fields);
+        let saved_current = self.current.take();
+        self.current = Some(Vec::new());
+        let result = self.scan(input, false);
+        let field = self.current.take().unwrap_or_default();
+        self.fields = saved_fields;
+        self.current = saved_current;
+        result?;
+        Ok(String::from_utf8_lossy(
+            &field.iter().map(|&(b, _)| b).collect::<Vec<u8>>(),
+        )
+        .to_string())
+    }
+
+    /// Integer arithmetic for $(( )): + - * / %
+    /// << >> comparisons, bitwise and logical ops,
+    /// unary ! ~ + -, parentheses, decimal/octal/
+    /// hex literals, bare names read from the
+    /// environment (unset is 0, shell rule).
+    fn eval_arith(&mut self, input: &[u8]) -> Result<i64, i32> {
+        struct Parser<'a> {
+            input: &'a [u8],
+            pos: usize,
+            env: &'a HashMap<String, String>,
+        }
+        impl Parser<'_> {
+            fn skip_ws(&mut self) {
+                while self.pos < self.input.len()
+                    && self.input[self.pos].is_ascii_whitespace()
+                {
+                    self.pos += 1;
+                }
+            }
+            fn eat(&mut self, tok: &[u8]) -> bool {
+                self.skip_ws();
+                if self.input[self.pos..].starts_with(tok) {
+                    self.pos += tok.len();
+                    true
+                } else {
+                    false
+                }
+            }
+            fn expr(&mut self) -> Result<i64, i32> {
+                self.logic_or()
+            }
+            fn logic_or(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.logic_and()?;
+                while self.eat(b"||") {
+                    let rhs = self.logic_and()?;
+                    lhs = i64::from(lhs != 0 || rhs != 0);
+                }
+                Ok(lhs)
+            }
+            fn logic_and(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_or()?;
+                while self.eat(b"&&") {
+                    let rhs = self.bit_or()?;
+                    lhs = i64::from(lhs != 0 && rhs != 0);
+                }
+                Ok(lhs)
+            }
+            fn bit_or(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_xor()?;
+                while self.eat(b"|") {
+                    lhs |= self.bit_xor()?;
+                }
+                Ok(lhs)
+            }
+            fn bit_xor(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.bit_and()?;
+                while self.eat(b"^") {
+                    lhs ^= self.bit_and()?;
+                }
+                Ok(lhs)
+            }
+            fn bit_and(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.equality()?;
+                while !self.input[self.pos..].starts_with(b"&&")
+                    && self.eat(b"&")
+                {
+                    lhs &= self.equality()?;
+                }
+                Ok(lhs)
+            }
+            fn equality(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.relational()?;
+                loop {
+                    if self.eat(b"==") {
+                        lhs = i64::from(lhs == self.relational()?);
+                    } else if self.eat(b"!=") {
+                        lhs = i64::from(lhs != self.relational()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn relational(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.shift()?;
+                loop {
+                    if self.eat(b"<=") {
+                        lhs = i64::from(lhs <= self.shift()?);
+                    } else if self.eat(b">=") {
+                        lhs = i64::from(lhs >= self.shift()?);
+                    } else if self.eat(b"<") {
+                        lhs = i64::from(lhs < self.shift()?);
+                    } else if self.eat(b">") {
+                        lhs = i64::from(lhs > self.shift()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn shift(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.additive()?;
+                loop {
+                    if self.eat(b"<<") {
+                        let rhs = self.additive()?;
+                        lhs = lhs
+                            .checked_shl(rhs as u32)
+                            .ok_or(WRDE_SYNTAX)?;
+                    } else if self.eat(b">>") {
+                        let rhs = self.additive()?;
+                        lhs = lhs
+                            .checked_shr(rhs as u32)
+                            .ok_or(WRDE_SYNTAX)?;
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn additive(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.term()?;
+                loop {
+                    if self.eat(b"+") {
+                        lhs = lhs.wrapping_add(self.term()?);
+                    } else if self.eat(b"-") {
+                        lhs = lhs.wrapping_sub(self.term()?);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn term(&mut self) -> Result<i64, i32> {
+                let mut lhs = self.unary()?;
+                loop {
+                    if self.eat(b"*") {
+                        lhs = lhs.wrapping_mul(self.unary()?);
+                    } else if self.eat(b"/") {
+                        let rhs = self.unary()?;
+                        if rhs == 0 {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        lhs = lhs.wrapping_div(rhs);
+                    } else if self.eat(b"%") {
+                        let rhs = self.unary()?;
+                        if rhs == 0 {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        lhs = lhs.wrapping_rem(rhs);
+                    } else {
+                        return Ok(lhs);
+                    }
+                }
+            }
+            fn unary(&mut self) -> Result<i64, i32> {
+                if self.eat(b"!") {
+                    Ok(i64::from(self.unary()? == 0))
+                } else if self.eat(b"~") {
+                    Ok(!self.unary()?)
+                } else if self.eat(b"-") {
+                    Ok(self.unary()?.wrapping_neg())
+                } else if self.eat(b"+") {
+                    self.unary()
+                } else {
+                    self.atom()
+                }
+            }
+            fn atom(&mut self) -> Result<i64, i32> {
+                self.skip_ws();
+                if self.pos >= self.input.len() {
+                    return Err(WRDE_SYNTAX);
+                }
+                let c = self.input[self.pos];
+                if c == b'(' {
+                    self.pos += 1;
+                    let value = self.expr()?;
+                    if !self.eat(b")") {
+                        return Err(WRDE_SYNTAX);
+                    }
+                    Ok(value)
+                } else if c == b'$' {
+                    // $name inside arithmetic.
+                    self.pos += 1;
+                    self.atom()
+                } else if c.is_ascii_digit() {
+                    let start = self.pos;
+                    while self.pos < self.input.len()
+                        && (self.input[self.pos]
+                            .is_ascii_alphanumeric())
+                    {
+                        self.pos += 1;
+                    }
+                    let text = String::from_utf8_lossy(
+                        &self.input[start..self.pos],
+                    )
+                    .to_string();
+                    let parsed =
+                        if let Some(hex) = text
+                            .strip_prefix("0x")
+                            .or_else(|| text.strip_prefix("0X"))
+                        {
+                            i64::from_str_radix(hex, 16)
+                        } else if text.len() > 1
+                            && text.starts_with('0')
+                        {
+                            i64::from_str_radix(&text, 8)
+                        } else {
+                            text.parse::<i64>()
+                        };
+                    parsed.map_err(|_| WRDE_SYNTAX)
+                } else if c.is_ascii_alphabetic() || c == b'_' {
+                    let start = self.pos;
+                    while self.pos < self.input.len()
+                        && (self.input[self.pos]
+                            .is_ascii_alphanumeric()
+                            || self.input[self.pos] == b'_')
+                    {
+                        self.pos += 1;
+                    }
+                    let name = String::from_utf8_lossy(
+                        &self.input[start..self.pos],
+                    )
+                    .to_string();
+                    Ok(self
+                        .env
+                        .get(&name)
+                        .and_then(|v| {
+                            v.trim().parse::<i64>().ok()
+                        })
+                        .unwrap_or(0))
+                } else {
+                    Err(WRDE_SYNTAX)
+                }
+            }
+        }
+        let mut parser = Parser {
+            input,
+            pos: 0,
+            env: &self.state.env,
+        };
+        let value = parser.expr()?;
+        parser.skip_ws();
+        if parser.pos != input.len() {
+            return Err(WRDE_SYNTAX);
+        }
+        Ok(value)
+    }
+
+    /// Scan one word string. `top` is true for the
+    /// wordexp input itself (field splitting on
+    /// unquoted blanks, bad-char rule, tilde at
+    /// field start); false inside ${...} words.
+    fn scan(
+        &mut self,
+        input: &[u8],
+        top: bool,
+    ) -> Result<(), i32> {
+        let mut i = 0usize;
+        while i < input.len() {
+            let c = input[i];
+            match c {
+                b' ' | b'\t' if top => {
+                    self.end_field();
+                    i += 1;
+                }
+                b'\n' if top => return Err(WRDE_BADCHAR),
+                b'|' | b'&' | b';' | b'<' | b'>' | b'('
+                | b')' if top => {
+                    return Err(WRDE_BADCHAR);
+                }
+                b'~' if top
+                    && self.current.is_none()
+                    && (i + 1 == input.len()
+                        || input[i + 1] == b'/'
+                        || input[i + 1] == b' '
+                        || input[i + 1] == b'\t') =>
+                {
+                    let home = self
+                        .lookup("HOME")
+                        .unwrap_or_else(|| "/".to_string());
+                    self.append_expansion(
+                        home.trim_end_matches('/').as_bytes(),
+                        true,
+                    );
+                    i += 1;
+                }
+                b'\'' => {
+                    let start = i + 1;
+                    let mut j = start;
+                    while j < input.len() && input[j] != b'\'' {
+                        j += 1;
+                    }
+                    if j >= input.len() {
+                        return Err(WRDE_SYNTAX);
+                    }
+                    if self.current.is_none() {
+                        self.current = Some(Vec::new());
+                    }
+                    for &b in &input[start..j] {
+                        self.push_byte(b, false);
+                    }
+                    i = j + 1;
+                }
+                b'"' => {
+                    if self.current.is_none() {
+                        self.current = Some(Vec::new());
+                    }
+                    i += 1;
+                    loop {
+                        if i >= input.len() {
+                            return Err(WRDE_SYNTAX);
+                        }
+                        match input[i] {
+                            b'"' => {
+                                i += 1;
+                                break;
+                            }
+                            b'\\'
+                                if i + 1 < input.len()
+                                    && b"$`\"\\\n"
+                                        .contains(&input[i + 1]) =>
+                            {
+                                if input[i + 1] != b'\n' {
+                                    self.push_byte(
+                                        input[i + 1],
+                                        false,
+                                    );
+                                }
+                                i += 2;
+                            }
+                            b'`' => {
+                                return Err(WRDE_CMDSUB);
+                            }
+                            b'$' => {
+                                self.expand_dollar(
+                                    input, &mut i, true,
+                                )?;
+                            }
+                            _ => {
+                                self.push_byte(input[i], false);
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+                b'`' => return Err(WRDE_CMDSUB),
+                b'\\' => {
+                    if i + 1 < input.len() {
+                        if input[i + 1] != b'\n' {
+                            self.push_byte(input[i + 1], false);
+                        }
+                        i += 2;
+                    } else {
+                        self.push_byte(b'\\', false);
+                        i += 1;
+                    }
+                }
+                b'$' => {
+                    self.expand_dollar(input, &mut i, false)?;
+                }
+                _ => {
+                    self.push_byte(c, top);
+                    i += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// wordexp expansion over the guest environment and
+/// filesystem view; see the index comment for the
+/// command-substitution and pattern-removal limits.
+fn wordexp_expand(
+    state: &mut LibSysState,
+    input: &[u8],
+    flags: i32,
+) -> Result<Vec<String>, i32> {
+    let ifs = state
+        .env
+        .get("IFS")
+        .map(|v| v.as_bytes().to_vec())
+        .unwrap_or_else(|| b" \t\n".to_vec());
+    let mut expander = WordExpander {
+        state,
+        flags,
+        ifs,
+        fields: Vec::new(),
+        current: None,
+    };
+    expander.scan(input, true)?;
+    expander.end_field();
+    let fields = std::mem::take(&mut expander.fields);
+    let state = expander.state;
+    let mut out: Vec<String> = Vec::new();
+    for field in fields {
+        let magic = field.iter().enumerate().any(|(k, &(b, active))| {
+            active
+                && (b == b'*'
+                    || b == b'?'
+                    || (b == b'['
+                        && field[k + 1..]
+                            .iter()
+                            .any(|&(c, _)| c == b']')))
+        });
+        let literal: Vec<u8> =
+            field.iter().map(|&(b, _)| b).collect();
+        if magic {
+            // Escape inactive magic so only the
+            // unquoted literal part globs.
+            let mut pattern: Vec<u8> = Vec::new();
+            for &(b, active) in &field {
+                if !active && b"*?[]\\".contains(&b) {
+                    pattern.push(b'\\');
+                }
+                pattern.push(b);
+            }
+            let (matches, _) =
+                glob_expand_one(state, &pattern, 0);
+            if matches.is_empty() {
+                out.push(
+                    String::from_utf8_lossy(&literal).to_string(),
+                );
+            } else {
+                out.extend(matches);
+            }
+        } else {
+            out.push(
+                String::from_utf8_lossy(&literal).to_string(),
+            );
+        }
+    }
+    Ok(out)
+}
+
+// --- regex (regcomp/regexec/regfree/regerror) ---
+
+#[derive(Clone)]
+enum RePred {
+    Lit(u8),
+    Class {
+        negated: bool,
+        ranges: Vec<(u8, u8)>,
+        classes: Vec<&'static [u8]>,
+    },
+}
+
+impl RePred {
+    fn matches(&self, c: u8, icase: bool, newline: bool) -> bool {
+        match self {
+            RePred::Lit(lit) => {
+                *lit == c
+                    || (icase
+                        && lit.eq_ignore_ascii_case(&c))
+            }
+            RePred::Class { negated, ranges, classes } => {
+                let inside = |x: u8| {
+                    ranges.iter().any(|&(lo, hi)| lo <= x && x <= hi)
+                        || classes
+                            .iter()
+                            .any(|class| fnmatch_class_has(class, x))
+                };
+                let mut hit = inside(c);
+                if icase && !hit && c.is_ascii_alphabetic() {
+                    hit = inside(if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c.to_ascii_lowercase()
+                    });
+                }
+                if *negated {
+                    // REG_NEWLINE: a nonmatching list
+                    // without a newline never matches
+                    // one.
+                    if newline && c == b'\n' && !inside(b'\n') {
+                        return false;
+                    }
+                    !hit
+                } else {
+                    hit
+                }
+            }
+        }
+    }
+}
+
+enum ReNode {
+    Empty,
+    Pred(RePred),
+    Any,
+    Bol,
+    Eol,
+    WordBoundary(bool),
+    Group(usize, Box<ReNode>),
+    Concat(Vec<ReNode>),
+    Alt(Vec<ReNode>),
+    Repeat { node: Box<ReNode>, min: u32, max: Option<u32> },
+    Backref(usize),
+}
+
+enum ReInst {
+    Pred(RePred),
+    Any,
+    Bol,
+    Eol,
+    WordBoundary(bool),
+    Save(usize),
+    Split(usize, usize),
+    Jmp(usize),
+    Backref(usize),
+    Match,
+}
+
+pub struct CompiledRegex {
+    insts: Vec<ReInst>,
+    nsub: usize,
+    cflags: i32,
+}
+
+/// Spencer/BSD regerror codes.
+fn regex_error_text(code: i32) -> &'static str {
+    match code {
+        0 => "success",
+        1 => "regexec() failed to match",
+        2 => "invalid regular expression",
+        3 => "invalid collation element",
+        4 => "invalid character class",
+        5 => "trailing backslash (\\)",
+        6 => "invalid backreference number",
+        7 => "brackets ([ ]) not balanced",
+        8 => "parentheses (( )) not balanced",
+        9 => "braces ({ }) not balanced",
+        10 => "invalid repetition count(s)",
+        11 => "invalid character range",
+        12 => "out of memory",
+        13 => "repetition-operator operand invalid",
+        _ => "unknown error",
+    }
+}
+
+struct ReParser<'a> {
+    pat: &'a [u8],
+    i: usize,
+    ext: bool,
+    nsub: usize,
+}
+
+impl<'a> ReParser<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.pat.get(self.i).copied()
+    }
+    fn peek2(&self) -> Option<u8> {
+        self.pat.get(self.i + 1).copied()
+    }
+    /// At an alternation bar or group close for the
+    /// active syntax.
+    fn at_branch_end(&self) -> bool {
+        if self.ext {
+            matches!(self.peek(), Some(b'|') | Some(b')'))
+        } else {
+            self.peek() == Some(b'\\')
+                && matches!(self.peek2(), Some(b'|') | Some(b')'))
+        }
+    }
+    fn parse_alt(&mut self, in_group: bool) -> Result<ReNode, i32> {
+        let mut branches = vec![self.parse_concat(in_group)?];
+        loop {
+            let is_bar = if self.ext {
+                self.peek() == Some(b'|')
+            } else {
+                self.peek() == Some(b'\\') && self.peek2() == Some(b'|')
+            };
+            if !is_bar {
+                break;
+            }
+            self.i += if self.ext { 1 } else { 2 };
+            branches.push(self.parse_concat(in_group)?);
+        }
+        if branches.len() == 1 {
+            Ok(branches.pop().unwrap())
+        } else {
+            Ok(ReNode::Alt(branches))
+        }
+    }
+    fn parse_concat(&mut self, in_group: bool) -> Result<ReNode, i32> {
+        let mut nodes: Vec<ReNode> = Vec::new();
+        let mut at_start = true;
+        while self.i < self.pat.len() && !self.at_branch_end() {
+            let node = self.parse_repeat(at_start)?;
+            at_start = false;
+            nodes.push(node);
+        }
+        let _ = in_group;
+        match nodes.len() {
+            0 => Ok(ReNode::Empty),
+            1 => Ok(nodes.pop().unwrap()),
+            _ => Ok(ReNode::Concat(nodes)),
+        }
+    }
+    fn parse_repeat(&mut self, at_start: bool) -> Result<ReNode, i32> {
+        let mut node = self.parse_atom(at_start)?;
+        loop {
+            let (min, max, width) = if self.ext {
+                match self.peek() {
+                    Some(b'*') => (0, None, 1),
+                    Some(b'+') => (1, None, 1),
+                    Some(b'?') => (0, Some(1), 1),
+                    Some(b'{') => match self.scan_interval(self.i + 1) {
+                        Some((min, max, end)) => {
+                            (min, max, end - self.i)
+                        }
+                        None => break,
+                    },
+                    _ => break,
+                }
+            } else {
+                match (self.peek(), self.peek2()) {
+                    (Some(b'*'), _) if !at_start || !matches!(node, ReNode::Pred(RePred::Lit(b'*'))) => {
+                        (0, None, 1)
+                    }
+                    (Some(b'\\'), Some(b'+')) => (1, None, 2),
+                    (Some(b'\\'), Some(b'?')) => (0, Some(1), 2),
+                    (Some(b'\\'), Some(b'{')) => {
+                        match self.scan_interval(self.i + 2) {
+                            Some((min, max, end)) => {
+                                // BRE closes with \}.
+                                if end >= 2
+                                    && self.pat[end - 2] == b'\\'
+                                    && self.pat[end - 1] == b'}'
+                                {
+                                    (min, max, end - self.i)
+                                } else {
+                                    return Err(9); // REG_EBRACE
+                                }
+                            }
+                            None => return Err(10), // REG_BADBR
+                        }
+                    }
+                    _ => break,
+                }
+            };
+            if matches!(
+                node,
+                ReNode::Bol | ReNode::Eol | ReNode::WordBoundary(_)
+            ) {
+                return Err(13); // REG_BADRPT
+            }
+            self.i += width;
+            node = ReNode::Repeat { node: Box::new(node), min, max };
+        }
+        Ok(node)
+    }
+    /// Scan `{m}`, `{m,}`, `{m,n}` (BRE: `\{m,n\}`)
+    /// starting just past the open brace. Returns
+    /// (min, max, index just past the close).
+    fn scan_interval(
+        &self,
+        mut j: usize,
+    ) -> Option<(u32, Option<u32>, usize)> {
+        let read_num = |j: &mut usize| -> Option<u32> {
+            let start = *j;
+            let mut value: u32 = 0;
+            while let Some(c) = self.pat.get(*j) {
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                value = value.saturating_mul(10)
+                    + u32::from(c - b'0');
+                *j += 1;
+            }
+            if *j == start {
+                None
+            } else {
+                Some(value)
+            }
+        };
+        let min = read_num(&mut j)?;
+        let max = if self.pat.get(j) == Some(&b',') {
+            j += 1;
+            if self.pat.get(j).is_some_and(|c| c.is_ascii_digit()) {
+                Some(read_num(&mut j)?)
+            } else {
+                None
+            }
+        } else {
+            Some(min)
+        };
+        // Close: '}' (ERE) or '\}' (BRE).
+        let end = if self.pat.get(j) == Some(&b'}') {
+            j + 1
+        } else if self.pat.get(j) == Some(&b'\\')
+            && self.pat.get(j + 1) == Some(&b'}')
+        {
+            j + 2
+        } else {
+            return None;
+        };
+        if min > 255 || max.is_some_and(|m| m > 255 || m < min) {
+            return None;
+        }
+        Some((min, max, end))
+    }
+    fn parse_atom(&mut self, at_start: bool) -> Result<ReNode, i32> {
+        let c = self.peek().ok_or(2)?;
+        // Group open.
+        let group_open = if self.ext {
+            c == b'('
+        } else {
+            c == b'\\' && self.peek2() == Some(b'(')
+        };
+        if group_open {
+            self.i += if self.ext { 1 } else { 2 };
+            self.nsub += 1;
+            let index = self.nsub;
+            let inner = self.parse_alt(true)?;
+            let closed = if self.ext {
+                self.peek() == Some(b')')
+            } else {
+                self.peek() == Some(b'\\') && self.peek2() == Some(b')')
+            };
+            if !closed {
+                return Err(8); // REG_EPAREN
+            }
+            self.i += if self.ext { 1 } else { 2 };
+            return Ok(ReNode::Group(index, Box::new(inner)));
+        }
+        match c {
+            b'^' if self.ext || at_start => {
+                self.i += 1;
+                Ok(ReNode::Bol)
+            }
+            b'$' => {
+                // Anchor at the end, or before a
+                // group close / alternation bar;
+                // a literal dollar elsewhere (BRE
+                // rule, applied to both).
+                let rest = &self.pat[self.i + 1..];
+                let anchor = rest.is_empty()
+                    || (self.ext
+                        && matches!(rest[0], b')' | b'|'))
+                    || (!self.ext
+                        && rest.len() >= 2
+                        && rest[0] == b'\\'
+                        && matches!(rest[1], b')' | b'|'));
+                self.i += 1;
+                if anchor {
+                    Ok(ReNode::Eol)
+                } else {
+                    Ok(ReNode::Pred(RePred::Lit(b'$')))
+                }
+            }
+            b'.' => {
+                self.i += 1;
+                Ok(ReNode::Any)
+            }
+            b'[' => self.parse_class(),
+            b'*' | b'+' | b'?' if self.ext => {
+                Err(13) // REG_BADRPT: nothing to repeat
+            }
+            b'\\' => {
+                let next = self.peek2().ok_or(5)?; // REG_EESCAPE
+                self.i += 2;
+                Ok(match next {
+                    b'1'..=b'9' => {
+                        ReNode::Backref(usize::from(next - b'0'))
+                    }
+                    b'<' | b'>' => ReNode::WordBoundary(true),
+                    b'b' => ReNode::WordBoundary(true),
+                    b'B' => ReNode::WordBoundary(false),
+                    b'w' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![(b'_', b'_')],
+                        classes: vec![b"alnum"],
+                    }),
+                    b'W' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![(b'_', b'_')],
+                        classes: vec![b"alnum"],
+                    }),
+                    b's' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![],
+                        classes: vec![b"space"],
+                    }),
+                    b'S' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![],
+                        classes: vec![b"space"],
+                    }),
+                    b'd' => ReNode::Pred(RePred::Class {
+                        negated: false,
+                        ranges: vec![],
+                        classes: vec![b"digit"],
+                    }),
+                    b'D' => ReNode::Pred(RePred::Class {
+                        negated: true,
+                        ranges: vec![],
+                        classes: vec![b"digit"],
+                    }),
+                    other => ReNode::Pred(RePred::Lit(other)),
+                })
+            }
+            _ => {
+                self.i += 1;
+                Ok(ReNode::Pred(RePred::Lit(c)))
+            }
+        }
+    }
+    fn parse_class(&mut self) -> Result<ReNode, i32> {
+        // self.pat[self.i] == '['
+        let mut j = self.i + 1;
+        let negated = self.pat.get(j) == Some(&b'^');
+        if negated {
+            j += 1;
+        }
+        let content_start = j;
+        if self.pat.get(j) == Some(&b']') {
+            j += 1;
+        }
+        while j < self.pat.len() && self.pat[j] != b']' {
+            // [:class:], [.coll.], [=equiv=] hold a
+            // ']' only in their closing pair.
+            if self.pat[j] == b'['
+                && matches!(
+                    self.pat.get(j + 1),
+                    Some(b':') | Some(b'.') | Some(b'=')
+                )
+            {
+                let kind = self.pat[j + 1];
+                if let Some(end) = self.pat[j + 2..]
+                    .windows(2)
+                    .position(|w| w[0] == kind && w[1] == b']')
+                {
+                    j += 2 + end + 2;
+                    continue;
+                }
+            }
+            j += 1;
+        }
+        if j >= self.pat.len() {
+            return Err(7); // REG_EBRACK
+        }
+        let content = &self.pat[content_start..j];
+        self.i = j + 1;
+        let mut ranges: Vec<(u8, u8)> = Vec::new();
+        let mut classes: Vec<&'static [u8]> = Vec::new();
+        let mut k = 0usize;
+        while k < content.len() {
+            if content[k] == b'['
+                && matches!(
+                    content.get(k + 1),
+                    Some(b':') | Some(b'.') | Some(b'=')
+                )
+            {
+                let kind = content[k + 1];
+                if let Some(end) = content[k + 2..]
+                    .windows(2)
+                    .position(|w| w[0] == kind && w[1] == b']')
+                {
+                    let name = &content[k + 2..k + 2 + end];
+                    if kind == b':' {
+                        // [[:<:]] / [[:>:]] word bounds
+                        // inside a class are not a
+                        // class; Spencer treats the
+                        // whole form as an anchor only
+                        // standing alone. Here an
+                        // unknown name is REG_ECTYPE.
+                        match fnmatch_posix_class(name) {
+                            Some(class) => classes.push(class),
+                            None => return Err(4),
+                        }
+                    } else if name.len() == 1 {
+                        ranges.push((name[0], name[0]));
+                    } else {
+                        // Multi-character collating
+                        // element: C locale has none;
+                        // its bytes join the set.
+                        for &b in name {
+                            ranges.push((b, b));
+                        }
+                    }
+                    k += 2 + end + 2;
+                    continue;
+                }
+            }
+            let lo = content[k];
+            k += 1;
+            if k + 1 < content.len() && content[k] == b'-' {
+                let hi = content[k + 1];
+                if hi < lo {
+                    return Err(11); // REG_ERANGE
+                }
+                ranges.push((lo, hi));
+                k += 2;
+            } else {
+                ranges.push((lo, lo));
+            }
+        }
+        Ok(ReNode::Pred(RePred::Class { negated, ranges, classes }))
+    }
+}
+
+fn regex_emit(node: &ReNode, insts: &mut Vec<ReInst>) -> Result<(), i32> {
+    if insts.len() > 100_000 {
+        return Err(12); // REG_ESPACE
+    }
+    match node {
+        ReNode::Empty => Ok(()),
+        ReNode::Pred(pred) => {
+            insts.push(ReInst::Pred(pred.clone()));
+            Ok(())
+        }
+        ReNode::Any => {
+            insts.push(ReInst::Any);
+            Ok(())
+        }
+        ReNode::Bol => {
+            insts.push(ReInst::Bol);
+            Ok(())
+        }
+        ReNode::Eol => {
+            insts.push(ReInst::Eol);
+            Ok(())
+        }
+        ReNode::WordBoundary(want) => {
+            insts.push(ReInst::WordBoundary(*want));
+            Ok(())
+        }
+        ReNode::Backref(n) => {
+            insts.push(ReInst::Backref(*n));
+            Ok(())
+        }
+        ReNode::Group(index, inner) => {
+            insts.push(ReInst::Save(2 * index));
+            regex_emit(inner, insts)?;
+            insts.push(ReInst::Save(2 * index + 1));
+            Ok(())
+        }
+        ReNode::Concat(nodes) => {
+            for node in nodes {
+                regex_emit(node, insts)?;
+            }
+            Ok(())
+        }
+        ReNode::Alt(branches) => {
+            let mut jmps = Vec::new();
+            for (bi, branch) in branches.iter().enumerate() {
+                if bi + 1 == branches.len() {
+                    regex_emit(branch, insts)?;
+                } else {
+                    let split = insts.len();
+                    insts.push(ReInst::Split(0, 0));
+                    let body = insts.len();
+                    regex_emit(branch, insts)?;
+                    jmps.push(insts.len());
+                    insts.push(ReInst::Jmp(0));
+                    let next = insts.len();
+                    insts[split] = ReInst::Split(body, next);
+                }
+            }
+            let end = insts.len();
+            for jmp in jmps {
+                insts[jmp] = ReInst::Jmp(end);
+            }
+            Ok(())
+        }
+        ReNode::Repeat { node, min, max } => {
+            // An unbounded repeat with min >= 1 emits
+            // min-1 plain copies, then a plus loop
+            // for the last required copy onward.
+            let plain = if max.is_none() && *min >= 1 {
+                *min - 1
+            } else {
+                *min
+            };
+            for _ in 0..plain {
+                regex_emit(node, insts)?;
+            }
+            match max {
+                None => {
+                    if *min == 0 {
+                        // Star: split into the body or
+                        // past it, body loops back.
+                        let split = insts.len();
+                        insts.push(ReInst::Split(0, 0));
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        insts.push(ReInst::Jmp(split));
+                        let end = insts.len();
+                        insts[split] = ReInst::Split(body, end);
+                    } else {
+                        // Plus loop: body, then split
+                        // back to the body or onward.
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        let split = insts.len();
+                        insts.push(ReInst::Split(body, split + 1));
+                    }
+                }
+                Some(max) => {
+                    for _ in *min..*max {
+                        let split = insts.len();
+                        insts.push(ReInst::Split(0, 0));
+                        let body = insts.len();
+                        regex_emit(node, insts)?;
+                        let end = insts.len();
+                        insts[split] = ReInst::Split(body, end);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn regex_compile(pattern: &[u8], cflags: i32) -> Result<CompiledRegex, i32> {
+    const REG_EXTENDED: i32 = 0x01;
+    const REG_NOSPEC: i32 = 0x10;
+    let (ast, nsub) = if cflags & REG_NOSPEC != 0 {
+        (
+            ReNode::Concat(
+                pattern
+                    .iter()
+                    .map(|&b| ReNode::Pred(RePred::Lit(b)))
+                    .collect(),
+            ),
+            0,
+        )
+    } else {
+        let mut parser = ReParser {
+            pat: pattern,
+            i: 0,
+            ext: cflags & REG_EXTENDED != 0,
+            nsub: 0,
+        };
+        let ast = parser.parse_alt(false)?;
+        if parser.i < pattern.len() {
+            // Unbalanced close paren or similar.
+            return Err(8);
+        }
+        (ast, parser.nsub)
+    };
+    let mut insts = vec![ReInst::Save(0)];
+    regex_emit(&ast, &mut insts)?;
+    insts.push(ReInst::Save(1));
+    insts.push(ReInst::Match);
+    Ok(CompiledRegex { insts, nsub, cflags })
+}
+
+struct ReSearch<'a> {
+    compiled: &'a CompiledRegex,
+    text: &'a [u8],
+    icase: bool,
+    newline: bool,
+    notbol: bool,
+    noteol: bool,
+    budget: u64,
+    best: Option<(usize, Vec<Option<usize>>)>,
+}
+
+impl ReSearch<'_> {
+    fn run(
+        &mut self,
+        pc: usize,
+        pos: usize,
+        caps: &mut Vec<Option<usize>>,
+        path: &mut std::collections::HashSet<(usize, usize)>,
+    ) {
+        if self.budget == 0 {
+            return;
+        }
+        self.budget -= 1;
+        match &self.compiled.insts[pc] {
+            ReInst::Match => {
+                let better = self
+                    .best
+                    .as_ref()
+                    .is_none_or(|(end, _)| pos > *end);
+                if better {
+                    self.best = Some((pos, caps.clone()));
+                }
+            }
+            ReInst::Pred(pred) => {
+                if pos < self.text.len()
+                    && pred.matches(self.text[pos], self.icase, self.newline)
+                {
+                    let mut cleared = std::collections::HashSet::new();
+                    self.run(pc + 1, pos + 1, caps, &mut cleared);
+                }
+            }
+            ReInst::Any => {
+                if pos < self.text.len()
+                    && !(self.newline && self.text[pos] == b'\n')
+                {
+                    let mut cleared = std::collections::HashSet::new();
+                    self.run(pc + 1, pos + 1, caps, &mut cleared);
+                }
+            }
+            ReInst::Backref(n) => {
+                let (so, eo) = (
+                    caps.get(2 * n).copied().flatten(),
+                    caps.get(2 * n + 1).copied().flatten(),
+                );
+                if let (Some(so), Some(eo)) = (so, eo) {
+                    let span = &self.text[so..eo];
+                    let hit = pos + span.len() <= self.text.len()
+                        && span.iter().enumerate().all(|(k, &b)| {
+                            b == self.text[pos + k]
+                                || (self.icase
+                                    && b.eq_ignore_ascii_case(
+                                        &self.text[pos + k],
+                                    ))
+                        });
+                    if hit {
+                        let mut cleared =
+                            std::collections::HashSet::new();
+                        self.run(
+                            pc + 1,
+                            pos + span.len(),
+                            caps,
+                            &mut cleared,
+                        );
+                    }
+                }
+            }
+            ReInst::Bol => {
+                let hit = (pos == 0 && !self.notbol)
+                    || (self.newline
+                        && pos > 0
+                        && self.text[pos - 1] == b'\n');
+                if hit && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Eol => {
+                let hit = (pos == self.text.len() && !self.noteol)
+                    || (self.newline
+                        && pos < self.text.len()
+                        && self.text[pos] == b'\n');
+                if hit && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::WordBoundary(want) => {
+                let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+                let before = pos > 0 && word(self.text[pos - 1]);
+                let after =
+                    pos < self.text.len() && word(self.text[pos]);
+                if (before != after) == *want && path.insert((pc, pos)) {
+                    self.run(pc + 1, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Save(slot) => {
+                if path.insert((pc, pos)) {
+                    let slot = *slot;
+                    let old = caps[slot];
+                    caps[slot] = Some(pos);
+                    self.run(pc + 1, pos, caps, path);
+                    caps[slot] = old;
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Split(a, b) => {
+                let (a, b) = (*a, *b);
+                if path.insert((pc, pos)) {
+                    self.run(a, pos, caps, path);
+                    self.run(b, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+            ReInst::Jmp(target) => {
+                let target = *target;
+                if path.insert((pc, pos)) {
+                    self.run(target, pos, caps, path);
+                    path.remove(&(pc, pos));
+                }
+            }
+        }
+    }
+}
+
+/// Leftmost match, longest overall at that start.
+/// Returns capture slots (2 per group, group 0 is
+/// the whole match) or None for REG_NOMATCH.
+fn regex_search(
+    compiled: &CompiledRegex,
+    text: &[u8],
+    eflags: i32,
+) -> Option<Vec<Option<usize>>> {
+    let mut search = ReSearch {
+        compiled,
+        text,
+        icase: compiled.cflags & 0x02 != 0,
+        newline: compiled.cflags & 0x08 != 0,
+        notbol: eflags & 0x01 != 0,
+        noteol: eflags & 0x02 != 0,
+        budget: 4_000_000,
+        best: None,
+    };
+    for start in 0..=text.len() {
+        let mut caps = vec![None; 2 * (compiled.nsub + 1)];
+        let mut path = std::collections::HashSet::new();
+        search.run(0, start, &mut caps, &mut path);
+        if let Some((_, caps)) = search.best.take() {
+            return Some(caps);
+        }
+        if search.budget == 0 {
+            break;
+        }
+    }
+    None
+}
+
+
 /// libgen basename/dirname over raw path bytes.
 /// Empty path answers "." for both; an all-slash
 /// path answers "/". Trailing slashes are stripped
@@ -5744,9 +8612,60 @@ fn guest_bytes(core: &BridgeCore, addr: u64, len: usize) -> Vec<u8> {
     core.read_bytes(addr, len).unwrap_or_default()
 }
 
+/// First character of a guest multibyte sequence
+/// under the runtime's UTF-8 encoding: a decoded
+/// char with its byte length, the terminating NUL,
+/// an incomplete sequence (more bytes could finish
+/// it), or an invalid one (no continuation helps).
+enum MbFirst {
+    Char(char, usize),
+    Nul,
+    Incomplete,
+    Invalid,
+}
+
+fn mb_first(bytes: &[u8]) -> MbFirst {
+    match bytes.first() {
+        None => MbFirst::Incomplete,
+        Some(0) => MbFirst::Nul,
+        Some(_) => match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                let c = text.chars().next().unwrap();
+                MbFirst::Char(c, c.len_utf8())
+            }
+            Err(e) if e.valid_up_to() > 0 => {
+                let text =
+                    std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
+                let c = text.chars().next().unwrap();
+                MbFirst::Char(c, c.len_utf8())
+            }
+            Err(e) if e.error_len().is_none() => MbFirst::Incomplete,
+            Err(_) => MbFirst::Invalid,
+        },
+    }
+}
+
 fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
+    }
+}
+
+/// Zero a guest span in chunks without allocating
+/// the whole span; stops at the first unwritable
+/// chunk (NULL/unmapped bridge limit).
+fn zero_guest(core: &mut BridgeCore, addr: u64, len: u64) {
+    if addr == 0 {
+        return;
+    }
+    let zeros = [0u8; 4096];
+    let mut done = 0u64;
+    while done < len {
+        let chunk = (len - done).min(4096) as usize;
+        if core.write_bytes(addr + done, &zeros[..chunk]).is_err() {
+            break;
+        }
+        done += chunk as u64;
     }
 }
 
@@ -6116,6 +9035,17 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
             Some(slot)
         }
         "_environ" => Some(libsys.ensure_environ(core)),
+        "_h_errno" => Some(libsys.ensure_h_errno_slot(core)),
+        "_optind" | "_optopt" | "_opterr" | "_optreset" | "_optarg" => {
+            libsys.ensure_getopt_slots(core);
+            Some(match name {
+                "_optind" => libsys.optind_slot,
+                "_optopt" => libsys.optopt_slot,
+                "_opterr" => libsys.opterr_slot,
+                "_optreset" => libsys.optreset_slot,
+                _ => libsys.optarg_slot,
+            })
+        }
         "__dispatch_data_empty" => {
             if libsys.dispatch_data_empty == 0 {
                 let addr = core.data_alloc(32, 8);
@@ -6769,6 +9699,229 @@ fn errno_of(err: &std::io::Error) -> i32 {
             _ => EIO,
         },
     }
+}
+
+
+/// One ftw/nftw visit: guest path as constructed from
+/// the root argument, the stat the callback sees
+/// (`None` for FTW_NS, where POSIX leaves it
+/// undefined), Darwin typeflag, and depth (root 0).
+struct FtwVisit {
+    path: String,
+    meta: Option<std::fs::Metadata>,
+    typeflag: i32,
+    level: i32,
+}
+
+struct FtwCtx {
+    nftw: bool,
+    phys: bool,
+    depth_first: bool,
+    mount: bool,
+    root_dev: Option<u64>,
+}
+
+/// Snapshot the ftw/nftw walk over the guest view.
+/// `Err(errno)` only when the root itself cannot be
+/// stat'ed (or the snapshot cap trips); per-node
+/// failures become FTW_NS/FTW_SLN/FTW_DNR visits.
+fn ftw_collect(
+    cell: &HleCell,
+    root: &str,
+    nftw: bool,
+    flags: i32,
+) -> Result<Vec<FtwVisit>, i32> {
+    let trimmed = root.trim_end_matches('/');
+    let root_disp = if trimmed.is_empty() {
+        if root.starts_with('/') {
+            "/"
+        } else {
+            return Err(ENOENT);
+        }
+    } else {
+        trimmed
+    };
+    let mut ctx = FtwCtx {
+        nftw,
+        phys: nftw && flags & 0x01 != 0,
+        depth_first: nftw && flags & 0x04 != 0,
+        mount: nftw && flags & 0x02 != 0,
+        root_dev: None,
+    };
+    let mut visits = Vec::new();
+    let mut ancestors: Vec<(u64, u64)> = Vec::new();
+    ftw_walk(
+        cell,
+        &mut ctx,
+        root_disp,
+        0,
+        true,
+        &mut ancestors,
+        &mut visits,
+    )?;
+    Ok(visits)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ftw_walk(
+    cell: &HleCell,
+    ctx: &mut FtwCtx,
+    guest: &str,
+    level: i32,
+    is_root: bool,
+    ancestors: &mut Vec<(u64, u64)>,
+    visits: &mut Vec<FtwVisit>,
+) -> Result<(), i32> {
+    use std::os::unix::fs::MetadataExt;
+    if visits.len() >= 1_000_000 {
+        return Err(ENOMEM);
+    }
+    let push = |visits: &mut Vec<FtwVisit>,
+                meta: Option<std::fs::Metadata>,
+                typeflag: i32| {
+        visits.push(FtwVisit {
+            path: guest.to_string(),
+            meta,
+            typeflag,
+            level,
+        });
+    };
+    let resolved = cell
+        .borrow_mut()
+        .libsys
+        .resolve_path_checked(guest, !ctx.phys);
+    let host = match resolved {
+        Ok((host, _)) => host,
+        Err(e) => {
+            if is_root {
+                return Err(e);
+            }
+            // Dangling or looping child link: report
+            // it from its lstat when there is one.
+            let lhost = cell
+                .borrow_mut()
+                .libsys
+                .resolve_path_checked(guest, false);
+            let lmeta = match lhost {
+                Ok((host, _)) => std::fs::symlink_metadata(&host).ok(),
+                Err(_) => None,
+            };
+            match lmeta {
+                Some(m) if m.file_type().is_symlink() => {
+                    let typeflag = if e == ELOOP || !ctx.nftw {
+                        3 // FTW_NS
+                    } else {
+                        6 // FTW_SLN
+                    };
+                    push(visits, Some(m), typeflag);
+                }
+                _ => push(visits, None, 3), // FTW_NS
+            }
+            return Ok(());
+        }
+    };
+    let meta = if ctx.phys {
+        match std::fs::symlink_metadata(&host) {
+            Ok(m) if m.file_type().is_symlink() => {
+                let typeflag = if std::fs::metadata(&host).is_ok() {
+                    4 // FTW_SL
+                } else {
+                    6 // FTW_SLN
+                };
+                push(visits, Some(m), typeflag);
+                return Ok(());
+            }
+            Ok(m) => m,
+            Err(e) => {
+                if is_root {
+                    return Err(errno_of(&e));
+                }
+                push(visits, None, 3); // FTW_NS
+                return Ok(());
+            }
+        }
+    } else {
+        match std::fs::metadata(&host) {
+            Ok(m) => m,
+            Err(e) => {
+                if is_root {
+                    return Err(errno_of(&e));
+                }
+                // A dangling child link resolves to its
+                // missing target host path; report it
+                // from its own lstat.
+                let lmeta = cell
+                    .borrow_mut()
+                    .libsys
+                    .resolve_path_checked(guest, false)
+                    .ok()
+                    .and_then(|(host, _)| {
+                        std::fs::symlink_metadata(&host).ok()
+                    });
+                match lmeta {
+                    Some(m) if m.file_type().is_symlink() => {
+                        let typeflag = if ctx.nftw { 6 } else { 3 };
+                        push(visits, Some(m), typeflag);
+                    }
+                    _ => push(visits, None, 3), // FTW_NS
+                }
+                return Ok(());
+            }
+        }
+    };
+    if !meta.is_dir() {
+        push(visits, Some(meta), 0); // FTW_F
+        return Ok(());
+    }
+    if ctx.root_dev.is_none() {
+        ctx.root_dev = Some(meta.dev());
+    }
+    let key = (meta.dev(), meta.ino());
+    if ancestors.contains(&key) || level >= 512 {
+        push(visits, Some(meta), 2); // FTW_DNR
+        return Ok(());
+    }
+    if ctx.mount && !is_root && Some(meta.dev()) != ctx.root_dev {
+        push(visits, Some(meta), 1); // FTW_D, not descended
+        return Ok(());
+    }
+    let names: Vec<String> = match std::fs::read_dir(&host) {
+        Ok(read) => read
+            .flatten()
+            .map(|entry| {
+                entry.file_name().to_string_lossy().into_owned()
+            })
+            .collect(),
+        Err(_) => {
+            push(visits, Some(meta), 2); // FTW_DNR
+            return Ok(());
+        }
+    };
+    if !ctx.depth_first {
+        push(visits, Some(meta.clone()), 1); // FTW_D
+    }
+    ancestors.push(key);
+    for name in names {
+        let child = if guest == "/" {
+            format!("/{name}")
+        } else {
+            format!("{guest}/{name}")
+        };
+        ftw_walk(
+            cell,
+            ctx,
+            &child,
+            level + 1,
+            false,
+            ancestors,
+            visits,
+        )?;
+    }
+    ancestors.pop();
+    if ctx.depth_first {
+        push(visits, Some(meta), 5); // FTW_DP
+    }
+    Ok(())
 }
 
 /// Materialize the cached host CA bundle into the
@@ -8256,6 +11409,89 @@ fn tc_tty_guest(
     }
 }
 
+/// cf* termios struct accessors over the caller's
+/// own guest struct termios; see the CFGETISPEED
+/// index comment for the layout and limits.
+/// Returns the speed for the getters, 0 for the
+/// setters and cfmakeraw, or a Darwin errno with
+/// the struct untouched.
+fn termios_cf_guest(
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<u64, i32> {
+    use libsys_fn as f;
+    // Darwin B* speeds: the baud rate itself.
+    const SPEEDS: [u64; 32] = [
+        0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400,
+        4800, 9600, 19200, 38400, 57600, 76800, 115200, 230400,
+        460800, 500000, 576000, 921600, 1000000, 1152000, 1500000,
+        2000000, 2500000, 3000000, 3500000, 4000000,
+    ];
+    let addr = x[0];
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let read = |core: &BridgeCore, off: u64| {
+        core.read_u64(addr + off).map_err(|_| EFAULT)
+    };
+    match index {
+        f::CFGETISPEED => read(core, 56),
+        f::CFGETOSPEED => read(core, 64),
+        f::CFSETISPEED | f::CFSETOSPEED | f::CFSETSPEED => {
+            let speed = x[1];
+            if !SPEEDS.contains(&speed) {
+                return Err(EINVAL);
+            }
+            // Validate readability before any write
+            // so a bad struct stays untouched.
+            let ospeed = read(core, 64)?;
+            read(core, 56)?;
+            if index != f::CFSETOSPEED {
+                // Input speed 0 means same as output.
+                let ispeed = if speed == 0 && index == f::CFSETISPEED {
+                    ospeed
+                } else {
+                    speed
+                };
+                core.write_u64(addr + 56, ispeed);
+            }
+            if index != f::CFSETISPEED {
+                core.write_u64(addr + 64, speed);
+            }
+            Ok(0)
+        }
+        _ => {
+            // cfmakeraw: Darwin flag values.
+            let iflag = read(core, 0)?;
+            let oflag = read(core, 8)?;
+            let cflag = read(core, 16)?;
+            let lflag = read(core, 24)?;
+            // IGNBRK|BRKINT|PARMRK|ISTRIP|INLCR|
+            // IGNCR|ICRNL|IXON|IMAXBEL
+            let iflag = iflag
+                & !(0x0001 | 0x0002 | 0x0008 | 0x0020 | 0x0040
+                    | 0x0080 | 0x0100 | 0x0200 | 0x2000);
+            // OPOST
+            let oflag = oflag & !0x0001;
+            // CSIZE|PARENB cleared, CS8 set.
+            let cflag = (cflag & !(0x0300 | 0x1000)) | 0x0300;
+            // ECHO|ECHONL|ICANON|ISIG|IEXTEN
+            let lflag = lflag
+                & !(0x0008 | 0x0010 | 0x0100 | 0x0080 | 0x0400);
+            core.write_u64(addr, iflag);
+            core.write_u64(addr + 8, oflag);
+            core.write_u64(addr + 16, cflag);
+            core.write_u64(addr + 24, lflag);
+            // c_cc[VMIN]=1, c_cc[VTIME]=0; c_cc at
+            // 32, VMIN 16, VTIME 17.
+            put_bytes(core, addr + 48, &[1]);
+            put_bytes(core, addr + 49, &[0]);
+            Ok(0)
+        }
+    }
+}
+
 /// fchdir over the chdir model: chdir validates
 /// the directory and getcwd keeps reporting the
 /// sandbox root, so fchdir validates the fd the
@@ -8814,6 +12050,368 @@ fn setlogin_guest(
         return Err(EFAULT);
     }
     Err(EPERM)
+}
+
+
+// --- netdb: gethostbyname/getservbyname family ---
+
+const HOST_NOT_FOUND: i32 = 1;
+const TRY_AGAIN: i32 = 2;
+const NO_RECOVERY: i32 = 3;
+const NO_DATA: i32 = 4;
+const NETDB_INTERNAL: i32 = -1;
+
+/// The modelled /etc/hosts table, in file order:
+/// (name, aliases, address). gethostent iterates
+/// exactly this; forward and reverse lookups
+/// answer from it before any resolver call.
+const NETDB_HOSTS: &[(&str, &[&str], std::net::IpAddr)] = &[
+    (
+        "localhost",
+        &[],
+        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    ),
+    (
+        "broadcasthost",
+        &[],
+        std::net::IpAddr::V4(std::net::Ipv4Addr::BROADCAST),
+    ),
+    (
+        "localhost",
+        &[],
+        std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+    ),
+];
+
+/// The modelled /etc/services table: (name,
+/// aliases, port, protocol). Ports match the
+/// getaddrinfo service table in guest_sockets;
+/// tcp/udp variants are the real ones.
+const NETDB_SERVICES: &[(&str, &[&str], u16, &str)] = &[
+    ("ftp", &[], 21, "tcp"),
+    ("ssh", &[], 22, "tcp"),
+    ("smtp", &["mail"], 25, "tcp"),
+    ("domain", &["nameserver"], 53, "udp"),
+    ("domain", &["nameserver"], 53, "tcp"),
+    ("http", &["www", "www-http"], 80, "tcp"),
+    ("http", &["www", "www-http"], 80, "udp"),
+    ("pop3", &[], 110, "tcp"),
+    ("ntp", &[], 123, "udp"),
+    ("imap", &[], 143, "tcp"),
+    ("ldap", &[], 389, "tcp"),
+    ("ldap", &[], 389, "udp"),
+    ("https", &[], 443, "tcp"),
+    ("https", &[], 443, "udp"),
+    ("submission", &[], 587, "tcp"),
+    ("ldaps", &[], 636, "tcp"),
+    ("imaps", &[], 993, "tcp"),
+    ("pop3s", &[], 995, "tcp"),
+    ("mqtt", &[], 1883, "tcp"),
+];
+
+/// The modelled /etc/protocols table: (name,
+/// aliases, protocol number). Numbers are the
+/// real IANA assignments; the uppercase alias
+/// is the one the Darwin file carries.
+const NETDB_PROTOCOLS: &[(&str, &[&str], i32)] = &[
+    ("ip", &["IP"], 0),
+    ("icmp", &["ICMP"], 1),
+    ("igmp", &["IGMP"], 2),
+    ("ggp", &["GGP"], 3),
+    ("ipencap", &["IP-ENCAP"], 4),
+    ("st", &["ST"], 5),
+    ("tcp", &["TCP"], 6),
+    ("egp", &["EGP"], 8),
+    ("igp", &["IGP"], 9),
+    ("pup", &["PUP"], 12),
+    ("udp", &["UDP"], 17),
+    ("hmp", &["HMP"], 20),
+    ("xns-idp", &["XNS-IDP"], 22),
+    ("rdp", &["RDP"], 27),
+    ("iso-tp4", &["ISO-TP4"], 29),
+    ("xtp", &["XTP"], 36),
+    ("ddp", &["DDP"], 37),
+    ("ipv6", &["IPv6"], 41),
+    ("ipv6-route", &["IPv6-Route"], 43),
+    ("ipv6-frag", &["IPv6-Frag"], 44),
+    ("rsvp", &["RSVP"], 46),
+    ("gre", &["GRE"], 47),
+    ("esp", &["ESP"], 50),
+    ("ah", &["AH"], 51),
+    ("skip", &["SKIP"], 57),
+    ("ipv6-icmp", &["IPv6-ICMP"], 58),
+    ("ipv6-nonxt", &["IPv6-NoNxt"], 59),
+    ("ipv6-opts", &["IPv6-Opts"], 60),
+    ("eigrp", &["EIGRP"], 88),
+    ("ospf", &["OSPF"], 89),
+    ("ipip", &["IPIP"], 94),
+    ("etherip", &["ETHERIP"], 97),
+    ("pim", &["PIM"], 103),
+    ("ipcomp", &["IPCOMP"], 108),
+    ("vrrp", &["VRRP"], 112),
+    ("l2tp", &["L2TP"], 115),
+    ("isis", &["ISIS"], 124),
+    ("sctp", &["SCTP"], 132),
+    ("udplite", &["UDPLITE"], 136),
+];
+
+/// The modelled /etc/networks table: (name,
+/// aliases, network number). The numbers are
+/// the BSD short forms folded the way
+/// inet_network folds them ("127" is 127,
+/// "169.254" is 0xa9fe), which is the
+/// host-order n_net libSystem reports and the
+/// value getnetbyaddr takes back.
+const NETDB_NETWORKS: &[(&str, &[&str], u32)] = &[
+    ("loopback", &[], 127),
+    ("link-local", &["linklocal"], 0xa9fe),
+];
+
+impl LibSysState {
+    fn ensure_h_errno_slot(&mut self, core: &mut BridgeCore) -> u64 {
+        if self.h_errno_slot == 0 {
+            self.h_errno_slot = core.data_alloc(4, 4);
+            put_bytes(core, self.h_errno_slot, &0i32.to_le_bytes());
+        }
+        self.h_errno_slot
+    }
+
+    fn set_h_errno(&mut self, core: &mut BridgeCore, code: i32) {
+        let slot = self.ensure_h_errno_slot(core);
+        put_bytes(core, slot, &code.to_le_bytes());
+    }
+}
+
+/// Allocate a NUL-terminated copy of `text` on the
+/// guest heap (arena block, never freed, like the
+/// gai_strerror result).
+fn netdb_cstr(core: &mut BridgeCore, libsys: &mut LibSysState, text: &str) -> u64 {
+    let addr = libsys.heap_alloc(core, text.len() as u64 + 1, 8);
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.push(0);
+    put_bytes(core, addr, &bytes);
+    addr
+}
+
+/// NULL-terminated guest pointer vector over
+/// freshly allocated string copies.
+fn netdb_strvec(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    items: &[&str],
+) -> u64 {
+    let vector = libsys.heap_alloc(core, (items.len() as u64 + 1) * 8, 8);
+    for (i, item) in items.iter().enumerate() {
+        let addr = netdb_cstr(core, libsys, item);
+        core.write_u64(vector + (i as u64) * 8, addr);
+    }
+    core.write_u64(vector + (items.len() as u64) * 8, 0);
+    vector
+}
+
+/// Fill the static hostent buffer (Darwin layout:
+/// h_name 0, h_aliases 8, h_addrtype 16,
+/// h_length 20, h_addr_list 24, size 32) and
+/// return its address. Every address must share
+/// one family, as h_addrtype/h_length describe
+/// the whole list.
+fn netdb_fill_hostent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    name: &str,
+    aliases: &[&str],
+    addrs: &[std::net::IpAddr],
+) -> u64 {
+    if libsys.netdb_hostent == 0 {
+        libsys.netdb_hostent = core.data_alloc(32, 8);
+    }
+    let buf = libsys.netdb_hostent;
+    let name_addr = netdb_cstr(core, libsys, name);
+    let aliases_addr = netdb_strvec(core, libsys, aliases);
+    let list = libsys.heap_alloc(core, (addrs.len() as u64 + 1) * 8, 8);
+    let (addrtype, length) = match addrs.first() {
+        Some(std::net::IpAddr::V6(_)) => {
+            (crate::guest_sockets::AF_INET6, 16i32)
+        }
+        _ => (crate::guest_sockets::AF_INET, 4i32),
+    };
+    for (i, addr) in addrs.iter().enumerate() {
+        let bytes: Vec<u8> = match addr {
+            std::net::IpAddr::V4(v4) => v4.octets().to_vec(),
+            std::net::IpAddr::V6(v6) => v6.octets().to_vec(),
+        };
+        let addr_block = libsys.heap_alloc(core, bytes.len() as u64, 8);
+        put_bytes(core, addr_block, &bytes);
+        core.write_u64(list + (i as u64) * 8, addr_block);
+    }
+    core.write_u64(list + (addrs.len() as u64) * 8, 0);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(core, buf + 16, &addrtype.to_le_bytes());
+    put_bytes(core, buf + 20, &length.to_le_bytes());
+    core.write_u64(buf + 24, list);
+    buf
+}
+
+/// Fill the static servent buffer (Darwin layout:
+/// s_name 0, s_aliases 8, s_port 16 in network
+/// byte order, s_proto 24, size 32).
+fn netdb_fill_servent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], u16, &str),
+) -> u64 {
+    if libsys.netdb_servent == 0 {
+        libsys.netdb_servent = core.data_alloc(32, 8);
+    }
+    let buf = libsys.netdb_servent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    let proto_addr = netdb_cstr(core, libsys, entry.3);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(
+        core,
+        buf + 16,
+        &(entry.2.to_be() as i32).to_le_bytes(),
+    );
+    put_bytes(core, buf + 20, &0i32.to_le_bytes());
+    core.write_u64(buf + 24, proto_addr);
+    buf
+}
+
+/// Fill the static protoent buffer (Darwin
+/// layout: p_name 0, p_aliases 8, p_proto 16,
+/// size 24) and return its address.
+fn netdb_fill_protoent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], i32),
+) -> u64 {
+    if libsys.netdb_protoent == 0 {
+        libsys.netdb_protoent = core.data_alloc(24, 8);
+    }
+    let buf = libsys.netdb_protoent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(core, buf + 16, &entry.2.to_le_bytes());
+    put_bytes(core, buf + 20, &0i32.to_le_bytes());
+    buf
+}
+
+/// Fill the static netent buffer (Darwin
+/// layout: n_name 0, n_aliases 8, n_addrtype
+/// 16, n_net 20 host order, size 24) and
+/// return its address. Every modelled network
+/// is AF_INET.
+fn netdb_fill_netent(
+    core: &mut BridgeCore,
+    libsys: &mut LibSysState,
+    entry: &(&str, &[&str], u32),
+) -> u64 {
+    if libsys.netdb_netent == 0 {
+        libsys.netdb_netent = core.data_alloc(24, 8);
+    }
+    let buf = libsys.netdb_netent;
+    let name_addr = netdb_cstr(core, libsys, entry.0);
+    let aliases_addr = netdb_strvec(core, libsys, entry.1);
+    core.write_u64(buf, name_addr);
+    core.write_u64(buf + 8, aliases_addr);
+    put_bytes(
+        core,
+        buf + 16,
+        &crate::guest_sockets::AF_INET.to_le_bytes(),
+    );
+    put_bytes(core, buf + 20, &entry.2.to_le_bytes());
+    buf
+}
+
+/// Reverse name for an address, the getnameinfo
+/// model: a modelled hosts entry when one
+/// matches, else the numeric string. Never an
+/// invented name.
+fn netdb_reverse_name(addr: &std::net::IpAddr) -> String {
+    for (name, _, entry_addr) in NETDB_HOSTS {
+        if entry_addr == addr {
+            return name.to_string();
+        }
+    }
+    addr.to_string()
+}
+
+/// gethostbyname2 core: resolve `name` in family
+/// `af` (AF_INET/AF_INET6). Ok carries the
+/// canonical name, aliases and addresses; Err is
+/// the h_errno code.
+fn netdb_lookup_host(
+    name: &str,
+    af: i32,
+) -> Result<(String, Vec<String>, Vec<std::net::IpAddr>), i32> {
+    use crate::guest_sockets as gs;
+    if name.is_empty() {
+        return Err(HOST_NOT_FOUND);
+    }
+    if af != gs::AF_INET && af != gs::AF_INET6 {
+        return Err(NETDB_INTERNAL);
+    }
+    let want_v6 = af == gs::AF_INET6;
+    // Modelled hosts table first.
+    let mut table_hit = false;
+    let mut addrs: Vec<std::net::IpAddr> = Vec::new();
+    let mut aliases: Vec<String> = Vec::new();
+    let mut canonical = String::new();
+    for (entry_name, entry_aliases, entry_addr) in NETDB_HOSTS {
+        if entry_name.eq_ignore_ascii_case(name)
+            || entry_aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(name))
+        {
+            table_hit = true;
+            if entry_addr.is_ipv6() == want_v6 {
+                canonical = entry_name.to_string();
+                aliases = entry_aliases
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect();
+                addrs.push(*entry_addr);
+            }
+        }
+    }
+    if table_hit {
+        if addrs.is_empty() {
+            return Err(NO_DATA);
+        }
+        return Ok((canonical, aliases, addrs));
+    }
+    // Numeric literal answers directly.
+    if let Ok(ip) = name.parse::<std::net::IpAddr>() {
+        if ip.is_ipv6() != want_v6 {
+            return Err(NO_DATA);
+        }
+        return Ok((netdb_reverse_name(&ip), Vec::new(), vec![ip]));
+    }
+    // Everything else goes to the host resolver,
+    // exactly like getaddrinfo.
+    match gs::resolve(Some(name), None, af, 1, 0, 0) {
+        Ok(list) => {
+            let mut addrs: Vec<std::net::IpAddr> = Vec::new();
+            for item in &list {
+                let ip = item.addr.ip();
+                if ip.is_ipv6() == want_v6 && !addrs.contains(&ip) {
+                    addrs.push(ip);
+                }
+            }
+            if addrs.is_empty() {
+                Err(NO_DATA)
+            } else {
+                Ok((name.to_string(), Vec::new(), addrs))
+            }
+        }
+        Err(gs::EAI_NONAME) => Err(HOST_NOT_FOUND),
+        Err(_) => Err(TRY_AGAIN),
+    }
 }
 
 /// gethostname/getdomainname(name, namelen): NULL
@@ -10258,6 +13856,362 @@ fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u
     Some(guest_bytes(core, addr + 24, len.min(1 << 20)))
 }
 
+
+/// getopt/getopt_long over the caller's guest argv.
+/// BSD shape: no permutation, stops at the first
+/// non-option, "--" terminates. `longopts` is 0 for
+/// plain getopt; otherwise an array of 32-byte
+/// `struct option` {name, has_arg, flag, val}.
+/// Returns the option character / long val / 0 for
+/// a flag long option / -1 at the end / '?' (or ':'
+/// for a missing argument under a leading ':').
+fn getopt_impl(
+    core: &mut BridgeCore,
+    state: &mut HleState,
+    argc: i64,
+    argv: u64,
+    optstring_addr: u64,
+    longopts: u64,
+    longindex: u64,
+    long_only: bool,
+) -> i64 {
+    let ls = &mut state.libsys;
+    ls.getopt_sync_in(core);
+    if ls.optreset != 0 {
+        ls.optreset = 0;
+        ls.getopt_next = 0;
+    }
+    if ls.optind <= 0 {
+        ls.optind = 1;
+        ls.getopt_next = 0;
+    }
+    ls.optarg = 0;
+    let argv_at = |core: &BridgeCore, i: i64| -> u64 {
+        if argv == 0 || i < 0 {
+            0
+        } else {
+            core.read_u64(argv + 8 * i as u64).unwrap_or(0)
+        }
+    };
+    let prog = {
+        let a0 = argv_at(core, 0);
+        let name = read_cstr_lossy(core, a0);
+        if name.is_empty() { "GuestApp".to_string() } else { name }
+    };
+    let raw_opts = read_cstr_bytes(core, optstring_addr, 4096);
+    let mut colon_mode = false;
+    let mut optstring: &[u8] = &raw_opts;
+    while let Some((&first, rest)) = optstring.split_first() {
+        match first {
+            b':' => colon_mode = true,
+            b'+' | b'-' => {}
+            _ => break,
+        }
+        optstring = rest;
+    }
+    let mut error: Option<String> = None;
+    let result: i64 = loop {
+        if ls.getopt_next == 0 {
+            if argv == 0 || i64::from(ls.optind) >= argc {
+                break -1;
+            }
+            let elem_addr = argv_at(core, i64::from(ls.optind));
+            if elem_addr == 0 {
+                break -1;
+            }
+            let elem = read_cstr_bytes(core, elem_addr, 4096);
+            if elem.len() < 2 || elem[0] != b'-' {
+                // Non-option (or bare "-"): BSD scan
+                // stops here, optind unchanged.
+                break -1;
+            }
+            if elem == b"--" {
+                ls.optind += 1;
+                break -1;
+            }
+            if longopts != 0 && elem[1] == b'-' {
+                break getopt_long_step(
+                    core, ls, argc, argv, elem_addr, &elem, 2,
+                    longopts, longindex, colon_mode, &prog,
+                    &mut error,
+                );
+            }
+            if long_only && longopts != 0 {
+                // Single-dash long option, unless the
+                // first character is a short option and
+                // no exact long name matches.
+                let body = &elem[1..];
+                let name_part = match body.iter().position(|&b| b == b'=') {
+                    Some(i) => &body[..i],
+                    None => body,
+                };
+                let (exact, prefixes) =
+                    long_option_matches(core, longopts, name_part);
+                if exact || !optstring.contains(&elem[1]) || prefixes == 1 {
+                    break getopt_long_step(
+                        core, ls, argc, argv, elem_addr, &elem, 1,
+                        longopts, longindex, colon_mode, &prog,
+                        &mut error,
+                    );
+                }
+            }
+            ls.getopt_next = elem_addr + 1;
+        }
+        let c = guest_byte(core, ls.getopt_next);
+        if c == 0 {
+            // Cluster exhausted between calls (argv
+            // rewritten by the guest): move on.
+            ls.optind += 1;
+            ls.getopt_next = 0;
+            continue;
+        }
+        let Some(pos) = optstring.iter().position(|&b| b == c) else {
+            ls.optopt = i32::from(c);
+            ls.getopt_next += 1;
+            if guest_byte(core, ls.getopt_next) == 0 {
+                ls.optind += 1;
+                ls.getopt_next = 0;
+            }
+            if ls.opterr != 0 && !colon_mode {
+                error = Some(format!(
+                    "{prog}: illegal option -- {}\n",
+                    c as char
+                ));
+            }
+            break i64::from(b'?');
+        };
+        if optstring.get(pos + 1) == Some(&b':') {
+            // Required argument, or optional under
+            // the GNU "::" extension.
+            let optional = optstring.get(pos + 2) == Some(&b':');
+            let rest = ls.getopt_next + 1;
+            if guest_byte(core, rest) != 0 {
+                ls.optarg = rest;
+                ls.optind += 1;
+                ls.getopt_next = 0;
+                break i64::from(c);
+            }
+            ls.optind += 1;
+            ls.getopt_next = 0;
+            if optional {
+                break i64::from(c);
+            }
+            if i64::from(ls.optind) < argc {
+                ls.optarg = argv_at(core, i64::from(ls.optind));
+                ls.optind += 1;
+                break i64::from(c);
+            }
+            ls.optopt = i32::from(c);
+            if ls.opterr != 0 && !colon_mode {
+                error = Some(format!(
+                    "{prog}: option requires an argument -- {}\n",
+                    c as char
+                ));
+            }
+            break if colon_mode {
+                i64::from(b':')
+            } else {
+                i64::from(b'?')
+            };
+        }
+        ls.getopt_next += 1;
+        if guest_byte(core, ls.getopt_next) == 0 {
+            ls.optind += 1;
+            ls.getopt_next = 0;
+        }
+        break i64::from(c);
+    };
+    ls.getopt_sync_out(core);
+    if let Some(message) = error {
+        let HleState { libsys, log_lines, .. } = &mut *state;
+        libsys.fd_write(log_lines, 2, message.as_bytes());
+    }
+    result
+}
+
+/// Exact/prefix match census over a guest
+/// `struct option` array, for getopt_long_only's
+/// short-vs-long decision.
+fn long_option_matches(
+    core: &BridgeCore,
+    longopts: u64,
+    name_part: &[u8],
+) -> (bool, usize) {
+    let mut prefixes = 0usize;
+    for i in 0..1024u64 {
+        let name_addr =
+            core.read_u64(longopts + 32 * i).unwrap_or(0);
+        if name_addr == 0 {
+            break;
+        }
+        let name = read_cstr_bytes(core, name_addr, 4096);
+        if name == name_part {
+            return (true, prefixes);
+        }
+        if !name_part.is_empty() && name.starts_with(name_part) {
+            prefixes += 1;
+        }
+    }
+    (false, prefixes)
+}
+
+/// One `--name[=value]` step of getopt_long:
+/// exact match wins, otherwise an unambiguous
+/// prefix; ambiguous/unknown answer '?'.
+#[allow(clippy::too_many_arguments)]
+fn getopt_long_step(
+    core: &mut BridgeCore,
+    ls: &mut LibSysState,
+    argc: i64,
+    argv: u64,
+    elem_addr: u64,
+    elem: &[u8],
+    dashes: usize,
+    longopts: u64,
+    longindex: u64,
+    colon_mode: bool,
+    prog: &str,
+    error: &mut Option<String>,
+) -> i64 {
+    let body = &elem[dashes..];
+    let eq = body.iter().position(|&b| b == b'=');
+    let name_part = match eq {
+        Some(i) => &body[..i],
+        None => body,
+    };
+    let inline_arg =
+        eq.map(|i| elem_addr + dashes as u64 + i as u64 + 1);
+    let dash = "-".repeat(dashes);
+    // (index, has_arg, flag, val, name)
+    let mut exact: Option<(i64, i32, u64, i32, Vec<u8>)> = None;
+    let mut prefix: Vec<(i64, i32, u64, i32, Vec<u8>)> = Vec::new();
+    for i in 0..1024i64 {
+        let entry = longopts + 32 * i as u64;
+        let name_addr = core.read_u64(entry).unwrap_or(0);
+        if name_addr == 0 {
+            break;
+        }
+        let name = read_cstr_bytes(core, name_addr, 4096);
+        let word = |off: u64| -> i32 {
+            let b = guest_bytes(core, entry + off, 4);
+            if b.len() == 4 {
+                i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+            } else {
+                0
+            }
+        };
+        let item = (
+            i,
+            word(8),
+            core.read_u64(entry + 16).unwrap_or(0),
+            word(24),
+            name,
+        );
+        if item.4 == name_part {
+            exact = Some(item);
+            break;
+        }
+        if !name_part.is_empty() && item.4.starts_with(name_part) {
+            prefix.push(item);
+        }
+    }
+    let chosen = match exact {
+        Some(item) => Some(item),
+        None if prefix.len() == 1 => prefix.pop(),
+        None if prefix.len() > 1 => {
+            // Matches that agree on has_arg/flag/val
+            // are one option spelled several ways.
+            let first = &prefix[0];
+            if prefix
+                .iter()
+                .all(|m| m.1 == first.1 && m.2 == first.2 && m.3 == first.3)
+            {
+                prefix.into_iter().next()
+            } else {
+                ls.optind += 1;
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '{dash}{}' is ambiguous\n",
+                        String::from_utf8_lossy(name_part)
+                    ));
+                }
+                return i64::from(b'?');
+            }
+        }
+        None => None,
+    };
+    let Some((index, has_arg, flag, val, name)) = chosen else {
+        ls.optind += 1;
+        ls.optopt = 0;
+        if ls.opterr != 0 && !colon_mode {
+            *error = Some(format!(
+                "{prog}: unrecognized option '{dash}{}'\n",
+                String::from_utf8_lossy(name_part)
+            ));
+        }
+        return i64::from(b'?');
+    };
+    if longindex != 0 {
+        put_bytes(core, longindex, &(index as i32).to_le_bytes());
+    }
+    match has_arg {
+        1 => {
+            // required_argument
+            if let Some(arg) = inline_arg {
+                ls.optarg = arg;
+                ls.optind += 1;
+            } else if i64::from(ls.optind) + 1 < argc {
+                ls.optarg = core
+                    .read_u64(argv + 8 * (ls.optind as u64 + 1))
+                    .unwrap_or(0);
+                ls.optind += 2;
+            } else {
+                ls.optind += 1;
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '{dash}{}' requires an argument\n",
+                        String::from_utf8_lossy(&name)
+                    ));
+                }
+                return if colon_mode {
+                    i64::from(b':')
+                } else {
+                    i64::from(b'?')
+                };
+            }
+        }
+        2 => {
+            // optional_argument: only via '='
+            if let Some(arg) = inline_arg {
+                ls.optarg = arg;
+            }
+            ls.optind += 1;
+        }
+        _ => {
+            // no_argument
+            ls.optind += 1;
+            if inline_arg.is_some() {
+                ls.optopt = 0;
+                if ls.opterr != 0 && !colon_mode {
+                    *error = Some(format!(
+                        "{prog}: option '{dash}{}' doesn't allow an argument\n",
+                        String::from_utf8_lossy(&name)
+                    ));
+                }
+                return i64::from(b'?');
+            }
+        }
+    }
+    if flag != 0 {
+        put_bytes(core, flag, &val.to_le_bytes());
+        0
+    } else {
+        i64::from(val)
+    }
+}
+
 pub fn call_libsys_fn(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -11566,6 +15520,1086 @@ pub fn call_libsys_fn(
                 }
                 ret(gate, start);
             }
+        }
+        f::MBLEN => {
+            // mblen(s, n): NULL s reports a stateless
+            // encoding (0); incomplete and invalid
+            // both answer -1.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[0], x[1] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(_, len) => ret(gate, len as u64),
+                    MbFirst::Nul => ret(gate, 0),
+                    MbFirst::Incomplete | MbFirst::Invalid => {
+                        ret_i64(gate, -1)
+                    }
+                }
+            }
+        }
+        f::MBTOWC => {
+            // mbtowc(pwc, s, n)
+            if x[1] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[1], x[2] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(c, len) => {
+                        if x[0] != 0 {
+                            put_bytes(core, x[0], &(c as u32).to_le_bytes());
+                        }
+                        ret(gate, len as u64);
+                    }
+                    MbFirst::Nul => {
+                        if x[0] != 0 {
+                            put_bytes(core, x[0], &0u32.to_le_bytes());
+                        }
+                        ret(gate, 0);
+                    }
+                    MbFirst::Incomplete | MbFirst::Invalid => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::WCTOMB => {
+            // wctomb(s, wc): NULL s reports a stateless
+            // encoding (0); wc 0 writes the NUL.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                match char::from_u32(x[1] as u32) {
+                    Some(c) => {
+                        let mut buf = [0u8; 4];
+                        let encoded = c.encode_utf8(&mut buf);
+                        put_bytes(core, x[0], encoded.as_bytes());
+                        ret(gate, encoded.len() as u64);
+                    }
+                    None => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::MBRLEN => {
+            // mbrlen(s, n, ps): ps is ignored, the
+            // encoding carries no state. Incomplete
+            // answers -2, invalid -1/EILSEQ.
+            if x[0] == 0 {
+                ret(gate, 0);
+            } else {
+                let bytes = guest_bytes(core, x[0], x[1] as usize);
+                match mb_first(&bytes) {
+                    MbFirst::Char(_, len) => ret(gate, len as u64),
+                    MbFirst::Nul => ret(gate, 0),
+                    MbFirst::Incomplete => ret_i64(gate, -2),
+                    MbFirst::Invalid => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EILSEQ);
+                    }
+                }
+            }
+        }
+        f::MBSINIT => {
+            // Stateless encoding: every state, NULL
+            // included, is the initial state.
+            ret(gate, 1);
+        }
+        f::BTOWC => {
+            // btowc(c): only single-byte values convert.
+            let c = x[0] as i32;
+            if (0..=127).contains(&c) {
+                ret(gate, c as u64);
+            } else {
+                ret_i64(gate, -1);
+            }
+        }
+        f::WCTOB => {
+            // wctob(wc): only single-byte values convert.
+            let wc = x[0] as i32;
+            if (0..=127).contains(&wc) {
+                ret(gate, wc as u64);
+            } else {
+                ret_i64(gate, -1);
+            }
+        }
+        f::EXPLICIT_BZERO => {
+            zero_guest(core, x[0], x[1]);
+            ret(gate, 0);
+        }
+        f::TIMINGSAFE_BCMP | f::TIMINGSAFE_MEMCMP => {
+            // Scan the whole span even after a
+            // difference; bcmp folds to 0/1, memcmp
+            // keeps the first differing byte difference.
+            let len = x[2];
+            let mut first_diff = 0i64;
+            let mut any_diff = 0u8;
+            let mut done = 0u64;
+            while done < len {
+                let chunk = (len - done).min(4096) as usize;
+                let a = guest_bytes(core, x[0] + done, chunk);
+                let b = guest_bytes(core, x[1] + done, chunk);
+                if a.is_empty() && b.is_empty() {
+                    break;
+                }
+                for i in 0..chunk {
+                    let av = a.get(i).copied().unwrap_or(0);
+                    let bv = b.get(i).copied().unwrap_or(0);
+                    any_diff |= av ^ bv;
+                    if first_diff == 0 && av != bv {
+                        first_diff = av as i64 - bv as i64;
+                    }
+                }
+                done += chunk as u64;
+            }
+            if index == f::TIMINGSAFE_BCMP {
+                ret(gate, (any_diff != 0) as u64);
+            } else {
+                ret_i64(gate, first_diff);
+            }
+        }
+        f::REALLOCARRAY | f::RECALLOCARRAY => {
+            // reallocarray(ptr, nmemb, size);
+            // recallocarray(ptr, oldnmemb, newnmemb,
+            // size) with zeroed growth/discards.
+            let recalloc = index == f::RECALLOCARRAY;
+            let ptr = x[0];
+            let (old_nmemb, new_nmemb, size) = if recalloc {
+                (x[1], x[2], x[3])
+            } else {
+                (0, x[1], x[2])
+            };
+            let Some(new_total) = new_nmemb.checked_mul(size) else {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, ENOMEM);
+                gate.x[0] = 0;
+                return Ok(());
+            };
+            let old_total = if recalloc && ptr != 0 {
+                match old_nmemb.checked_mul(size) {
+                    Some(total) => total,
+                    None => {
+                        let mut state = cell.borrow_mut();
+                        fail(core, &mut state, gate, EINVAL);
+                        gate.x[0] = 0;
+                        return Ok(());
+                    }
+                }
+            } else {
+                0
+            };
+            if ptr == 0 {
+                // recallocarray(NULL, ...) is calloc;
+                // heap_alloc hands out zeroed blocks.
+                let mut state = cell.borrow_mut();
+                let addr = state.libsys.heap_alloc(core, new_total, 16);
+                if addr == 0 {
+                    fail(core, &mut state, gate, ENOMEM);
+                    gate.x[0] = 0;
+                } else {
+                    ret(gate, addr);
+                }
+                return Ok(());
+            }
+            if new_total == 0 {
+                if recalloc {
+                    let known = cell.borrow().libsys.heap_size_of(ptr);
+                    let span = if known > 0 {
+                        old_total.min(known)
+                    } else {
+                        old_total
+                    };
+                    zero_guest(core, ptr, span);
+                }
+                cell.borrow_mut().libsys.heap_free_block(ptr);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let known = cell.borrow().libsys.heap_size_of(ptr);
+            let old_span = if recalloc {
+                if known > 0 { old_total.min(known) } else { old_total }
+            } else {
+                known
+            };
+            let in_place = if recalloc { old_span } else { known };
+            if known > 0 && new_total <= in_place {
+                // Shrink/equal in place via realloc;
+                // recalloc zeroes the discarded tail
+                // first so it cannot leak on reuse.
+                if recalloc && old_span > new_total {
+                    zero_guest(core, ptr + new_total, old_span - new_total);
+                }
+                gate.x[1] = new_total;
+                return call_libsys_fn(cell, core, f::REALLOC, gate);
+            }
+            let mut state = cell.borrow_mut();
+            let addr = state.libsys.heap_alloc(core, new_total, 16);
+            if addr == 0 {
+                // Original block stays untouched.
+                fail(core, &mut state, gate, ENOMEM);
+                gate.x[0] = 0;
+                return Ok(());
+            }
+            let copy_len = old_span.min(new_total);
+            let bytes = guest_bytes(core, ptr, copy_len as usize);
+            put_bytes(core, addr, &bytes);
+            if recalloc {
+                // Grown span is already zero from
+                // heap_alloc; make it explicit, then
+                // discard the old block's contents.
+                drop(state);
+                if new_total > copy_len {
+                    zero_guest(core, addr + copy_len, new_total - copy_len);
+                }
+                zero_guest(core, ptr, old_span);
+                cell.borrow_mut().libsys.heap_free_block(ptr);
+            } else {
+                state.libsys.heap_free_block(ptr);
+            }
+            ret(gate, addr);
+        }
+        f::FREEZERO => {
+            if x[0] != 0 {
+                let known = cell.borrow().libsys.heap_size_of(x[0]);
+                let span = if known > 0 { x[1].min(known) } else { x[1] };
+                zero_guest(core, x[0], span);
+                cell.borrow_mut().libsys.heap_free_block(x[0]);
+            }
+            ret(gate, 0);
+        }
+        f::RAND_FN => {
+            let mut state = cell.borrow_mut();
+            state.libsys.rand_x48 = 0x5deece66du64
+                .wrapping_mul(state.libsys.rand_x48)
+                .wrapping_add(0xb)
+                & ((1u64 << 48) - 1);
+            ret(gate, state.libsys.rand_x48 >> 17);
+        }
+        f::SRAND => {
+            let mut state = cell.borrow_mut();
+            state.libsys.rand_x48 =
+                (u64::from(x[0] as u32) << 16) | 0x330e;
+            ret(gate, 0);
+        }
+        f::GETOPT | f::GETOPT_LONG | f::GETOPT_LONG_ONLY => {
+            let long = index != f::GETOPT;
+            let mut state = cell.borrow_mut();
+            let result = getopt_impl(
+                core,
+                &mut state,
+                i64::from(x[0] as u32 as i32),
+                x[1],
+                x[2],
+                if long { x[3] } else { 0 },
+                if long { x[4] } else { 0 },
+                index == f::GETOPT_LONG_ONLY,
+            );
+            ret_i64(gate, result);
+        }
+        f::STRCOLL => {
+            // C locale: collation order is strcmp's.
+            ret_i64(gate, guest_strcmp(core, x[0], x[1], usize::MAX, false));
+        }
+        f::STRXFRM => {
+            let src = read_cstr_bytes(core, x[1], usize::MAX);
+            if x[0] != 0 && x[2] > 0 {
+                let copy = src.len().min(x[2] as usize - 1);
+                put_bytes(core, x[0], &src[..copy]);
+                put_bytes(core, x[0] + copy as u64, &[0]);
+            }
+            ret(gate, src.len() as u64);
+        }
+        f::WCSCOLL => {
+            let a = read_wide_string(core, x[0]);
+            let b = read_wide_string(core, x[1]);
+            let mut result = 0i64;
+            for i in 0..a.len().max(b.len()) {
+                let ca = a.get(i).copied().unwrap_or(0);
+                let cb = b.get(i).copied().unwrap_or(0);
+                if ca != cb {
+                    result = i64::from(ca) - i64::from(cb);
+                    break;
+                }
+                if ca == 0 {
+                    break;
+                }
+            }
+            ret_i64(gate, result);
+        }
+        f::WCSXFRM => {
+            let src = read_wide_string(core, x[1]);
+            if x[0] != 0 && x[2] > 0 {
+                let copy = src.len().min(x[2] as usize - 1);
+                for (i, wc) in src[..copy].iter().enumerate() {
+                    put_bytes(
+                        core,
+                        x[0] + 4 * i as u64,
+                        &wc.to_le_bytes(),
+                    );
+                }
+                put_bytes(core, x[0] + 4 * copy as u64, &[0; 4]);
+            }
+            ret(gate, src.len() as u64);
+        }
+        f::FNMATCH => {
+            let pattern = read_cstr_bytes(core, x[0], usize::MAX);
+            let text = read_cstr_bytes(core, x[1], usize::MAX);
+            let matched =
+                guest_fnmatch(&pattern, &text, x[2] as i32);
+            ret_i64(gate, if matched { 0 } else { 1 });
+        }
+        f::GLOB => {
+            // glob(pattern, flags, errfunc, pglob).
+            // BSD flag values; see the index comment
+            // for the errfunc/ALTDIRFUNC limits.
+            const GLOB_APPEND: i32 = 0x0001;
+            const GLOB_DOOFFS: i32 = 0x0002;
+            const GLOB_NOCHECK: i32 = 0x0010;
+            const GLOB_BRACE: i32 = 0x0080;
+            const GLOB_MAGCHAR: i32 = 0x0100;
+            const GLOB_NOMAGIC: i32 = 0x0200;
+            const GLOB_NOESCAPE: i32 = 0x2000;
+            let pattern = read_cstr_bytes(core, x[0], usize::MAX);
+            let flags = x[1] as i32;
+            let pglob = x[3];
+            if pglob == 0 {
+                ret_i64(gate, -2); // GLOB_ABORTED
+                return Ok(());
+            }
+            let noescape = flags & GLOB_NOESCAPE != 0;
+            let expanded = if flags & GLOB_BRACE != 0 {
+                glob_brace_expand(&pattern, noescape)
+            } else {
+                vec![pattern.clone()]
+            };
+            let magic = expanded.iter().any(|pat| {
+                pat.split(|&c| c == b'/')
+                    .any(|comp| glob_component_magic(comp, noescape))
+            });
+            let mut state = cell.borrow_mut();
+            let mut matches: Vec<String> = Vec::new();
+            let mut aborted = false;
+            for pat in &expanded {
+                let (found, stop) =
+                    glob_expand_one(&mut state.libsys, pat, flags);
+                if found.is_empty()
+                    && (flags & GLOB_NOCHECK != 0
+                        || (flags & GLOB_NOMAGIC != 0 && !magic))
+                {
+                    matches.push(
+                        String::from_utf8_lossy(pat).to_string(),
+                    );
+                } else {
+                    matches.extend(found);
+                }
+                if stop {
+                    aborted = true;
+                    break;
+                }
+            }
+            // Previous results under APPEND: keep the
+            // string blocks, replace the vector.
+            let (old_ptrs, old_offs) = if flags & GLOB_APPEND != 0 {
+                match state.libsys.glob_allocs.get(&pglob) {
+                    Some((_, strings, offs)) => {
+                        // String blocks are tracked in
+                        // order; their addresses are the
+                        // pathv entries.
+                        (strings.clone(), *offs)
+                    }
+                    None => {
+                        let count = core.read_u64(pglob).unwrap_or(0);
+                        let offs =
+                            core.read_u64(pglob + 16).unwrap_or(0);
+                        let pathv =
+                            core.read_u64(pglob + 32).unwrap_or(0);
+                        let mut ptrs = Vec::new();
+                        for k in 0..count.min(1 << 20) {
+                            ptrs.push(
+                                core.read_u64(
+                                    pathv + 8 * (offs + k),
+                                )
+                                .unwrap_or(0),
+                            );
+                        }
+                        (ptrs, offs)
+                    }
+                }
+            } else {
+                (Vec::new(), 0)
+            };
+            let offs = if flags & GLOB_DOOFFS != 0 {
+                core.read_u64(pglob + 16).unwrap_or(0).min(1024)
+            } else if flags & GLOB_APPEND != 0 {
+                old_offs
+            } else {
+                0
+            };
+            let total = old_ptrs.len() + matches.len();
+            let vector = state
+                .libsys
+                .heap_alloc(core, 8 * (offs + total as u64 + 1), 8);
+            if vector == 0 {
+                ret_i64(gate, -1); // GLOB_NOSPACE
+                return Ok(());
+            }
+            let mut strings: Vec<u64> = old_ptrs.clone();
+            for (k, ptr) in old_ptrs.iter().enumerate() {
+                put_bytes(
+                    core,
+                    vector + 8 * (offs + k as u64),
+                    &ptr.to_le_bytes(),
+                );
+            }
+            let mut nospace = false;
+            for (k, name) in matches.iter().enumerate() {
+                let addr = state
+                    .libsys
+                    .heap_alloc(core, name.len() as u64 + 1, 1);
+                if addr == 0 {
+                    nospace = true;
+                    break;
+                }
+                put_bytes(core, addr, name.as_bytes());
+                put_bytes(core, addr + name.len() as u64, &[0]);
+                strings.push(addr);
+                put_bytes(
+                    core,
+                    vector
+                        + 8 * (offs
+                            + (old_ptrs.len() + k) as u64),
+                    &addr.to_le_bytes(),
+                );
+            }
+            if nospace {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            put_bytes(
+                core,
+                vector + 8 * (offs + total as u64),
+                &0u64.to_le_bytes(),
+            );
+            // Free the replaced APPEND vector; a
+            // non-APPEND reuse leaks the old blocks
+            // exactly as BSD glob does without a
+            // globfree first.
+            if flags & GLOB_APPEND != 0 {
+                if let Some((old_vector, _, _)) =
+                    state.libsys.glob_allocs.remove(&pglob)
+                {
+                    state.libsys.heap_free_block(old_vector);
+                }
+            }
+            state
+                .libsys
+                .glob_allocs
+                .insert(pglob, (vector, strings, offs));
+            put_bytes(core, pglob, &(total as u64).to_le_bytes());
+            put_bytes(
+                core,
+                pglob + 8,
+                &(matches.len() as u64).to_le_bytes(),
+            );
+            put_bytes(core, pglob + 16, &offs.to_le_bytes());
+            let shown_flags =
+                (flags & !GLOB_MAGCHAR)
+                    | if magic { GLOB_MAGCHAR } else { 0 };
+            put_bytes(core, pglob + 24, &shown_flags.to_le_bytes());
+            put_bytes(core, pglob + 32, &vector.to_le_bytes());
+            put_bytes(core, pglob + 40, &x[2].to_le_bytes());
+            ret_i64(
+                gate,
+                if aborted {
+                    -2 // GLOB_ABORTED
+                } else if matches.is_empty() {
+                    -3 // GLOB_NOMATCH
+                } else {
+                    0
+                },
+            );
+        }
+        f::GLOBFREE => {
+            let pglob = x[0];
+            if pglob != 0 {
+                let mut state = cell.borrow_mut();
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pglob)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                } else {
+                    // Not allocated by this glob: free
+                    // only blocks the heap knows.
+                    let count = core.read_u64(pglob).unwrap_or(0);
+                    let offs =
+                        core.read_u64(pglob + 16).unwrap_or(0);
+                    let pathv =
+                        core.read_u64(pglob + 32).unwrap_or(0);
+                    for k in 0..count.min(1 << 20) {
+                        if let Ok(ptr) =
+                            core.read_u64(pathv + 8 * (offs + k))
+                        {
+                            state.libsys.heap_free_block(ptr);
+                        }
+                    }
+                    state.libsys.heap_free_block(pathv);
+                }
+                put_bytes(core, pglob, &0u64.to_le_bytes());
+                put_bytes(core, pglob + 8, &0u64.to_le_bytes());
+                put_bytes(core, pglob + 32, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::WORDEXP => {
+            // wordexp(words, pwordexp, flags):
+            // wordexp_t is we_wordc 0, we_wordv 8,
+            // we_offs 16. NULL pointers answer
+            // WRDE_BADVAL with errno EFAULT first.
+            let pwordexp = x[1];
+            let flags = x[2] as i32;
+            if x[0] == 0 || pwordexp == 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, i64::from(WRDE_BADVAL));
+                return Ok(());
+            }
+            let input = read_cstr_bytes(core, x[0], usize::MAX);
+            let mut state = cell.borrow_mut();
+            if flags & WRDE_REUSE != 0 {
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                }
+            }
+            let words = match wordexp_expand(
+                &mut state.libsys,
+                &input,
+                flags,
+            ) {
+                Ok(words) => words,
+                Err(code) => {
+                    ret_i64(gate, i64::from(code));
+                    return Ok(());
+                }
+            };
+            // Previous results under APPEND keep
+            // their string blocks; the vector is
+            // replaced, like glob APPEND.
+            let (old_ptrs, old_offs) =
+                if flags & WRDE_APPEND != 0 {
+                    match state.libsys.glob_allocs.get(&pwordexp)
+                    {
+                        Some((_, strings, offs)) => {
+                            (strings.clone(), *offs)
+                        }
+                        None => {
+                            let count =
+                                core.read_u64(pwordexp).unwrap_or(0);
+                            let offs = core
+                                .read_u64(pwordexp + 16)
+                                .unwrap_or(0);
+                            let wordv = core
+                                .read_u64(pwordexp + 8)
+                                .unwrap_or(0);
+                            let mut ptrs = Vec::new();
+                            for k in 0..count.min(1 << 20) {
+                                ptrs.push(
+                                    core.read_u64(
+                                        wordv + 8 * (offs + k),
+                                    )
+                                    .unwrap_or(0),
+                                );
+                            }
+                            (ptrs, offs)
+                        }
+                    }
+                } else {
+                    (Vec::new(), 0)
+                };
+            let offs = if flags & WRDE_DOOFFS != 0 {
+                core.read_u64(pwordexp + 16)
+                    .unwrap_or(0)
+                    .min(1024)
+            } else if flags & WRDE_APPEND != 0 {
+                old_offs
+            } else {
+                0
+            };
+            let total = old_ptrs.len() + words.len();
+            let vector = state.libsys.heap_alloc(
+                core,
+                8 * (offs + total as u64 + 1),
+                8,
+            );
+            if vector == 0 {
+                ret_i64(gate, i64::from(WRDE_NOSPACE));
+                return Ok(());
+            }
+            let mut strings: Vec<u64> = old_ptrs.clone();
+            for (k, ptr) in old_ptrs.iter().enumerate() {
+                put_bytes(
+                    core,
+                    vector + 8 * (offs + k as u64),
+                    &ptr.to_le_bytes(),
+                );
+            }
+            let mut nospace = false;
+            for (k, word) in words.iter().enumerate() {
+                let addr = state
+                    .libsys
+                    .heap_alloc(core, word.len() as u64 + 1, 1);
+                if addr == 0 {
+                    nospace = true;
+                    break;
+                }
+                put_bytes(core, addr, word.as_bytes());
+                put_bytes(core, addr + word.len() as u64, &[0]);
+                strings.push(addr);
+                put_bytes(
+                    core,
+                    vector
+                        + 8 * (offs
+                            + (old_ptrs.len() + k) as u64),
+                    &addr.to_le_bytes(),
+                );
+            }
+            if nospace {
+                ret_i64(gate, i64::from(WRDE_NOSPACE));
+                return Ok(());
+            }
+            put_bytes(
+                core,
+                vector + 8 * (offs + total as u64),
+                &0u64.to_le_bytes(),
+            );
+            if flags & WRDE_APPEND != 0 {
+                if let Some((old_vector, _, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    state.libsys.heap_free_block(old_vector);
+                }
+            }
+            state
+                .libsys
+                .glob_allocs
+                .insert(pwordexp, (vector, strings, offs));
+            put_bytes(core, pwordexp, &(total as u64).to_le_bytes());
+            put_bytes(core, pwordexp + 8, &vector.to_le_bytes());
+            put_bytes(core, pwordexp + 16, &offs.to_le_bytes());
+            ret_i64(gate, 0);
+        }
+        f::WORDFREE => {
+            let pwordexp = x[0];
+            if pwordexp != 0 {
+                let mut state = cell.borrow_mut();
+                if let Some((vector, strings, _)) =
+                    state.libsys.glob_allocs.remove(&pwordexp)
+                {
+                    for addr in strings {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    state.libsys.heap_free_block(vector);
+                } else {
+                    // Not allocated by this wordexp:
+                    // free only blocks the heap knows.
+                    let count =
+                        core.read_u64(pwordexp).unwrap_or(0);
+                    let offs =
+                        core.read_u64(pwordexp + 16).unwrap_or(0);
+                    let wordv =
+                        core.read_u64(pwordexp + 8).unwrap_or(0);
+                    for k in 0..count.min(1 << 20) {
+                        if let Ok(ptr) =
+                            core.read_u64(wordv + 8 * (offs + k))
+                        {
+                            state.libsys.heap_free_block(ptr);
+                        }
+                    }
+                    state.libsys.heap_free_block(wordv);
+                }
+                put_bytes(core, pwordexp, &0u64.to_le_bytes());
+                put_bytes(core, pwordexp + 8, &0u64.to_le_bytes());
+                put_bytes(core, pwordexp + 16, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::REGCOMP => {
+            // regcomp(preg, pattern, cflags); BSD
+            // cflags REG_EXTENDED 1, ICASE 2, NOSUB
+            // 4, NEWLINE 8, NOSPEC 16, PEND 32 (the
+            // pattern end is preg->re_endp at +16).
+            let preg = x[0];
+            let cflags = x[2] as i32;
+            if preg == 0 || x[1] == 0 {
+                ret_i64(gate, 2); // REG_BADPAT
+                return Ok(());
+            }
+            let pattern = if cflags & 0x20 != 0 {
+                let endp = core.read_u64(preg + 16).unwrap_or(0);
+                if endp > x[1] {
+                    guest_bytes(core, x[1], (endp - x[1]) as usize)
+                } else {
+                    Vec::new()
+                }
+            } else {
+                read_cstr_bytes(core, x[1], usize::MAX)
+            };
+            match regex_compile(&pattern, cflags) {
+                Ok(compiled) => {
+                    let nsub = compiled.nsub as u64;
+                    cell.borrow_mut()
+                        .libsys
+                        .regex_compiled
+                        .insert(preg, compiled);
+                    put_bytes(core, preg, &0x7265_6765i32.to_le_bytes());
+                    put_bytes(core, preg + 8, &nsub.to_le_bytes());
+                    ret_i64(gate, 0);
+                }
+                Err(code) => ret_i64(gate, i64::from(code)),
+            }
+        }
+        f::REGEXEC => {
+            // regexec(preg, string, nmatch, pmatch,
+            // eflags); REG_NOTBOL 1, NOTEOL 2,
+            // STARTEND 4 (pmatch[0] bounds the
+            // string, offsets stay relative to it).
+            let preg = x[0];
+            let eflags = x[4] as i32;
+            let state = cell.borrow();
+            let Some(compiled) =
+                state.libsys.regex_compiled.get(&preg)
+            else {
+                ret_i64(gate, 2); // REG_BADPAT
+                return Ok(());
+            };
+            let whole = read_cstr_bytes(core, x[1], usize::MAX);
+            let (base, text): (i64, &[u8]) = if eflags & 0x04 != 0
+                && x[3] != 0
+            {
+                let so = core.read_u64(x[3]).unwrap_or(0) as i64;
+                let eo =
+                    core.read_u64(x[3] + 8).unwrap_or(0) as i64;
+                let lo = so.clamp(0, whole.len() as i64) as usize;
+                let hi = eo.clamp(lo as i64, whole.len() as i64)
+                    as usize;
+                (lo as i64, &whole[lo..hi])
+            } else {
+                (0, &whole[..])
+            };
+            match regex_search(compiled, text, eflags) {
+                Some(caps) => {
+                    if compiled.cflags & 0x04 == 0 && x[3] != 0 {
+                        for k in 0..(x[2] as usize).min(4096) {
+                            let (so, eo) = match (
+                                caps.get(2 * k).copied().flatten(),
+                                caps.get(2 * k + 1)
+                                    .copied()
+                                    .flatten(),
+                            ) {
+                                (Some(so), Some(eo)) => {
+                                    (base + so as i64, base + eo as i64)
+                                }
+                                _ => (-1, -1),
+                            };
+                            put_bytes(
+                                core,
+                                x[3] + 16 * k as u64,
+                                &so.to_le_bytes(),
+                            );
+                            put_bytes(
+                                core,
+                                x[3] + 16 * k as u64 + 8,
+                                &eo.to_le_bytes(),
+                            );
+                        }
+                    }
+                    ret_i64(gate, 0);
+                }
+                None => ret_i64(gate, 1), // REG_NOMATCH
+            }
+        }
+        f::REGFREE => {
+            if x[0] != 0 {
+                cell.borrow_mut()
+                    .libsys
+                    .regex_compiled
+                    .remove(&x[0]);
+                put_bytes(core, x[0], &0i32.to_le_bytes());
+                put_bytes(core, x[0] + 8, &0u64.to_le_bytes());
+            }
+            ret(gate, 0);
+        }
+        f::REGERROR => {
+            // regerror(errcode, preg, buf, size):
+            // copy truncated plus terminator, answer
+            // the full length including terminator.
+            let text = regex_error_text(x[0] as i32);
+            if x[2] != 0 && x[3] > 0 {
+                let copy =
+                    text.len().min(x[3] as usize - 1);
+                put_bytes(core, x[2], &text.as_bytes()[..copy]);
+                put_bytes(core, x[2] + copy as u64, &[0]);
+            }
+            ret(gate, text.len() as u64 + 1);
+        }
+        f::SCANDIR => {
+            // scandir(dirname, namelist, select,
+            // compar): count or -1 with errno.
+            let path = read_cstr_lossy(core, x[0]);
+            let host = {
+                let mut state = cell.borrow_mut();
+                match state
+                    .libsys
+                    .resolve_path_checked(&path, true)
+                {
+                    Ok((host, _)) => host,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                }
+            };
+            let read = match std::fs::read_dir(&host) {
+                Ok(read) => read,
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, errno_of(&e));
+                    return Ok(());
+                }
+            };
+            let mut entries: Vec<(String, u8)> =
+                vec![(".".to_string(), 4), ("..".to_string(), 4)];
+            for entry in read.flatten() {
+                let name =
+                    entry.file_name().to_string_lossy().to_string();
+                let dtype = match entry.file_type() {
+                    Ok(t) if t.is_dir() => 4,
+                    Ok(t) if t.is_symlink() => 10,
+                    Ok(t) if t.is_file() => 8,
+                    _ => 0,
+                };
+                entries.push((name, dtype));
+            }
+            // One heap dirent block per entry, BSD
+            // layout identical to readdir's.
+            let mut blocks: Vec<u64> = Vec::new();
+            let mut oom = false;
+            for (index, (name, dtype)) in
+                entries.iter().enumerate()
+            {
+                let addr = cell
+                    .borrow_mut()
+                    .libsys
+                    .heap_alloc(core, 1048, 8);
+                if addr == 0 {
+                    oom = true;
+                    break;
+                }
+                let mut b = vec![0u8; 1048];
+                let ino = name.bytes().fold(
+                    0xcbf29ce484222325u64,
+                    |h, c| {
+                        (h ^ c as u64)
+                            .wrapping_mul(0x100000001b3)
+                    },
+                );
+                b[0..8].copy_from_slice(&ino.to_le_bytes());
+                b[8..16]
+                    .copy_from_slice(&(index as u64).to_le_bytes());
+                b[16..18].copy_from_slice(&1048u16.to_le_bytes());
+                b[18..20].copy_from_slice(
+                    &(name.len() as u16).to_le_bytes(),
+                );
+                b[20] = *dtype;
+                let name_bytes = name.as_bytes();
+                let n = name_bytes.len().min(1023);
+                b[21..21 + n].copy_from_slice(&name_bytes[..n]);
+                put_bytes(core, addr, &b);
+                blocks.push(addr);
+            }
+            if oom {
+                let mut state = cell.borrow_mut();
+                for addr in blocks {
+                    state.libsys.heap_free_block(addr);
+                }
+                fail(core, &mut state, gate, ENOMEM);
+                return Ok(());
+            }
+            // select filter: guest callback, no state
+            // borrow held across the call.
+            if x[2] != 0 {
+                let mut kept: Vec<u64> = Vec::new();
+                for addr in blocks {
+                    if core.call_guest_fn(x[2], &[addr], &[])? != 0
+                    {
+                        kept.push(addr);
+                    } else {
+                        cell.borrow_mut()
+                            .libsys
+                            .heap_free_block(addr);
+                    }
+                }
+                blocks = kept;
+            }
+            // compar sort over struct dirent ** slots,
+            // same shape as qsort's callback sort.
+            if x[3] != 0 && blocks.len() > 1 {
+                let slots = core.data_alloc(16, 8);
+                let mut failure: Option<BridgeError> = None;
+                blocks.sort_by(|&a, &b| {
+                    if failure.is_some() {
+                        return std::cmp::Ordering::Equal;
+                    }
+                    put_bytes(core, slots, &a.to_le_bytes());
+                    put_bytes(
+                        core,
+                        slots + 8,
+                        &b.to_le_bytes(),
+                    );
+                    match core
+                        .call_guest_fn(x[3], &[slots, slots + 8], &[])
+                    {
+                        Ok(v) => (v as i64).cmp(&0),
+                        Err(e) => {
+                            failure = Some(e);
+                            std::cmp::Ordering::Equal
+                        }
+                    }
+                });
+                if let Some(e) = failure {
+                    return Err(e);
+                }
+            }
+            let count = blocks.len();
+            if x[1] != 0 {
+                let vector = cell.borrow_mut().libsys.heap_alloc(
+                    core,
+                    8 * (count as u64 + 1),
+                    8,
+                );
+                if vector == 0 {
+                    let mut state = cell.borrow_mut();
+                    for addr in blocks {
+                        state.libsys.heap_free_block(addr);
+                    }
+                    fail(core, &mut state, gate, ENOMEM);
+                    return Ok(());
+                }
+                for (k, addr) in blocks.iter().enumerate() {
+                    put_bytes(
+                        core,
+                        vector + 8 * k as u64,
+                        &addr.to_le_bytes(),
+                    );
+                }
+                put_bytes(
+                    core,
+                    vector + 8 * count as u64,
+                    &0u64.to_le_bytes(),
+                );
+                put_bytes(core, x[1], &vector.to_le_bytes());
+            }
+            ret_i64(gate, count as i64);
+        }
+        f::ALPHASORT => {
+            // alphasort(a, b): a and b are struct
+            // dirent **; byte-compare d_name (C locale).
+            let name_of = |slot: u64| -> Vec<u8> {
+                let dirent = core.read_u64(slot).unwrap_or(0);
+                if dirent == 0 {
+                    Vec::new()
+                } else {
+                    read_cstr_bytes(core, dirent + 21, 1024)
+                }
+            };
+            let ord = name_of(x[0]).cmp(&name_of(x[1]));
+            ret_i64(
+                gate,
+                match ord {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                },
+            );
+        }
+        f::FTW | f::NFTW => {
+            // ftw(path, fn, nopenfd);
+            // nftw(path, fn, nopenfd, flags). Count of
+            // the walk is the callback's nonzero return
+            // or 0; -1 with errno when the root cannot
+            // be stat'ed or the arguments are invalid.
+            let nftw = index == f::NFTW;
+            let flags = if nftw { x[3] as i32 } else { 0 };
+            if x[1] == 0 || x[2] as i64 <= 0 || flags & !0x0f != 0 {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, x[0]);
+            let visits = match ftw_collect(cell, &path, nftw, flags) {
+                Ok(visits) => visits,
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, e);
+                    return Ok(());
+                }
+            };
+            let width = visits
+                .iter()
+                .map(|visit| visit.path.len())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            let path_buf = core.data_alloc(width, 8);
+            let stat_buf = core.data_alloc(144, 8);
+            let ftw_buf = core.data_alloc(8, 8);
+            for visit in &visits {
+                write_cstr(core, path_buf, &visit.path, width);
+                match &visit.meta {
+                    Some(meta) => fill_stat(core, stat_buf, meta),
+                    None => put_bytes(core, stat_buf, &[0u8; 144]),
+                }
+                let base = if visit.path == "/" {
+                    0
+                } else {
+                    visit.path.rfind('/').map(|i| i + 1).unwrap_or(0)
+                        as i32
+                };
+                put_bytes(core, ftw_buf, &base.to_le_bytes());
+                put_bytes(
+                    core,
+                    ftw_buf + 4,
+                    &visit.level.to_le_bytes(),
+                );
+                // Guest callback, no state borrow held.
+                let args: Vec<u64> = if nftw {
+                    vec![
+                        path_buf,
+                        stat_buf,
+                        visit.typeflag as u64,
+                        ftw_buf,
+                    ]
+                } else {
+                    vec![path_buf, stat_buf, visit.typeflag as u64]
+                };
+                let result =
+                    core.call_guest_fn(x[1], &args, &[])? as i32;
+                if result != 0 {
+                    ret_i64(gate, result as i64);
+                    return Ok(());
+                }
+            }
+            ret_i64(gate, 0);
         }
         f::OPENDIR => {
             let path = read_cstr_lossy(core, x[0]);
@@ -15145,6 +20179,799 @@ fn call_libsys_fn_tail(
             bytes.push(0);
             put_bytes(core, addr, &bytes);
             ret(gate, addr);
+        }
+        f::GETHOSTBYNAME | f::GETHOSTBYNAME2 => {
+            use crate::guest_sockets as gs;
+            // gethostbyname(name) is IPv4-only;
+            // gethostbyname2(name, af) takes the
+            // family. NULL name answers NULL with
+            // HOST_NOT_FOUND instead of crashing.
+            let af = if index == f::GETHOSTBYNAME2 {
+                x[1] as i32
+            } else {
+                gs::AF_INET
+            };
+            let name = if x[0] != 0 {
+                read_cstr_lossy(core, x[0])
+            } else {
+                String::new()
+            };
+            let mut state = cell.borrow_mut();
+            match netdb_lookup_host(&name, af) {
+                Ok((canonical, aliases, addrs)) => {
+                    let alias_refs: Vec<&str> =
+                        aliases.iter().map(String::as_str).collect();
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        &canonical,
+                        &alias_refs,
+                        &addrs,
+                    );
+                    state.libsys.set_h_errno(core, 0);
+                    ret(gate, buf);
+                }
+                Err(code) => {
+                    if code == NETDB_INTERNAL {
+                        state.libsys.set_errno(core, gs::EAFNOSUPPORT);
+                    }
+                    state.libsys.set_h_errno(core, code);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::GETHOSTBYADDR => {
+            use crate::guest_sockets as gs;
+            // gethostbyaddr(addr, len, type): the
+            // address bytes in network order.
+            let (len, addrtype) = (x[1] as i32, x[2] as i32);
+            let parsed: Option<std::net::IpAddr> = if x[0] == 0 {
+                None
+            } else if addrtype == gs::AF_INET && len == 4 {
+                core.read_bytes(x[0], 4).ok().map(|b| {
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                        b[0], b[1], b[2], b[3],
+                    ))
+                })
+            } else if addrtype == gs::AF_INET6 && len == 16 {
+                core.read_bytes(x[0], 16).ok().map(|b| {
+                    let mut octets = [0u8; 16];
+                    octets.copy_from_slice(&b);
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::from(
+                        octets,
+                    ))
+                })
+            } else {
+                None
+            };
+            let mut state = cell.borrow_mut();
+            match parsed {
+                Some(ip) => {
+                    let name = netdb_reverse_name(&ip);
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        &name,
+                        &[],
+                        &[ip],
+                    );
+                    state.libsys.set_h_errno(core, 0);
+                    ret(gate, buf);
+                }
+                None => {
+                    state.libsys.set_errno(core, EINVAL);
+                    state.libsys.set_h_errno(core, NO_RECOVERY);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::GETHOSTENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.hostent_cursor;
+            match NETDB_HOSTS.get(cursor) {
+                Some((name, aliases, addr)) => {
+                    state.libsys.hostent_cursor = cursor + 1;
+                    let buf = netdb_fill_hostent(
+                        core,
+                        &mut state.libsys,
+                        name,
+                        aliases,
+                        &[*addr],
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETHOSTENT => {
+            // sethostent(stayopen): rewind the
+            // hosts iteration; no file is held open.
+            let mut state = cell.borrow_mut();
+            state.libsys.hostent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETSERVBYNAME | f::GETSERVBYPORT => {
+            // getservbyname(name, proto) matches the
+            // name or an alias; getservbyport(port,
+            // proto) takes the port in network byte
+            // order. A NULL proto matches either
+            // protocol, first table entry wins; an
+            // unknown name/port/protocol answers
+            // NULL (h_errno is not set for services).
+            let proto = if index == f::GETSERVBYNAME {
+                if x[1] != 0 {
+                    Some(read_cstr_lossy(core, x[1]))
+                } else {
+                    None
+                }
+            } else if x[1] != 0 {
+                Some(read_cstr_lossy(core, x[1]))
+            } else {
+                None
+            };
+            let found = if index == f::GETSERVBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_SERVICES.iter().find(|entry| {
+                    (entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name)))
+                        && proto.as_deref().map_or(true, |p| {
+                            entry.3.eq_ignore_ascii_case(p)
+                        })
+                })
+            } else {
+                let port = u16::from_be(x[0] as u16);
+                NETDB_SERVICES.iter().find(|entry| {
+                    entry.2 == port
+                        && proto.as_deref().map_or(true, |p| {
+                            entry.3.eq_ignore_ascii_case(p)
+                        })
+                })
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_servent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETSERVENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.servent_cursor;
+            match NETDB_SERVICES.get(cursor) {
+                Some(entry) => {
+                    state.libsys.servent_cursor = cursor + 1;
+                    let buf = netdb_fill_servent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETSERVENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.servent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDSERVENT => {
+            // Close the services iteration; the
+            // next getservent reopens from the top,
+            // as libSystem does.
+            let mut state = cell.borrow_mut();
+            state.libsys.servent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::HSTRERROR => {
+            let text = match x[0] as i32 {
+                0 => "Resolver Error 0 (no error)",
+                HOST_NOT_FOUND => "Unknown host",
+                TRY_AGAIN => "Host name lookup failure",
+                NO_RECOVERY => "Unknown server error",
+                NO_DATA => "No address associated with name",
+                NETDB_INTERNAL => "Resolver internal error",
+                _ => "Unknown resolver error",
+            };
+            let mut state = cell.borrow_mut();
+            let addr = netdb_cstr(core, &mut state.libsys, text);
+            ret(gate, addr);
+        }
+        f::GETPROTOBYNAME | f::GETPROTOBYNUMBER => {
+            // getprotobyname(name) matches the name
+            // or an alias; getprotobynumber(proto)
+            // matches the protocol number. An
+            // unknown name/number answers NULL
+            // (h_errno is not set for protocols).
+            let found = if index == f::GETPROTOBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_PROTOCOLS.iter().find(|entry| {
+                    entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name))
+                })
+            } else {
+                let proto = x[0] as i32;
+                NETDB_PROTOCOLS
+                    .iter()
+                    .find(|entry| entry.2 == proto)
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_protoent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETPROTOENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.protoent_cursor;
+            match NETDB_PROTOCOLS.get(cursor) {
+                Some(entry) => {
+                    state.libsys.protoent_cursor = cursor + 1;
+                    let buf = netdb_fill_protoent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETPROTOENT => {
+            // setprotoent(stayopen): rewind the
+            // protocols iteration; no file is held.
+            let mut state = cell.borrow_mut();
+            state.libsys.protoent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDPROTOENT => {
+            // Close the protocols iteration; the
+            // next getprotoent reopens from the
+            // top, as libSystem does.
+            let mut state = cell.borrow_mut();
+            state.libsys.protoent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETNETBYNAME | f::GETNETBYADDR => {
+            // getnetbyname(name) matches the name
+            // or an alias; getnetbyaddr(net, type)
+            // takes the host-order network number
+            // n_net reports, AF_INET only. An
+            // unknown name/network or another
+            // address type answers NULL (h_errno
+            // is not set for networks).
+            let found = if index == f::GETNETBYNAME {
+                let name = if x[0] != 0 {
+                    read_cstr_lossy(core, x[0])
+                } else {
+                    String::new()
+                };
+                NETDB_NETWORKS.iter().find(|entry| {
+                    entry.0.eq_ignore_ascii_case(&name)
+                        || entry
+                            .1
+                            .iter()
+                            .any(|a| a.eq_ignore_ascii_case(&name))
+                })
+            } else if x[1] as i32
+                == crate::guest_sockets::AF_INET
+            {
+                let net = x[0] as u32;
+                NETDB_NETWORKS
+                    .iter()
+                    .find(|entry| entry.2 == net)
+            } else {
+                None
+            };
+            let mut state = cell.borrow_mut();
+            match found {
+                Some(entry) => {
+                    let buf = netdb_fill_netent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::GETNETENT => {
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.netent_cursor;
+            match NETDB_NETWORKS.get(cursor) {
+                Some(entry) => {
+                    state.libsys.netent_cursor = cursor + 1;
+                    let buf = netdb_fill_netent(
+                        core,
+                        &mut state.libsys,
+                        entry,
+                    );
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETNETENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.netent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDNETENT => {
+            let mut state = cell.borrow_mut();
+            state.libsys.netent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::SETNETGRENT => {
+            // setnetgrent(netgroup): no netgroup
+            // database exists on device, so every
+            // group is unknown and the call fails
+            // as it does for a missing group on
+            // Darwin; NULL is EINVAL.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EINVAL);
+            } else {
+                fail(core, &mut state, gate, ENOENT);
+            }
+        }
+        f::GETNETGRENT => {
+            // getnetgrent(host**, user**, domain**):
+            // no group is ever open with entries,
+            // so this is always end-of-entries (0);
+            // non-NULL out-pointers are NULLed so
+            // callers never read stale pointers.
+            for ptr in [x[0], x[1], x[2]] {
+                if ptr != 0 {
+                    put_bytes(core, ptr, &0u64.to_le_bytes());
+                }
+            }
+            ret(gate, 0);
+        }
+        f::ENDNETGRENT => {
+            // Nothing was opened; closing is a
+            // no-op, as after a failed setnetgrent.
+            ret(gate, 0);
+        }
+        f::INNETGR => {
+            // innetgr(netgroup, host, user, domain):
+            // an empty database has no members, so
+            // no tuple matches, NULL wildcards and
+            // a NULL group included.
+            ret(gate, 0);
+        }
+        f::GETHOSTUUID => {
+            // gethostuuid(id, wait): the modelled
+            // host UUID is always available, so
+            // no wait ever happens; validate the
+            // timeout, then write the stable
+            // name-derived UUID (see the index
+            // comment for the model and limit).
+            let mut state = cell.borrow_mut();
+            if x[1] != 0 {
+                match core.read_bytes(x[1], 16) {
+                    Ok(bytes) => {
+                        let sec = i64::from_le_bytes(
+                            bytes[0..8].try_into().unwrap(),
+                        );
+                        let nsec = i64::from_le_bytes(
+                            bytes[8..16].try_into().unwrap(),
+                        );
+                        if sec < 0 || !(0..1_000_000_000).contains(&nsec) {
+                            fail(core, &mut state, gate, EINVAL);
+                            return Ok(());
+                        }
+                    }
+                    Err(_) => {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                }
+            }
+            if x[0] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let mut hash: u128 = 0xcbf2_9ce4_8422_2325;
+            for byte in b"gethostuuid:"
+                .iter()
+                .chain(state.libsys.hostname.as_bytes())
+                .chain(state.libsys.host_id.to_le_bytes().iter())
+            {
+                hash ^= u128::from(*byte);
+                hash = hash.wrapping_mul(0x100_0000_01b3);
+            }
+            let mut uuid = hash.to_le_bytes();
+            uuid[6] = (uuid[6] & 0x0f) | 0x50;
+            uuid[8] = (uuid[8] & 0x3f) | 0x80;
+            match core.write_bytes(x[0], &uuid) {
+                Ok(()) => ret(gate, 0),
+                Err(_) => fail(core, &mut state, gate, EFAULT),
+            }
+        }
+        f::MKFIFO | f::MKFIFOAT | f::MKNOD | f::MKNODAT => {
+            // mkfifo(path, mode), mkfifoat(dirfd,
+            // path, mode), mknod(path, mode, dev),
+            // mknodat(dirfd, path, mode, dev): see
+            // the index comment for the model.
+            let at = matches!(index, f::MKFIFOAT | f::MKNODAT);
+            let (path_addr, mode) = if at {
+                (x[1], x[2] as u32)
+            } else {
+                (x[0], x[1] as u32)
+            };
+            let mut state = cell.borrow_mut();
+            if path_addr == 0 {
+                fail(core, &mut state, gate, EFAULT);
+                return Ok(());
+            }
+            let path = read_cstr_lossy(core, path_addr);
+            let guest = if at {
+                match at_guest_path(&state, x[0] as i32, &path) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                }
+            } else if path.is_empty() {
+                fail(core, &mut state, gate, ENOENT);
+                return Ok(());
+            } else {
+                path
+            };
+            let fifo_mode = if matches!(index, f::MKFIFO | f::MKFIFOAT) {
+                Some(mode & 0o777)
+            } else {
+                match mode & 0o170_000 {
+                    0o010_000 => Some(mode & 0o777),
+                    0 | 0o100_000 => None,
+                    0o020_000 | 0o060_000 => {
+                        fail(core, &mut state, gate, EPERM);
+                        return Ok(());
+                    }
+                    _ => {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                }
+            };
+            let (host, under_system) =
+                match state.libsys.resolve_path_checked(&guest, false) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        fail(core, &mut state, gate, e);
+                        return Ok(());
+                    }
+                };
+            if under_system {
+                fail(core, &mut state, gate, EROFS);
+                return Ok(());
+            }
+            let result = match fifo_mode {
+                Some(perm) => {
+                    let cpath = std::ffi::CString::new(
+                        host.as_os_str().as_encoded_bytes(),
+                    );
+                    match cpath {
+                        Ok(cpath) => {
+                            let rc = unsafe {
+                                libc::mkfifo(cpath.as_ptr(), perm as libc::mode_t)
+                            };
+                            if rc == 0 {
+                                Ok(())
+                            } else {
+                                Err(errno_of(&std::io::Error::last_os_error()))
+                            }
+                        }
+                        Err(_) => Err(EINVAL),
+                    }
+                }
+                None => std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&host)
+                    .map(|_| ())
+                    .map_err(|e| errno_of(&e)),
+            };
+            match result {
+                Ok(()) => ret(gate, 0),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::UMASK => {
+            // umask(mask): set the guest creation
+            // mask from the permission bits and
+            // return the previous mask; never
+            // fails. See the index comment for
+            // the creation-mode limit.
+            let mut state = cell.borrow_mut();
+            let previous = state.libsys.umask_value;
+            state.libsys.umask_value = (x[0] as u32) & 0o777;
+            ret(gate, u64::from(previous));
+        }
+        f::GETUSERSHELL => {
+            // getusershell(): next modelled
+            // /etc/shells entry in the static
+            // buffer, NULL at the end.
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.usershell_cursor;
+            match ["/bin/sh"].get(cursor) {
+                Some(shell) => {
+                    state.libsys.usershell_cursor = cursor + 1;
+                    if state.libsys.usershell_addr == 0 {
+                        state.libsys.usershell_addr =
+                            core.data_alloc(16, 1);
+                    }
+                    let buf = state.libsys.usershell_addr;
+                    write_cstr(core, buf, shell, 16);
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETUSERSHELL => {
+            // setusershell(): rewind the shells
+            // iteration; no file is held.
+            let mut state = cell.borrow_mut();
+            state.libsys.usershell_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDUSERSHELL => {
+            // endusershell(): close the shells
+            // iteration; the next getusershell
+            // reopens from the top.
+            let mut state = cell.borrow_mut();
+            state.libsys.usershell_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETPWNAM | f::GETPWUID | f::GETPWENT => {
+            // One modelled passwd entry (mobile);
+            // see the GETPWNAM index comment.
+            // Layout matches the _r form: name,
+            // passwd, uid|gid<<32, change, class,
+            // gecos, dir, shell, expire, with the
+            // strings packed after the struct in
+            // the one static buffer.
+            let mut state = cell.borrow_mut();
+            let found = match index {
+                f::GETPWNAM => {
+                    if x[0] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        false
+                    } else if read_cstr_lossy(core, x[0])
+                        == state.libsys.login_name
+                    {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                f::GETPWUID => {
+                    if x[0] as u32 == 501 {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                _ => {
+                    let cursor = state.libsys.pwent_cursor;
+                    state.libsys.pwent_cursor = cursor + 1;
+                    cursor == 0
+                }
+            };
+            if !found {
+                ret(gate, 0);
+            } else {
+                if state.libsys.passwd_addr == 0 {
+                    state.libsys.passwd_addr =
+                        core.data_alloc(256, 8);
+                }
+                let buf = state.libsys.passwd_addr;
+                let name = buf + 72;
+                let passwd = buf + 80;
+                let class = buf + 88;
+                let gecos = buf + 96;
+                let dir = buf + 112;
+                let shell = buf + 192;
+                write_cstr(core, name, "mobile", 8);
+                write_cstr(core, passwd, "*", 8);
+                write_cstr(core, class, "", 8);
+                write_cstr(core, gecos, "Mobile User", 16);
+                write_cstr(
+                    core,
+                    dir,
+                    "/var/mobile/Containers/Data/Application/GuestApp",
+                    80,
+                );
+                write_cstr(core, shell, "/bin/sh", 16);
+                core.write_u64(buf, name);
+                core.write_u64(buf + 8, passwd);
+                core.write_u64(buf + 16, 501 | (20u64 << 32));
+                core.write_u64(buf + 24, 0);
+                core.write_u64(buf + 32, class);
+                core.write_u64(buf + 40, gecos);
+                core.write_u64(buf + 48, dir);
+                core.write_u64(buf + 56, shell);
+                core.write_u64(buf + 64, 0);
+                ret(gate, buf);
+            }
+        }
+        f::SETPWENT | f::SETPASSENT | f::ENDPWENT => {
+            // setpwent/setpassent rewind and
+            // endpwent closes the passwd
+            // iteration; no file is held and the
+            // next getpwent reopens from the top.
+            // setpassent's stayopen holds nothing.
+            let mut state = cell.borrow_mut();
+            state.libsys.pwent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETGRNAM | f::GETGRGID | f::GETGRENT => {
+            // One modelled group entry (staff,
+            // member mobile); see the GETPWNAM
+            // index comment. Layout matches the
+            // _r form: name, passwd, gid, mem,
+            // with the member vector and strings
+            // packed after the struct in the one
+            // static buffer.
+            let mut state = cell.borrow_mut();
+            let found = match index {
+                f::GETGRNAM => {
+                    if x[0] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        false
+                    } else if read_cstr_lossy(core, x[0])
+                        == "staff"
+                    {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                f::GETGRGID => {
+                    if x[0] as u32 == 20 {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                _ => {
+                    let cursor = state.libsys.grent_cursor;
+                    state.libsys.grent_cursor = cursor + 1;
+                    cursor == 0
+                }
+            };
+            if !found {
+                ret(gate, 0);
+            } else {
+                if state.libsys.group_addr == 0 {
+                    state.libsys.group_addr =
+                        core.data_alloc(128, 8);
+                }
+                let buf = state.libsys.group_addr;
+                let mem = buf + 32;
+                let name = buf + 48;
+                let passwd = buf + 56;
+                let member = buf + 64;
+                write_cstr(core, name, "staff", 8);
+                write_cstr(core, passwd, "*", 8);
+                write_cstr(core, member, "mobile", 8);
+                core.write_u64(buf, name);
+                core.write_u64(buf + 8, passwd);
+                core.write_u64(buf + 16, 20);
+                core.write_u64(buf + 24, mem);
+                core.write_u64(mem, member);
+                core.write_u64(mem + 8, 0);
+                ret(gate, buf);
+            }
+        }
+        f::SETGRENT | f::ENDGRENT => {
+            // setgrent rewinds and endgrent
+            // closes the group iteration; the
+            // next getgrent reopens from the top.
+            let mut state = cell.borrow_mut();
+            state.libsys.grent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ASCTIME | f::ASCTIME_R | f::CTIME | f::CTIME_R => {
+            // See the ASCTIME index comment.
+            let reentrant = matches!(index, f::ASCTIME_R | f::CTIME_R);
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || (reentrant && x[1] == 0) {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let tm = if matches!(index, f::CTIME | f::CTIME_R) {
+                match core.read_u64(x[0]) {
+                    Ok(epoch) => tm_fields_from_epoch(epoch as i64),
+                    Err(_) => {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            } else {
+                read_tm(core, x[0])
+            };
+            let Some(text) = format_asctime(tm) else {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            };
+            if reentrant {
+                // The _r buffer contract is 26
+                // bytes including the NUL.
+                if text.len() > 25 {
+                    state.libsys.set_errno(core, EOVERFLOW);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                write_cstr(core, x[1], &text, 26);
+                ret(gate, x[1]);
+            } else {
+                if state.libsys.asctime_addr == 0 {
+                    state.libsys.asctime_addr =
+                        core.data_alloc(64, 8);
+                }
+                let buf = state.libsys.asctime_addr;
+                write_cstr(core, buf, &text, 64);
+                ret(gate, buf);
+            }
+        }
+        f::CFGETISPEED | f::CFGETOSPEED | f::CFSETISPEED
+        | f::CFSETOSPEED | f::CFSETSPEED | f::CFMAKERAW => {
+            // See the CFGETISPEED index comment.
+            // Getters answer the speed (0 on
+            // failure), setters 0/-1, cfmakeraw
+            // void; errno carries the failure.
+            match termios_cf_guest(core, index, &x) {
+                Ok(value) => ret(gate, value),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, e);
+                    if matches!(
+                        index,
+                        f::CFSETISPEED | f::CFSETOSPEED | f::CFSETSPEED
+                    ) {
+                        ret_i64(gate, -1);
+                    } else {
+                        ret(gate, 0);
+                    }
+                }
+            }
         }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
@@ -20738,6 +26565,59 @@ fn read_tm(core: &BridgeCore, addr: u64) -> [i32; 9] {
         }
     }
     out
+}
+
+/// The nine read_tm fields for an epoch second,
+/// in the guest's UTC zone: the same calendar
+/// math fill_tm writes into a guest struct tm.
+fn tm_fields_from_epoch(epoch: i64) -> [i32; 9] {
+    let days = epoch.div_euclid(86400);
+    let secs = epoch.rem_euclid(86400);
+    let (year, month, day) = civil_from_days(days);
+    let wday = (days + 4).rem_euclid(7); // 1970-01-01 was Thursday
+    let yday = days - days_from_civil(year, 1, 1);
+    [
+        (secs % 60) as i32,
+        ((secs / 60) % 60) as i32,
+        (secs / 3600) as i32,
+        day as i32,
+        month as i32 - 1,
+        (year - 1900) as i32,
+        wday as i32,
+        yday as i32,
+        0,
+    ]
+}
+
+/// asctime text for read_tm fields, or None for
+/// an out-of-range field; see the ASCTIME index
+/// comment for the format and its limits.
+fn format_asctime(tm: [i32; 9]) -> Option<String> {
+    let [sec, min, hour, mday, mon, year, wday, _, _] = tm;
+    if !(0..=60).contains(&sec)
+        || !(0..=59).contains(&min)
+        || !(0..=23).contains(&hour)
+        || !(1..=31).contains(&mday)
+        || !(0..=11).contains(&mon)
+        || !(0..=6).contains(&wday)
+    {
+        return None;
+    }
+    let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+        "Oct", "Nov", "Dec",
+    ];
+    Some(format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {:04}\n",
+        weekdays[wday as usize],
+        months[mon as usize],
+        mday,
+        hour,
+        min,
+        sec,
+        year + 1900
+    ))
 }
 
 fn cxx_string_read(core: &BridgeCore, addr: u64) -> String {
@@ -33513,4 +39393,2690 @@ mod tests {
         assert_eq!(core.read_cstr(tok).unwrap(), "abc");
         assert_eq!(core.read_u64(slot).unwrap(), 0);
     }
+
+    #[test]
+    fn multibyte_conversion_family_guest_round_trip() {
+        for (name, index) in [
+            ("_mblen", libsys_fn::MBLEN),
+            ("_mbtowc", libsys_fn::MBTOWC),
+            ("_wctomb", libsys_fn::WCTOMB),
+            ("_mbrlen", libsys_fn::MBRLEN),
+            ("_mbsinit", libsys_fn::MBSINIT),
+            ("_btowc", libsys_fn::BTOWC),
+            ("_wctob", libsys_fn::WCTOB),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // "a", U+00E9 (2 bytes), U+20AC (3), U+1F600 (4).
+        let text = write_raw(&mut core, "a\u{e9}\u{20ac}\u{1f600}".as_bytes());
+        let lens = [1u64, 2, 3, 4];
+        let mut pos = text;
+        for len in lens {
+            assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                            [pos, 4, 0, 0, 0, 0, 0, 0, 0]), len);
+            assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                            [pos, 4, 0, 0, 0, 0, 0, 0, 0]), len);
+            pos += len;
+        }
+        // mbtowc stores the wide char; wctomb writes
+        // the same bytes back.
+        let wc_slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, text + 3, 4, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(wc_slot, 4).unwrap(),
+                   0x20acu32.to_le_bytes());
+        let mb_buf = core.data_alloc(8, 1);
+        core.write_bytes(mb_buf, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                        [mb_buf, 0x20ac, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_bytes(mb_buf, 8).unwrap(),
+                   "\u{20ac}#####".as_bytes());
+        // NULL string: stateless encoding, 0 from all
+        // three; mbsinit reports initial state.
+        assert_eq!(call(&mut core, libsys_fn::MBLEN, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBSINIT, [0; 9]), 1);
+        let state = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, libsys_fn::MBSINIT,
+                        [state, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        // NUL: length 0, mbtowc stores 0, wctomb(0)
+        // writes one NUL byte.
+        let nul = write_raw(&mut core, b"\0x");
+        assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                        [nul, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [nul, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_bytes(wc_slot, &0xdeadbeefu32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, nul, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(wc_slot, 4).unwrap(), [0, 0, 0, 0]);
+        core.write_bytes(mb_buf, b"########").unwrap();
+        assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                        [mb_buf, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_bytes(mb_buf, 8).unwrap(), b"\0#######");
+        // Incomplete sequence: mbrlen -2, mblen and
+        // mbtowc -1 with EILSEQ.
+        let partial = write_raw(&mut core, &[0xe2, 0x82]);
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [partial, 2, 0, 0, 0, 0, 0, 0, 0]),
+                   (-2i64) as u64);
+        assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                        [partial, 2, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        assert_eq!(call(&mut core, libsys_fn::MBTOWC,
+                        [wc_slot, partial, 2, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(errno(&mut core, &mut call), 92);
+        // Truncating a valid sequence with n is also
+        // incomplete, not invalid.
+        assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                        [text + 1, 1, 0, 0, 0, 0, 0, 0, 0]),
+                   (-2i64) as u64);
+        // Invalid bytes (lone continuation, overlong,
+        // bad continuation) answer -1/EILSEQ.
+        for bad in [&[0x80u8][..], &[0xc0, 0x80][..], &[0xe2, 0x28][..]] {
+            let addr = write_raw(&mut core, bad);
+            let n = bad.len() as u64;
+            assert_eq!(call(&mut core, libsys_fn::MBRLEN,
+                            [addr, n, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(errno(&mut core, &mut call), 92);
+            assert_eq!(call(&mut core, libsys_fn::MBLEN,
+                            [addr, n, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        }
+        // wctomb rejects surrogates, out-of-range, and
+        // negative wide chars with EILSEQ.
+        for bad_wc in [0xd800u64, 0x110000, u64::MAX] {
+            assert_eq!(call(&mut core, libsys_fn::WCTOMB,
+                            [mb_buf, bad_wc, 0, 0, 0, 0, 0, 0, 0]),
+                       u64::MAX);
+            assert_eq!(errno(&mut core, &mut call), 92);
+        }
+        // btowc/wctob convert ASCII only, WEOF/EOF
+        // otherwise, and round-trip.
+        assert_eq!(call(&mut core, libsys_fn::BTOWC,
+                        [b'A' as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 65);
+        assert_eq!(call(&mut core, libsys_fn::BTOWC, [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WCTOB,
+                        [65, 0, 0, 0, 0, 0, 0, 0, 0]), 65);
+        assert_eq!(call(&mut core, libsys_fn::WCTOB, [0; 9]), 0);
+        for bad in [128u64, 0xe9, u64::MAX] {
+            assert_eq!(call(&mut core, libsys_fn::BTOWC,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+            assert_eq!(call(&mut core, libsys_fn::WCTOB,
+                            [bad, 0, 0, 0, 0, 0, 0, 0, 0]), u64::MAX);
+        }
+    }
+
+    #[test]
+    fn secure_memory_family_guest_round_trip() {
+        for (name, index) in [
+            ("_explicit_bzero", libsys_fn::EXPLICIT_BZERO),
+            ("_timingsafe_bcmp", libsys_fn::TIMINGSAFE_BCMP),
+            ("_timingsafe_memcmp", libsys_fn::TIMINGSAFE_MEMCMP),
+            ("_reallocarray", libsys_fn::REALLOCARRAY),
+            ("_recallocarray", libsys_fn::RECALLOCARRAY),
+            ("_freezero", libsys_fn::FREEZERO),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETOPT_LONG);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // explicit_bzero zeroes exactly the span.
+        let buf = write_raw(&mut core, b"secret!!");
+        call(&mut core, libsys_fn::EXPLICIT_BZERO,
+             [buf, 6, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(buf, 8).unwrap(), b"\0\0\0\0\0\0!!");
+        call(&mut core, libsys_fn::EXPLICIT_BZERO, [0; 9]);
+        // timingsafe compares: equal, first-diff sign,
+        // zero length, embedded NUL/high bytes.
+        let a = write_raw(&mut core, &[0x00, 0x80, b'x', 0xff]);
+        let b = write_raw(&mut core, &[0x00, 0x80, b'x', 0xff]);
+        let c = write_raw(&mut core, &[0x00, 0x7f, b'z', 0x00]);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [a, b, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, b, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [a, c, 4, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, c, 4, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [c, a, 4, 0, 0, 0, 0, 0, 0]),
+                   (-1i64) as u64);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_BCMP,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TIMINGSAFE_MEMCMP,
+                        [a, c, 1, 0, 0, 0, 0, 0, 0]), 0);
+        // reallocarray NULL allocates, grow preserves,
+        // overflow answers NULL/ENOMEM untouched.
+        let p = call(&mut core, libsys_fn::REALLOCARRAY,
+                     [0, 4, 4, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(p, 0);
+        core.write_bytes(p, b"0123456789abcdef").unwrap();
+        let q = call(&mut core, libsys_fn::REALLOCARRAY,
+                     [p, 8, 4, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(q, 0);
+        assert_eq!(core.read_bytes(q, 16).unwrap(), b"0123456789abcdef");
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, u64::MAX / 2 + 1, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 12);
+        assert_eq!(core.read_bytes(q, 16).unwrap(), b"0123456789abcdef");
+        // Shrink in place, then zero total frees.
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, 2, 4, 0, 0, 0, 0, 0, 0]), q);
+        assert_eq!(call(&mut core, libsys_fn::REALLOCARRAY,
+                        [q, 0, 4, 0, 0, 0, 0, 0, 0]), 0);
+        // recallocarray NULL is calloc (zeroed); grow
+        // preserves head and zeroes the new span.
+        let r = call(&mut core, libsys_fn::RECALLOCARRAY,
+                     [0, 999, 4, 4, 0, 0, 0, 0, 0]);
+        assert_ne!(r, 0);
+        assert_eq!(core.read_bytes(r, 16).unwrap(), [0u8; 16]);
+        core.write_bytes(r, b"keykeykeykeykey!").unwrap();
+        let r2 = call(&mut core, libsys_fn::RECALLOCARRAY,
+                      [r, 4, 8, 4, 0, 0, 0, 0, 0]);
+        assert_ne!(r2, 0);
+        assert_eq!(core.read_bytes(r2, 32).unwrap(),
+                   b"keykeykeykeykey!\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        // Old block contents were discarded on grow
+        // (when the block actually moved).
+        if r2 != r {
+            assert_eq!(core.read_bytes(r, 16).unwrap(), [0u8; 16]);
+        }
+        // Shrink zeroes the discarded tail in place.
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, 8, 2, 4, 0, 0, 0, 0, 0]), r2);
+        assert_eq!(core.read_bytes(r2, 16).unwrap(),
+                   b"keykeyke\0\0\0\0\0\0\0\0");
+        // New-size overflow ENOMEM, old-size overflow
+        // EINVAL, both NULL with the block untouched.
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, 2, u64::MAX / 2 + 1, 4, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 12);
+        assert_eq!(call(&mut core, libsys_fn::RECALLOCARRAY,
+                        [r2, u64::MAX / 2 + 1, 2, 4, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core, &mut call), 22);
+        assert_eq!(core.read_bytes(r2, 8).unwrap(), b"keykeyke");
+        // freezero zeroes then frees; NULL is a no-op.
+        call(&mut core, libsys_fn::FREEZERO, [0, 16, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::FREEZERO, [r2, 8, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(r2, 8).unwrap(), [0u8; 8]);
+    }
+    #[test]
+    fn rand_srand_getopt_getopt_long_guest_round_trip() {
+        for (name, index) in [
+            ("_rand", libsys_fn::RAND_FN),
+            ("_srand", libsys_fn::SRAND),
+            ("_getopt", libsys_fn::GETOPT),
+            ("_getopt_long", libsys_fn::GETOPT_LONG),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert!(libsys_fn::LAST >= libsys_fn::GETOPT_LONG);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Unseeded rand is srand(1) under the model;
+        // srand reseeds deterministically, full
+        // 31-bit range, rand48 state untouched.
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 89400484);
+        call(&mut core, libsys_fn::SRAND, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 1598855263);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 735945821);
+        call(&mut core, libsys_fn::SRAND, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::RAND_FN, [0; 9]), 1598855263);
+        call(&mut core, libsys_fn::SRAND48, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::SRAND, [7, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::RAND_FN, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::LRAND48, [0; 9]), 89400484);
+
+        // getopt globals are stable slots.
+        let slot = |core: &mut BridgeCore, name: &str| -> u64 {
+            let mut state = cell.borrow_mut();
+            data_symbol(core, &mut state, name).unwrap()
+        };
+        let optind = slot(&mut core, "_optind");
+        assert_eq!(optind, slot(&mut core, "_optind"));
+        let optopt = slot(&mut core, "_optopt");
+        let opterr = slot(&mut core, "_opterr");
+        let optreset = slot(&mut core, "_optreset");
+        let optarg = slot(&mut core, "_optarg");
+        let read_i32 = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        assert_eq!(read_i32(&core, optind), 1);
+        assert_eq!(read_i32(&core, opterr), 1);
+        // Silence diagnostics for the error cases.
+        core.write_bytes(opterr, &0i32.to_le_bytes()).unwrap();
+
+        let make_argv = |core: &mut BridgeCore,
+                         args: &[&str]| -> (u64, Vec<u64>) {
+            let strs: Vec<u64> =
+                args.iter().map(|a| write_cstr(core, a)).collect();
+            let array = core.data_alloc((args.len() + 1) * 8, 8);
+            for (i, addr) in strs.iter().enumerate() {
+                core.write_u64(array + 8 * i as u64, *addr);
+            }
+            core.write_u64(array + 8 * args.len() as u64, 0);
+            (array, strs)
+        };
+        let reset = |core: &mut BridgeCore| {
+            core.write_bytes(optind, &1i32.to_le_bytes()).unwrap();
+            core.write_bytes(optreset, &1i32.to_le_bytes()).unwrap();
+        };
+
+        // Cluster, separate required arg, unknown,
+        // then stop at the first non-option.
+        let (argv, strs) = make_argv(
+            &mut core,
+            &["prog", "-ab", "-c", "file", "-d", "rest"],
+        );
+        let opts = write_cstr(&mut core, "abc:");
+        let getopt = |core: &mut BridgeCore,
+                      call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT,
+                 [6, argv, opts, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(read_i32(&core, optind), 1);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'b'));
+        assert_eq!(read_i32(&core, optind), 2);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'c'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[3]);
+        assert_eq!(read_i32(&core, optind), 4);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(read_i32(&core, optopt), i32::from(b'd'));
+        assert_eq!(getopt(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 5);
+        // Guest reset via the globals restarts.
+        reset(&mut core);
+        assert_eq!(getopt(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(read_i32(&core, optreset), 0);
+
+        // Attached arg, "--" terminator, missing
+        // argument under both optstring shapes.
+        let (argv2, strs2) =
+            make_argv(&mut core, &["prog", "-cfile", "--", "-a"]);
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [4, argv2, opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b'c')
+        );
+        assert_eq!(core.read_u64(optarg).unwrap(), strs2[1] + 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [4, argv2, opts, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(read_i32(&core, optind), 3);
+        let (argv3, _) = make_argv(&mut core, &["prog", "-c"]);
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [2, argv3, opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b'?')
+        );
+        assert_eq!(read_i32(&core, optopt), i32::from(b'c'));
+        let colon_opts = write_cstr(&mut core, ":c:");
+        reset(&mut core);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETOPT,
+                 [2, argv3, colon_opts, 0, 0, 0, 0, 0, 0]),
+            u64::from(b':')
+        );
+
+        // getopt_long: abbreviation, =value, flag
+        // option, separate required arg, unknown,
+        // ambiguous, optional without '=', missing
+        // required at the end, longindex each time.
+        let flag_slot = core.data_alloc(4, 4);
+        let longopts = core.data_alloc(32 * 5, 8);
+        for (i, (name, has_arg, flag, val)) in [
+            ("verbose", 0i32, 0u64, i32::from(b'v')),
+            ("output", 1, 0, i32::from(b'o')),
+            ("level", 2, flag_slot, 7),
+            ("version", 0, 0, i32::from(b'V')),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let entry = longopts + 32 * i as u64;
+            let name_addr = write_cstr(&mut core, name);
+            core.write_u64(entry, name_addr);
+            core.write_bytes(entry + 8, &has_arg.to_le_bytes()).unwrap();
+            core.write_u64(entry + 16, *flag);
+            core.write_bytes(entry + 24, &val.to_le_bytes()).unwrap();
+        }
+        core.write_u64(longopts + 32 * 4, 0);
+        let longindex = core.data_alloc(4, 4);
+        let (argv4, strs4) = make_argv(
+            &mut core,
+            &[
+                "prog", "--verb", "--output=out.txt", "--level=3",
+                "--out", "next", "--bogus", "--level", "--ver",
+                "--output",
+            ],
+        );
+        reset(&mut core);
+        let mut long_call = |core: &mut BridgeCore,
+                             call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT_LONG,
+                 [10, argv4, opts, longopts, longindex, 0, 0, 0, 0])
+                as i64
+        };
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'v'));
+        assert_eq!(read_i32(&core, longindex), 0);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(read_i32(&core, longindex), 1);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[2] + 9);
+        assert_eq!(long_call(&mut core, &mut call), 0);
+        assert_eq!(read_i32(&core, longindex), 2);
+        assert_eq!(read_i32(&core, flag_slot), 7);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[3] + 8);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs4[5]);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), 0);
+        assert_eq!(core.read_u64(optarg).unwrap(), 0);
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(long_call(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 10);
+    }
+    #[test]
+    fn collation_fnmatch_getopt_long_only_guest_round_trip() {
+        for (name, index) in [
+            ("_strcoll", libsys_fn::STRCOLL),
+            ("_strxfrm", libsys_fn::STRXFRM),
+            ("_wcscoll", libsys_fn::WCSCOLL),
+            ("_wcsxfrm", libsys_fn::WCSXFRM),
+            ("_fnmatch", libsys_fn::FNMATCH),
+            ("_getopt_long_only", libsys_fn::GETOPT_LONG_ONLY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert!(libsys_fn::LAST >= libsys_fn::GETOPT_LONG_ONLY);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // C locale: strcoll is byte order, prefix rule,
+        // unsigned bytes; NULL reads as empty.
+        let apple = write_cstr(&mut core, "apple");
+        let apply = write_cstr(&mut core, "apply");
+        let app = write_cstr(&mut core, "app");
+        let coll = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    a: u64, b: u64| -> i64 {
+            call(core, libsys_fn::STRCOLL, [a, b, 0, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert!(coll(&mut core, &mut call, apple, apply) < 0);
+        assert!(coll(&mut core, &mut call, apply, apple) > 0);
+        assert_eq!(coll(&mut core, &mut call, apple, apple), 0);
+        assert!(coll(&mut core, &mut call, app, apple) < 0);
+        assert!(coll(&mut core, &mut call, 0, apple) < 0);
+        assert_eq!(coll(&mut core, &mut call, 0, 0), 0);
+        // strxfrm identity: full length answered,
+        // truncated copy plus terminator, n=0 query.
+        let dst = core.data_alloc(16, 1);
+        core.write_bytes(dst, b"xxxxxxxxxxxxxxxx").unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [dst, apple, 16, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(core.read_bytes(dst, 6).unwrap(), b"apple\0");
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [dst, apple, 3, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(core.read_bytes(dst, 4).unwrap(), b"ap\0l");
+        assert_eq!(
+            call(&mut core, libsys_fn::STRXFRM,
+                 [0, apple, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        // Wide collation/transform over wchar_t units.
+        let wide = |core: &mut BridgeCore, units: &[i32]| -> u64 {
+            let addr = core.data_alloc(4 * (units.len() + 1), 4);
+            for (i, wc) in units.iter().enumerate() {
+                core.write_bytes(addr + 4 * i as u64, &wc.to_le_bytes())
+                    .unwrap();
+            }
+            core.write_bytes(
+                addr + 4 * units.len() as u64,
+                &0i32.to_le_bytes(),
+            )
+            .unwrap();
+            addr
+        };
+        let w_apple = wide(&mut core, &[97, 112, 112, 108, 101]);
+        let w_apply = wide(&mut core, &[97, 112, 112, 108, 121]);
+        let w_app = wide(&mut core, &[97, 112, 112]);
+        let wcoll = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                     a: u64, b: u64| -> i64 {
+            call(core, libsys_fn::WCSCOLL, [a, b, 0, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert!(wcoll(&mut core, &mut call, w_apple, w_apply) < 0);
+        assert_eq!(wcoll(&mut core, &mut call, w_apple, w_apple), 0);
+        assert!(wcoll(&mut core, &mut call, w_app, w_apple) < 0);
+        assert!(wcoll(&mut core, &mut call, 0, w_apple) < 0);
+        let wdst = core.data_alloc(24, 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::WCSXFRM,
+                 [wdst, w_apple, 3, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        let unit = |core: &BridgeCore, addr: u64, i: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr + 4 * i, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        assert_eq!(unit(&core, wdst, 0), 97);
+        assert_eq!(unit(&core, wdst, 1), 112);
+        assert_eq!(unit(&core, wdst, 2), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::WCSXFRM,
+                 [0, w_apple, 0, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        // fnmatch: stars, ?, classes, escapes, flags.
+        let fm = |core: &mut BridgeCore,
+                  call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                  pattern: &str, text: &str, flags: u64| -> i64 {
+            let p = write_cstr(core, pattern);
+            let t = write_cstr(core, text);
+            call(core, libsys_fn::FNMATCH,
+                 [p, t, flags, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        assert_eq!(fm(&mut core, &mut call, "*.txt", "a.txt", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*.txt", "a.md", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "abc", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "ac", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "[a-c]x", "bx", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[!a-c]x", "bx", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, "[^a-c]x", "zx", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[]a]x", "]x", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[[:digit:]]+", "5+", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "[[:digit:]]", "a", 0), 1);
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", "a*c", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", "abc", 0), 1);
+        // FNM_NOESCAPE 0x02: backslash is literal.
+        assert_eq!(fm(&mut core, &mut call, r"a\*c", r"a\zc", 0x02), 0);
+        // FNM_PATHNAME 0x01: wildcards stop at '/'.
+        assert_eq!(fm(&mut core, &mut call, "a*c", "a/bc", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "a*c", "a/bc", 0x01), 1);
+        assert_eq!(fm(&mut core, &mut call, "a/*c", "a/bc", 0x01), 0);
+        assert_eq!(fm(&mut core, &mut call, "a?c", "a/c", 0x01), 1);
+        assert_eq!(fm(&mut core, &mut call, "a[/]c", "a/c", 0x01), 1);
+        // FNM_PERIOD 0x04: leading dot needs a literal.
+        assert_eq!(fm(&mut core, &mut call, "*.txt", ".txt", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*.txt", ".txt", 0x04), 1);
+        assert_eq!(fm(&mut core, &mut call, ".*", ".txt", 0x04), 0);
+        assert_eq!(
+            fm(&mut core, &mut call, "d/*.txt", "d/.txt", 0x01 | 0x04),
+            1
+        );
+        // FNM_LEADING_DIR 0x08 and FNM_CASEFOLD 0x10.
+        assert_eq!(fm(&mut core, &mut call, "dir", "dir/file", 0x08), 0);
+        assert_eq!(fm(&mut core, &mut call, "dir", "dirfile", 0x08), 1);
+        assert_eq!(fm(&mut core, &mut call, "*.TXT", "a.txt", 0x10), 0);
+        assert_eq!(fm(&mut core, &mut call, "[A-Z]", "q", 0x10), 0);
+        assert_eq!(fm(&mut core, &mut call, "", "", 0), 0);
+        assert_eq!(fm(&mut core, &mut call, "*", "", 0), 0);
+
+        // getopt_long_only: single-dash long exact and
+        // prefix, short cluster when first char is a
+        // short option, =value, unknown answers '?'.
+        let slot = |core: &mut BridgeCore, name: &str| -> u64 {
+            let mut state = cell.borrow_mut();
+            data_symbol(core, &mut state, name).unwrap()
+        };
+        let optind = slot(&mut core, "_optind");
+        let opterr = slot(&mut core, "_opterr");
+        let optreset = slot(&mut core, "_optreset");
+        let optarg = slot(&mut core, "_optarg");
+        core.write_bytes(opterr, &0i32.to_le_bytes()).unwrap();
+        let longopts = core.data_alloc(32 * 4, 8);
+        for (i, (name, has_arg, val)) in [
+            ("verbose", 0i32, i32::from(b'v')),
+            ("output", 1, i32::from(b'o')),
+            ("version", 0, i32::from(b'V')),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let entry = longopts + 32 * i as u64;
+            let name_addr = write_cstr(&mut core, name);
+            core.write_u64(entry, name_addr);
+            core.write_bytes(entry + 8, &has_arg.to_le_bytes()).unwrap();
+            core.write_u64(entry + 16, 0);
+            core.write_bytes(entry + 24, &val.to_le_bytes()).unwrap();
+        }
+        core.write_u64(longopts + 32 * 3, 0);
+        let longindex = core.data_alloc(4, 4);
+        let args = [
+            "prog", "-verbose", "-out", "next", "-ab",
+            "-output=out.txt", "-zzz", "--version", "rest",
+        ];
+        let strs: Vec<u64> =
+            args.iter().map(|a| write_cstr(&mut core, a)).collect();
+        let argv = core.data_alloc((args.len() + 1) * 8, 8);
+        for (i, addr) in strs.iter().enumerate() {
+            core.write_u64(argv + 8 * i as u64, *addr);
+        }
+        core.write_u64(argv + 8 * args.len() as u64, 0);
+        let opts = write_cstr(&mut core, "ab");
+        core.write_bytes(optind, &1i32.to_le_bytes()).unwrap();
+        core.write_bytes(optreset, &1i32.to_le_bytes()).unwrap();
+        let read_i32 = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let mut only = |core: &mut BridgeCore,
+                        call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> i64 {
+            call(core, libsys_fn::GETOPT_LONG_ONLY,
+                 [9, argv, opts, longopts, longindex, 0, 0, 0, 0])
+                as i64
+        };
+        // Exact single-dash long beats short 'v' (not
+        // in optstring here); prefix -out takes the
+        // separate argument; -ab stays a short cluster
+        // ('a' is a short option, no exact long "ab").
+        assert_eq!(only(&mut core, &mut call), i64::from(b'v'));
+        assert_eq!(read_i32(&core, longindex), 0);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(read_i32(&core, longindex), 1);
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[3]);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'a'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'b'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'o'));
+        assert_eq!(core.read_u64(optarg).unwrap(), strs[5] + 8);
+        assert_eq!(only(&mut core, &mut call), i64::from(b'?'));
+        assert_eq!(only(&mut core, &mut call), i64::from(b'V'));
+        assert_eq!(only(&mut core, &mut call), -1);
+        assert_eq!(read_i32(&core, optind), 8);
+    }
+    #[test]
+    fn glob_regex_guest_round_trip() {
+        for (name, index) in [
+            ("_glob", libsys_fn::GLOB),
+            ("_globfree", libsys_fn::GLOBFREE),
+            ("_regcomp", libsys_fn::REGCOMP),
+            ("_regexec", libsys_fn::REGEXEC),
+            ("_regfree", libsys_fn::REGFREE),
+            ("_regerror", libsys_fn::REGERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Guest sandbox tree for glob.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-glob-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for name in ["a.txt", "b.txt", "c.md", ".hidden", "sub/d.txt", "sub/e.md"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let pglob = core.data_alloc(96, 8);
+        let glob = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    pattern: &str, flags: u64| -> i64 {
+            let pat = write_cstr(core, pattern);
+            call(core, libsys_fn::GLOB,
+                 [pat, flags, 0, pglob, 0, 0, 0, 0, 0]) as i64
+        };
+        let paths = |core: &BridgeCore| -> Vec<String> {
+            let count = core.read_u64(pglob).unwrap();
+            let offs = core.read_u64(pglob + 16).unwrap();
+            let pathv = core.read_u64(pglob + 32).unwrap();
+            (0..count)
+                .map(|k| {
+                    let ptr =
+                        core.read_u64(pathv + 8 * (offs + k)).unwrap();
+                    String::from_utf8_lossy(
+                        &read_cstr_bytes(core, ptr, usize::MAX),
+                    )
+                    .to_string()
+                })
+                .collect()
+        };
+        // Sorted matches, dotfiles need a literal dot,
+        // gl_matchc and GLOB_MAGCHAR (0x0100) reported.
+        assert_eq!(glob(&mut core, &mut call, "*.txt", 0), 0);
+        assert_eq!(paths(&core), ["a.txt", "b.txt"]);
+        assert_eq!(core.read_u64(pglob + 8).unwrap(), 2);
+        let shown = i32::from_le_bytes(
+            core.read_bytes(pglob + 24, 4).unwrap().try_into().unwrap(),
+        );
+        assert_eq!(shown & 0x0100, 0x0100);
+        assert_eq!(glob(&mut core, &mut call, ".*", 0), 0);
+        assert_eq!(paths(&core), [".hidden"]);
+        assert_eq!(glob(&mut core, &mut call, "sub/*.md", 0), 0);
+        assert_eq!(paths(&core), ["sub/e.md"]);
+        assert_eq!(glob(&mut core, &mut call, "/a.txt", 0), 0);
+        assert_eq!(paths(&core), ["/a.txt"]);
+        // No match: GLOB_NOMATCH -3; NOCHECK 0x10 and
+        // NOMAGIC 0x200 return the pattern.
+        assert_eq!(glob(&mut core, &mut call, "zzz*", 0), -3);
+        assert_eq!(core.read_u64(pglob).unwrap(), 0);
+        assert_eq!(glob(&mut core, &mut call, "zzz*", 0x10), 0);
+        assert_eq!(paths(&core), ["zzz*"]);
+        assert_eq!(glob(&mut core, &mut call, "zzz", 0x200), 0);
+        assert_eq!(paths(&core), ["zzz"]);
+        // BRACE 0x80, MARK 0x08, literal directory.
+        assert_eq!(glob(&mut core, &mut call, "{a,c}.{txt,md}", 0x80), 0);
+        assert_eq!(paths(&core), ["a.txt", "c.md"]);
+        assert_eq!(glob(&mut core, &mut call, "sub", 0x08), 0);
+        assert_eq!(paths(&core), ["sub/"]);
+        // DOOFFS 0x02 reserves leading NULL slots,
+        // APPEND 0x01 keeps earlier results.
+        core.write_u64(pglob + 16, 2);
+        assert_eq!(glob(&mut core, &mut call, "a.txt", 0x02), 0);
+        let pathv = core.read_u64(pglob + 32).unwrap();
+        assert_eq!(core.read_u64(pathv).unwrap(), 0);
+        assert_eq!(core.read_u64(pathv + 8).unwrap(), 0);
+        assert_eq!(paths(&core), ["a.txt"]);
+        assert_eq!(glob(&mut core, &mut call, "c.md", 0x01), 0);
+        assert_eq!(paths(&core), ["a.txt", "c.md"]);
+        assert_eq!(core.read_u64(pglob + 8).unwrap(), 1);
+        // globfree zeroes the counts and vector.
+        call(&mut core, libsys_fn::GLOBFREE,
+             [pglob, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(pglob).unwrap(), 0);
+        assert_eq!(core.read_u64(pglob + 32).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Regex: ERE groups, longest overall match,
+        // intervals, classes, ICASE.
+        let preg = core.data_alloc(64, 8);
+        let pmatch = core.data_alloc(16 * 4, 8);
+        let compile = |core: &mut BridgeCore,
+                       call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                       pattern: &str, cflags: u64| -> i64 {
+            let pat = write_cstr(core, pattern);
+            call(core, libsys_fn::REGCOMP,
+                 [preg, pat, cflags, 0, 0, 0, 0, 0, 0]) as i64
+        };
+        let exec = |core: &mut BridgeCore,
+                    call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64,
+                    text: &str, eflags: u64| -> i64 {
+            let s = write_cstr(core, text);
+            call(core, libsys_fn::REGEXEC,
+                 [preg, s, 4, pmatch, eflags, 0, 0, 0, 0]) as i64
+        };
+        let span = |core: &BridgeCore, k: u64| -> (i64, i64) {
+            (
+                core.read_u64(pmatch + 16 * k).unwrap() as i64,
+                core.read_u64(pmatch + 16 * k + 8).unwrap() as i64,
+            )
+        };
+        assert_eq!(compile(&mut core, &mut call, "^(a+)(b*)$", 1), 0);
+        assert_eq!(core.read_u64(preg + 8).unwrap(), 2);
+        assert_eq!(exec(&mut core, &mut call, "aab", 0), 0);
+        assert_eq!(span(&core, 0), (0, 3));
+        assert_eq!(span(&core, 1), (0, 2));
+        assert_eq!(span(&core, 2), (2, 3));
+        assert_eq!(span(&core, 3), (-1, -1));
+        assert_eq!(exec(&mut core, &mut call, "aabx", 0), 1);
+        // Leftmost-longest overall: a|ab takes "ab".
+        assert_eq!(compile(&mut core, &mut call, "a|ab", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "xab", 0), 0);
+        assert_eq!(span(&core, 0), (1, 3));
+        assert_eq!(compile(&mut core, &mut call, "a{2,3}", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "aaaa", 0), 0);
+        assert_eq!(span(&core, 0), (0, 3));
+        assert_eq!(
+            compile(&mut core, &mut call, "[[:digit:]]+", 1),
+            0
+        );
+        assert_eq!(exec(&mut core, &mut call, "ab123c", 0), 0);
+        assert_eq!(span(&core, 0), (2, 5));
+        // REG_ICASE 2, REG_NOSUB 4 leaves pmatch.
+        assert_eq!(compile(&mut core, &mut call, "AbC", 1 | 2), 0);
+        assert_eq!(exec(&mut core, &mut call, "xaBc", 0), 0);
+        assert_eq!(span(&core, 0), (1, 4));
+        core.write_u64(pmatch, 77);
+        assert_eq!(compile(&mut core, &mut call, "abc", 1 | 4), 0);
+        assert_eq!(exec(&mut core, &mut call, "abc", 0), 0);
+        assert_eq!(core.read_u64(pmatch).unwrap(), 77);
+        // BRE groups and backreference.
+        assert_eq!(compile(&mut core, &mut call, r"\(ab\)\1", 0), 0);
+        assert_eq!(core.read_u64(preg + 8).unwrap(), 1);
+        assert_eq!(exec(&mut core, &mut call, "xababy", 0), 0);
+        assert_eq!(span(&core, 0), (1, 5));
+        assert_eq!(span(&core, 1), (1, 3));
+        // REG_NEWLINE 8: ^ after a newline, dot stops.
+        assert_eq!(compile(&mut core, &mut call, "^b", 1 | 8), 0);
+        assert_eq!(exec(&mut core, &mut call, "a\nb", 0), 0);
+        assert_eq!(span(&core, 0), (2, 3));
+        assert_eq!(compile(&mut core, &mut call, "a.b", 1 | 8), 0);
+        assert_eq!(exec(&mut core, &mut call, "a\nb", 0), 1);
+        // REG_NOTBOL 1.
+        assert_eq!(compile(&mut core, &mut call, "^a", 1), 0);
+        assert_eq!(exec(&mut core, &mut call, "a", 1), 1);
+        // Compile errors and regerror text.
+        assert_eq!(compile(&mut core, &mut call, "(a", 1), 8);
+        assert_eq!(compile(&mut core, &mut call, "[a", 1), 7);
+        assert_eq!(compile(&mut core, &mut call, "*a", 1), 13);
+        let buf = core.data_alloc(64, 1);
+        let needed = call(&mut core, libsys_fn::REGERROR,
+                          [8, preg, buf, 64, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            read_cstr_bytes(&core, buf, usize::MAX),
+            b"parentheses (( )) not balanced"
+        );
+        assert_eq!(needed, 31);
+        // regfree drops the compiled pattern.
+        assert_eq!(compile(&mut core, &mut call, "a", 1), 0);
+        call(&mut core, libsys_fn::REGFREE,
+             [preg, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(exec(&mut core, &mut call, "a", 0), 2);
+    }
+
+    #[test]
+    fn scandir_alphasort_guest_round_trip() {
+        for (name, index) in [
+            ("_scandir", libsys_fn::SCANDIR),
+            ("_alphasort", libsys_fn::ALPHASORT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-scandir-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for name in ["b.txt", "a.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        // NULL select/compar: every entry incl. dots,
+        // readdir order, NULL-terminated vector.
+        let namelist = core.data_alloc(8, 8);
+        let dir = write_cstr(&mut core, ".");
+        let count = call(&mut core, libsys_fn::SCANDIR,
+                         [dir, namelist, 0, 0, 0, 0, 0, 0, 0]) as i64;
+        assert_eq!(count, 5);
+        let vector = core.read_u64(namelist).unwrap();
+        assert_ne!(vector, 0);
+        assert_eq!(core.read_u64(vector + 8 * 5).unwrap(), 0);
+        let mut names: Vec<String> = Vec::new();
+        let mut by_name: std::collections::HashMap<String, u64> =
+            Default::default();
+        for k in 0..5u64 {
+            let dirent = core.read_u64(vector + 8 * k).unwrap();
+            let name = String::from_utf8_lossy(
+                &read_cstr_bytes(&core, dirent + 21, 1024),
+            )
+            .to_string();
+            // d_namlen at 18, d_reclen 1048 at 16.
+            let namlen = u16::from_le_bytes(
+                core.read_bytes(dirent + 18, 2).unwrap().try_into().unwrap(),
+            );
+            assert_eq!(namlen as usize, name.len());
+            by_name.insert(name.clone(), dirent);
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(names, [".", "..", "a.txt", "b.txt", "sub"]);
+        // d_type at 20: DT_DIR 4, DT_REG 8.
+        assert_eq!(core.read_bytes(by_name["sub"] + 20, 1).unwrap()[0], 4);
+        assert_eq!(core.read_bytes(by_name["a.txt"] + 20, 1).unwrap()[0], 8);
+        // alphasort over struct dirent ** slots.
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, by_name["a.txt"]);
+        core.write_u64(slots + 8, by_name["b.txt"]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots, slots + 8, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots + 8, slots, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ALPHASORT,
+                 [slots, slots, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        // Guest frees every block plus the vector.
+        for k in 0..5u64 {
+            let dirent = core.read_u64(vector + 8 * k).unwrap();
+            call(&mut core, libsys_fn::FREE,
+                 [dirent, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, libsys_fn::FREE,
+             [vector, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Missing directory: -1.
+        let missing = write_cstr(&mut core, "no-such-dir");
+        assert_eq!(
+            call(&mut core, libsys_fn::SCANDIR,
+                 [missing, namelist, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wordexp_wordfree_guest_round_trip() {
+        for (name, index) in [
+            ("_wordexp", libsys_fn::WORDEXP),
+            ("_wordfree", libsys_fn::WORDFREE),
+            // Already wired at 1053 before this
+            // slice; pinned here so the record is
+            // checked, not assumed.
+            ("_gai_strerror", libsys_fn::GAI_STRERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-wordexp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["b.txt", "a.txt", "c.log"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.sandbox_dir = Some(root.clone());
+            state.libsys.env.insert(
+                "HOME".to_string(),
+                "/home/guest".to_string(),
+            );
+            state.libsys.env.insert(
+                "GREETING".to_string(),
+                "hello wide world".to_string(),
+            );
+            state.libsys.env.insert(
+                "EMPTY".to_string(),
+                String::new(),
+            );
+        }
+        let pwordexp = core.data_alloc(24, 8);
+        let expand_cell = cell.clone();
+        let mut expand = |core: &mut BridgeCore,
+                          text: &str,
+                          flags: u64|
+         -> (i64, Vec<String>) {
+            let words = write_cstr(core, text);
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: libsys_fn::WORDEXP as u64,
+                x: [words, pwordexp, flags, 0, 0, 0, 0, 0, 0],
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(
+                &expand_cell,
+                core,
+                libsys_fn::WORDEXP,
+                &mut gate,
+            )
+            .unwrap();
+            let code = gate.x[0] as i64;
+            if code != 0 {
+                return (code, Vec::new());
+            }
+            let count = core.read_u64(pwordexp).unwrap();
+            let vector = core.read_u64(pwordexp + 8).unwrap();
+            let offs = core.read_u64(pwordexp + 16).unwrap();
+            assert_eq!(
+                core.read_u64(vector + 8 * (offs + count)).unwrap(),
+                0
+            );
+            let mut out = Vec::new();
+            for k in 0..count {
+                let ptr =
+                    core.read_u64(vector + 8 * (offs + k)).unwrap();
+                out.push(
+                    String::from_utf8_lossy(&read_cstr_bytes(
+                        core, ptr, 4096,
+                    ))
+                    .to_string(),
+                );
+            }
+            (code, out)
+        };
+        // Tilde, quotes, escapes, splitting.
+        let (code, words) = expand(
+            &mut core,
+            "~/docs 'two words' \"pre $GREETING\" $GREETING a\\ b",
+            0,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            words,
+            [
+                "/home/guest/docs",
+                "two words",
+                "pre hello wide world",
+                "hello",
+                "wide",
+                "world",
+                "a b",
+            ]
+        );
+        // Parameter operators and arithmetic.
+        let (code, words) = expand(
+            &mut core,
+            "${MISSING:-fallback} ${EMPTY:-wasempty} \
+             ${GREETING:+set} ${#GREETING} $((2 + 3 * 4)) \
+             $(( (1 << 4) | 3 )) $?",
+            0,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            words,
+            ["fallback", "wasempty", "set", "16", "14", "19", "0"]
+        );
+        // Pathname expansion: sorted matches, quoted
+        // magic and no-match stay literal.
+        let (code, words) =
+            expand(&mut core, "*.txt '*.txt' *.zzz", 0);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["a.txt", "b.txt", "*.txt", "*.zzz"]);
+        // Errors: bad char, command substitution
+        // (no shell, even without WRDE_NOCMD),
+        // undefined under WRDE_UNDEF, syntax.
+        assert_eq!(expand(&mut core, "a | b", 0).0, 2);
+        assert_eq!(expand(&mut core, "$(echo hi)", 0).0, 4);
+        assert_eq!(expand(&mut core, "`echo hi`", 4).0, 4);
+        assert_eq!(expand(&mut core, "$MISSING", 0x20).0, 3);
+        assert_eq!(expand(&mut core, "$MISSING", 0).1.len(), 0);
+        assert_eq!(expand(&mut core, "'unterminated", 0).0, 5);
+        assert_eq!(expand(&mut core, "${MISSING:?need}", 0).0, 3);
+        // NULL words: WRDE_BADVAL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WORDEXP,
+                [0, pwordexp, 0, 0, 0, 0, 0, 0, 0]
+            ) as i64,
+            3
+        );
+        // APPEND keeps earlier words; DOOFFS leaves
+        // leading slots; wordfree zeroes the struct.
+        let (code, words) = expand(&mut core, "one", 0);
+        assert_eq!((code, words.len()), (0, 1));
+        let (code, words) = expand(&mut core, "two", 0x02);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["one", "two"]);
+        core.write_u64(pwordexp + 16, 2);
+        let (code, words) = expand(&mut core, "three", 0x01);
+        assert_eq!(code, 0);
+        assert_eq!(words, ["three"]);
+        assert_eq!(core.read_u64(pwordexp + 16).unwrap(), 2);
+        call(
+            &mut core,
+            libsys_fn::WORDFREE,
+            [pwordexp, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.read_u64(pwordexp).unwrap(), 0);
+        assert_eq!(core.read_u64(pwordexp + 8).unwrap(), 0);
+        // gai_strerror: every code getaddrinfo can
+        // return here, plus unknown.
+        for (eai, text) in [
+            (crate::guest_sockets::EAI_NONAME, "Name or service not known"),
+            (crate::guest_sockets::EAI_AGAIN, "Temporary failure in name resolution"),
+            (9999, "Unknown error"),
+        ] {
+            let ptr = call(
+                &mut core,
+                libsys_fn::GAI_STRERROR,
+                [eai as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert_ne!(ptr, 0);
+            assert_eq!(
+                String::from_utf8_lossy(&read_cstr_bytes(
+                    &core, ptr, 256
+                )),
+                text
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ftw_nftw_guest_round_trip() {
+        for (name, index) in [
+            ("_ftw", libsys_fn::FTW),
+            ("_nftw", libsys_fn::NFTW),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-ftw-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::write(root.join("sub/b.txt"), b"x").unwrap();
+        std::fs::write(root.join("sub/deep/c.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink("a.txt", root.join("link_file"))
+            .unwrap();
+        std::os::unix::fs::symlink("sub", root.join("link_dir"))
+            .unwrap();
+        std::os::unix::fs::symlink("nope", root.join("dangling"))
+            .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let by_path = |visits: &[FtwVisit]| {
+            visits
+                .iter()
+                .map(|v| (v.path.clone(), (v.typeflag, v.level)))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        // ftw: links followed, dangling child FTW_NS,
+        // root first preorder.
+        let visits = ftw_collect(&cell, ".", false, 0).unwrap();
+        assert_eq!(visits[0].path, ".");
+        assert_eq!((visits[0].typeflag, visits[0].level), (1, 0));
+        let map = by_path(&visits);
+        assert_eq!(map.len(), 12);
+        assert_eq!(map["./a.txt"], (0, 1));
+        assert_eq!(map["./sub"], (1, 1));
+        assert_eq!(map["./sub/b.txt"], (0, 2));
+        assert_eq!(map["./sub/deep/c.txt"], (0, 3));
+        assert_eq!(map["./link_file"], (0, 1));
+        assert_eq!(map["./link_dir"], (1, 1));
+        assert_eq!(map["./link_dir/deep/c.txt"], (0, 3));
+        assert_eq!(map["./dangling"], (3, 1));
+        // nftw FTW_PHYS: links reported, not descended.
+        let visits = ftw_collect(&cell, ".", true, 0x01).unwrap();
+        let map = by_path(&visits);
+        assert_eq!(map.len(), 9);
+        assert_eq!(map["./link_file"], (4, 1));
+        assert_eq!(map["./link_dir"], (4, 1));
+        assert_eq!(map["./dangling"], (6, 1));
+        assert!(!map.contains_key("./link_dir/b.txt"));
+        // nftw FTW_DEPTH: dirs postorder FTW_DP, root
+        // last; dangling FTW_SLN without PHYS.
+        let visits = ftw_collect(&cell, ".", true, 0x04).unwrap();
+        let last = visits.last().unwrap();
+        assert_eq!((last.path.as_str(), last.typeflag), (".", 5));
+        let pos = |path: &str| {
+            visits.iter().position(|v| v.path == path).unwrap()
+        };
+        assert!(pos("./sub") > pos("./sub/b.txt"));
+        assert!(pos("./sub/deep") > pos("./sub/deep/c.txt"));
+        assert_eq!(by_path(&visits)["./dangling"], (6, 1));
+        // FTW_MOUNT on one filesystem: same walk.
+        let plain = ftw_collect(&cell, ".", true, 0).unwrap();
+        let mounted = ftw_collect(&cell, ".", true, 0x02).unwrap();
+        assert_eq!(plain.len(), mounted.len());
+        // Root file, root dangling link under PHYS,
+        // missing and dangling roots without it.
+        let visits = ftw_collect(&cell, "a.txt", false, 0).unwrap();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].typeflag, 0);
+        let visits = ftw_collect(&cell, "dangling", true, 0x01)
+            .unwrap();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].typeflag, 6);
+        assert_eq!(ftw_collect(&cell, "dangling", false, 0).err(),
+                   Some(ENOENT));
+        assert_eq!(ftw_collect(&cell, "no-such", true, 0).err(),
+                   Some(ENOENT));
+        // Ancestor cycle: reported FTW_DNR, walk ends.
+        std::os::unix::fs::symlink("..", root.join("sub/loop"))
+            .unwrap();
+        let visits = ftw_collect(&cell, ".", false, 0).unwrap();
+        let map = by_path(&visits);
+        assert_eq!(map["./sub/loop"], (2, 2));
+        // Dispatch argument and root errors: -1. The
+        // callback itself is guest code, which the
+        // unit harness cannot run on this host (the
+        // scandir limit); the walk above is the same
+        // snapshot the dispatch feeds it.
+        let dir = write_cstr(&mut core, ".");
+        let missing = write_cstr(&mut core, "no-such");
+        assert_eq!(
+            call(&mut core, libsys_fn::FTW,
+                 [dir, 0, 4, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::FTW,
+                 [dir, 1, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::NFTW,
+                 [dir, 1, 4, 0x10, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::NFTW,
+                 [missing, 1, 4, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn netdb_host_service_guest_round_trip() {
+        for (name, index) in [
+            ("_gethostbyname", libsys_fn::GETHOSTBYNAME),
+            ("_gethostbyname2", libsys_fn::GETHOSTBYNAME2),
+            ("_gethostbyaddr", libsys_fn::GETHOSTBYADDR),
+            ("_gethostent", libsys_fn::GETHOSTENT),
+            ("_sethostent", libsys_fn::SETHOSTENT),
+            ("_getservbyname", libsys_fn::GETSERVBYNAME),
+            ("_getservbyport", libsys_fn::GETSERVBYPORT),
+            ("_getservent", libsys_fn::GETSERVENT),
+            ("_setservent", libsys_fn::SETSERVENT),
+            ("_endservent", libsys_fn::ENDSERVENT),
+            ("_hstrerror", libsys_fn::HSTRERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let cstr = |core: &BridgeCore, ptr: u64| -> String {
+            String::from_utf8_lossy(&read_cstr_bytes(core, ptr, 256))
+                .to_string()
+        };
+        let i32_at = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let h_errno_slot = {
+            let mut state = cell.borrow_mut();
+            data_symbol(&mut core, &mut state, "_h_errno").unwrap()
+        };
+        assert_ne!(h_errno_slot, 0);
+        let hostent = |core: &BridgeCore, buf: u64|
+         -> (String, i32, i32, Vec<Vec<u8>>) {
+            let name = cstr(core, core.read_u64(buf).unwrap());
+            let addrtype = i32_at(core, buf + 16);
+            let length = i32_at(core, buf + 20);
+            let list = core.read_u64(buf + 24).unwrap();
+            let mut addrs = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(list + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                addrs.push(
+                    core.read_bytes(ptr, length as usize).unwrap(),
+                );
+                k += 1;
+            }
+            (name, addrtype, length, addrs)
+        };
+        // Modelled hosts table, static buffer reused.
+        let localhost = write_cstr(&mut core, "localhost");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [localhost, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            hostent(&core, buf),
+            ("localhost".to_string(), 2, 4, vec![vec![127, 0, 0, 1]])
+        );
+        let aliases = core.read_u64(buf + 8).unwrap();
+        assert_eq!(core.read_u64(aliases).unwrap(), 0);
+        assert_eq!(i32_at(&core, h_errno_slot), 0);
+        let broadcast = write_cstr(&mut core, "broadcasthost");
+        let buf2 = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                        [broadcast, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(
+            hostent(&core, buf),
+            ("broadcasthost".to_string(), 2, 4,
+             vec![vec![255, 255, 255, 255]])
+        );
+        // Family selection and NO_DATA / bad family.
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                       [localhost, 30, 0, 0, 0, 0, 0, 0, 0]);
+        let (name, addrtype, length, addrs) = hostent(&core, buf);
+        assert_eq!((name.as_str(), addrtype, length),
+                   ("localhost", 30, 16));
+        assert_eq!(addrs[0][15], 1);
+        assert!(addrs[0][..15].iter().all(|b| *b == 0));
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                 [broadcast, 30, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 4);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME2,
+                 [localhost, 99, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), -1);
+        // Numeric literals; gethostbyname is IPv4-only.
+        let numeric = write_cstr(&mut core, "127.0.0.1");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [numeric, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        assert_eq!(i32_at(&core, h_errno_slot), 0);
+        let numeric = write_cstr(&mut core, "192.0.2.1");
+        let buf = call(&mut core, libsys_fn::GETHOSTBYNAME,
+                       [numeric, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            hostent(&core, buf),
+            ("192.0.2.1".to_string(), 2, 4, vec![vec![192, 0, 2, 1]])
+        );
+        let numeric6 = write_cstr(&mut core, "::1");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [numeric6, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 4);
+        // NULL and unknown names: HOST_NOT_FOUND.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 1);
+        // Empty label: rejected by the resolver
+        // locally. (A .invalid name is not used:
+        // this VM's resolver wildcards it, and
+        // gethostbyname follows the host resolver
+        // exactly like getaddrinfo.)
+        let unknown = write_cstr(&mut core, "a..b");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 1);
+        // Reverse lookups: modelled name or numeric.
+        let addr_buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, addr_buf, &[127, 0, 0, 1]);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 4, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        put_bytes(&mut core, addr_buf, &[8, 8, 8, 8]);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 4, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "8.8.8.8");
+        let mut v6 = [0u8; 16];
+        v6[15] = 1;
+        put_bytes(&mut core, addr_buf, &v6);
+        let buf = call(&mut core, libsys_fn::GETHOSTBYADDR,
+                       [addr_buf, 16, 30, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTBYADDR,
+                 [addr_buf, 3, 2, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(i32_at(&core, h_errno_slot), 3);
+        // Hosts iteration and rewind.
+        call(&mut core, libsys_fn::SETHOSTENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETHOSTENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            let (name, addrtype, _, _) = hostent(&core, buf);
+            seen.push((name, addrtype));
+        }
+        assert_eq!(
+            seen,
+            [
+                ("localhost".to_string(), 2),
+                ("broadcasthost".to_string(), 2),
+                ("localhost".to_string(), 30),
+            ]
+        );
+        call(&mut core, libsys_fn::SETHOSTENT,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETHOSTENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(hostent(&core, buf).0, "localhost");
+        // Services by name, alias and protocol.
+        let servent = |core: &BridgeCore, buf: u64|
+         -> (String, i32, String, Vec<String>) {
+            let name = cstr(core, core.read_u64(buf).unwrap());
+            let port = i32_at(core, buf + 16);
+            let proto = cstr(core, core.read_u64(buf + 24).unwrap());
+            let aliases = core.read_u64(buf + 8).unwrap();
+            let mut out = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(aliases + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                out.push(cstr(core, ptr));
+                k += 1;
+            }
+            (name, port, proto, out)
+        };
+        let http = write_cstr(&mut core, "http");
+        let buf = call(&mut core, libsys_fn::GETSERVBYNAME,
+                       [http, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            servent(&core, buf),
+            ("http".to_string(), 80u16.to_be() as i32,
+             "tcp".to_string(),
+             vec!["www".to_string(), "www-http".to_string()])
+        );
+        let www = write_cstr(&mut core, "www");
+        let udp = write_cstr(&mut core, "udp");
+        let buf = call(&mut core, libsys_fn::GETSERVBYNAME,
+                       [www, udp, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(servent(&core, buf).2, "udp");
+        let sctp = write_cstr(&mut core, "sctp");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [http, sctp, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let no_service = write_cstr(&mut core, "no-such-service");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [no_service, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let numeric_service = write_cstr(&mut core, "80");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETSERVBYNAME,
+                 [numeric_service, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Services by port, network byte order in.
+        let tcp = write_cstr(&mut core, "tcp");
+        let buf = call(
+            &mut core,
+            libsys_fn::GETSERVBYPORT,
+            [443u16.to_be() as u64, tcp, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(servent(&core, buf).0, "https");
+        let buf = call(
+            &mut core,
+            libsys_fn::GETSERVBYPORT,
+            [53u16.to_be() as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let entry = servent(&core, buf);
+        assert_eq!((entry.0.as_str(), entry.2.as_str()),
+                   ("domain", "udp"));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETSERVBYPORT,
+                [9u16.to_be() as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        // Services iteration, end and reopen.
+        call(&mut core, libsys_fn::SETSERVENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut count = 0;
+        let mut first = String::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETSERVENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            if count == 0 {
+                first = servent(&core, buf).0;
+            }
+            count += 1;
+        }
+        assert_eq!((first.as_str(), count), ("ftp", 19));
+        call(&mut core, libsys_fn::ENDSERVENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETSERVENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(servent(&core, buf).0, "ftp");
+        // hstrerror names every code set above.
+        for (code, text) in [
+            (0i32, "Resolver Error 0 (no error)"),
+            (1, "Unknown host"),
+            (2, "Host name lookup failure"),
+            (3, "Unknown server error"),
+            (4, "No address associated with name"),
+            (-1, "Resolver internal error"),
+            (9999, "Unknown resolver error"),
+        ] {
+            let ptr = call(&mut core, libsys_fn::HSTRERROR,
+                           [code as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(ptr, 0);
+            assert_eq!(cstr(&core, ptr), text);
+        }
+    }
+
+    #[test]
+    fn netdb_proto_net_guest_round_trip() {
+        for (name, index) in [
+            ("_getprotobyname", libsys_fn::GETPROTOBYNAME),
+            ("_getprotobynumber", libsys_fn::GETPROTOBYNUMBER),
+            ("_getprotoent", libsys_fn::GETPROTOENT),
+            ("_setprotoent", libsys_fn::SETPROTOENT),
+            ("_endprotoent", libsys_fn::ENDPROTOENT),
+            ("_getnetbyname", libsys_fn::GETNETBYNAME),
+            ("_getnetbyaddr", libsys_fn::GETNETBYADDR),
+            ("_getnetent", libsys_fn::GETNETENT),
+            ("_setnetent", libsys_fn::SETNETENT),
+            ("_endnetent", libsys_fn::ENDNETENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let cstr = |core: &BridgeCore, ptr: u64| -> String {
+            String::from_utf8_lossy(&read_cstr_bytes(core, ptr, 256))
+                .to_string()
+        };
+        let i32_at = |core: &BridgeCore, addr: u64| -> i32 {
+            i32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let aliases_of = |core: &BridgeCore, buf: u64| -> Vec<String> {
+            let list = core.read_u64(buf + 8).unwrap();
+            let mut out = Vec::new();
+            let mut k = 0u64;
+            loop {
+                let ptr = core.read_u64(list + 8 * k).unwrap();
+                if ptr == 0 {
+                    break;
+                }
+                out.push(cstr(core, ptr));
+                k += 1;
+            }
+            out
+        };
+        let protoent = |core: &BridgeCore, buf: u64|
+         -> (String, Vec<String>, i32) {
+            (
+                cstr(core, core.read_u64(buf).unwrap()),
+                aliases_of(core, buf),
+                i32_at(core, buf + 16),
+            )
+        };
+        let netent = |core: &BridgeCore, buf: u64|
+         -> (String, Vec<String>, i32, u32) {
+            (
+                cstr(core, core.read_u64(buf).unwrap()),
+                aliases_of(core, buf),
+                i32_at(core, buf + 16),
+                i32_at(core, buf + 20) as u32,
+            )
+        };
+        // Protocols by name, alias and case; the
+        // static buffer is reused across calls.
+        let tcp = write_cstr(&mut core, "tcp");
+        let buf = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                       [tcp, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            protoent(&core, buf),
+            ("tcp".to_string(), vec!["TCP".to_string()], 6)
+        );
+        let upper = write_cstr(&mut core, "UDP");
+        let buf2 = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                        [upper, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(protoent(&core, buf).2, 17);
+        let icmp6 = write_cstr(&mut core, "IPv6-ICMP");
+        let buf = call(&mut core, libsys_fn::GETPROTOBYNAME,
+                       [icmp6, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            protoent(&core, buf),
+            ("ipv6-icmp".to_string(),
+             vec!["IPv6-ICMP".to_string()], 58)
+        );
+        // Protocols by number, including ip 0.
+        for (number, name) in
+            [(0i32, "ip"), (1, "icmp"), (6, "tcp"), (41, "ipv6"),
+             (132, "sctp")]
+        {
+            let buf = call(
+                &mut core,
+                libsys_fn::GETPROTOBYNUMBER,
+                [number as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert_ne!(buf, 0, "{number}");
+            assert_eq!(protoent(&core, buf).0, name);
+            assert_eq!(protoent(&core, buf).2, number);
+        }
+        // Unknown name/number and NULL answer NULL.
+        let unknown = write_cstr(&mut core, "nosuchproto");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPROTOBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPROTOBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for number in [255i32, -1, 9999] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::GETPROTOBYNUMBER,
+                    [number as i64 as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+                ),
+                0,
+                "{number}"
+            );
+        }
+        // Protocols iteration, rewind, end/reopen.
+        call(&mut core, libsys_fn::SETPROTOENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETPROTOENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            seen.push(protoent(&core, buf));
+        }
+        assert_eq!(seen.len(), 39);
+        assert_eq!(seen.first().unwrap().0, "ip");
+        assert_eq!(seen.last().unwrap().0, "udplite");
+        assert!(seen.windows(2).all(|w| w[0].2 < w[1].2));
+        call(&mut core, libsys_fn::ENDPROTOENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETPROTOENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(protoent(&core, buf).0, "ip");
+        // Networks by name and alias: n_net is the
+        // host-order BSD short-form number.
+        let loopback = write_cstr(&mut core, "loopback");
+        let buf = call(&mut core, libsys_fn::GETNETBYNAME,
+                       [loopback, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(buf, 0);
+        assert_eq!(
+            netent(&core, buf),
+            ("loopback".to_string(), Vec::new(), 2, 127)
+        );
+        let linklocal = write_cstr(&mut core, "linklocal");
+        let buf2 = call(&mut core, libsys_fn::GETNETBYNAME,
+                        [linklocal, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(buf2, buf);
+        assert_eq!(
+            netent(&core, buf),
+            ("link-local".to_string(),
+             vec!["linklocal".to_string()], 2, 0xa9fe)
+        );
+        // Networks by address: same number back,
+        // AF_INET only.
+        let buf = call(&mut core, libsys_fn::GETNETBYADDR,
+                       [127, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "loopback");
+        let buf = call(&mut core, libsys_fn::GETNETBYADDR,
+                       [0xa9fe, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "link-local");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYADDR,
+                 [127, 30, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYADDR,
+                 [10, 2, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let unknown = write_cstr(&mut core, "nosuchnet");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYNAME,
+                 [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETBYNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Networks iteration, rewind, end/reopen.
+        call(&mut core, libsys_fn::SETNETENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut seen = Vec::new();
+        loop {
+            let buf = call(&mut core, libsys_fn::GETNETENT,
+                           [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if buf == 0 {
+                break;
+            }
+            seen.push(netent(&core, buf).0);
+        }
+        assert_eq!(seen, ["loopback", "link-local"]);
+        call(&mut core, libsys_fn::ENDNETENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let buf = call(&mut core, libsys_fn::GETNETENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(netent(&core, buf).0, "loopback");
+    }
+
+    #[test]
+    fn netdb_netgrent_guest_round_trip() {
+        for (name, index) in [
+            ("_getnetgrent", libsys_fn::GETNETGRENT),
+            ("_setnetgrent", libsys_fn::SETNETGRENT),
+            ("_endnetgrent", libsys_fn::ENDNETGRENT),
+            ("_innetgr", libsys_fn::INNETGR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // No netgroup database: every group is
+        // unknown, NULL is EINVAL, empty too.
+        let group = write_cstr(&mut core, "admins");
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [group, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [empty, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::SETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 22);
+        // Iteration is at end immediately, before
+        // and after set/end; out-pointers NULLed.
+        let out = core.data_alloc(24, 8);
+        for round in 0..3 {
+            put_bytes(&mut core, out, &[0xad; 24]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETNETGRENT,
+                     [out, out + 8, out + 16, 0, 0, 0, 0, 0, 0]),
+                0,
+                "round {round}"
+            );
+            for k in 0..3u64 {
+                assert_eq!(core.read_u64(out + 8 * k).unwrap(), 0);
+            }
+            if round == 0 {
+                call(&mut core, libsys_fn::SETNETGRENT,
+                     [group, 0, 0, 0, 0, 0, 0, 0, 0]);
+            } else {
+                call(&mut core, libsys_fn::ENDNETGRENT,
+                     [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            }
+        }
+        // NULL out-pointers, singly and all, safe.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        put_bytes(&mut core, out, &[0xad; 24]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, out + 8, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(out + 8).unwrap(), 0);
+        // Membership: nothing matches, wildcards
+        // and NULL group included.
+        let host = write_cstr(&mut core, "localhost");
+        let user = write_cstr(&mut core, "root");
+        let domain = write_cstr(&mut core, "local");
+        for args in [
+            [group, host, user, domain],
+            [group, 0, 0, 0],
+            [group, host, 0, 0],
+            [0, host, user, domain],
+            [0, 0, 0, 0],
+        ] {
+            assert_eq!(
+                call(&mut core, libsys_fn::INNETGR,
+                     [args[0], args[1], args[2], args[3],
+                      0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        // endnetgrent with nothing open is a no-op
+        // and getnetgrent still ends cleanly.
+        call(&mut core, libsys_fn::ENDNETGRENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETNETGRENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+    }
+
+    #[test]
+    fn gethostuuid_guest_round_trip() {
+        assert_eq!(
+            libsys_fn_for_symbol("_gethostuuid"),
+            Some(libsys_fn::GETHOSTUUID)
+        );
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::GETHOSTUUID));
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let id = core.data_alloc(16, 8);
+        let id2 = core.data_alloc(16, 8);
+        // NULL wait (indefinite on Darwin) succeeds
+        // at once; UUID is non-null, version 5,
+        // variant 10xx, and stable across calls.
+        put_bytes(&mut core, id, &[0xad; 16]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let uuid = core.read_bytes(id, 16).unwrap();
+        assert!(uuid.iter().any(|&b| b != 0));
+        assert_eq!(uuid[6] & 0xf0, 0x50);
+        assert_eq!(uuid[8] & 0xc0, 0x80);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+        // Zero wait (poll) and a generous wait both
+        // succeed immediately with the same UUID.
+        let wait = core.data_alloc(16, 8);
+        for (sec, nsec) in [(0i64, 0i64), (5, 999_999_999)] {
+            put_bytes(&mut core, wait, &sec.to_le_bytes());
+            put_bytes(&mut core, wait + 8, &nsec.to_le_bytes());
+            put_bytes(&mut core, id2, &[0xad; 16]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETHOSTUUID,
+                     [id2, wait, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+        }
+        // Invalid waits are EINVAL and write nothing.
+        for (sec, nsec) in [(-1i64, 0i64), (0, -1), (0, 1_000_000_000)] {
+            put_bytes(&mut core, wait, &sec.to_le_bytes());
+            put_bytes(&mut core, wait + 8, &nsec.to_le_bytes());
+            put_bytes(&mut core, id2, &[0xad; 16]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETHOSTUUID,
+                     [id2, wait, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 22);
+            assert_eq!(core.read_bytes(id2, 16).unwrap(), vec![0xad; 16]);
+        }
+        // NULL id and an unreadable wait are EFAULT.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id, 0xdead_0000, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        // A fresh guest state derives the same UUID:
+        // deterministic for the modelled host.
+        let cell2 = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: libsys_fn::GETHOSTUUID as u64,
+            x: [id2, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        put_bytes(&mut core, id2, &[0xad; 16]);
+        call_libsys_fn(&cell2, &mut core, libsys_fn::GETHOSTUUID, &mut gate)
+            .unwrap();
+        assert_eq!(gate.x[0], 0);
+        assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+    }
+
+    #[test]
+    fn mkfifo_mknod_guest_round_trip() {
+        use std::os::unix::fs::FileTypeExt;
+        for (name, index) in [
+            ("_mkfifo", libsys_fn::MKFIFO),
+            ("_mkfifoat", libsys_fn::MKFIFOAT),
+            ("_mknod", libsys_fn::MKNOD),
+            ("_mknodat", libsys_fn::MKNODAT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-mkfifo-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // mkfifo creates a real FIFO; again is EEXIST.
+        let fifo = write_cstr(&mut core, "/fifo1");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [fifo, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("fifo1"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [fifo, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 17);
+        // Missing parent ENOENT, NULL EFAULT, empty ENOENT.
+        let deep = write_cstr(&mut core, "/no/such/fifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [deep, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [0, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [empty, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        // mkfifoat AT_FDCWD (-2) relative; bad dirfd EBADF.
+        let rel = write_cstr(&mut core, "relfifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFOAT,
+                 [(-2i64) as u64, rel, 0o600, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("relfifo"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFOAT,
+                 [999, rel, 0o600, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 9);
+        // mknod S_IFIFO is a FIFO, S_IFREG and bare
+        // mode regular files, each exclusive.
+        let nfifo = write_cstr(&mut core, "/nfifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKNOD,
+                 [nfifo, 0o010_644, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("nfifo"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        for (guest, host, mode) in [
+            ("/reg1", "reg1", 0o100_644u64),
+            ("/reg2", "reg2", 0o644),
+        ] {
+            let path = write_cstr(&mut core, guest);
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert!(std::fs::metadata(root.join(host))
+                .unwrap()
+                .file_type()
+                .is_file());
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 17);
+        }
+        // Device nodes EPERM, dir/link/socket and
+        // unknown type bits EINVAL; nothing created.
+        for (mode, want) in [
+            (0o020_644u64, 1u32),
+            (0o060_644, 1),
+            (0o040_755, 22),
+            (0o120_777, 22),
+            (0o140_755, 22),
+            (0o030_644, 22),
+        ] {
+            let path = write_cstr(&mut core, "/never");
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX,
+                "mode {mode:o}"
+            );
+            assert_eq!(errno(&mut core, &mut call), want);
+            assert!(!root.join("never").exists());
+        }
+        // mknodat AT_FDCWD regular file.
+        let atreg = write_cstr(&mut core, "atreg");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKNODAT,
+                 [(-2i64) as u64, atreg, 0o100_600, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(root.join("atreg").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn umask_usershell_guest_round_trip() {
+        for (name, index) in [
+            ("_umask", libsys_fn::UMASK),
+            ("_getusershell", libsys_fn::GETUSERSHELL),
+            ("_setusershell", libsys_fn::SETUSERSHELL),
+            ("_endusershell", libsys_fn::ENDUSERSHELL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Seeded 022; each call returns the
+        // previous mask and keeps only the
+        // permission bits of the new one.
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK, [0; 9]),
+            0o022
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o077, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o100_777, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0o077
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o022, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0o777
+        );
+        // One modelled shell, then NULL;
+        // setusershell and endusershell both
+        // restart the iteration from the top.
+        let read_shell = |core: &mut BridgeCore,
+                          call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> Option<String> {
+            let addr = call(core, libsys_fn::GETUSERSHELL, [0; 9]);
+            if addr == 0 {
+                return None;
+            }
+            let bytes = core.read_bytes(addr, 16).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            Some(String::from_utf8(bytes[..end].to_vec()).unwrap())
+        };
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
+        call(&mut core, libsys_fn::SETUSERSHELL, [0; 9]);
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
+        call(&mut core, libsys_fn::ENDUSERSHELL, [0; 9]);
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
+    }
+
+    #[test]
+    fn passwd_group_guest_round_trip() {
+        for (name, index) in [
+            ("_getpwnam", libsys_fn::GETPWNAM),
+            ("_getpwuid", libsys_fn::GETPWUID),
+            ("_getgrnam", libsys_fn::GETGRNAM),
+            ("_getgrgid", libsys_fn::GETGRGID),
+            ("_getpwent", libsys_fn::GETPWENT),
+            ("_setpwent", libsys_fn::SETPWENT),
+            ("_endpwent", libsys_fn::ENDPWENT),
+            ("_getgrent", libsys_fn::GETGRENT),
+            ("_setgrent", libsys_fn::SETGRENT),
+            ("_endgrent", libsys_fn::ENDGRENT),
+            ("_setpassent", libsys_fn::SETPASSENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let cstr_at = |core: &BridgeCore, addr: u64| -> String {
+            let bytes = core.read_bytes(addr, 80).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            String::from_utf8(bytes[..end].to_vec()).unwrap()
+        };
+        // The one modelled user, by name and uid,
+        // in the same static buffer.
+        let mobile = write_cstr(&mut core, "mobile");
+        let pw = call(&mut core, libsys_fn::GETPWNAM,
+                      [mobile, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(pw, 0);
+        assert_eq!(cstr_at(&core, core.read_u64(pw).unwrap()), "mobile");
+        assert_eq!(cstr_at(&core, core.read_u64(pw + 8).unwrap()), "*");
+        assert_eq!(core.read_u64(pw + 16).unwrap(), 501 | (20u64 << 32));
+        assert_eq!(cstr_at(&core, core.read_u64(pw + 56).unwrap()), "/bin/sh");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWUID,
+                 [501, 0, 0, 0, 0, 0, 0, 0, 0]),
+            pw
+        );
+        // Unknown name/uid: NULL with ENOENT;
+        // NULL name: NULL with EFAULT.
+        let nobody = write_cstr(&mut core, "nobody");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWNAM,
+                 [nobody, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWUID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(call(&mut core, libsys_fn::GETPWNAM, [0; 9]), 0);
+        assert_eq!(errno(&mut core, &mut call), 14);
+        // Iteration: the entry once, then NULL;
+        // setpwent, setpassent and endpwent all
+        // restart from the top.
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETPWENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETPASSENT, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        call(&mut core, libsys_fn::ENDPWENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        // The one modelled group, member mobile.
+        let staff = write_cstr(&mut core, "staff");
+        let gr = call(&mut core, libsys_fn::GETGRNAM,
+                      [staff, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(gr, 0);
+        assert_eq!(cstr_at(&core, core.read_u64(gr).unwrap()), "staff");
+        assert_eq!(core.read_u64(gr + 16).unwrap(), 20);
+        let mem = core.read_u64(gr + 24).unwrap();
+        assert_eq!(cstr_at(&core, core.read_u64(mem).unwrap()), "mobile");
+        assert_eq!(core.read_u64(mem + 8).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGRGID,
+                 [20, 0, 0, 0, 0, 0, 0, 0, 0]),
+            gr
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGRGID,
+                 [12, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(call(&mut core, libsys_fn::GETGRNAM, [0; 9]), 0);
+        assert_eq!(errno(&mut core, &mut call), 14);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETGRENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        call(&mut core, libsys_fn::ENDGRENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), 0);
+    }
+
+    #[test]
+    fn asctime_ctime_guest_round_trip() {
+        for (name, index) in [
+            ("_asctime", libsys_fn::ASCTIME),
+            ("_asctime_r", libsys_fn::ASCTIME_R),
+            ("_ctime", libsys_fn::CTIME),
+            ("_ctime_r", libsys_fn::CTIME_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let cstr_at = |core: &BridgeCore, addr: u64| -> String {
+            let bytes = core.read_bytes(addr, 64).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            String::from_utf8(bytes[..end].to_vec()).unwrap()
+        };
+        let epoch_at = |core: &mut BridgeCore, epoch: i64| -> u64 {
+            let addr = core.data_alloc(8, 8);
+            put_bytes(core, addr, &epoch.to_le_bytes());
+            addr
+        };
+        // Epoch zero in the guest UTC zone, day
+        // space-padded, trailing newline, in the
+        // one static buffer the next call reuses.
+        let zero = epoch_at(&mut core, 0);
+        let text = call(&mut core, libsys_fn::CTIME,
+                        [zero, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(text, 0);
+        assert_eq!(cstr_at(&core, text), "Thu Jan  1 00:00:00 1970\n");
+        let later = epoch_at(&mut core, 1_700_000_000);
+        assert_eq!(
+            call(&mut core, libsys_fn::CTIME,
+                 [later, 0, 0, 0, 0, 0, 0, 0, 0]),
+            text
+        );
+        assert_eq!(cstr_at(&core, text), "Tue Nov 14 22:13:20 2023\n");
+        // Before the epoch, and the _r form into a
+        // caller buffer of exactly the 26-byte
+        // contract: NUL at 25, byte 26 untouched,
+        // static buffer not clobbered.
+        let before = epoch_at(&mut core, -1);
+        let buf = core.data_alloc(32, 8);
+        put_bytes(&mut core, buf, &[0xad; 32]);
+        assert_eq!(
+            call(&mut core, libsys_fn::CTIME_R,
+                 [before, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Wed Dec 31 23:59:59 1969\n");
+        assert_eq!(core.read_bytes(buf + 25, 1).unwrap(), vec![0]);
+        assert_eq!(core.read_bytes(buf + 26, 1).unwrap(), vec![0xad]);
+        assert_eq!(cstr_at(&core, text), "Tue Nov 14 22:13:20 2023\n");
+        // asctime on a hand-built struct tm, both
+        // forms; a leap second prints as :60.
+        let tm = core.data_alloc(56, 8);
+        let write_tm = |core: &mut BridgeCore, fields: [i32; 9]| {
+            for (i, value) in fields.iter().enumerate() {
+                put_bytes(core, tm + (i * 4) as u64, &value.to_le_bytes());
+            }
+        };
+        write_tm(&mut core, [8, 49, 21, 30, 5, 93, 3, 180, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Wed Jun 30 21:49:08 1993\n");
+        write_tm(&mut core, [60, 59, 23, 31, 11, 116, 6, 365, 0]);
+        let leap = call(&mut core, libsys_fn::ASCTIME,
+                        [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(leap, text);
+        assert_eq!(cstr_at(&core, leap), "Sat Dec 31 23:59:60 2016\n");
+        // Round trip: gmtime_r fills a struct tm
+        // whose asctime is the ctime text.
+        let gtm = core.data_alloc(56, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::GMTIME,
+                 [later, gtm, 0, 0, 0, 0, 0, 0, 0]),
+            gtm
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [gtm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Tue Nov 14 22:13:20 2023\n");
+        // NULL arguments are EFAULT.
+        for (index, args) in [
+            (libsys_fn::ASCTIME, [0, 0]),
+            (libsys_fn::ASCTIME_R, [tm, 0]),
+            (libsys_fn::ASCTIME_R, [0, buf]),
+            (libsys_fn::CTIME, [0, 0]),
+            (libsys_fn::CTIME_R, [later, 0]),
+            (libsys_fn::CTIME_R, [0, buf]),
+        ] {
+            assert_eq!(
+                call(&mut core, index,
+                     [args[0], args[1], 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        // Out-of-range fields are EINVAL and the
+        // caller buffer is left untouched.
+        for fields in [
+            [61, 0, 0, 1, 0, 70, 4, 0, 0],
+            [0, 60, 0, 1, 0, 70, 4, 0, 0],
+            [0, 0, 24, 1, 0, 70, 4, 0, 0],
+            [0, 0, 0, 0, 0, 70, 4, 0, 0],
+            [0, 0, 0, 32, 0, 70, 4, 0, 0],
+            [0, 0, 0, 1, 12, 70, 4, 0, 0],
+            [0, 0, 0, 1, 0, 70, 7, 0, 0],
+        ] {
+            write_tm(&mut core, fields);
+            put_bytes(&mut core, buf, &[0xad; 32]);
+            assert_eq!(
+                call(&mut core, libsys_fn::ASCTIME_R,
+                     [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "{fields:?}"
+            );
+            assert_eq!(errno(&mut core, &mut call), 22);
+            assert_eq!(core.read_bytes(buf, 32).unwrap(), vec![0xad; 32]);
+        }
+        // A five-digit year cannot fit the _r
+        // contract (EOVERFLOW, buffer untouched)
+        // but the static buffer prints it in full.
+        write_tm(&mut core, [0, 0, 0, 1, 0, 8100, 6, 0, 0]);
+        put_bytes(&mut core, buf, &[0xad; 32]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 75);
+        assert_eq!(core.read_bytes(buf, 32).unwrap(), vec![0xad; 32]);
+        let wide = call(&mut core, libsys_fn::ASCTIME,
+                        [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cstr_at(&core, wide), "Sat Jan  1 00:00:00 10000\n");
+    }
+
+    #[test]
+    fn cf_termios_guest_round_trip() {
+        for (name, index) in [
+            ("_cfgetispeed", libsys_fn::CFGETISPEED),
+            ("_cfgetospeed", libsys_fn::CFGETOSPEED),
+            ("_cfsetispeed", libsys_fn::CFSETISPEED),
+            ("_cfsetospeed", libsys_fn::CFSETOSPEED),
+            ("_cfsetspeed", libsys_fn::CFSETSPEED),
+            ("_cfmakeraw", libsys_fn::CFMAKERAW),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // A zeroed 72-byte Darwin termios: speeds
+        // round-trip through the struct alone.
+        let tio = core.data_alloc(72, 8);
+        put_bytes(&mut core, tio, &[0; 72]);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 9600, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 9600);
+        assert_eq!(call(&mut core, libsys_fn::CFGETOSPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 9600);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 9600);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 9600);
+        // Independent setters, then input speed 0
+        // copies the output speed.
+        assert_eq!(call(&mut core, libsys_fn::CFSETOSPEED,
+                        [tio, 115200, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFSETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 115200);
+        // cfsetspeed 0 stores B0 in both.
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 0);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 0);
+        // A non-Darwin speed is EINVAL, untouched.
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 12345, 0, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(errno(&mut core, &mut call), 22);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 0);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 0);
+        // cfmakeraw clears exactly the raw-mode
+        // bits, sets CS8 and VMIN/VTIME, and
+        // leaves other flags, c_cc and speeds.
+        let word = |core: &mut BridgeCore, off: u64, value: u64| {
+            put_bytes(core, tio + off, &value.to_le_bytes());
+        };
+        word(&mut core, 0, 0xffff_ffff);
+        word(&mut core, 8, 0xffff_ffff);
+        word(&mut core, 16, 0xffff_ffff);
+        word(&mut core, 24, 0xffff_ffff);
+        put_bytes(&mut core, tio + 32, &[0x5a; 20]);
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 38400, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFMAKERAW,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(tio).unwrap(),
+                   0xffff_ffff & !(0x0001 | 0x0002 | 0x0008 | 0x0020
+                       | 0x0040 | 0x0080 | 0x0100 | 0x0200 | 0x2000));
+        assert_eq!(core.read_u64(tio + 8).unwrap(), 0xffff_fffe);
+        assert_eq!(core.read_u64(tio + 16).unwrap(),
+                   (0xffff_ffff & !(0x0300 | 0x1000)) | 0x0300);
+        assert_eq!(core.read_u64(tio + 24).unwrap(),
+                   0xffff_ffff & !(0x0008 | 0x0010 | 0x0100
+                       | 0x0080 | 0x0400));
+        let cc = core.read_bytes(tio + 32, 20).unwrap();
+        assert_eq!(cc[16], 1);
+        assert_eq!(cc[17], 0);
+        assert!(cc.iter().enumerate()
+            .all(|(i, b)| i == 16 || i == 17 || *b == 0x5a));
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 38400);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 38400);
+        // NULL struct is EFAULT for every form.
+        for index in [
+            libsys_fn::CFGETISPEED, libsys_fn::CFGETOSPEED,
+            libsys_fn::CFMAKERAW,
+        ] {
+            assert_eq!(call(&mut core, index, [0; 9]), 0);
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        for index in [
+            libsys_fn::CFSETISPEED, libsys_fn::CFSETOSPEED,
+            libsys_fn::CFSETSPEED,
+        ] {
+            assert_eq!(
+                call(&mut core, index,
+                     [0, 9600, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        // The struct model invents no terminal:
+        // tcsetattr on stdout still answers ENOTTY.
+        assert_eq!(
+            call(&mut core, libsys_fn::TCSETATTR,
+                 [1, 0, tio, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 25);
+    }
+
 }
