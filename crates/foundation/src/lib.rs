@@ -27632,6 +27632,160 @@ mod tests {
         }
     }
     #[test]
+    fn xpc_listener_endpoint_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSXPCListenerEndpoint";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // sets the flag. No listener
+        // or connection is invented.
+        let endpoint = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, endpoint);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        rt.send_message(cls, "init", endpoint, &[])
+            .unwrap();
+        let text = desc(&mut rt, endpoint);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // NSSecureCoding class fact,
+        // instance and class side.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "supportsSecureCoding",
+                endpoint,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "supportsSecureCoding",
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Coder init sets the flag;
+        // nil or wrong-type coder
+        // raises with old values
+        // staying.
+        let other = rt.alloc_default(cls).unwrap();
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            other,
+            &[ov(coder)],
+        )
+        .unwrap();
+        let text = desc(&mut rt, other);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithCoder:",
+                    other,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = desc(&mut rt, other);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // Identity equality and
+        // hash, no copy, no fake
+        // connection selectors.
+        assert_ne!(other, endpoint);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[ov(endpoint)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", endpoint, &[])
+                .unwrap(),
+            FoundationValue::Int(endpoint.0 as i64)
+        );
+        for sel in [
+            "copy",
+            "copyWithZone:",
+            "endpoint",
+            "connection",
+            "remoteObjectProxy",
+            "resume",
+            "invalidate",
+            "delegate",
+            "serviceName",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, endpoint, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn file_security_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSFileSecurity";
