@@ -16,7 +16,9 @@ use crate::{
     numbers_equal, number_string, plist, AttrRun, FoundationError, FoundationObject,
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
     ParagraphFields, UrlHandleState, UserNotificationActionState,
-    UserNotificationCenterState, UserNotificationState, ValuePayload,
+    UserNotificationCenterState, UserNotificationState,
+    UserScriptTaskState, ValuePayload, XpcCoderField,
+    XpcCoderState,
 };
 use objc_runtime::ObjCClass;
 use std::path::{Path, PathBuf};
@@ -5753,6 +5755,55 @@ fn service_classes() -> Vec<ObjCClass> {
             ("removeScheduledNotification:", "v@:@"),
             ("removeDeliveredNotification:", "v@:@"),
             ("removeAllDeliveredNotifications", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSXPCCoder", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("connection", "@@:"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("encodeXPCObject:forKey:", "v@:^^v@"),
+            ("decodeXPCObjectOfType:forKey:", "^^v@:^^v@"),
+            ("encodeObject:forKey:", "v@:@ @"),
+            ("encodeConditionalObject:forKey:", "v@:@ @"),
+            ("encodeBool:forKey:", "v@:c@"),
+            ("encodeInt:forKey:", "v@:i@"),
+            ("encodeInt32:forKey:", "v@:i@"),
+            ("encodeInt64:forKey:", "v@:q@"),
+            ("encodeInteger:forKey:", "v@:q@"),
+            ("encodeFloat:forKey:", "v@:f@"),
+            ("encodeDouble:forKey:", "v@:d@"),
+            ("decodeObjectForKey:", "@@:@"),
+            ("decodeObjectOfClass:forKey:", "@@:#@"),
+            ("decodeBoolForKey:", "c@:@"),
+            ("decodeIntForKey:", "i@:@"),
+            ("decodeInt32ForKey:", "i@:@"),
+            ("decodeInt64ForKey:", "q@:@"),
+            ("decodeIntegerForKey:", "q@:@"),
+            ("decodeFloatForKey:", "f@:@"),
+            ("decodeDoubleForKey:", "d@:@"),
+            ("containsValueForKey:", "c@:@"),
+            ("allKeys", "@@:"),
+            ("allowsKeyedCoding", "c@:"),
+            ("requiresSecureCoding", "c@:"),
+            ("setRequiresSecureCoding:", "v@:c"),
+            ("finishEncoding", "v@:"),
+            ("finishDecoding", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserScriptTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24815,6 +24866,10 @@ impl FoundationRuntime {
             "NSUserNotificationCenter" => {
                 Self::user_notification_center_state()
             }
+            "NSXPCCoder" => Self::xpc_coder_state(),
+            "NSUserScriptTask" => {
+                Self::user_script_task_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25286,6 +25341,13 @@ impl FoundationRuntime {
             }
             "NSUserNotificationCenter" => {
                 self.user_notification_center_send(
+                    selector, receiver, args)
+            }
+            "NSXPCCoder" => {
+                self.xpc_coder_send(selector, receiver, args)
+            }
+            "NSUserScriptTask" => {
+                self.user_script_task_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -63110,6 +63172,648 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 "NSUserNotificationCenter",
+                selector,
+            )),
+        }
+    }
+
+    fn xpc_coder_state() -> FoundationObject {
+        FoundationObject::XpcCoder(XpcCoderState::default())
+    }
+
+    fn xpc_coder_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 173. NSCoder subclass holding
+        // userInfo, keyed fields and XPC objects by key
+        // as real values in this process (guest objects,
+        // keys and XPC objects opaque by address). No
+        // XPC service vends a coder here, so connection
+        // stays nil and no message is sent or received.
+        // A nil or wrong-type key, userInfo or XPC object
+        // raises NSInvalidArgumentException with old
+        // values staying. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::XpcCoder(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSXPCCoder")),
+        };
+        let save = |rt: &mut Self, next: XpcCoderState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::XpcCoder(next);
+            }
+        };
+        let key_arg = |rt: &Self,
+                       index: usize|
+         -> Result<OptText, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(
+                            "NSXPCCoder key must be an NSString",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => {
+                    Ok(OptText {
+                        text: Some(text.clone()),
+                        addr: 0,
+                    })
+                }
+                _ => Err(provider_invalid(
+                    "NSXPCCoder key must be an NSString",
+                )),
+            }
+        };
+        let same_key = |a: &OptText, b: &OptText| {
+            (a.text.is_some() && a.text == b.text)
+                || (a.addr != 0 && a.addr == b.addr)
+        };
+        let obj_value = |held: &OptObj| match held.id {
+            Some(id) => FoundationValue::Object(id),
+            None if held.addr != 0 => {
+                FoundationValue::GuestAddr(held.addr)
+            }
+            None => FoundationValue::Null,
+        };
+        match selector {
+            "init" => {
+                save(self, XpcCoderState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0
+                            && self.extension_item_is_a(
+                                *id, "NSCoder",
+                            ) => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder coder must be an NSCoder",
+                        ))
+                    }
+                }
+                save(self, XpcCoderState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" => Ok(obj_value(&state.connection)),
+            "userInfo" => Ok(obj_value(&state.user_info)),
+            "setUserInfo:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        if matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::Dictionary {
+                                    ..
+                                }
+                            )
+                        ) {
+                            OptObj {
+                                id: Some(*id),
+                                addr: 0,
+                            }
+                        } else {
+                            return Err(provider_invalid(
+                                "NSXPCCoder userInfo must be an NSDictionary",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder userInfo must be an NSDictionary",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.user_info = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeXPCObject:forKey:" => {
+                let object = match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        *a
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder XPC object must be a non-null xpc_object_t",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                match next
+                    .xpc_objects
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = object,
+                    None => next.xpc_objects.push((key, object)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "decodeXPCObjectOfType:forKey:" => {
+                match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder XPC type must be a non-null xpc_type_t",
+                        ))
+                    }
+                }
+                let key = key_arg(self, 1)?;
+                Ok(match state
+                    .xpc_objects
+                    .iter()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some((_, object)) => {
+                        FoundationValue::GuestAddr(*object)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "encodeObject:forKey:"
+            | "encodeConditionalObject:forKey:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be an object",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Object(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeBool:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be a BOOL",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Bool(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeInt:forKey:" | "encodeInt32:forKey:"
+            | "encodeInt64:forKey:"
+            | "encodeInteger:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Int(v)) => *v,
+                    Some(FoundationValue::Bool(v)) => *v as i64,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be an integer",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Int(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeFloat:forKey:" | "encodeDouble:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Double(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v as f64,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be a double",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Double(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "decodeObjectForKey:"
+            | "decodeObjectOfClass:forKey:" => {
+                let index =
+                    if selector == "decodeObjectForKey:" {
+                        0
+                    } else {
+                        1
+                    };
+                let key = key_arg(self, index)?;
+                Ok(match state
+                    .fields
+                    .iter()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some((_, XpcCoderField::Object(held))) => {
+                        obj_value(held)
+                    }
+                    _ => FoundationValue::Null,
+                })
+            }
+            "decodeBoolForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Bool(matches!(
+                    state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key)),
+                    Some((_, XpcCoderField::Bool(true)))
+                )))
+            }
+            "decodeIntForKey:" | "decodeInt32ForKey:"
+            | "decodeInt64ForKey:"
+            | "decodeIntegerForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Int(
+                    match state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key))
+                    {
+                        Some((_, XpcCoderField::Int(v))) => *v,
+                        Some((_, XpcCoderField::Bool(v))) => {
+                            *v as i64
+                        }
+                        _ => 0,
+                    },
+                ))
+            }
+            "decodeFloatForKey:" | "decodeDoubleForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Double(
+                    match state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key))
+                    {
+                        Some((_, XpcCoderField::Double(v))) => *v,
+                        Some((_, XpcCoderField::Int(v))) => {
+                            *v as f64
+                        }
+                        _ => 0.0,
+                    },
+                ))
+            }
+            "containsValueForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Bool(
+                    state
+                        .fields
+                        .iter()
+                        .any(|(held, _)| same_key(held, &key))
+                        || state
+                            .xpc_objects
+                            .iter()
+                            .any(|(held, _)| same_key(held, &key)),
+                ))
+            }
+            "allKeys" => {
+                let mut ids = Vec::new();
+                for (held, _) in state
+                    .fields
+                    .iter()
+                    .map(|(k, _)| (k, ()))
+                    .chain(
+                        state
+                            .xpc_objects
+                            .iter()
+                            .map(|(k, _)| (k, ())),
+                    )
+                {
+                    if let Some(text) = &held.text {
+                        ids.push(self.nsstring(text));
+                    }
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(ids)),
+                ))
+            }
+            "allowsKeyedCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "requiresSecureCoding" => {
+                Ok(FoundationValue::Bool(state.secure))
+            }
+            "setRequiresSecureCoding:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder requiresSecureCoding must be a BOOL",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.secure = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "finishEncoding" | "finishDecoding" => {
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSXPCCoder: {:#x}> {{ connection: {}, userInfo: {}, fields: {}, xpcObjects: {} }}",
+                    receiver.0,
+                    if state.connection.id.is_some()
+                        || state.connection.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.user_info.id.is_some()
+                        || state.user_info.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state.fields.len(),
+                    state.xpc_objects.len(),
+                )),
+            )),
+            _ => Err(no_method("NSXPCCoder", selector)),
+        }
+    }
+
+    fn user_script_task_state() -> FoundationObject {
+        FoundationObject::UserScriptTask(
+            UserScriptTaskState::default(),
+        )
+    }
+
+    fn user_script_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 174. Script URL held as a real
+        // value (guest URL opaque by address); plain
+        // init leaves it nil and the designated init
+        // requires an NSURL. There is no user script
+        // task service here: execute records the attempt
+        // and the completion handler, it does not run
+        // the script and does not call the handler with
+        // an invented result. A nil or wrong-type URL
+        // or handler raises NSInvalidArgumentException
+        // with old values staying. Identity equality
+        // and hash, no copy. Other objects' selectors
+        // do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserScriptTask(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSUserScriptTask")),
+        };
+        let save = |rt: &mut Self,
+                    next: UserScriptTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserScriptTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UserScriptTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0
+                            && self.extension_item_is_a(
+                                *id, "NSCoder",
+                            ) => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask coder must be an NSCoder",
+                        ))
+                    }
+                }
+                save(self, UserScriptTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(FoundationObject::Url(
+                                parts,
+                            )) => (
+                                OptObj {
+                                    id: Some(*id),
+                                    addr: 0,
+                                },
+                                Some(parts.string.clone()),
+                            ),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSUserScriptTask scriptURL must be an NSURL",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (
+                            OptObj {
+                                id: None,
+                                addr: *a,
+                            },
+                            None,
+                        )
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask scriptURL must be an NSURL",
+                        ))
+                    }
+                };
+                save(
+                    self,
+                    UserScriptTaskState {
+                        script_url: url,
+                        script_url_text: text,
+                        executes: 0,
+                        handler: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(match state.script_url.id {
+                Some(id) => FoundationValue::Object(id),
+                None if state.script_url.addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        state.script_url.addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask completion handler must be a block",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.executes += 1;
+                next.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserScriptTask: {:#x}> {{ scriptURL: {}, executes: {} }}",
+                    receiver.0,
+                    state
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.executes,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserScriptTask",
                 selector,
             )),
         }

@@ -316,6 +316,45 @@ pub(crate) struct UserNotificationCenterState {
     pub delivered: Vec<OptObj>,
 }
 
+/// One keyed field held by NSXPCCoder (gate widening
+/// 173): an object (guest opaque by address) or a scalar.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum XpcCoderField {
+    Object(OptObj),
+    Bool(bool),
+    Int(i64),
+    Double(f64),
+}
+
+/// NSXPCCoder state (gate widening 173). NSCoder subclass
+/// holding userInfo, keyed fields and XPC objects by key
+/// as real values in this process (guest objects, keys
+/// and XPC objects opaque by address). No XPC service
+/// vends a coder here, so connection stays nil and no
+/// message is sent or received; nothing is faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct XpcCoderState {
+    pub connection: OptObj,
+    pub user_info: OptObj,
+    pub fields: Vec<(OptText, XpcCoderField)>,
+    pub xpc_objects: Vec<(OptText, u64)>,
+    pub secure: bool,
+}
+
+/// NSUserScriptTask state (gate widening 174). Script URL
+/// held as a real value (guest URL opaque by address).
+/// There is no user script task service here: execute
+/// records the attempt and the completion handler, it
+/// does not run the script and does not call the handler
+/// with an invented result.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserScriptTaskState {
+    pub script_url: OptObj,
+    pub script_url_text: Option<String>,
+    pub executes: i64,
+    pub handler: OptObj,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1513,6 +1552,12 @@ enum FoundationObject {
     /// no notification daemon, no faked firing or delegate
     /// callbacks.
     UserNotificationCenter(UserNotificationCenterState),
+    /// NSXPCCoder (gate widening 173). NSCoder subclass;
+    /// connection nil, no XPC service vends a coder here.
+    XpcCoder(XpcCoderState),
+    /// NSUserScriptTask (gate widening 174). No user
+    /// script task service; execute records only.
+    UserScriptTask(UserScriptTaskState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1935,6 +1980,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUserNotification" => "NSObject",
         "NSUserNotificationAction" => "NSObject",
         "NSUserNotificationCenter" => "NSObject",
+        "NSXPCCoder" => "NSCoder",
+        "NSUserScriptTask" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2713,6 +2760,12 @@ impl FoundationRuntime {
             }
             FoundationObject::UserNotificationCenter(_) => {
                 "NSUserNotificationCenter".to_string()
+            }
+            FoundationObject::XpcCoder(_) => {
+                "NSXPCCoder".to_string()
+            }
+            FoundationObject::UserScriptTask(_) => {
+                "NSUserScriptTask".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
