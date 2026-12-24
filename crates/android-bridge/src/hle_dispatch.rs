@@ -30577,6 +30577,26 @@ impl RealAppSession {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         crate::guest_media::tick_players(&self.state, &mut self.bridge.core);
+        // Guest virtual time must pass between presented
+        // frames while a touch animation runs. The
+        // launcher never calls tick(), so after launch
+        // warmup the Foundation clock stayed frozen
+        // (tester tapdiag: foundation_now identical at
+        // every tap, clock_ms advancing only 16 ms per
+        // touch) and timers the guest schedules for the
+        // SwiftUI Button press animation never came due:
+        // the Increment label view removed at the first
+        // post-tap layout was never reinserted. Advance
+        // one 32 ms guest-time step per touch-window
+        // frame, firing due gesture/Foundation timers,
+        // so the animation completes across the pacer's
+        // guaranteed post-touch presents regardless of
+        // wall render time.
+        if self.state.borrow().pacer.touch_window_active(fire_ns) {
+            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, 32) {
+                self.guest_presses += presses as u64;
+            }
+        }
         // One run loop turn per presented frame. The
         // launcher's frame loop and touch handler only
         // render; nothing on Android called tick(), so
