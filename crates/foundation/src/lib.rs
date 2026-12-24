@@ -548,6 +548,24 @@ pub(crate) struct PurgeableDataState {
     pub discarded: bool,
 }
 
+/// NSXPCListenerEndpoint state
+/// (gate widening 187). Opaque
+/// endpoint token: Apple exposes
+/// no public accessors for its
+/// contents, and no listener or
+/// connection is invented here.
+/// The initialized flag is held
+/// as a real value; plain and
+/// coder init set it. Creating
+/// an NSXPCConnection from an
+/// endpoint stays the XPC
+/// bridge's job, never faked
+/// by this token.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct XpcListenerEndpointState {
+    pub initialized: bool,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1801,6 +1819,11 @@ enum FoundationObject {
     /// Real bytes, access count and
     /// discarded flag held.
     PurgeableData(PurgeableDataState),
+    /// NSXPCListenerEndpoint (gate
+    /// widening 187). Opaque token;
+    /// initialized flag held only,
+    /// no connection invented.
+    XpcListenerEndpoint(XpcListenerEndpointState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2237,6 +2260,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSKeyValueObservation" => "NSObject",
         "NSKeyValueSharedObserversSnapshot" => "NSObject",
         "NSPurgeableData" => "NSMutableData",
+        "NSXPCListenerEndpoint" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -3059,6 +3083,9 @@ impl FoundationRuntime {
             }
             FoundationObject::PurgeableData(_) => {
                 "NSPurgeableData".to_string()
+            }
+            FoundationObject::XpcListenerEndpoint(_) => {
+                "NSXPCListenerEndpoint".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

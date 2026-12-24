@@ -21,7 +21,7 @@ use crate::{
     LocalizedNumberFormatRuleState, TermOfAddressState,
     FileSecurityState, KeyValueObservationState,
     KeyValueSharedObserversSnapshotState,
-    PurgeableDataState,
+    PurgeableDataState, XpcListenerEndpointState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5962,6 +5962,14 @@ fn service_classes() -> Vec<ObjCClass> {
             ("isContentDiscarded", "c@:"),
             ("copy", "@@:"),
             ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSXPCListenerEndpoint", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("supportsSecureCoding", "c@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -25076,6 +25084,9 @@ impl FoundationRuntime {
             "NSPurgeableData" => {
                 Self::purgeable_data_state()
             }
+            "NSXPCListenerEndpoint" => {
+                Self::xpc_listener_endpoint_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25604,6 +25615,10 @@ impl FoundationRuntime {
                 self.purgeable_data_send(
                     selector, receiver, args)
             }
+            "NSXPCListenerEndpoint" => {
+                self.xpc_listener_endpoint_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25709,6 +25724,16 @@ impl FoundationRuntime {
                 // NSSecureCoding class
                 // fact; no ACL contents
                 // are exposed or invented.
+                "supportsSecureCoding" => {
+                    Ok(FoundationValue::Bool(true))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSXPCListenerEndpoint" => match selector {
+                // NSSecureCoding class
+                // fact; no endpoint
+                // contents are exposed
+                // or invented.
                 "supportsSecureCoding" => {
                     Ok(FoundationValue::Bool(true))
                 }
@@ -66175,6 +66200,98 @@ impl FoundationRuntime {
                     state.bytes.len(),
                     state.access_count,
                     state.discarded,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn xpc_listener_endpoint_state() -> FoundationObject {
+        FoundationObject::XpcListenerEndpoint(
+            XpcListenerEndpointState::default(),
+        )
+    }
+
+    fn xpc_listener_endpoint_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 187. Opaque
+        // endpoint token: Apple
+        // exposes no public
+        // accessors for its contents
+        // and none is invented here.
+        // The initialized flag is
+        // held as a real value:
+        // plain and coder init set
+        // it, and supportsSecureCoding
+        // answers true. No listener
+        // is vended and no XPC
+        // connection is faked by
+        // this token; connecting
+        // stays the XPC bridge's
+        // job. A nil or wrong-type
+        // coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and
+        // hash, no copy. Other
+        // objects' selectors do
+        // not leak.
+        let class = "NSXPCListenerEndpoint";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::XpcListenerEndpoint(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: XpcListenerEndpointState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::XpcListenerEndpoint(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    XpcListenerEndpointState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    XpcListenerEndpointState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "supportsSecureCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSXPCListenerEndpoint: {:#x}> {{ initialized: {} }}",
+                    receiver.0, state.initialized,
                 )),
             )),
             _ => Err(no_method(class, selector)),
