@@ -6874,7 +6874,7 @@ fn foundation_interception(
     {
         if let (Some(receiver_id), Some(since_id)) = (
             state.foundation_id_of(core, call.object_addr),
-            state.foundation_id_of(core, ints[6]),
+            state.foundation_id_of(core, call.args.stack(0)),
         ) {
             if let Some(diff) = state
                 .foundation
