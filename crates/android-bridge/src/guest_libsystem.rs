@@ -44112,7 +44112,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [at_fdcwd, path, bad, 0, 0, 0, 0, 0]
+                [at_fdcwd, path, bad, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -44131,7 +44131,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [at_fdcwd, 0, good, 0, 0, 0, 0, 0]
+                [at_fdcwd, 0, good, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -44142,7 +44142,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [at_fdcwd, missing, good, 0, 0, 0, 0, 0]
+                [at_fdcwd, missing, good, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -44152,7 +44152,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [9999, rel, good, 0, 0, 0, 0, 0]
+                [9999, rel, good, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -44184,17 +44184,17 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::FUTIMENS,
-                [fd as u64, bad, 0, 0, 0, 0, 0, 0]
+                [fd as u64, bad, 0, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
-        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             call(
                 &mut core,
                 libsys_fn::FUTIMENS,
-                [9999, times, 0, 0, 0, 0, 0, 0]
+                [9999, times, 0, 0, 0, 0, 0, 0, 0]
             ),
             -1
         );
@@ -44229,7 +44229,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [at_fdcwd, link, times, 0x20, 0, 0, 0, 0]
+                [at_fdcwd, link, times, 0x20, 0, 0, 0, 0, 0]
             ),
             0
         );
@@ -44243,7 +44243,7 @@ mod tests {
             call(
                 &mut core,
                 libsys_fn::UTIMENSAT,
-                [at_fdcwd, link, times, 0, 0, 0, 0, 0]
+                [at_fdcwd, link, times, 0, 0, 0, 0, 0, 0]
             ),
             0
         );
