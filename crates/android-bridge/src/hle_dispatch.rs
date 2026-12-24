@@ -30563,24 +30563,35 @@ pub struct RealAppSession {
 
 /// Guest-time step for one touch-window presented frame:
 /// the real elapsed time since the previous present,
-/// clamped to [32, 1000] ms. A fixed 32 ms step made
-/// guest time run far slower than wall time on slow
-/// renders (v0.245.0 tester: 7 presents and 256 ms of
-/// Foundation time across the 6.0 s between taps, media
-/// time 17.290 -> 23.290), so the 0.47 s SwiftUI Button
-/// press animation never completed before the next tap
-/// reset it and the Increment label view the guest
-/// removed at the first post-tap layout was never
-/// reinserted. Elapsed-based steps keep the guest clock
-/// tracking the wall clock the touch timestamps already
-/// use; the floor keeps fast frames advancing guest
-/// time, the cap bounds the jump after a long idle gap
-/// to one second, past the press animation.
+/// floored at 32 ms and otherwise uncapped. A fixed
+/// 32 ms step made guest time run far slower than wall
+/// time on slow renders (v0.245.0 tester: 7 presents and
+/// 256 ms of Foundation time across the 6.0 s between
+/// taps), so the SwiftUI Button press animation never
+/// completed and the Increment label view removed at the
+/// first post-tap layout was never reinserted. Capping
+/// the step at one second (v0.246.0) still left the
+/// Foundation clock ~3.5 s behind wall time at the
+/// second tap (foundation_now 1798127675.477 vs wall
+/// 1798127679.014): the idle gap between the launch
+/// present and the first tap was mostly discarded, so
+/// the NSTimer SwiftUI's hosting view schedules for its
+/// next update (fire date from wall-clock Date) stayed
+/// ahead of the virtual run-loop limit and never came
+/// due, and each present rescheduled it further out.
+/// The full elapsed step brings the guest clock back to
+/// wall time in the first post-touch present; repeating
+/// timers coalesce in `advance_run_loop`, so the catch-up
+/// jump cannot burst one firing per missed interval
+/// (the v0.246.0 post-tap SIGSEGV followed ~850 ms steps
+/// queueing dozens of repeating-timer firings per
+/// present). The floor keeps fast frames advancing
+/// guest time.
 fn touch_window_tick_step_ms(last_present_fire_ns: Option<u64>, fire_ns: u64) -> u64 {
     let elapsed_ms = last_present_fire_ns
         .map(|last| fire_ns.saturating_sub(last) / 1_000_000)
         .unwrap_or(32);
-    elapsed_ms.clamp(32, 1_000)
+    elapsed_ms.max(32)
 }
 
 impl RealAppSession {
@@ -35573,8 +35584,15 @@ mod tests {
         let first = touch_window_tick_step_ms(Some(0), 850 * ms);
         let second = touch_window_tick_step_ms(Some(850 * ms), 1_700 * ms);
         assert!(first + second > 470);
-        // A long idle gap before the touch frame is capped
-        // at one second, not the full gap.
-        assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 1_000);
+        // v0.246.0 regression: capping the step at one
+        // second discarded most of the idle gap between
+        // the launch present and the first tap, leaving
+        // Foundation time ~3.5 s behind wall time so
+        // SwiftUI's wall-clock-dated update NSTimer never
+        // came due and the label stayed removed. The full
+        // idle gap must advance in the first post-touch
+        // present, bringing guest time back to wall time.
+        assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 6_000);
+        assert_eq!(touch_window_tick_step_ms(Some(0), 13_000 * ms), 13_000);
     }
 }

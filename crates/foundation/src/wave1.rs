@@ -27794,11 +27794,11 @@ impl FoundationRuntime {
     /// Fire every timer and scheduled perform due by `limit`
     /// (seconds since 2001). Returns whether anything fired.
     /// `coalesce` is set when guest code runs the loop
-    /// itself (runUntilDate:/runMode:beforeDate:/run): a
-    /// repeating timer far behind the limit fires once, as
-    /// on iOS. The frame pump's advance passes false: it
-    /// simulates time passing, so tick-counting apps (the
-    /// stopwatch sample) see one firing per interval.
+    /// itself (runUntilDate:/runMode:beforeDate:/run) and
+    /// by the frame pump's advance: a repeating timer far
+    /// behind the limit fires once, as on iOS, instead of
+    /// bursting once per missed interval when guest time
+    /// catches up to wall time in one step.
     pub(crate) fn run_due_work(&mut self, limit: f64, coalesce: bool) -> bool {
         let mut fired = false;
         loop {
@@ -77132,7 +77132,14 @@ impl FoundationRuntime {
     /// (seconds since the reference date). Returns whether any
     /// work ran.
     pub fn advance_run_loop(&mut self, limit: f64) -> bool {
-        self.run_due_work(limit, false)
+        // Coalesce repeating timers: the frame pump can
+        // advance guest time by seconds in one step (the
+        // post-touch catch-up to wall time), and iOS
+        // delivers one firing for the missed intervals,
+        // not one per interval. Bursting dozens of queued
+        // firings into the guest in a single present is
+        // the v0.246.0 post-tap crash shape.
+        self.run_due_work(limit, true)
     }
 
     pub fn now_reference(&self) -> f64 {
