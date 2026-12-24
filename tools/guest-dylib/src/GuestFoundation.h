@@ -5168,6 +5168,74 @@ typedef NSInteger NSComparisonResult;
     locale:(NSLocale *)locale;
 @end
 
+// NSExtensionContext: NSObject
+// subclass holding input items,
+// completed items, cancel error,
+// last open URL, largest widget
+// display mode and notification
+// actions as real values
+// in-process; guest values and
+// completion handlers are held
+// opaque by address. There is no
+// extension host here: nothing
+// is presented, dismissed,
+// opened or broadcast, no
+// completion handler is called
+// and no notification action
+// runs. Hosted view and widget
+// maximum sizes answer zero, the
+// active widget mode compact,
+// intent and interface
+// parameters nil. Nil or
+// wrong-type items, error, URL,
+// broadcast value or coder, and
+// a widget mode outside 0-1,
+// raise NSInvalidArgument
+// Exception with old values
+// staying. Re-init clears held
+// values. Equality and hash are
+// by identity; no copy. Sizes
+// use a two-double struct with
+// the CGSize layout.
+typedef struct NSExtensionContextSize {
+    double width;
+    double height;
+} NSExtensionContextSize;
+typedef NSInteger NCWidgetDisplayMode;
+@interface NSExtensionContext : NSObject
+- (instancetype)initWithInputItems:
+    (NSArray *)inputItems;
+- (NSArray *)inputItems;
+- (void)completeRequestReturningItems:
+        (NSArray *)items
+    completionHandler:
+        (void (^)(BOOL expired))completionHandler;
+- (void)cancelRequestWithError:(NSError *)error;
+- (void)openURL:(NSURL *)URL
+    completionHandler:
+        (void (^)(BOOL success))completionHandler;
+- (id)intent;
+- (NSString *)interfaceParametersDescription;
+- (NSExtensionContextSize)
+    hostedViewMinimumAllowedSize;
+- (NSExtensionContextSize)
+    hostedViewMaximumAllowedSize;
+- (NCWidgetDisplayMode)widgetActiveDisplayMode;
+- (NCWidgetDisplayMode)
+    widgetLargestAvailableDisplayMode;
+- (void)setWidgetLargestAvailableDisplayMode:
+    (NCWidgetDisplayMode)mode;
+- (NSExtensionContextSize)
+    widgetMaximumSizeForDisplayMode:
+        (NCWidgetDisplayMode)mode;
+- (NSArray *)notificationActions;
+- (void)setNotificationActions:(NSArray *)actions;
+- (void)performNotificationDefaultAction;
+- (void)dismissNotificationContentExtension;
+- (void)mediaPlayingStarted;
+- (void)mediaPlayingPaused;
+@end
+
 // NSAppleScript: NSObject subclass
 // holding source text (guest
 // source opaque by address) and
