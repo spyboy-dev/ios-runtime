@@ -454,6 +454,33 @@ pub(crate) struct InflectionRuleExplicitState {
     pub morphology: OptObj,
 }
 
+/// NSTermOfAddress state (gate widening 181).
+/// Kind, language identifier and pronouns held
+/// as real values (guest language and pronouns
+/// opaque by address). No user profile or
+/// localization engine exists here: the class
+/// kinds are fresh instances with nil language
+/// and pronouns, currentUser carries no
+/// invented profile, and the localized factory
+/// holds what it was given, never applied.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct TermOfAddressState {
+    pub kind: Option<String>,
+    pub language: OptObj,
+    pub language_text: Option<String>,
+    pub pronouns: OptObj,
+}
+
+/// NSLocalizedNumberFormatRule state (gate
+/// widening 182). Automatic flag held as a real
+/// value. No number-format localization engine
+/// exists here: automatic is a fresh automatic
+/// instance and no localized format is faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct LocalizedNumberFormatRuleState {
+    pub automatic: bool,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1681,6 +1708,14 @@ enum FoundationObject {
     /// 180). NSInflectionRule subclass holding
     /// morphology; never applied.
     InflectionRuleExplicit(InflectionRuleExplicitState),
+    /// NSTermOfAddress (gate widening 181). No
+    /// user profile or localization engine;
+    /// kind, language and pronouns held only.
+    TermOfAddress(TermOfAddressState),
+    /// NSLocalizedNumberFormatRule (gate
+    /// widening 182). No localized number
+    /// format engine; automatic flag held only.
+    LocalizedNumberFormatRule(LocalizedNumberFormatRuleState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2111,6 +2146,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSSpellServer" => "NSObject",
         "NSInflectionRule" => "NSObject",
         "NSInflectionRuleExplicit" => "NSInflectionRule",
+        "NSTermOfAddress" => "NSObject",
+        "NSLocalizedNumberFormatRule" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2913,6 +2950,12 @@ impl FoundationRuntime {
             }
             FoundationObject::InflectionRuleExplicit(_) => {
                 "NSInflectionRuleExplicit".to_string()
+            }
+            FoundationObject::TermOfAddress(_) => {
+                "NSTermOfAddress".to_string()
+            }
+            FoundationObject::LocalizedNumberFormatRule(_) => {
+                "NSLocalizedNumberFormatRule".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

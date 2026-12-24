@@ -18,6 +18,7 @@ use crate::{
     ParagraphFields, UrlHandleState, UserNotificationActionState,
     UserNotificationCenterState, UserNotificationState,
     InflectionRuleExplicitState, InflectionRuleState,
+    LocalizedNumberFormatRuleState, TermOfAddressState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5889,6 +5890,28 @@ fn service_classes() -> Vec<ObjCClass> {
             ("morphology", "@@:"),
             ("canInflectLanguage:", "c@:@"),
             ("canInflectPreferredLocalization", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSTermOfAddress", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("feminine", "@@:"),
+            ("masculine", "@@:"),
+            ("neutral", "@@:"),
+            ("currentUser", "@@:"),
+            ("localizedForLanguageIdentifier:withPronouns:", "@@:@@"),
+            ("languageIdentifier", "@@:"),
+            ("pronouns", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSLocalizedNumberFormatRule", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automatic", "@@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24973,6 +24996,12 @@ impl FoundationRuntime {
             "NSInflectionRuleExplicit" => {
                 Self::inflection_rule_explicit_state()
             }
+            "NSTermOfAddress" => {
+                Self::term_of_address_state()
+            }
+            "NSLocalizedNumberFormatRule" => {
+                Self::localized_number_format_rule_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25477,6 +25506,14 @@ impl FoundationRuntime {
                 self.inflection_rule_explicit_send(
                     selector, receiver, args)
             }
+            "NSTermOfAddress" => {
+                self.term_of_address_send(
+                    selector, receiver, args)
+            }
+            "NSLocalizedNumberFormatRule" => {
+                self.localized_number_format_rule_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25539,6 +25576,42 @@ impl FoundationRuntime {
                             ..InflectionRuleState::default()
                         },
                     )),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSTermOfAddress" => match selector {
+                // Class kinds are fresh
+                // instances; no user
+                // profile or localization
+                // engine here invents
+                // language or pronouns.
+                "feminine" | "masculine" | "neutral"
+                | "currentUser" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::TermOfAddress(
+                        TermOfAddressState {
+                            kind: Some(selector.to_string()),
+                            ..TermOfAddressState::default()
+                        },
+                    )),
+                )),
+                "localizedForLanguageIdentifier:withPronouns:" => {
+                    self.term_of_address_localized(args)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSLocalizedNumberFormatRule" => match selector {
+                // +automatic is a fresh
+                // automatic instance; no
+                // localized number format
+                // engine here applies it.
+                "automatic" => Ok(FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::LocalizedNumberFormatRule(
+                            LocalizedNumberFormatRuleState {
+                                automatic: true,
+                            },
+                        ),
+                    ),
                 )),
                 _ => Err(no_method(class, selector)),
             },
@@ -65153,6 +65226,279 @@ impl FoundationRuntime {
                         .last_language_text
                         .as_deref()
                         .unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+
+    fn term_of_address_state() -> FoundationObject {
+        FoundationObject::TermOfAddress(
+            TermOfAddressState::default(),
+        )
+    }
+
+    fn term_of_address_localized(
+        &mut self,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Shared by the class and
+        // instance factory. Language
+        // must be a non-empty
+        // NSString and pronouns an
+        // NSMorphologyPronoun (guest
+        // values opaque by address);
+        // nil or wrong types raise
+        // NSInvalidArgumentException.
+        // The values are held, never
+        // localized or applied.
+        let class = "NSTermOfAddress";
+        let (language, language_text) = self
+            .inflection_language_arg(args.first(), class)?;
+        let pronouns = match args.get(1) {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(
+                        FoundationObject::MorphologyPronoun {
+                            ..
+                        },
+                    ) => OptObj {
+                        id: Some(*id),
+                        addr: 0,
+                    },
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSTermOfAddress pronouns must be an NSMorphologyPronoun",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                OptObj {
+                    id: None,
+                    addr: *a,
+                }
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSTermOfAddress pronouns must be an NSMorphologyPronoun",
+                ))
+            }
+        };
+        Ok(FoundationValue::Object(self.alloc(
+            FoundationObject::TermOfAddress(
+                TermOfAddressState {
+                    kind: Some("localized".to_string()),
+                    language,
+                    language_text,
+                    pronouns,
+                },
+            ),
+        )))
+    }
+
+    fn term_of_address_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 181. Kind,
+        // language identifier and
+        // pronouns held as real
+        // values (guest language and
+        // pronouns opaque by
+        // address). Plain and coder
+        // init clear. The class
+        // kinds are fresh instances
+        // with nil language and
+        // pronouns; there is no user
+        // profile here, so
+        // currentUser invents none,
+        // and no localization engine
+        // applies the localized
+        // factory values. A nil,
+        // empty or wrong-type
+        // language, pronouns or coder
+        // raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and hash,
+        // no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSTermOfAddress";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::TermOfAddress(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: TermOfAddressState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::TermOfAddress(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, TermOfAddressState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, TermOfAddressState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "feminine" | "masculine" | "neutral"
+            | "currentUser" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TermOfAddress(
+                    TermOfAddressState {
+                        kind: Some(selector.to_string()),
+                        ..TermOfAddressState::default()
+                    },
+                )),
+            )),
+            "localizedForLanguageIdentifier:withPronouns:" => {
+                self.term_of_address_localized(args)
+            }
+            "languageIdentifier" => Ok(
+                match Self::opt_obj_value(&state.language) {
+                    FoundationValue::Null => {
+                        match &state.language_text {
+                            Some(text) => FoundationValue::Object(
+                                self.nsstring(text),
+                            ),
+                            None => FoundationValue::Null,
+                        }
+                    }
+                    value => value,
+                },
+            ),
+            "pronouns" => Ok(Self::opt_obj_value(
+                &state.pronouns,
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSTermOfAddress: {:#x}> {{ kind: {}, language: {}, pronouns: {} }}",
+                    receiver.0,
+                    state.kind.as_deref().unwrap_or("none"),
+                    state
+                        .language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    if state.pronouns.id.is_some()
+                        || state.pronouns.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn localized_number_format_rule_state(
+    ) -> FoundationObject {
+        FoundationObject::LocalizedNumberFormatRule(
+            LocalizedNumberFormatRuleState::default(),
+        )
+    }
+
+    fn localized_number_format_rule_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 182.
+        // Automatic flag held as a
+        // real value. Plain and
+        // coder init clear;
+        // automatic is a fresh
+        // automatic instance. A nil
+        // or wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no localized
+        // number-format engine here,
+        // so no localized format is
+        // faked. Identity equality
+        // and hash, no copy. Other
+        // objects' selectors do not
+        // leak.
+        let class = "NSLocalizedNumberFormatRule";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::LocalizedNumberFormatRule(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: LocalizedNumberFormatRuleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::LocalizedNumberFormatRule(
+                        next,
+                    );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    LocalizedNumberFormatRuleState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    LocalizedNumberFormatRuleState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "automatic" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::LocalizedNumberFormatRule(
+                        LocalizedNumberFormatRuleState {
+                            automatic: true,
+                        },
+                    ),
+                ),
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSLocalizedNumberFormatRule: {:#x}> {{ automatic: {} }}",
+                    receiver.0, state.automatic,
                 )),
             )),
             _ => Err(no_method(class, selector)),
