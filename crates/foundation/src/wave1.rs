@@ -17,6 +17,7 @@ use crate::{
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
     ParagraphFields, UrlHandleState, UserNotificationActionState,
     UserNotificationCenterState, UserNotificationState,
+    InflectionRuleExplicitState, InflectionRuleState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5867,6 +5868,27 @@ fn service_classes() -> Vec<ObjCClass> {
             ("registerLanguage:byVendor:", "c@:@@"),
             ("isWordInUserDictionaries:caseSensitive:", "c@:@c"),
             ("run", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSInflectionRule", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automaticRule", "@@:"),
+            ("canInflectLanguage:", "c@:@"),
+            ("canInflectPreferredLocalization", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSInflectionRuleExplicit", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithMorphology:", "@@:@"),
+            ("morphology", "@@:"),
+            ("canInflectLanguage:", "c@:@"),
+            ("canInflectPreferredLocalization", "c@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24945,6 +24967,12 @@ impl FoundationRuntime {
             "NSSpellServer" => {
                 Self::spell_server_state()
             }
+            "NSInflectionRule" => {
+                Self::inflection_rule_state()
+            }
+            "NSInflectionRuleExplicit" => {
+                Self::inflection_rule_explicit_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25441,6 +25469,14 @@ impl FoundationRuntime {
                 self.spell_server_send(
                     selector, receiver, args)
             }
+            "NSInflectionRule" => {
+                self.inflection_rule_send(
+                    selector, receiver, args)
+            }
+            "NSInflectionRuleExplicit" => {
+                self.inflection_rule_explicit_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25489,6 +25525,21 @@ impl FoundationRuntime {
                         matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
                     },
                 ))),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSInflectionRule" => match selector {
+                // +automaticRule is a fresh
+                // automatic instance; no
+                // inflection engine here
+                // applies it.
+                "automaticRule" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::InflectionRule(
+                        InflectionRuleState {
+                            automatic: true,
+                            ..InflectionRuleState::default()
+                        },
+                    )),
+                )),
                 _ => Err(no_method(class, selector)),
             },
             "NSNotificationCenter" => match selector {
@@ -64794,6 +64845,314 @@ impl FoundationRuntime {
                         .as_deref()
                         .unwrap_or("none"),
                     state.last_case_sensitive,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn inflection_rule_state() -> FoundationObject {
+        FoundationObject::InflectionRule(
+            InflectionRuleState::default(),
+        )
+    }
+
+    fn inflection_language_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<(OptObj, Option<String>), FoundationError>
+    {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) if !text.is_empty() => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(text),
+                    )),
+                    _ => Err(provider_invalid(&format!(
+                        "{class} language must be an NSString"
+                    ))),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            Some(FoundationValue::String(text))
+                if !text.is_empty() =>
+            {
+                Ok((OptObj::default(), Some(text.clone())))
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} language must be an NSString"
+            ))),
+        }
+    }
+
+    fn inflection_rule_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 179. Automatic
+        // flag and the last can-inflect
+        // check held as real values
+        // (guest language opaque by
+        // address). Plain and coder
+        // init clear; automaticRule is
+        // a fresh automatic instance.
+        // A nil, empty or wrong-type
+        // language or coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no inflection
+        // engine here: canInflect
+        // checks record and answer NO,
+        // no inflection is faked.
+        // Identity equality and hash,
+        // no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSInflectionRule";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::InflectionRule(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: InflectionRuleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::InflectionRule(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, InflectionRuleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, InflectionRuleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "automaticRule" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::InflectionRule(
+                    InflectionRuleState {
+                        automatic: true,
+                        ..InflectionRuleState::default()
+                    },
+                )),
+            )),
+            "canInflectLanguage:" => {
+                let (language, language_text) = self
+                    .inflection_language_arg(
+                        args.first(),
+                        class,
+                    )?;
+                let mut next = state;
+                next.checks += 1;
+                next.last_language = language;
+                next.last_language_text = language_text;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "canInflectPreferredLocalization" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSInflectionRule: {:#x}> {{ automatic: {}, checks: {}, language: {} }}",
+                    receiver.0,
+                    state.automatic,
+                    state.checks,
+                    state
+                        .last_language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn inflection_rule_explicit_state(
+    ) -> FoundationObject {
+        FoundationObject::InflectionRuleExplicit(
+            InflectionRuleExplicitState::default(),
+        )
+    }
+
+    fn inflection_rule_explicit_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 180.
+        // NSInflectionRule subclass
+        // holding the morphology as a
+        // real value (guest morphology
+        // opaque by address). Plain
+        // and coder init clear; the
+        // designated init requires an
+        // NSMorphology. A nil or
+        // wrong-type morphology,
+        // language or coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no inflection
+        // engine here: the morphology
+        // is held, never applied, and
+        // can-inflect checks record
+        // and answer NO. Identity
+        // equality and hash, no copy.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSInflectionRuleExplicit";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::InflectionRuleExplicit(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: InflectionRuleExplicitState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::InflectionRuleExplicit(
+                    next,
+                );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    InflectionRuleExplicitState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    InflectionRuleExplicitState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithMorphology:" => {
+                let morphology = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::Morphology {
+                                    ..
+                                },
+                            ) => OptObj {
+                                id: Some(*id),
+                                addr: 0,
+                            },
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSInflectionRuleExplicit morphology must be an NSMorphology",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSInflectionRuleExplicit morphology must be an NSMorphology",
+                        ))
+                    }
+                };
+                save(
+                    self,
+                    InflectionRuleExplicitState {
+                        base: InflectionRuleState::default(),
+                        morphology,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "morphology" => Ok(Self::opt_obj_value(
+                &state.morphology,
+            )),
+            "canInflectLanguage:" => {
+                let (language, language_text) = self
+                    .inflection_language_arg(
+                        args.first(),
+                        class,
+                    )?;
+                let mut next = state;
+                next.base.checks += 1;
+                next.base.last_language = language;
+                next.base.last_language_text =
+                    language_text;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "canInflectPreferredLocalization" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSInflectionRuleExplicit: {:#x}> {{ morphology: {}, checks: {}, language: {} }}",
+                    receiver.0,
+                    if state.morphology.id.is_some()
+                        || state.morphology.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state.base.checks,
+                    state
+                        .base
+                        .last_language_text
+                        .as_deref()
+                        .unwrap_or("none"),
                 )),
             )),
             _ => Err(no_method(class, selector)),

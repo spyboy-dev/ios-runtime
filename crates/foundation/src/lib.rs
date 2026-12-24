@@ -425,6 +425,35 @@ pub(crate) struct SpellServerState {
     pub last_case_sensitive: bool,
 }
 
+/// NSInflectionRule state (gate widening 179).
+/// Automatic flag and the last can-inflect check
+/// held as real values (guest language opaque by
+/// address). No inflection engine exists here:
+/// automaticRule is a fresh automatic instance,
+/// canInflectLanguage records the check and
+/// answers NO, and the preferred-localization
+/// check answers NO; no inflection is faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct InflectionRuleState {
+    pub automatic: bool,
+    pub checks: i64,
+    pub last_language: OptObj,
+    pub last_language_text: Option<String>,
+}
+
+/// NSInflectionRuleExplicit state (gate widening
+/// 180). NSInflectionRule subclass holding the
+/// morphology as a real value (guest morphology
+/// opaque by address). No inflection engine
+/// exists here: the morphology is held, never
+/// applied, and can-inflect checks record and
+/// answer NO.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct InflectionRuleExplicitState {
+    pub base: InflectionRuleState,
+    pub morphology: OptObj,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1644,6 +1673,14 @@ enum FoundationObject {
     /// server or user dictionary; register and run
     /// record only.
     SpellServer(SpellServerState),
+    /// NSInflectionRule (gate widening 179). No
+    /// inflection engine; can-inflect checks
+    /// record and answer NO.
+    InflectionRule(InflectionRuleState),
+    /// NSInflectionRuleExplicit (gate widening
+    /// 180). NSInflectionRule subclass holding
+    /// morphology; never applied.
+    InflectionRuleExplicit(InflectionRuleExplicitState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2072,6 +2109,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUserAppleScriptTask" => "NSUserScriptTask",
         "NSUserAutomatorTask" => "NSUserScriptTask",
         "NSSpellServer" => "NSObject",
+        "NSInflectionRule" => "NSObject",
+        "NSInflectionRuleExplicit" => "NSInflectionRule",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2868,6 +2907,12 @@ impl FoundationRuntime {
             }
             FoundationObject::SpellServer(_) => {
                 "NSSpellServer".to_string()
+            }
+            FoundationObject::InflectionRule(_) => {
+                "NSInflectionRule".to_string()
+            }
+            FoundationObject::InflectionRuleExplicit(_) => {
+                "NSInflectionRuleExplicit".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
