@@ -5622,6 +5622,7 @@ impl LibSysState {
             bsd_random_sep: 3,
             bsd_random_fptr: 3,
             bsd_random_rptr: 0,
+            hsearch_table: None,
             optind: 1,
             optopt: 0,
             opterr: 1,
@@ -33407,6 +33408,178 @@ fn call_libsys_fn_census(
             };
             ret_i64(gate, rc);
         }
+        f::HCREATE => {
+            let mut state = cell.borrow_mut();
+            if state.libsys.hsearch_table.is_some() {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else {
+                state.libsys.hsearch_table =
+                    Some(HashMap::new());
+                ret(gate, 1);
+            }
+        }
+        f::HDESTROY => {
+            cell.borrow_mut().libsys.hsearch_table = None;
+            ret(gate, 0);
+        }
+        f::HSEARCH => {
+            // ENTRY by value: key x0, data x1,
+            // ACTION x2 (FIND 0, ENTER 1).
+            let key = read_cstr_bytes(core, x[0], 4096);
+            let mut state = cell.borrow_mut();
+            let result = if x[0] == 0 || x[2] > 1 {
+                state.libsys.set_errno(core, EINVAL);
+                0
+            } else if state.libsys.hsearch_table.is_none() {
+                state.libsys.set_errno(core, EINVAL);
+                0
+            } else if let Some(&cell_addr) = state
+                .libsys
+                .hsearch_table
+                .as_ref()
+                .unwrap()
+                .get(&key)
+            {
+                cell_addr
+            } else if x[2] == 0 {
+                state.libsys.set_errno(core, ESRCH);
+                0
+            } else {
+                let cell_addr = core.data_alloc(16, 8);
+                put_bytes(core, cell_addr, &x[0].to_le_bytes());
+                put_bytes(
+                    core,
+                    cell_addr + 8,
+                    &x[1].to_le_bytes(),
+                );
+                state
+                    .libsys
+                    .hsearch_table
+                    .as_mut()
+                    .unwrap()
+                    .insert(key, cell_addr);
+                cell_addr
+            };
+            ret(gate, result);
+        }
+        f::LFIND | f::LSEARCH => {
+            // (key, base, nelp, width, compar);
+            // compar(key, elem), key first.
+            let nel_bytes = guest_bytes(core, x[2], 8);
+            let nel = if nel_bytes.len() == 8 {
+                u64::from_le_bytes(
+                    nel_bytes.try_into().unwrap(),
+                ) as usize
+            } else {
+                0
+            };
+            let width = x[3] as usize;
+            let mut found = 0u64;
+            if x[0] != 0
+                && x[1] != 0
+                && x[2] != 0
+                && x[4] != 0
+                && width > 0
+                && width <= 1 << 20
+                && nel <= 1 << 20
+            {
+                for i in 0..nel {
+                    let elem = x[1] + (i * width) as u64;
+                    let cmp = core
+                        .call_guest_fn(x[4], &[x[0], elem], &[])?
+                        as i32;
+                    if cmp == 0 {
+                        found = elem;
+                        break;
+                    }
+                }
+                if found == 0 && index == f::LSEARCH {
+                    found = x[1] + (nel * width) as u64;
+                    let copy = guest_bytes(core, x[0], width);
+                    put_bytes(core, found, &copy);
+                    put_bytes(
+                        core,
+                        x[2],
+                        &((nel + 1) as u64).to_le_bytes(),
+                    );
+                }
+            }
+            ret(gate, found);
+        }
+        f::INSQUE => {
+            // next at +0, prev at +8.
+            if x[0] != 0 {
+                if x[1] == 0 {
+                    put_bytes(core, x[0], &0u64.to_le_bytes());
+                    put_bytes(
+                        core,
+                        x[0] + 8,
+                        &0u64.to_le_bytes(),
+                    );
+                } else {
+                    let next_bytes = guest_bytes(core, x[1], 8);
+                    let next = if next_bytes.len() == 8 {
+                        u64::from_le_bytes(
+                            next_bytes.try_into().unwrap(),
+                        )
+                    } else {
+                        0
+                    };
+                    put_bytes(
+                        core,
+                        x[0],
+                        &next.to_le_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        x[0] + 8,
+                        &x[1].to_le_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        x[1],
+                        &x[0].to_le_bytes(),
+                    );
+                    if next != 0 {
+                        put_bytes(
+                            core,
+                            next + 8,
+                            &x[0].to_le_bytes(),
+                        );
+                    }
+                }
+            }
+            ret(gate, 0);
+        }
+        f::REMQUE => {
+            if x[0] != 0 {
+                let pair = guest_bytes(core, x[0], 16);
+                if pair.len() == 16 {
+                    let next = u64::from_le_bytes(
+                        pair[0..8].try_into().unwrap(),
+                    );
+                    let prev = u64::from_le_bytes(
+                        pair[8..16].try_into().unwrap(),
+                    );
+                    if next != 0 {
+                        put_bytes(
+                            core,
+                            next + 8,
+                            &prev.to_le_bytes(),
+                        );
+                    }
+                    if prev != 0 {
+                        put_bytes(
+                            core,
+                            prev,
+                            &next.to_le_bytes(),
+                        );
+                    }
+                }
+            }
+            ret(gate, 0);
+        }
         f::DIV_FN => {
             let a = x[0] as i32 as i64;
             let b = x[1] as i32 as i64;
@@ -52621,9 +52794,9 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(
-            libsys_fn::LAST,
+        assert!(
             libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX
+                <= libsys_fn::LAST
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -52892,4 +53065,238 @@ mod tests {
         );
     }
 
+    #[test]
+    fn search_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_hcreate", libsys_fn::HCREATE),
+            ("_hdestroy", libsys_fn::HDESTROY),
+            ("_hsearch", libsys_fn::HSEARCH),
+            ("_lfind", libsys_fn::LFIND),
+            ("_lsearch", libsys_fn::LSEARCH),
+            ("_insque", libsys_fn::INSQUE),
+            ("_remque", libsys_fn::REMQUE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMQUE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let cstr = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 8);
+            core.write_bytes(addr, text.as_bytes()).unwrap();
+            addr
+        };
+        let alpha = cstr(&mut core, "alpha");
+        // No table yet: NULL/EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha, 11, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::HCREATE, [2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        // Second hcreate before hdestroy fails.
+        assert_eq!(
+            call(&mut core, libsys_fn::HCREATE, [2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        // FIND absent: NULL/ESRCH.
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), ESRCH);
+        // ENTER past the nel hint, then FIND by a
+        // different pointer with equal bytes.
+        let entered = call(
+            &mut core,
+            libsys_fn::HSEARCH,
+            [alpha, 11, 1, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(entered, 0);
+        assert_eq!(core.read_u64(entered).unwrap(), alpha);
+        assert_eq!(core.read_u64(entered + 8).unwrap(), 11);
+        let alpha2 = cstr(&mut core, "alpha");
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha2, 0, 0, 0, 0, 0, 0, 0, 0]) as u64,
+            entered
+        );
+        // ENTER existing never replaces.
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha2, 99, 1, 0, 0, 0, 0, 0, 0]) as u64,
+            entered
+        );
+        assert_eq!(core.read_u64(entered + 8).unwrap(), 11);
+        for name in ["beta", "gamma", "delta"] {
+            let key = cstr(&mut core, name);
+            assert_ne!(
+                call(&mut core, libsys_fn::HSEARCH, [key, 7, 1, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        // hdestroy drops it; recreate works.
+        call(&mut core, libsys_fn::HDESTROY, [0; 9]);
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::HCREATE, [8, 0, 0, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::HSEARCH, [alpha, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), ESRCH);
+        // lfind/lsearch over u64 elements with a
+        // guest compar: ldr x2,[x0]; ldr x3,[x1];
+        // sub x0,x2,x3; ret. Guest code cannot
+        // execute on an x86_64 host (the qsort/
+        // bsearch arms propagate the same
+        // UnsupportedHost error), so the compar
+        // path asserts only where it can run;
+        // the nel=0 append path needs no compar
+        // call and asserts everywhere.
+        let compar = core.data_alloc(16, 8);
+        for (i, word) in [
+            0xf940_0002u32,
+            0xf940_0023,
+            0xcb03_0040,
+            0xd65f_03c0,
+        ]
+        .iter()
+        .enumerate()
+        {
+            core.write_bytes(
+                compar + (i * 4) as u64,
+                &word.to_le_bytes(),
+            )
+            .unwrap();
+        }
+        let base = core.data_alloc(64, 8);
+        for (i, v) in [10u64, 20, 30].iter().enumerate() {
+            core.write_u64(base + (i * 8) as u64, *v);
+        }
+        let nelp = core.data_alloc(8, 8);
+        core.write_u64(nelp, 3);
+        let key = core.data_alloc(8, 8);
+        core.write_u64(key, 20);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: libsys_fn::LFIND as u64,
+            x: [key, base, nelp, 8, compar, 0, 0, 0, 0],
+            _pad: 0,
+            v: [0; 8],
+            sp: 0,
+            lr: 0,
+        };
+        if call_libsys_fn(
+            &cell,
+            &mut core,
+            libsys_fn::LFIND,
+            &mut gate,
+        )
+        .is_ok()
+        {
+            assert_eq!(gate.x[0], base + 8);
+            core.write_u64(key, 40);
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::LFIND,
+                    [key, base, nelp, 8, compar, 0, 0, 0, 0]
+                ),
+                0
+            );
+            assert_eq!(core.read_u64(nelp).unwrap(), 3);
+            // lsearch appends on miss, bumps
+            // *nelp, then finds without growing.
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::LSEARCH,
+                    [key, base, nelp, 8, compar, 0, 0, 0, 0]
+                ) as u64,
+                base + 24
+            );
+            assert_eq!(core.read_u64(nelp).unwrap(), 4);
+            assert_eq!(core.read_u64(base + 24).unwrap(), 40);
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::LSEARCH,
+                    [key, base, nelp, 8, compar, 0, 0, 0, 0]
+                ) as u64,
+                base + 24
+            );
+            assert_eq!(core.read_u64(nelp).unwrap(), 4);
+        }
+        // Empty array: lfind misses, lsearch
+        // appends the key element and bumps
+        // *nelp, no compar call either way.
+        let empty_base = core.data_alloc(64, 8);
+        let empty_nelp = core.data_alloc(8, 8);
+        core.write_u64(empty_nelp, 0);
+        core.write_u64(key, 77);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::LFIND,
+                [key, empty_base, empty_nelp, 8, compar, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::LSEARCH,
+                [key, empty_base, empty_nelp, 8, compar, 0, 0, 0, 0]
+            ) as u64,
+            empty_base
+        );
+        assert_eq!(core.read_u64(empty_nelp).unwrap(), 1);
+        assert_eq!(core.read_u64(empty_base).unwrap(), 77);
+        // insque/remque linear splice.
+        let a = core.data_alloc(16, 8);
+        let b = core.data_alloc(16, 8);
+        let c = core.data_alloc(16, 8);
+        call(&mut core, libsys_fn::INSQUE, [a, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(a).unwrap(), 0);
+        assert_eq!(core.read_u64(a + 8).unwrap(), 0);
+        call(&mut core, libsys_fn::INSQUE, [c, a, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::INSQUE, [b, a, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(a).unwrap(), b);
+        assert_eq!(core.read_u64(b).unwrap(), c);
+        assert_eq!(core.read_u64(b + 8).unwrap(), a);
+        assert_eq!(core.read_u64(c + 8).unwrap(), b);
+        call(&mut core, libsys_fn::REMQUE, [b, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(a).unwrap(), c);
+        assert_eq!(core.read_u64(c + 8).unwrap(), a);
+        call(&mut core, libsys_fn::REMQUE, [a, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(c + 8).unwrap(), 0);
+    }
 }
