@@ -23535,6 +23535,826 @@ mod tests {
         }
     }
     #[test]
+    fn url_handle_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "url-handle-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("hello.txt"), b"hello handle")
+            .unwrap();
+        rt.set_sandbox_root(root.clone());
+        let cls = "NSURLHandle";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", plain, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        for sel in ["failureReason", "availableResourceData"] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                plain,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(-1)
+        );
+        // Plain handle has no URL:
+        // loading fails honestly.
+        assert_eq!(
+            rt.send_message(cls, "loadInForeground", plain, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "status", plain, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        // canInit: file and data yes,
+        // http no, nil no.
+        let file_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("file:///hello.txt"),
+        ));
+        let data_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("data:text/plain,hi%20there"),
+        ));
+        let http_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("https://example.com/a.txt"),
+        ));
+        for (url, want) in [
+            (file_url, true),
+            (data_url, true),
+            (http_url, false),
+        ] {
+            assert_eq!(
+                rt.send_class_message(
+                    cls,
+                    "canInitWithURL:",
+                    &[ov(url)],
+                )
+                .unwrap(),
+                FoundationValue::Bool(want)
+            );
+        }
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "canInitWithURL:",
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Cached file handle really
+        // loads the sandbox file.
+        let handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            handle,
+            &[ov(file_url), FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(12)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "cachedHandleForURL:",
+                &[ov(file_url)],
+            )
+            .unwrap(),
+            ov(handle)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "cachedHandleForURL:",
+                &[ov(http_url)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        let data = rt
+            .send_message(cls, "resourceData", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"hello handle".to_vec()
+        );
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(1)
+        );
+        // Properties round-trip; nil
+        // clears; missing answers nil.
+        let key = rt.nsstring("NSHTTPPropertyStatusCodeKey");
+        let code = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(200),
+        ));
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeProperty:forKey:",
+                handle,
+                &[ov(code), ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "propertyForKeyIfAvailable:",
+                handle,
+                &[ov(key)],
+            )
+            .unwrap(),
+            ov(code)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeProperty:forKey:",
+                handle,
+                &[FoundationValue::Null, ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "propertyForKey:",
+                handle,
+                &[ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Clients deduplicate.
+        let client = rt.nsstring("client");
+        for sel in ["addClient:", "addClient:"] {
+            rt.send_message(cls, sel, handle, &[ov(client)])
+                .unwrap();
+        }
+        let text = rt
+            .send_message(cls, "description", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("clients: 1"), "{text}");
+        assert!(text.contains("status: 1"), "{text}");
+        rt.send_message(
+            cls,
+            "removeClient:",
+            handle,
+            &[ov(client)],
+        )
+        .unwrap();
+        // Flush, background load,
+        // cancel, subclass hooks.
+        rt.send_message(cls, "flushCachedData", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        rt.send_message(cls, "beginLoadInBackground", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(2)
+        );
+        rt.send_message(
+            cls,
+            "cancelLoadInBackground",
+            handle,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        rt.send_message(cls, "loadInBackground", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(1)
+        );
+        rt.send_message(cls, "flushCachedData", handle, &[])
+            .unwrap();
+        let part = rt.make_data(b"part".to_vec());
+        rt.send_message(
+            cls,
+            "didLoadBytes:loadComplete:",
+            handle,
+            &[ov(part), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(2)
+        );
+        let rest = rt.make_data(b"ial".to_vec());
+        rt.send_message(
+            cls,
+            "didLoadBytes:loadComplete:",
+            handle,
+            &[ov(rest), FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        let data = rt
+            .send_message(cls, "availableResourceData", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"partial".to_vec()
+        );
+        let reason = rt.nsstring("boom");
+        rt.send_message(
+            cls,
+            "backgroundLoadDidFailWithReason:",
+            handle,
+            &[ov(reason)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        let back = rt
+            .send_message(cls, "failureReason", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "boom");
+        rt.send_message(cls, "endLoadInBackground", handle, &[])
+            .unwrap();
+        // Data URL decodes; http
+        // fails with a reason.
+        let data_handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            data_handle,
+            &[ov(data_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                data_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(8)
+        );
+        let data = rt
+            .send_message(cls, "resourceData", data_handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"hi there".to_vec()
+        );
+        let http_handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            http_handle,
+            &[ov(http_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "loadInForeground",
+                http_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "resourceData",
+                http_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // writeData really writes a
+        // file URL in the sandbox.
+        let out_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("file:///out/written.txt"),
+        ));
+        let writer = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            writer,
+            &[ov(out_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        let payload = rt.make_data(b"written".to_vec());
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeData:",
+                writer,
+                &[ov(payload)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            std::fs::read(root.join("out/written.txt")).unwrap(),
+            b"written".to_vec()
+        );
+        // Identity equality and hash.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                handle,
+                &[ov(handle)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                handle,
+                &[ov(writer)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Registering a class records
+        // it; nil raises.
+        rt.send_class_message(
+            cls,
+            "registerURLHandleClass:",
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert!(rt
+            .send_class_message(
+                cls,
+                "registerURLHandleClass:",
+                &[FoundationValue::GuestAddr(0)],
+            )
+            .is_err());
+        // Guest URL opaque.
+        let guest = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            guest,
+            &[
+                FoundationValue::GuestAddr(0x5555),
+                FoundationValue::Bool(false),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "loadInForeground", guest, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Invalid values raise.
+        let empty = rt.nsstring("");
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithURL:cached:",
+                guest,
+                &[ov(empty), FoundationValue::Bool(true)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithURL:cached:",
+                guest,
+                &[FoundationValue::Null, FoundationValue::Bool(true)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "propertyForKey:",
+                handle,
+                &[ov(empty)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "writeData:",
+                handle,
+                &[ov(empty)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "addClient:",
+                handle,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert!(rt
+            .send_class_message(
+                cls,
+                "canInitWithURL:",
+                &[ov(empty)],
+            )
+            .is_err());
+        for sel in ["title", "pronoun", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, handle, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn user_notification_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotification";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let note = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", note, &[]).unwrap();
+        for sel in [
+            "identifier",
+            "title",
+            "subtitle",
+            "informativeText",
+            "contentImage",
+            "soundName",
+            "deliveryDate",
+            "deliveryRepeatInterval",
+            "deliveryTimeZone",
+            "actualDeliveryDate",
+            "userInfo",
+            "actionButtonTitle",
+            "otherButtonTitle",
+            "responsePlaceholder",
+            "response",
+            "additionalActions",
+            "additionalActivationAction",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, note, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasReplyButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["isPresented", "isRemote"] {
+            assert_eq!(
+                rt.send_message(cls, sel, note, &[]).unwrap(),
+                FoundationValue::Bool(false),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "activationType", note, &[])
+                .unwrap(),
+            FoundationValue::Int(0)
+        );
+        // Writable fields round-trip.
+        for (setter, getter, value) in [
+            ("setIdentifier:", "identifier", "note-1"),
+            ("setTitle:", "title", "Hello"),
+            ("setSubtitle:", "subtitle", "Sub"),
+            (
+                "setInformativeText:",
+                "informativeText",
+                "Body text",
+            ),
+            ("setSoundName:", "soundName", "Glass"),
+            (
+                "setActionButtonTitle:",
+                "actionButtonTitle",
+                "Open",
+            ),
+            (
+                "setOtherButtonTitle:",
+                "otherButtonTitle",
+                "Later",
+            ),
+            (
+                "setResponsePlaceholder:",
+                "responsePlaceholder",
+                "Reply here",
+            ),
+        ] {
+            let text = rt.nsstring(value);
+            rt.send_message(cls, setter, note, &[ov(text)])
+                .unwrap();
+            let back = rt
+                .send_message(cls, getter, note, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(
+                rt.string_value(back).unwrap(),
+                value,
+                "{getter}"
+            );
+        }
+        let date = rt.alloc(FoundationObject::Date(1000.0));
+        rt.send_message(
+            cls,
+            "setDeliveryDate:",
+            note,
+            &[ov(date)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "deliveryDate", note, &[])
+                .unwrap(),
+            ov(date)
+        );
+        let repeat =
+            rt.alloc_default("NSDateComponents").unwrap();
+        rt.send_message(
+            cls,
+            "setDeliveryRepeatInterval:",
+            note,
+            &[ov(repeat)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "deliveryRepeatInterval",
+                note,
+                &[],
+            )
+            .unwrap(),
+            ov(repeat)
+        );
+        let zone = rt.alloc_default("NSTimeZone").unwrap();
+        rt.send_message(
+            cls,
+            "setDeliveryTimeZone:",
+            note,
+            &[ov(zone)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "deliveryTimeZone", note, &[])
+                .unwrap(),
+            ov(zone)
+        );
+        let info = rt.alloc(FoundationObject::Dictionary {
+            entries: Vec::new(),
+            mutable: false,
+        });
+        rt.send_message(cls, "setUserInfo:", note, &[ov(info)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "userInfo", note, &[]).unwrap(),
+            ov(info)
+        );
+        let action = rt.alloc_default("NSObject").unwrap();
+        let actions =
+            rt.alloc(FoundationObject::Array(vec![action]));
+        rt.send_message(
+            cls,
+            "setAdditionalActions:",
+            note,
+            &[ov(actions)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "additionalActions", note, &[])
+                .unwrap(),
+            ov(actions)
+        );
+        rt.send_message(
+            cls,
+            "setContentImage:",
+            note,
+            &[FoundationValue::GuestAddr(0x6666)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "contentImage", note, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x6666)
+        );
+        rt.send_message(
+            cls,
+            "setHasActionButton:",
+            note,
+            &[FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "setHasReplyButton:",
+            note,
+            &[FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasReplyButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = rt
+            .send_message(cls, "description", note, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("title: Hello"), "{text}");
+        assert!(text.contains("identifier: note-1"), "{text}");
+        // Copy holds the same fields;
+        // identity equality.
+        let copy = rt
+            .send_message(cls, "copy", note, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, note);
+        let back = rt
+            .send_message(cls, "title", copy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Hello");
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", note, &[ov(note)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", note, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Nil clears, guest opaque.
+        rt.send_message(
+            cls,
+            "setTitle:",
+            note,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        rt.send_message(
+            cls,
+            "setTitle:",
+            note,
+            &[FoundationValue::GuestAddr(0x7777)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x7777)
+        );
+        // Wrong types raise, old stays.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (setter, arg) in [
+            ("setTitle:", ov(number)),
+            ("setDeliveryDate:", ov(number)),
+            ("setDeliveryRepeatInterval:", ov(date)),
+            ("setDeliveryTimeZone:", ov(date)),
+            ("setUserInfo:", ov(actions)),
+            ("setAdditionalActions:", ov(info)),
+            ("setContentImage:", ov(number)),
+            ("setHasReplyButton:", ov(number)),
+        ] {
+            assert!(
+                rt.send_message(cls, setter, note, &[arg])
+                    .is_err(),
+                "{setter}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x7777)
+        );
+        assert_eq!(
+            rt.send_message(cls, "deliveryDate", note, &[])
+                .unwrap(),
+            ov(date)
+        );
+        // An action array of strings
+        // raises.
+        let bad_action = rt.nsstring("not an action");
+        let bad_actions =
+            rt.alloc(FoundationObject::Array(vec![bad_action]));
+        assert!(rt
+            .send_message(
+                cls,
+                "setAdditionalActions:",
+                note,
+                &[ov(bad_actions)],
+            )
+            .is_err());
+        // Coder init resets; nil coder
+        // raises.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                note,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap_or(note);
+        rt.send_message(cls, "initWithCoder:", note, &[ov(coder)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        for sel in [
+            "setActualDeliveryDate:",
+            "setIsPresented:",
+            "setResponse:",
+            "setActivationType:",
+            "status",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, note, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
