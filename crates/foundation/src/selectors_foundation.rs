@@ -1328,6 +1328,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSIndexSet", "isEqualTo:"),
     ("NSIndexSet", "makeIterator"),
     ("NSIndexSpecifier", "index"),
+    ("NSIndexSpecifier", "initWithCoder:"),
     ("NSIndexSpecifier", "initWithContainerClassDescription:containerSpecifier:key:index:"),
     ("NSInflectionRule", "automaticRule"),
     ("NSInflectionRule", "canInflectLanguage:"),
@@ -1583,6 +1584,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSLogicalTest", "initWithNotTestWithTest:"),
     ("NSLogicalTest", "initWithOrTestWith:"),
     ("NSLogicalTest", "initWithOrTestWithTests:"),
+    ("NSLogicalTest", "isTrue"),
     ("NSMachBootstrapServer", "servicePortWithName:"),
     ("NSMachPort", "initWithMachPort:"),
     ("NSMachPort", "initWithMachPort:options:"),
@@ -1676,6 +1678,8 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSMetadataQueryResultGroup", "results"),
     ("NSMetadataQueryResultGroup", "subgroups"),
     ("NSMetadataQueryResultGroup", "value"),
+    ("NSMiddleSpecifier", "initWithCoder:"),
+    ("NSMiddleSpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSMorphology", "customPronounForLanguage:"),
     ("NSMorphology", "definiteness"),
     ("NSMorphology", "determination"),
@@ -1859,6 +1863,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSMutableURLRequest", "requiresDNSSECValidation"),
     ("NSMutableURLRequest", "setRequiresDNSSECValidation:"),
     ("NSMutableURLRequest", "url"),
+    ("NSNameSpecifier", "initWithCoder:"),
     ("NSNameSpecifier", "initWithContainerClassDescription:containerSpecifier:key:name:"),
     ("NSNameSpecifier", "name"),
     ("NSNetServiceBrowser", "delegate"),
@@ -2181,6 +2186,8 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSProgressReporting", "progress"),
     ("NSPropertyListSerialization", "dataFromPropertyList:format:errorDescription:"),
     ("NSPropertyListSerialization", "propertyListFromData:mutabilityOption:format:errorDescription:"),
+    ("NSPropertySpecifier", "initWithCoder:"),
+    ("NSPropertySpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSProtocolChecker", "initWithTarget:protocol:"),
     ("NSProtocolChecker", "protocol"),
     ("NSProtocolChecker", "protocolCheckerWithTarget:protocol:"),
@@ -2195,7 +2202,10 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSProxy", "respondsTo:"),
     ("NSProxy", "retainWeakReference"),
     ("NSQuitCommand", "saveOptions"),
+    ("NSRandomSpecifier", "initWithCoder:"),
+    ("NSRandomSpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSRangeSpecifier", "endSpecifier"),
+    ("NSRangeSpecifier", "initWithCoder:"),
     ("NSRangeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:start:end:"),
     ("NSRangeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"),
     ("NSRangeSpecifier", "startSpecifier"),
@@ -2226,6 +2236,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSRegularExpression", "useUnicodeWordBoundaries"),
     ("NSRelativeDateTimeFormatter", "localizedStringFromTimeInterval:"),
     ("NSRelativeSpecifier", "baseSpecifier"),
+    ("NSRelativeSpecifier", "initWithCoder:"),
     ("NSRelativeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"),
     ("NSRelativeSpecifier", "relativePosition"),
     ("NSRunLoop", "configureAsServer"),
@@ -2324,7 +2335,6 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSScriptSuiteRegistry", "loadSuitesFrom:"),
     ("NSScriptSuiteRegistry", "register:"),
     ("NSScriptSuiteRegistry", "setShared:"),
-    ("NSScriptSuiteRegistry", "shared"),
     ("NSScriptSuiteRegistry", "suiteForAppleEventCode:"),
     ("NSScriptSuiteRegistry", "suiteNames"),
     ("NSScriptWhoseTest", "isTrue"),
@@ -2377,6 +2387,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSSortOptions", "stable"),
     ("NSSpecifierTest", "initWithObjectSpecifier:comparisonOperator:test:"),
     ("NSSpecifierTest", "initWithObjectSpecifier:comparisonOperator:testObject:"),
+    ("NSSpecifierTest", "isTrue"),
     ("NSSpellServer", "delegate"),
     ("NSSpellServer", "isWordInUserDictionaries:caseSensitive:"),
     ("NSSpellServer", "registerLanguage:byVendor:"),
@@ -2914,6 +2925,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSUndoManager", "undoActionIsDiscardable"),
     ("NSUndoManager", "undoRegistrationEnabled"),
     ("NSUndoManager", "undoing"),
+    ("NSUniqueIDSpecifier", "initWithCoder:"),
     ("NSUniqueIDSpecifier", "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"),
     ("NSUniqueIDSpecifier", "uniqueID"),
     ("NSUnitAcceleration", "gravity"),
@@ -3058,6 +3070,7 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSValueTransformerName", "unarchiveFromDataTransformerName"),
     ("NSWhoseSpecifier", "endSubelementIdentifier"),
     ("NSWhoseSpecifier", "endSubelementIndex"),
+    ("NSWhoseSpecifier", "initWithCoder:"),
     ("NSWhoseSpecifier", "initWithContainerClassDescription:containerSpecifier:key:test:"),
     ("NSWhoseSpecifier", "startSubelementIdentifier"),
     ("NSWhoseSpecifier", "startSubelementIndex"),
@@ -3446,6 +3459,36 @@ pub(crate) fn wave1_real_class(class: &str) -> bool {
         | "NSDistantObjectRequest"
         | "NSAttributedStringMarkdownParsingOptions"
         | "NSClassDescription"
+        | "NSGetCommand"
+        | "NSCloneCommand"
+        | "NSDeleteCommand"
+        | "NSMoveCommand"
+        | "NSSetCommand"
+        | "NSCloseCommand"
+        | "NSCreateCommand"
+        | "NSQuitCommand"
+        | "NSCountCommand"
+        | "NSExistsCommand"
+        | "NSScriptCommand"
+        | "NSScriptCommandDescription"
+        | "NSScriptClassDescription"
+        | "NSScriptCoercionHandler"
+        | "NSScriptExecutionContext"
+        | "NSScriptObjectSpecifier"
+        | "NSScriptSuiteRegistry"
+        | "NSScriptWhoseTest"
+        | "NSWhoseSpecifier"
+        | "NSIndexSpecifier"
+        | "NSMiddleSpecifier"
+        | "NSNameSpecifier"
+        | "NSPositionalSpecifier"
+        | "NSPropertySpecifier"
+        | "NSRandomSpecifier"
+        | "NSRangeSpecifier"
+        | "NSRelativeSpecifier"
+        | "NSUniqueIDSpecifier"
+        | "NSLogicalTest"
+        | "NSSpecifierTest"
     )
 }
 

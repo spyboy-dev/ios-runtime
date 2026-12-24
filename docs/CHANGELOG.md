@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.244.0 (2026-12-24)
+
+Merged the two long branch-only stacks into main: verify/app-gate-widen98 at 516b70ce (Foundation scripting classes real in wave1: NSScriptCommand and the Get/Clone/Delete/Move/Set/Close/Create/Quit/Count/Exists commands, NSScriptObjectSpecifier family, NSScriptClassDescription, NSScriptCoercionHandler, NSScriptSuiteRegistry, NSScriptExecutionContext, specifier tests; 30 new gate fixtures with probe rows; batch-shadow exclusion moved into wave1_real_class) and verify/kernel-grouplist at 4af759c8 (guest libSystem handlers 1518-1607, LAST 1607: passwd/group, umask/usershell, asctime/ctime, cf termios speed family and the rest of the grouplist stack; stale LAST asserts updated to 1607/CFMAKERAW). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.243.0 (2026-12-24)
 
 SwiftUI Increment label, second half: the v0.242.0 post-touch present window never produced a present. Link-only pacer polls waited for the next grid tick after the poll instant, which is always in the future and recomputed further out at every vsync poll, so present_if_due never fired without a pending commit and the guest got no run loop turns after the touch frame (tester 51490002104: hosting layouts only at taps, none in the 3 s after; Count 0->1->2->3 with the label view removed at the first post-tap layout and never reinserted). Link-only polls now fire once per grid tick at the first poll at or after the tick, in both pacer modes, with a vsync-offset poll regression test. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

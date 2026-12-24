@@ -3705,6 +3705,1245 @@ enum {
 - (void)invalidateClassDescriptionCache;
 @end
 
+// NSScriptClassDescription: suite name,
+// class name and the suite dictionary held
+// as real values in-process; key,
+// Apple-event-code and command queries
+// read the held dictionary when it is
+// host-readable, a guest dictionary is
+// held opaque answering empty, false or
+// nil. No scripting suite is loaded from
+// disk and no Apple Event is sent. Plain
+// init holds no names or dictionary.
+// initWithFor: holds the validated
+// described class;
+// initWithSuiteName:className:dictionary:
+// holds the validated names and
+// dictionary. Nil, non-string or empty
+// names or keys, a nil or non-object
+// dictionary or described class, or a
+// non-integer event code raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all held
+// values. Script description selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the
+// description. Equality and hash are by
+// identity; no copy.
+@interface NSScriptClassDescription : NSObject
+- (id)initWithFor:(id)describedClass;
+- (id)initWithSuiteName:(NSString *)suiteName
+    className:(NSString *)className
+    dictionary:(NSDictionary *)dictionary;
+- (NSString *)suiteName;
+- (NSString *)className;
+- (NSString *)implementationClassName;
+- (unsigned int)appleEventCode;
+- (BOOL)matchesAppleEventCode:(unsigned int)code;
+- (NSString *)keyWithAppleEventCode:(unsigned int)code;
+- (unsigned int)appleEventCodeForKey:(NSString *)key;
+- (NSString *)defaultSubcontainerAttributeKey;
+- (NSArray *)attributeKeys;
+- (NSArray *)toOneRelationshipKeys;
+- (NSArray *)toManyRelationshipKeys;
+- (NSString *)inverseForRelationshipKey:(NSString *)key;
+- (id)forKey:(NSString *)key;
+- (BOOL)hasPropertyForKey:(NSString *)key;
+- (BOOL)hasReadablePropertyForKey:(NSString *)key;
+- (BOOL)hasWritablePropertyForKey:(NSString *)key;
+- (BOOL)isReadOnlyKey:(NSString *)key;
+- (BOOL)hasOrderedToManyRelationshipForKey:(NSString *)key;
+- (BOOL)isLocationRequiredToCreateForKey:(NSString *)key;
+- (NSString *)typeForKey:(NSString *)key;
+- (BOOL)supportsCommand:(NSString *)commandName;
+- (SEL)selectorForCommand:(NSString *)commandName;
+@end
+
+// NSScriptCoercionHandler: registered
+// coercers held as real (from class, to
+// class, coercer, selector) values
+// in-process; re-registering a pair
+// replaces it. Plain init holds none.
+// The shared handler is one singleton.
+// coerceValue:toClass: runs built-in
+// NSString, NSNumber, NSURL, NSArray and
+// NSSet coercions for real and dispatches
+// a registered host-readable coercer its
+// selector with the value; a guest
+// coercer is held opaque and the value
+// returns unchanged, as it does when no
+// coercion is known. No Apple Event is
+// sent. A nil or non-object coercer or
+// class, an empty selector, or a nil to
+// class raises NSInvalidArgumentException
+// with old registrations staying. Re-init
+// clears all coercers. Coercion selectors
+// do not leak onto other objects and
+// their selectors do not leak onto the
+// handler. Equality and hash are by
+// identity; no copy.
+@interface NSScriptCoercionHandler : NSObject
++ (NSScriptCoercionHandler *)sharedCoercionHandler;
+- (void)registerCoercer:(id)coercer
+    selector:(SEL)selector
+    toConvertFromClass:(Class)fromClass
+    toClass:(Class)toClass;
+- (id)coerceValue:(id)value toClass:(Class)toClass;
+@end
+
+// NSScriptCommand: command description,
+// arguments, direct parameter, receivers
+// specifier, Apple event and script error
+// state held as real values in-process.
+// Plain init holds none and is not well
+// formed; initWithCommandDescription:
+// holds the validated description.
+// evaluatedArguments answers the held
+// dictionary or an empty one;
+// evaluatedReceivers the held specifier
+// in an array or an empty array. The base
+// command has no verb implementation
+// in-process, so executeCommand and
+// performDefaultImplementation answer nil
+// and no Apple Event is sent or received.
+// suspendExecution marks suspended and
+// resumeExecutionWithResult: holds the
+// result and clears it. The current
+// command is nil outside execute. A nil
+// or non-object description or coder, a
+// non-object held value, a non-integer
+// error number or a non-string error
+// string raises NSInvalidArgumentException
+// with old values staying; nil clears the
+// object setters. Re-init clears all held
+// values. Command selectors do not leak
+// onto other objects and their selectors
+// do not leak onto the command. Equality
+// and hash are by identity; no copy.
+@interface NSScriptCommand : NSObject
++ (NSScriptCommand *)currentCommand;
+- (id)initWithCommandDescription:(id)description;
+- (id)commandDescription;
+- (id)appleEvent;
+- (void)setAppleEvent:(id)event;
+- (NSDictionary *)arguments;
+- (void)setArguments:(NSDictionary *)arguments;
+- (id)directParameter;
+- (void)setDirectParameter:(id)parameter;
+- (id)receiversSpecifier;
+- (void)setReceiversSpecifier:(id)specifier;
+- (NSDictionary *)evaluatedArguments;
+- (NSArray *)evaluatedReceivers;
+- (BOOL)isWellFormed;
+- (id)executeCommand;
+- (id)performDefaultImplementation;
+- (BOOL)suspendExecution;
+- (void)resumeExecutionWithResult:(id)result;
+- (NSInteger)scriptErrorNumber;
+- (void)setScriptErrorNumber:(NSInteger)number;
+- (NSString *)scriptErrorString;
+- (void)setScriptErrorString:(NSString *)string;
+- (id)scriptErrorOffendingObjectDescriptor;
+- (void)setScriptErrorOffendingObjectDescriptor:(id)descriptor;
+- (id)scriptErrorExpectedTypeDescriptor;
+- (void)setScriptErrorExpectedTypeDescriptor:(id)descriptor;
+@end
+
+// NSCountCommand: subclass of
+// NSScriptCommand with no extra
+// selectors of its own. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process; a guest
+// receivers specifier is held
+// opaque by address. Plain init
+// holds none and counts 0.
+// executeCommand, execute and
+// performDefaultImplementation
+// count the held receivers
+// specifier entry as
+// evaluatedReceivers answers it
+// (1 held, 0 none) as an
+// NSNumber; no object graph is
+// evaluated and no Apple Event
+// is built or sent. Nil or
+// non-object command description
+// or coder, non-object setters
+// or non-integer error number
+// raise NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Key, save-options and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSCountCommand : NSScriptCommand
+@end
+
+// NSExistsCommand: subclass of
+// NSScriptCommand with no extra
+// selectors of its own. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process; a guest
+// receivers specifier is held
+// opaque by address. Plain init
+// holds none and exists false.
+// executeCommand, execute and
+// performDefaultImplementation
+// answer whether the held
+// receivers specifier entry
+// exists as evaluatedReceivers
+// answers it (true held, false
+// none) as an NSNumber bool; no
+// object graph is evaluated and
+// no Apple Event is built or
+// sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Key, save-options and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSExistsCommand : NSScriptCommand
+@end
+
+// NSGetCommand: subclass of
+// NSScriptCommand with no extra
+// selectors of its own. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process; a guest
+// receivers specifier is held
+// opaque by address. Plain init
+// holds none and get answers an
+// empty array. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer the held receivers
+// specifier entry as
+// evaluatedReceivers answers it
+// (one-entry array held host,
+// empty none or guest opaque);
+// no object graph is evaluated
+// and no Apple Event is built or
+// sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Key, save-options and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSGetCommand : NSScriptCommand
+@end
+
+// NSCloneCommand: subclass of
+// NSScriptCommand with its own
+// keySpecifier. Held command
+// description, arguments, direct
+// parameter, receivers and key
+// specifiers, Apple event, error
+// and suspension state as real
+// values in-process.
+// setReceiversSpecifier: splits a
+// host specifier for real: its
+// container specifier becomes the
+// receivers specifier and the
+// passed specifier itself becomes
+// the key specifier; a guest or
+// non-specifier value cannot be
+// split in-process and is held as
+// both, nil clears both. Plain
+// init holds none. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// cloned: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Save-options and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSCloneCommand : NSScriptCommand
+- (id)keySpecifier;
+@end
+
+// NSDeleteCommand: subclass of
+// NSScriptCommand with its own
+// keySpecifier. Held command
+// description, arguments, direct
+// parameter, receivers and key
+// specifiers, Apple event, error
+// and suspension state as real
+// values in-process.
+// setReceiversSpecifier: splits a
+// host specifier for real: its
+// container specifier becomes the
+// receivers specifier and the
+// passed specifier itself becomes
+// the key specifier; a guest or
+// non-specifier value cannot be
+// split in-process and is held as
+// both, nil clears both. Plain
+// init holds none. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// deleted: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Save-options and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSDeleteCommand : NSScriptCommand
+- (id)keySpecifier;
+@end
+
+// NSMoveCommand: subclass of
+// NSScriptCommand with its own
+// keySpecifier. Held command
+// description, arguments, direct
+// parameter, receivers and key
+// specifiers, Apple event, error
+// and suspension state as real
+// values in-process.
+// setReceiversSpecifier: splits a
+// host specifier for real: its
+// container specifier becomes the
+// receivers specifier and the
+// passed specifier itself becomes
+// the key specifier; a guest or
+// non-specifier value cannot be
+// split in-process and is held as
+// both, nil clears both. Plain
+// init holds none. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// moved: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Save-options and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSMoveCommand : NSScriptCommand
+- (id)keySpecifier;
+@end
+
+// NSSetCommand: subclass of
+// NSScriptCommand with its own
+// keySpecifier. Held command
+// description, arguments, direct
+// parameter, receivers and key
+// specifiers, Apple event, error
+// and suspension state as real
+// values in-process.
+// setReceiversSpecifier: splits a
+// host specifier for real: its
+// container specifier becomes the
+// receivers specifier and the
+// passed specifier itself becomes
+// the key specifier; a guest or
+// non-specifier value cannot be
+// split in-process and is held as
+// both, nil clears both. Plain
+// init holds none. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// set: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Save-options and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSSetCommand : NSScriptCommand
+- (id)keySpecifier;
+@end
+
+// NSCloseCommand: subclass of
+// NSScriptCommand with its own
+// saveOptions. Held command
+// description, arguments, direct
+// parameter, receivers specifier,
+// Apple event, error and
+// suspension state as real values
+// in-process. saveOptions derives
+// for real from the held
+// arguments SaveOptions entry
+// (NSSaveOptionsYes 0, No 1, Ask
+// 2; Ask default when absent or
+// guest arguments held opaque).
+// Plain init holds none.
+// executeCommand, execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// closed: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-dictionary arguments,
+// non-integer or out-of-range
+// SaveOptions, non-object setters
+// or non-integer error number
+// raise NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// KeySpecifier, create and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSCloseCommand : NSScriptCommand
+- (NSUInteger)saveOptions;
+@end
+
+// NSCreateCommand: subclass of
+// NSScriptCommand with its own
+// createClassDescription and
+// resolvedKeyDictionary. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process. The two own
+// values derive for real from the
+// held arguments
+// CreateClassDescription and
+// KeyDictionary entries; absent
+// or guest arguments held opaque
+// answer nil and an empty
+// dictionary. Plain init holds
+// none. executeCommand, execute
+// and performDefaultImplementation
+// answer nil and nothing is
+// created: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-dictionary arguments,
+// non-NSScriptClassDescription
+// CreateClassDescription,
+// non-dictionary KeyDictionary,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. KeySpecifier,
+// saveOptions and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSCreateCommand : NSScriptCommand
+- (id)createClassDescription;
+- (NSDictionary *)resolvedKeyDictionary;
+@end
+
+// NSQuitCommand: subclass of
+// NSScriptCommand with its own
+// saveOptions. Held command
+// description, arguments, direct
+// parameter, receivers specifier,
+// Apple event, error and
+// suspension state as real values
+// in-process. saveOptions derives
+// for real from the held
+// arguments SaveOptions entry
+// (NSSaveOptionsYes 0, No 1, Ask
+// 2; Ask default when absent or
+// guest arguments held opaque).
+// Plain init holds none.
+// executeCommand, execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// quit: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-dictionary arguments,
+// non-integer or out-of-range
+// SaveOptions, non-object setters
+// or non-integer error number
+// raise NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// KeySpecifier, create and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSQuitCommand : NSScriptCommand
+- (NSUInteger)saveOptions;
+@end
+
+// NSScriptCommandDescription: suite
+// name, command name and suite
+// dictionary held as real values
+// in-process. Plain init holds none;
+// initWithSuiteName:commandName:
+// dictionary: holds the validated names
+// and dictionary. Command class, Apple
+// event codes, argument and return
+// queries read the held dictionary for
+// real; a guest dictionary is held
+// opaque and queries answer empty,
+// zero, false or nil.
+// createCommandInstance makes a real
+// NSScriptCommand holding this
+// description. No scripting suite is
+// loaded and no Apple Event is sent.
+// Nil, non-string or empty names or
+// argument names, a nil or non-object
+// dictionary or coder, or a non-object
+// zone raises NSInvalidArgumentException
+// with old values staying. Re-init
+// clears all held values. Description
+// selectors do not leak onto other
+// objects and their selectors do not
+// leak onto the description. Equality
+// and hash are by identity; no copy.
+@interface NSScriptCommandDescription : NSObject
+- (id)initWithSuiteName:(NSString *)suiteName
+    commandName:(NSString *)commandName
+    dictionary:(NSDictionary *)dictionary;
+- (NSString *)suiteName;
+- (NSString *)commandName;
+- (NSString *)commandClassName;
+- (unsigned int)appleEventClassCode;
+- (unsigned int)appleEventCode;
+- (NSArray *)argumentNames;
+- (unsigned int)appleEventCodeForArgumentWithName:
+    (NSString *)name;
+- (NSString *)typeForArgumentWithName:(NSString *)name;
+- (BOOL)isOptionalArgumentWithName:(NSString *)name;
+- (NSString *)returnType;
+- (unsigned int)appleEventCodeForReturnType;
+- (NSScriptCommand *)createCommandInstance;
+- (NSScriptCommand *)createCommandInstanceWithZone:
+    (id)zone;
+@end
+
+// NSScriptExecutionContext: top level
+// object, object being tested and range
+// container object held as real values
+// in-process. The shared context is one
+// singleton. Plain init holds none; the
+// setters hold validated values and nil
+// clears. No script is executed and no
+// Apple Event is sent. A nil or
+// non-object coder or a non-object held
+// value raises NSInvalidArgumentException
+// with old values staying. Re-init
+// clears all held values. Context
+// selectors do not leak onto other
+// objects and their selectors do not
+// leak onto the context. Equality and
+// hash are by identity; no copy.
+@interface NSScriptExecutionContext : NSObject
++ (NSScriptExecutionContext *)
+    sharedScriptExecutionContext;
+- (id)topLevelObject;
+- (void)setTopLevelObject:(id)object;
+- (id)objectBeingTested;
+- (void)setObjectBeingTested:(id)object;
+- (id)rangeContainerObject;
+- (void)setRangeContainerObject:(id)object;
+@end
+
+// NSScriptObjectSpecifier: container
+// class description, container
+// specifier, key, descriptor and child
+// held as real values in-process.
+// Plain init holds none;
+// initWithContainerClassDescription:
+// containerSpecifier:key: and
+// initWithContainerSpecifier:key: hold
+// the validated values and link this
+// specifier as the container
+// specifier's child;
+// initWithDescriptor: holds the
+// descriptor opaque. container answers
+// the container specifier;
+// containerIsObjectBeingTested and
+// containerIsRangeContainerObject read
+// the held execution-context values.
+// keyClassDescription and an unheld
+// descriptor answer nil: no scripting
+// suite registry resolves the key and
+// no Apple Event descriptor is
+// synthesized. Evaluation answers nil
+// and holds an evaluation error text
+// (error number stays 0): there is no
+// container object graph to evaluate
+// in-process, no script is executed
+// and no Apple Event is sent. Nil or
+// non-object class description,
+// descriptor, coder or containers, a
+// non-object container, or a nil,
+// non-string or empty key raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all
+// held values. Specifier selectors do
+// not leak onto other objects and
+// their selectors do not leak onto
+// the specifier. Equality and hash
+// are by identity; no copy.
+@interface NSScriptObjectSpecifier : NSObject
+- (id)initWithContainerClassDescription:
+    (id)containerClassDescription
+    containerSpecifier:
+    (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key;
+- (id)initWithContainerSpecifier:
+    (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key;
+- (id)initWithDescriptor:(id)descriptor;
+- (id)containerClassDescription;
+- (NSScriptObjectSpecifier *)container;
+- (NSScriptObjectSpecifier *)child;
+- (NSString *)key;
+- (id)keyClassDescription;
+- (id)descriptor;
+- (BOOL)containerIsObjectBeingTested;
+- (BOOL)containerIsRangeContainerObject;
+- (NSString *)evaluationError;
+- (NSInteger)evaluationErrorNumber;
+- (id)objectsByEvaluatingSpecifier;
+- (id)objectsByEvaluatingWithContainers:
+    (NSArray *)containers;
+- (id)indicesOfObjectsByEvaluatingWithContainer:
+    (id)container count:(NSUInteger *)count;
+@end
+
+// NSScriptSuiteRegistry: loaded suites,
+// registered descriptions and loaded
+// bundles held as real values
+// in-process. Plain init holds none.
+// The shared registry is one singleton;
+// setShared: replaces it with a
+// validated registry. loadSuiteWith:
+// from: parses a host-readable suite
+// dictionary for real (Name,
+// AppleEventCode, Classes and Commands
+// entries with their codes); a guest
+// dictionary is held opaque with no
+// suite name claimed. Reloading a named
+// suite replaces it. loadSuitesFrom:
+// holds the bundle; no scriptSuite
+// resource is read from disk, so it
+// adds no suites by itself. register:
+// folds a host script class or command
+// description into its named suite for
+// real; any other object is held
+// registered with no suite invented.
+// suiteNames, appleEventCodeForSuite:,
+// suiteForAppleEventCode: and
+// bundleForSuite: read held values.
+// classDescriptionsInSuite: and
+// commandDescriptionsInSuite: answer
+// real cached description objects for a
+// known suite and nil for an unknown
+// one; class and command descriptions
+// are also found by Apple event codes.
+// aeteResource: answers nil: no aete
+// resource is synthesized or loaded
+// in-process. No Apple Event is sent.
+// Nil or non-object dictionary, bundle,
+// coder or registered description, a
+// suite dictionary with no non-empty
+// Name, a non-dictionary Classes or
+// Commands section, a nil, non-string
+// or empty suite name, a non-integer
+// Apple event code, or a non-registry
+// shared value raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears all
+// held values. Registry selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the
+// registry. Equality and hash are by
+// identity; no copy.
+@interface NSScriptSuiteRegistry : NSObject
++ (NSScriptSuiteRegistry *)sharedScriptSuiteRegistry;
++ (NSScriptSuiteRegistry *)shared;
++ (void)setShared:(NSScriptSuiteRegistry *)registry;
+- (void)loadSuitesFrom:(NSBundle *)bundle;
+- (void)loadSuiteWith:(NSDictionary *)suiteDictionary
+    from:(NSBundle *)bundle;
+- (void)register:(id)description;
+- (NSArray *)suiteNames;
+- (unsigned int)appleEventCodeForSuite:
+    (NSString *)suiteName;
+- (NSString *)suiteForAppleEventCode:
+    (unsigned int)code;
+- (NSBundle *)bundleForSuite:(NSString *)suiteName;
+- (id)aeteResource:(NSString *)suiteName;
+- (NSArray *)classDescriptionsInSuite:
+    (NSString *)suiteName;
+- (NSArray *)commandDescriptionsInSuite:
+    (NSString *)suiteName;
+- (id)classDescriptionWithAppleEventCode:
+    (unsigned int)code;
+- (id)commandDescriptionWithAppleEventClass:
+    (unsigned int)classCode
+    andAppleEventCode:(unsigned int)code;
+@end
+
+// NSScriptWhoseTest: evaluation count
+// and last result held as real values
+// in-process. Plain init holds no
+// evaluations. The base whose test
+// holds no criteria of its own, so
+// isTrue answers false whether or not
+// the shared execution context holds an
+// object being tested (read for real);
+// each evaluation is counted and its
+// result held. No script is executed
+// and no Apple Event is sent. A nil or
+// non-object coder raises
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Whose-test selectors do not
+// leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSScriptWhoseTest : NSObject
+- (BOOL)isTrue;
+@end
+
+// NSLogicalTest: operator and held
+// subtests as real values in-process.
+// Plain init holds no operator and no
+// subtests, so isTrue is false. And/or/
+// not inits hold validated subtests
+// (host whose tests, or opaque guest
+// addresses never claimed true); isTrue
+// evaluates held host subtests for
+// real, counting each evaluation. No
+// script is executed and no Apple Event
+// is sent. Nil, non-test or non-array
+// values raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Logical-test selectors do not
+// leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSLogicalTest : NSScriptWhoseTest
+- (instancetype)initWithAndTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithAndTestWithTests:
+    (NSArray *)tests;
+- (instancetype)initWithNotTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithNotTestWithTest:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithOrTestWith:
+    (NSScriptWhoseTest *)test;
+- (instancetype)initWithOrTestWithTests:
+    (NSArray *)tests;
+@end
+
+// NSSpecifierTest: held object
+// specifier, comparison operator and
+// test object as real values
+// in-process. Plain init holds no
+// specifier, no operator and no test
+// object. The specifier inits hold a
+// validated NSScriptObjectSpecifier
+// (or an opaque guest address), an
+// operator in 0-7
+// (NSTestComparisonOperation) and any
+// held test object. Specifier
+// evaluation yields no objects in this
+// runtime, so there is no value to
+// compare and isTrue is false, counted
+// each time; no comparison result is
+// invented, no script is executed and
+// no Apple Event is sent. Nil,
+// non-specifier, out-of-range operator
+// or nil test object raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values. Specifier-test selectors do
+// not leak onto other objects and their
+// selectors do not leak onto the test.
+// Equality and hash are by identity; no
+// copy.
+@interface NSSpecifierTest : NSScriptWhoseTest
+- (instancetype)
+    initWithObjectSpecifier:
+        (NSScriptObjectSpecifier *)specifier
+    comparisonOperator:(NSUInteger)op
+    test:(id)test;
+- (instancetype)
+    initWithObjectSpecifier:
+        (NSScriptObjectSpecifier *)specifier
+    comparisonOperator:(NSUInteger)op
+    testObject:(id)testObject;
+@end
+
+// NSIndexSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and integer
+// index as real values in-process.
+// Plain init holds no index (index
+// answers 0, description index: none).
+// The index init holds the validated
+// values, negative index as given, and
+// links as the container specifier's
+// child. No object graph is evaluated,
+// so evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and index. Index selectors do
+// not leak onto the base specifier or
+// other objects and their selectors do
+// not leak onto it. Equality and hash
+// are by identity; no copy. Usable as
+// an NSSpecifierTest specifier.
+@interface NSIndexSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    index:(NSInteger)index;
+- (NSInteger)index;
+@end
+
+// NSNameSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and
+// non-empty name as real values
+// in-process; a guest name is held
+// opaque by address. Plain init holds
+// no name. The name init holds the
+// validated values and links as the
+// container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an error
+// text and error number 0; no Apple
+// Event is built or sent. Nil class
+// description, non-object container,
+// nil, non-string or empty key or
+// name, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and name. Name selectors do
+// not leak onto the base or index
+// specifier or other objects and their
+// selectors do not leak onto it.
+// Equality and hash are by identity;
+// no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSNameSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    name:(NSString *)name;
+- (NSString *)name;
+@end
+
+// NSPropertySpecifier: subclass of
+// NSScriptObjectSpecifier with no
+// extra selectors of its own; the
+// held key is the property. Container
+// class description, container
+// specifier and non-empty property
+// key held as real values in-process;
+// a guest key is held opaque by
+// address. Plain init holds no
+// property. The container init holds
+// the validated values and links as
+// the container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and property. Index, name
+// and other objects' selectors do not
+// leak onto it. Equality and hash are
+// by identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSPropertySpecifier
+    : NSScriptObjectSpecifier
+@end
+
+// NSRangeSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and start
+// and end specifiers as real values
+// in-process; guest specifiers held
+// opaque by address. Plain init holds
+// no start or end. Both range init
+// forms hold the validated values and
+// link as the container specifier's
+// child. No object graph is
+// evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, nil or
+// non-object start or end, or nil
+// coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and start and end. Range
+// selectors do not leak onto the base,
+// index, name or property specifier or
+// other objects and their selectors do
+// not leak onto it. Equality and hash
+// are by identity; no copy. Usable as
+// an NSSpecifierTest specifier.
+@interface NSRangeSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    start:(NSScriptObjectSpecifier *)start
+    end:(NSScriptObjectSpecifier *)end;
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    startSpecifier:
+        (NSScriptObjectSpecifier *)startSpecifier
+    endSpecifier:
+        (NSScriptObjectSpecifier *)endSpecifier;
+- (NSScriptObjectSpecifier *)startSpecifier;
+- (NSScriptObjectSpecifier *)endSpecifier;
+@end
+
+// NSUniqueIDSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and unique
+// ID as real values in-process; a
+// guest unique ID is held opaque by
+// address. Plain init holds no unique
+// ID. The unique ID init holds the
+// validated values and links as the
+// container specifier's child. No
+// object graph is evaluated, so
+// evaluation answers nil with an
+// error text and error number 0; no
+// Apple Event is built or sent. Nil
+// class description, non-object
+// container, nil, non-string or empty
+// key, nil or non-object unique ID,
+// or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and unique ID. The uniqueID
+// selector does not leak onto the
+// base, index, name, property or
+// range specifier or other objects
+// and their selectors do not leak
+// onto it. Equality and hash are by
+// identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSUniqueIDSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    uniqueID:(id)uniqueID;
+- (id)uniqueID;
+@end
+
+// NSRelativeSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key, relative
+// position and base specifier as real
+// values in-process; a guest base
+// specifier is held opaque by
+// address. Plain init holds no
+// relative position or base. The
+// relative init holds the validated
+// values and links as the container
+// specifier's child. No object graph
+// is evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key,
+// non-integer relative position, nil
+// or non-object base specifier, or
+// nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values, relative position and base.
+// Relative selectors do not leak onto
+// the base, index, name, property,
+// range or unique ID specifier or
+// other objects and their selectors
+// do not leak onto it. Equality and
+// hash are by identity; no copy.
+// Usable as an NSSpecifierTest
+// specifier.
+@interface NSRelativeSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    relativePosition:(NSInteger)relativePosition
+    baseSpecifier:
+        (NSScriptObjectSpecifier *)baseSpecifier;
+- (NSInteger)relativePosition;
+- (NSScriptObjectSpecifier *)baseSpecifier;
+@end
+
+// NSWhoseSpecifier: subclass of
+// NSScriptObjectSpecifier holding the
+// container class description,
+// container specifier, key and whose
+// test as real values in-process; a
+// guest test is held opaque by
+// address. Plain init holds no test
+// and zero start and end subelement
+// identifier and index. The whose
+// init holds the validated values
+// and links as the container
+// specifier's child. No object graph
+// is evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, nil,
+// non-object or non-whose-test test,
+// or nil coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values, test and subelement values.
+// Whose selectors do not leak onto
+// the base, index, name, property,
+// range, unique ID or relative
+// specifier or other objects and
+// their selectors do not leak onto
+// it. Equality and hash are by
+// identity; no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSWhoseSpecifier
+    : NSScriptObjectSpecifier
+- (instancetype)
+    initWithContainerClassDescription:
+        (id)containerClassDescription
+    containerSpecifier:
+        (NSScriptObjectSpecifier *)containerSpecifier
+    key:(NSString *)key
+    test:(NSScriptWhoseTest *)test;
+- (NSScriptWhoseTest *)test;
+- (NSInteger)startSubelementIdentifier;
+- (NSInteger)startSubelementIndex;
+- (NSInteger)endSubelementIdentifier;
+- (NSInteger)endSubelementIndex;
+@end
+
+// NSMiddleSpecifier: subclass of
+// NSScriptObjectSpecifier with no
+// extra selectors of its own; the
+// held key names the middle element
+// collection. Container class
+// description, container specifier
+// and non-empty key held as real
+// values in-process; a guest key is
+// held opaque by address. Plain init
+// holds no key. The container init
+// holds the validated values and
+// links as the container specifier's
+// child. No object graph is
+// evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, or nil
+// coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and key. Index, name,
+// property, range, unique ID,
+// relative, whose and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by identity;
+// no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSMiddleSpecifier
+    : NSScriptObjectSpecifier
+@end
+
+// NSRandomSpecifier: subclass of
+// NSScriptObjectSpecifier with no
+// extra selectors of its own; the
+// held key names the random element
+// collection. Container class
+// description, container specifier
+// and non-empty key held as real
+// values in-process; a guest key is
+// held opaque by address. Plain init
+// holds no key. The container init
+// holds the validated values and
+// links as the container specifier's
+// child. No object graph is
+// evaluated, so evaluation answers
+// nil with an error text and error
+// number 0; no Apple Event is built
+// or sent. Nil class description,
+// non-object container, nil,
+// non-string or empty key, or nil
+// coder raise
+// NSInvalidArgumentException with old
+// values staying. Re-init clears held
+// values and key. Index, name,
+// property, range, unique ID,
+// relative, whose and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by identity;
+// no copy. Usable as an
+// NSSpecifierTest specifier.
+@interface NSRandomSpecifier
+    : NSScriptObjectSpecifier
+@end
+
+// NSPositionalSpecifier: NSObject
+// subclass, not an
+// NSScriptObjectSpecifier. Held
+// insertion position
+// (NSInsertionPosition 0 beginning,
+// 1 end, 2 before, 3 after,
+// 4 replace), held object specifier
+// and held insertion class
+// description as real values
+// in-process; a guest specifier or
+// class description is held opaque
+// by address. Plain init holds
+// position 0 and no specifier.
+// insertionReplaces is position
+// replace; insertionContainer and
+// insertionKey derive from the held
+// host specifier's container and
+// key; insertionIndex is 0 at the
+// beginning, the held index before
+// or replacing, index plus one
+// after, NSNotFound at the end or
+// when no index is known. evaluate
+// answers nil: no object graph is
+// evaluated and no Apple Event is
+// built or sent. Position outside
+// 0-4, nil, non-object or
+// non-specifier object specifier,
+// nil, non-object or
+// non-description insertion class
+// description, or nil coder raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Script
+// object specifier and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+typedef NSUInteger NSInsertionPosition;
+enum {
+    NSPositionBeginning = 0,
+    NSPositionEnd = 1,
+    NSPositionBefore = 2,
+    NSPositionAfter = 3,
+    NSPositionReplace = 4,
+};
+@interface NSPositionalSpecifier : NSObject
+- (instancetype)
+    initWithPosition:
+        (NSInsertionPosition)position
+    objectSpecifier:
+        (NSScriptObjectSpecifier *)specifier;
+- (NSInsertionPosition)position;
+- (NSScriptObjectSpecifier *)objectSpecifier;
+- (id)insertionContainer;
+- (NSString *)insertionKey;
+- (NSInteger)insertionIndex;
+- (BOOL)insertionReplaces;
+- (void)setInsertionClassDescription:
+    (id)classDescription;
+- (id)evaluate;
+@end
+
 // NSSocketPort: protocol family, socket
 // type, protocol, socket descriptor and
 // address bytes held as real values
