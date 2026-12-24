@@ -4060,4 +4060,61 @@ enum {
 - (NSString *)description;
 @end
 
+// Gate widening 190+191:
+// acceleration. Real values held
+// in the guest objects; no sensor
+// is read and no motion event is
+// faked or delivered.
+typedef double UIAccelerationValue;
+
+@class UIAccelerometer;
+@class UIAcceleration;
+
+@protocol UIAccelerometerDelegate <NSObject>
+@optional
+- (void)accelerometer:(UIAccelerometer *)accelerometer
+        didAccelerate:(UIAcceleration *)acceleration;
+@end
+
+@interface UIAcceleration : NSObject {
+@public
+    NSTimeInterval _timestamp;
+    UIAccelerationValue _x;
+    UIAccelerationValue _y;
+    UIAccelerationValue _z;
+}
+- (id)init;
+// Internal construction path a
+// real sensor delivery would
+// use; public properties below
+// stay read-only.
+- (id)initWithTimestamp:(NSTimeInterval)timestamp
+                      x:(UIAccelerationValue)x
+                      y:(UIAccelerationValue)y
+                      z:(UIAccelerationValue)z;
+- (id)initWithCoder:(id)coder;
+- (NSTimeInterval)timestamp;
+- (UIAccelerationValue)x;
+- (UIAccelerationValue)y;
+- (UIAccelerationValue)z;
+- (NSString *)description;
+@end
+
+@interface UIAccelerometer : NSObject {
+@public
+    id _delegate;
+    NSTimeInterval _updateInterval;
+}
++ (UIAccelerometer *)sharedAccelerometer;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+// Weak-held: the delegate is
+// stored, never retained.
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSTimeInterval)updateInterval;
+- (void)setUpdateInterval:(NSTimeInterval)interval;
+- (NSString *)description;
+@end
+
 #endif

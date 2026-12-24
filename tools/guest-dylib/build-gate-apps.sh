@@ -530,3 +530,5 @@ build_one purgeabledata GatePurgeableDataApp com.example.gate.purgeabledata
 build_one xpclistenerendpoint GateXPCListenerEndpointApp com.example.gate.xpclistenerendpoint
 build_one cubictimingparameters GateCubicTimingApp com.example.gate.cubictimingparameters
 build_one springtimingparameters GateSpringTimingApp com.example.gate.springtimingparameters
+build_one acceleration GateAccelerationApp com.example.gate.acceleration
+build_one accelerometer GateAccelerometerApp com.example.gate.accelerometer

@@ -15167,3 +15167,106 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+
+// --- Acceleration (gate widening 190+191) --------------------
+// Real values held; no sensor is
+// read and no motion event is
+// faked or delivered.
+
+@implementation UIAcceleration
+
+- (id)init {
+    return [self initWithTimestamp:0 x:0 y:0 z:0];
+}
+
+- (id)initWithTimestamp:(NSTimeInterval)timestamp
+                      x:(UIAccelerationValue)x
+                      y:(UIAccelerationValue)y
+                      z:(UIAccelerationValue)z {
+    self = [super init];
+    if (self) {
+        _timestamp = timestamp;
+        _x = x;
+        _y = y;
+        _z = z;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSTimeInterval)timestamp {
+    return _timestamp;
+}
+
+- (UIAccelerationValue)x {
+    return _x;
+}
+
+- (UIAccelerationValue)y {
+    return _y;
+}
+
+- (UIAccelerationValue)z {
+    return _z;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAcceleration: timestamp=%g x=%g y=%g z=%g>",
+        _timestamp, _x, _y, _z];
+}
+
+@end
+
+@implementation UIAccelerometer
+
++ (UIAccelerometer *)sharedAccelerometer {
+    static UIAccelerometer *shared = nil;
+    if (!shared) {
+        shared = [[UIAccelerometer alloc] init];
+    }
+    return shared;
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _updateInterval = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)delegate {
+    return _delegate;
+}
+
+- (void)setDelegate:(id)delegate {
+    // Weak-held: stored only,
+    // never retained.
+    _delegate = delegate;
+}
+
+- (NSTimeInterval)updateInterval {
+    return _updateInterval;
+}
+
+- (void)setUpdateInterval:(NSTimeInterval)interval {
+    _updateInterval = interval;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccelerometer: updateInterval=%g delegate=%p>",
+        _updateInterval, _delegate];
+}
+
+@end
