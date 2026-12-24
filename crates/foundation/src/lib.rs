@@ -22377,6 +22377,320 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn calendar_date_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSCalendarDate";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let utc_name = rt.nsstring("UTC");
+        let utc = rt
+            .send_class_message(
+                "NSTimeZone",
+                "timeZoneWithName:",
+                &[ov(utc_name)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let d = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithYear:month:day:hour:minute:second:timeZone:",
+            d,
+            &[iv(2026), iv(12), iv(24), iv(10),
+              iv(30), iv(15), ov(utc)],
+        )
+        .unwrap();
+        for (sel, want) in [
+            ("yearOfCommonEra", 2026),
+            ("monthOfYear", 12),
+            ("dayOfMonth", 24),
+            ("dayOfWeek", 4),
+            ("dayOfYear", 358),
+            ("dayOfCommonEra", 739974),
+            ("hourOfDay", 10),
+            ("minuteOfHour", 30),
+            ("secondOfMinute", 15),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, d, &[])
+                    .unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        // 2026-12-24 10:30:15 UTC.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "timeIntervalSince1970",
+                d,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Double(1798108215.0)
+        );
+        let text = rt
+            .send_message(cls, "description", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(text).unwrap(),
+            "2026-12-24 10:30:15 +0000"
+        );
+        let format = rt.nsstring("%A %B %e %Y %I:%M %p %Z");
+        let text = rt
+            .send_message(
+                cls,
+                "descriptionWithCalendarFormat:",
+                d,
+                &[ov(format)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(text).unwrap(),
+            "Thursday December 24 2026 10:30 AM UTC"
+        );
+        // Held format and zone.
+        let slash_format = rt.nsstring("%Y/%m/%d");
+        rt.send_message(
+            cls,
+            "setCalendarFormat:",
+            d,
+            &[ov(slash_format)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "calendarFormat", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "%Y/%m/%d"
+        );
+        let zone = rt
+            .send_message(cls, "timeZone", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let name = rt
+            .send_message("NSTimeZone", "name", zone, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "UTC");
+        // Adding: month-end clamp and
+        // plain calendar arithmetic.
+        let jan31 = rt
+            .send_class_message(
+                cls,
+                "dateWithYear:month:day:hour:minute:second:timeZone:",
+                &[iv(2027), iv(1), iv(31), iv(0),
+                  iv(0), iv(0), ov(utc)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let feb = rt
+            .send_message(
+                cls,
+                "dateByAddingYears:months:days:hours:minutes:seconds:",
+                jan31,
+                &[iv(0), iv(1), iv(0), iv(0),
+                  iv(0), iv(0)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "monthOfYear", feb, &[])
+                .unwrap(),
+            iv(2)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dayOfMonth", feb, &[])
+                .unwrap(),
+            iv(28)
+        );
+        let later = rt
+            .send_message(
+                cls,
+                "dateByAddingYears:months:days:hours:minutes:seconds:",
+                d,
+                &[iv(1), iv(2), iv(3), iv(4),
+                  iv(5), iv(6)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.calendar_date_diff(later, d),
+            Some([1, 2, 3, 4, 5, 6])
+        );
+        assert_eq!(
+            rt.calendar_date_diff(d, later),
+            Some([-1, -2, -3, -4, -5, -6])
+        );
+        // Parsing round trip and
+        // failing parse nil.
+        let parsed_text =
+            rt.nsstring("2026-12-24 10:30:15 +0000");
+        let parsed_format =
+            rt.nsstring("%Y-%m-%d %H:%M:%S %z");
+        let parsed = rt
+            .send_class_message(
+                cls,
+                "dateWithString:calendarFormat:",
+                &[ov(parsed_text), ov(parsed_format)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", d,
+                &[ov(parsed)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", d, &[])
+                .unwrap(),
+            rt.send_message(cls, "hash", parsed, &[])
+                .unwrap()
+        );
+        assert_eq!(
+            {
+                let junk = rt.nsstring("not a date");
+                let junk_format = rt.nsstring("%Y-%m-%d");
+                rt.send_class_message(
+                    cls,
+                    "dateWithString:calendarFormat:",
+                    &[ov(junk), ov(junk_format)],
+                )
+            }
+            .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            {
+                let junk = rt.nsstring("junk");
+                let junk_format = rt.nsstring("%Y");
+                rt.send_message(
+                    cls,
+                    "initWithString:calendarFormat:",
+                    d,
+                    &[ov(junk), ov(junk_format)],
+                )
+            }
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Old values stay after the
+        // failing init.
+        assert_eq!(
+            rt.send_message(cls, "yearOfCommonEra", d,
+                &[]).unwrap(),
+            iv(2026)
+        );
+        // Guest format and zone held
+        // opaque by address.
+        rt.send_message(
+            cls,
+            "setCalendarFormat:",
+            d,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "calendarFormat", d,
+                &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234)
+        );
+        rt.send_message(
+            cls,
+            "setTimeZone:",
+            d,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "timeZone", d, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> =
+            vec![
+                (
+                    "initWithYear:month:day:hour:minute:second:timeZone:",
+                    vec![iv(2026), iv(13), iv(1),
+                         iv(0), iv(0), iv(0), ov(utc)],
+                ),
+                (
+                    "initWithYear:month:day:hour:minute:second:timeZone:",
+                    vec![iv(2026), iv(1), iv(1),
+                         iv(0), iv(0), iv(0),
+                         ov(rt.nsstring("UTC"))],
+                ),
+                (
+                    "initWithString:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "setCalendarFormat:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "setTimeZone:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "descriptionWithCalendarFormat:",
+                    vec![iv(3)],
+                ),
+                (
+                    "initWithCoder:",
+                    vec![FoundationValue::Null],
+                ),
+            ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, d, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "yearOfCommonEra", d,
+                &[]).unwrap(),
+            iv(2026)
+        );
+        // Plain init is now; re-init
+        // clears the held format.
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        let back = rt
+            .send_message(cls, "calendarFormat", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "%Y-%m-%d %H:%M:%S %z"
+        );
+        for sel in ["source", "inputItems",
+                    "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, d, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn random_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSRandomSpecifier";
