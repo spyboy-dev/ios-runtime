@@ -9575,7 +9575,7 @@ fn txt_record_store(
         return 0;
     }
     let new_cap = (data.len().max(256)).min(u16::MAX as usize);
-    let new_buf = core.data_alloc(new_cap as u64, 8);
+    let new_buf = core.data_alloc(new_cap, 8);
     if new_buf == 0 {
         return TXT_ERR_NO_MEMORY;
     }
@@ -52534,6 +52534,319 @@ mod tests {
         }
         call(&mut core, libsys_fn::SRANDOM, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(next(&mut core), 1_804_289_383);
+    }
+
+    #[test]
+    fn txt_record_family_guest_round_trip() {
+        // All ten had no alias at all (registry
+        // symbols only).
+        for (symbol, index) in [
+            ("_TXTRecordCreate", libsys_fn::TXT_RECORD_CREATE),
+            (
+                "_TXTRecordDeallocate",
+                libsys_fn::TXT_RECORD_DEALLOCATE,
+            ),
+            ("_TXTRecordSetValue", libsys_fn::TXT_RECORD_SET_VALUE),
+            (
+                "_TXTRecordRemoveValue",
+                libsys_fn::TXT_RECORD_REMOVE_VALUE,
+            ),
+            (
+                "_TXTRecordGetLength",
+                libsys_fn::TXT_RECORD_GET_LENGTH,
+            ),
+            (
+                "_TXTRecordGetBytesPtr",
+                libsys_fn::TXT_RECORD_GET_BYTES_PTR,
+            ),
+            (
+                "_TXTRecordContainsKey",
+                libsys_fn::TXT_RECORD_CONTAINS_KEY,
+            ),
+            (
+                "_TXTRecordGetValuePtr",
+                libsys_fn::TXT_RECORD_GET_VALUE_PTR,
+            ),
+            ("_TXTRecordGetCount", libsys_fn::TXT_RECORD_GET_COUNT),
+            (
+                "_TXTRecordGetItemAtIndex",
+                libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX,
+            ),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 8);
+            core.write_bytes(addr, text.as_bytes()).unwrap();
+            addr
+        };
+        // Caller buffer too small for everything:
+        // growth moves to owned storage.
+        let rec = core.data_alloc(16, 8);
+        let small = core.data_alloc(8, 8);
+        call(
+            &mut core,
+            libsys_fn::TXT_RECORD_CREATE,
+            [rec, 8, small, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::TXT_RECORD_GET_LENGTH, [rec, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::TXT_RECORD_GET_BYTES_PTR, [rec, 0, 0, 0, 0, 0, 0, 0, 0]) as u64,
+            small
+        );
+        let set = |core: &mut BridgeCore, key: u64, vlen: u64, val: u64| {
+            call(
+                core,
+                libsys_fn::TXT_RECORD_SET_VALUE,
+                [rec, key, vlen, val, 0, 0, 0, 0, 0],
+            )
+        };
+        let name = cstr(&mut core, "name");
+        let printer = cstr(&mut core, "printer");
+        assert_eq!(set(&mut core, name, 7, printer), 0);
+        // Bare key (NULL value) and empty value.
+        let flag = cstr(&mut core, "flag");
+        assert_eq!(set(&mut core, flag, 0, 0), 0);
+        let empty = cstr(&mut core, "empty");
+        let blank = cstr(&mut core, "");
+        assert_eq!(set(&mut core, empty, 0, blank), 0);
+        // Wire: 12"name=printer" 4"flag" 6"empty="
+        let len = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_LENGTH,
+            [rec, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(len, 13 + 5 + 7);
+        let bytes_ptr = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_BYTES_PTR,
+            [rec, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(bytes_ptr, small, "grew past caller buffer");
+        let wire = core.read_bytes(bytes_ptr, len as usize).unwrap();
+        assert_eq!(
+            wire,
+            b"\x0cname=printer\x04flag\x06empty=".to_vec()
+        );
+        // Parsing side over the same bytes,
+        // keys case-insensitive.
+        let upper = cstr(&mut core, "NAME");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_CONTAINS_KEY,
+                [len as u64, bytes_ptr, upper, 0, 0, 0, 0, 0, 0]
+            ),
+            1
+        );
+        let absent = cstr(&mut core, "absent");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_CONTAINS_KEY,
+                [len as u64, bytes_ptr, absent, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_COUNT,
+                [len as u64, bytes_ptr, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            3
+        );
+        let vlen_out = core.data_alloc(8, 8);
+        let val_ptr = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_VALUE_PTR,
+            [len as u64, bytes_ptr, name, vlen_out, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(
+            core.read_bytes(val_ptr, 7).unwrap(),
+            b"printer".to_vec()
+        );
+        assert_eq!(core.read_bytes(vlen_out, 1).unwrap(), vec![7]);
+        // Bare key: contains, but value ptr NULL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_VALUE_PTR,
+                [len as u64, bytes_ptr, flag, vlen_out, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        // Empty value: non-NULL ptr, length 0.
+        let empty_ptr = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_VALUE_PTR,
+            [len as u64, bytes_ptr, empty, vlen_out, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(empty_ptr, 0);
+        assert_eq!(core.read_bytes(vlen_out, 1).unwrap(), vec![0]);
+        // Item iteration.
+        let key_buf = core.data_alloc(32, 8);
+        let val_out = core.data_alloc(8, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX,
+                [
+                    len as u64, bytes_ptr, 1, 32, key_buf, vlen_out,
+                    val_out, 0, 0
+                ]
+            ),
+            0
+        );
+        assert_eq!(core.read_cstr(key_buf).unwrap(), "flag");
+        assert_eq!(core.read_bytes(vlen_out, 1).unwrap(), vec![0]);
+        assert_eq!(
+            u64::from_le_bytes(
+                core.read_bytes(val_out, 8).unwrap().try_into().unwrap()
+            ),
+            0
+        );
+        // Index past end Invalid, tiny key
+        // buffer NoMemory.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX,
+                [
+                    len as u64, bytes_ptr, 3, 32, key_buf, vlen_out,
+                    val_out, 0, 0
+                ]
+            ),
+            -65549
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_ITEM_AT_INDEX,
+                [
+                    len as u64, bytes_ptr, 0, 4, key_buf, vlen_out,
+                    val_out, 0, 0
+                ]
+            ),
+            -65539
+        );
+        // Replace moves value, count stays.
+        let scanner = cstr(&mut core, "scanner");
+        assert_eq!(set(&mut core, name, 7, scanner), 0);
+        let len2 = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_LENGTH,
+            [rec, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let bytes2 = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_BYTES_PTR,
+            [rec, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_COUNT,
+                [len2 as u64, bytes2, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            3
+        );
+        let val_ptr = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_VALUE_PTR,
+            [len2 as u64, bytes2, name, vlen_out, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(
+            core.read_bytes(val_ptr, 7).unwrap(),
+            b"scanner".to_vec()
+        );
+        // Illegal key and absent removal.
+        let bad = cstr(&mut core, "a=b");
+        assert_eq!(set(&mut core, bad, 0, 0), -65549);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_REMOVE_VALUE,
+                [rec, absent, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -65556
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_REMOVE_VALUE,
+                [rec, flag, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let len3 = call(
+            &mut core,
+            libsys_fn::TXT_RECORD_GET_LENGTH,
+            [rec, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(len3, len2 - 5);
+        // NULL-buffer create allocates; deallocate
+        // zeroes the ref.
+        let rec2 = core.data_alloc(16, 8);
+        call(
+            &mut core,
+            libsys_fn::TXT_RECORD_CREATE,
+            [rec2, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_BYTES_PTR,
+                [rec2, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        call(
+            &mut core,
+            libsys_fn::TXT_RECORD_DEALLOCATE,
+            [rec2, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_LENGTH,
+                [rec2, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::TXT_RECORD_GET_BYTES_PTR,
+                [rec2, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
     }
 
 }
