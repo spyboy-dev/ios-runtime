@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.243.0 (2026-12-24)
+
+SwiftUI Increment label, second half: the v0.242.0 post-touch present window never produced a present. Link-only pacer polls waited for the next grid tick after the poll instant, which is always in the future and recomputed further out at every vsync poll, so present_if_due never fired without a pending commit and the guest got no run loop turns after the touch frame (tester 51490002104: hosting layouts only at taps, none in the 3 s after; Count 0->1->2->3 with the label view removed at the first post-tap layout and never reinserted). Link-only polls now fire once per grid tick at the first poll at or after the tick, in both pacer modes, with a vsync-offset poll regression test. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.242.0 (2026-12-24)
 
 Audio thread crash fix: stopVolumeSync nulls the AudioManager while the writer thread is mid-iteration, and maxStep/applyStep re-read the field, so the v0.241.0 utility tester died with an NPE at AudioOutput.maxStep from writeLoop. Both now take the caller's snapshot and the field is volatile. SwiftUI Increment label: the presenter went Idle after the touch frame (no pending commit, no active display link), freezing the Button press-opacity animation mid-state with the label dropped from the display list; presents now continue on the grid for one second after a touch so the guest run loop turns the animation to completion. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
