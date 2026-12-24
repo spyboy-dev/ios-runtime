@@ -4217,6 +4217,777 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSScriptClassDescription", &[
+            ("init", "@@:"),
+            ("initWithFor:", "@@:@"),
+            ("initWithSuiteName:className:dictionary:", "@@:@@@"),
+            ("suiteName", "@@:"),
+            ("className", "@@:"),
+            ("implementationClassName", "@@:"),
+            ("appleEventCode", "I@:"),
+            ("matchesAppleEventCode:", "c@:I"),
+            ("keyWithAppleEventCode:", "@@:I"),
+            ("appleEventCodeForKey:", "I@:@"),
+            ("defaultSubcontainerAttributeKey", "@@:"),
+            ("attributeKeys", "@@:"),
+            ("toOneRelationshipKeys", "@@:"),
+            ("toManyRelationshipKeys", "@@:"),
+            ("inverseForRelationshipKey:", "@@:@"),
+            ("forKey:", "@@:@"),
+            ("hasPropertyForKey:", "c@:@"),
+            ("hasReadablePropertyForKey:", "c@:@"),
+            ("hasWritablePropertyForKey:", "c@:@"),
+            ("isReadOnlyKey:", "c@:@"),
+            ("hasOrderedToManyRelationshipForKey:", "c@:@"),
+            ("isLocationRequiredToCreateForKey:", "c@:@"),
+            ("typeForKey:", "@@:@"),
+            ("supportsCommand:", "c@:@"),
+            ("selectorForCommand:", ":@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptCoercionHandler", &[
+            ("sharedCoercionHandler", "@@:"),
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("registerCoercer:selector:toConvertFromClass:toClass:", "v@:@:# #"),
+            ("registerCoercer:selector:toConvertFrom:to:", "v@:@:# #"),
+            ("coerceValue:toClass:", "@@:@#"),
+            ("coerceValue:to:", "@@:@#"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptCommand", &[
+            ("currentCommand", "@@:"),
+            ("current", "@@:"),
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSCountCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSExistsCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSGetCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSCloneCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSDeleteCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMoveCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSetCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSCloseCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("saveOptions", "Q@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSCreateCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("createClassDescription", "@@:"),
+            ("resolvedKeyDictionary", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSQuitCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("saveOptions", "Q@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptCommandDescription", &[
+            ("init", "@@:"),
+            ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
+            ("initWithCoder:", "@@:@"),
+            ("suiteName", "@@:"),
+            ("commandName", "@@:"),
+            ("commandClassName", "@@:"),
+            ("appleEventClassCode", "I@:"),
+            ("appleEventCode", "I@:"),
+            ("argumentNames", "@@:"),
+            ("appleEventCodeForArgumentWithName:", "I@:@"),
+            ("typeForArgumentWithName:", "@@:@"),
+            ("isOptionalArgumentWithName:", "c@:@"),
+            ("returnType", "@@:"),
+            ("appleEventCodeForReturnType", "I@:"),
+            ("createCommandInstance", "@@:"),
+            ("createCommandInstanceWith:", "@@:@"),
+            ("createCommandInstanceWithZone:", "@@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptExecutionContext", &[
+            ("sharedScriptExecutionContext", "@@:"),
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("topLevelObject", "@@:"),
+            ("setTopLevelObject:", "v@:@"),
+            ("objectBeingTested", "@@:"),
+            ("setObjectBeingTested:", "v@:@"),
+            ("rangeContainerObject", "@@:"),
+            ("setRangeContainerObject:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptObjectSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptSuiteRegistry", &[
+            ("sharedScriptSuiteRegistry", "@@:"),
+            ("shared", "@@:"),
+            ("setShared:", "v@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("loadSuitesFrom:", "v@:@"),
+            ("loadSuiteWith:from:", "v@:@@"),
+            ("register:", "v@:@"),
+            ("suiteNames", "@@:"),
+            ("appleEventCodeForSuite:", "I@:@"),
+            ("suiteForAppleEventCode:", "@@:I"),
+            ("bundleForSuite:", "@@:@"),
+            ("aeteResource:", "@@:@"),
+            ("classDescriptionsInSuite:", "@@:@"),
+            ("commandDescriptionsInSuite:", "@@:@"),
+            ("classDescriptionWithAppleEventCode:", "@@:I"),
+            ("commandDescriptionWithAppleEventClass:andAppleEventCode:", "@@:II"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSScriptWhoseTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSLogicalTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAndTestWith:", "@@:@"),
+            ("initWithAndTestWithTests:", "@@:@"),
+            ("initWithNotTestWith:", "@@:@"),
+            ("initWithNotTestWithTest:", "@@:@"),
+            ("initWithOrTestWith:", "@@:@"),
+            ("initWithOrTestWithTests:", "@@:@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSpecifierTest", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithObjectSpecifier:comparisonOperator:test:", "@@:@Q@"),
+            ("initWithObjectSpecifier:comparisonOperator:testObject:", "@@:@Q@"),
+            ("isTrue", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSIndexSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:index:", "@@:@@@q"),
+            ("index", "q@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSNameSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:name:", "@@:@@@"),
+            ("name", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPropertySpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSRangeSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:start:end:", "@@:@@@@@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:", "@@:@@@@@"),
+            ("startSpecifier", "@@:"),
+            ("endSpecifier", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUniqueIDSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:uniqueID:", "@@:@@@@"),
+            ("uniqueID", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSRelativeSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:", "@@:@@@q@"),
+            ("relativePosition", "q@:"),
+            ("baseSpecifier", "@@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSWhoseSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:test:", "@@:@@@@"),
+            ("test", "@@:"),
+            ("startSubelementIdentifier", "q@:"),
+            ("startSubelementIndex", "q@:"),
+            ("endSubelementIdentifier", "q@:"),
+            ("endSubelementIndex", "q@:"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMiddleSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSRandomSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
+            ("initWithContainerSpecifier:key:", "@@:@@"),
+            ("initWithDescriptor:", "@@:@"),
+            ("containerClassDescription", "@@:"),
+            ("container", "@@:"),
+            ("child", "@@:"),
+            ("key", "@@:"),
+            ("keyClassDescription", "@@:"),
+            ("descriptor", "@@:"),
+            ("containerIsObjectBeingTested", "c@:"),
+            ("containerIsRangeContainerObject", "c@:"),
+            ("evaluationError", "@@:"),
+            ("evaluationErrorNumber", "q@:"),
+            ("objectsByEvaluatingSpecifier", "@@:"),
+            ("objectsByEvaluatingWithContainers:", "@@:@"),
+            ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPositionalSpecifier", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPosition:objectSpecifier:", "@@:Q@"),
+            ("position", "Q@:"),
+            ("objectSpecifier", "@@:"),
+            ("insertionContainer", "@@:"),
+            ("insertionKey", "@@:"),
+            ("insertionIndex", "q@:"),
+            ("insertionReplaces", "c@:"),
+            ("setInsertionClassDescription:", "v@:@"),
+            ("evaluate", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSFileAccessIntent", &[
             ("readingIntentWithURL:", "@@:@"),
             ("readingIntentWithURL:options:", "@@:@ Q"),
@@ -22595,6 +23366,756 @@ impl FoundationRuntime {
                     registered_for_addr: 0,
                 }
             }
+            "NSScriptClassDescription" => {
+                FoundationObject::ScriptClassDescription {
+                    suite_name: None,
+                    class_name: None,
+                    described: None,
+                    described_addr: 0,
+                    dictionary: None,
+                    dictionary_addr: 0,
+                }
+            }
+            "NSScriptCoercionHandler" => {
+                FoundationObject::ScriptCoercionHandler {
+                    coercers: Vec::new(),
+                }
+            }
+            "NSScriptCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 0,
+                }
+            }
+            "NSCountCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 1,
+                }
+            }
+            "NSExistsCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 2,
+                }
+            }
+            "NSGetCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 3,
+                }
+            }
+            "NSCloneCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 4,
+                }
+            }
+            "NSDeleteCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 5,
+                }
+            }
+            "NSMoveCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 6,
+                }
+            }
+            "NSSetCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 7,
+                }
+            }
+            "NSCloseCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 8,
+                }
+            }
+            "NSCreateCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 9,
+                }
+            }
+            "NSQuitCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 10,
+                }
+            }
+            "NSScriptCommandDescription" => {
+                FoundationObject::ScriptCommandDescription {
+                    suite_name: None,
+                    command_name: None,
+                    dictionary: None,
+                    dictionary_addr: 0,
+                }
+            }
+            "NSScriptExecutionContext" => {
+                FoundationObject::ScriptExecutionContext {
+                    top_level_object: None,
+                    top_level_object_addr: 0,
+                    object_being_tested: None,
+                    object_being_tested_addr: 0,
+                    range_container_object: None,
+                    range_container_object_addr: 0,
+                }
+            }
+            "NSScriptObjectSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 0,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSIndexSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 1,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSNameSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 2,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSPropertySpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 3,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+"NSRangeSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 4,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSUniqueIDSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 5,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSRelativeSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 6,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSWhoseSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 7,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSMiddleSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 8,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSRandomSpecifier" => {
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description: None,
+                    container_class_description_addr: 0,
+                    container_specifier: None,
+                    container_specifier_addr: 0,
+                    key: None,
+                    key_addr: 0,
+                    key_text: None,
+                    descriptor: None,
+                    descriptor_addr: 0,
+                    child: None,
+                    child_addr: 0,
+                    evaluation_error: None,
+                    evaluation_error_number: 0,
+                    specifier_kind: 9,
+                    index_value: 0,
+                    has_index: false,
+                    specifier_name: None,
+                    specifier_name_addr: 0,
+                    specifier_name_text: None,
+                    range_start: None,
+                    range_start_addr: 0,
+                    range_end: None,
+                    range_end_addr: 0,
+                    unique_id: None,
+                    unique_id_addr: 0,
+                    relative_position: 0,
+                    has_relative_position: false,
+                    base_specifier: None,
+                    base_specifier_addr: 0,
+                    whose_test: None,
+                    whose_test_addr: 0,
+                    start_subelement_identifier: 0,
+                    start_subelement_index: 0,
+                    end_subelement_identifier: 0,
+                    end_subelement_index: 0,
+                }
+            }
+            "NSPositionalSpecifier" => {
+                FoundationObject::PositionalSpecifier {
+                    position: 0,
+                    object_specifier: None,
+                    object_specifier_addr: 0,
+                    insertion_class_description: None,
+                    insertion_class_description_addr: 0,
+                }
+            }
+            "NSScriptSuiteRegistry" => {
+                FoundationObject::ScriptSuiteRegistry {
+                    suites: Vec::new(),
+                    registered: Vec::new(),
+                    loaded_bundles: Vec::new(),
+                }
+            }
+            "NSScriptWhoseTest" => {
+                FoundationObject::ScriptWhoseTest {
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
+            "NSLogicalTest" => {
+                FoundationObject::LogicalTest {
+                    operator: 0,
+                    tests: Vec::new(),
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
+            "NSSpecifierTest" => {
+                FoundationObject::SpecifierTest {
+                    specifier: None,
+                    specifier_addr: 0,
+                    operator: -1,
+                    test_object: None,
+                    test_object_addr: 0,
+                    evaluations: 0,
+                    last_result: false,
+                }
+            }
             "NSFileAccessIntent" => FoundationObject::FileAccessIntent {
                 url: ObjectId::default(),
                 writing: false,
@@ -22916,6 +24437,59 @@ impl FoundationRuntime {
                 self.class_description_send(
                     selector, receiver, args)
             }
+            "NSScriptClassDescription" => {
+                self.script_class_description_send(
+                    selector, receiver, args)
+            }
+            "NSScriptCoercionHandler" => {
+                self.script_coercion_handler_send(
+                    selector, receiver, args)
+            }
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" | "NSSetCommand" | "NSCloseCommand" | "NSCreateCommand" | "NSQuitCommand" => {
+                self.script_command_send(
+                    selector, receiver, args)
+            }
+            "NSScriptCommandDescription" => {
+                self.script_command_description_send(
+                    selector, receiver, args)
+            }
+            "NSScriptExecutionContext" => {
+                self.script_execution_context_send(
+                    selector, receiver, args)
+            }
+            "NSScriptObjectSpecifier"
+            | "NSIndexSpecifier"
+            | "NSNameSpecifier"
+            | "NSPropertySpecifier"
+            | "NSRangeSpecifier"
+            | "NSUniqueIDSpecifier"
+            | "NSRelativeSpecifier"
+            | "NSWhoseSpecifier"
+            | "NSMiddleSpecifier"
+            | "NSRandomSpecifier" => {
+                self.script_object_specifier_send(
+                    selector, receiver, args)
+            }
+            "NSScriptSuiteRegistry" => {
+                self.script_suite_registry_send(
+                    selector, receiver, args)
+            }
+            "NSScriptWhoseTest" => {
+                self.script_whose_test_send(
+                    selector, receiver, args)
+            }
+            "NSLogicalTest" => {
+                self.logical_test_send(
+                    selector, receiver, args)
+            }
+            "NSSpecifierTest" => {
+                self.specifier_test_send(
+                    selector, receiver, args)
+            }
+            "NSPositionalSpecifier" => {
+                self.positional_specifier_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -23129,6 +24703,101 @@ impl FoundationRuntime {
                     let hint = self.orthography_hint(orthography);
                     compute_tags(&text, range, unit, &scheme, options, &hint, selector)?;
                     Ok(FoundationValue::Void)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptCoercionHandler" => match selector {
+                // Gate widening 129. The shared
+                // handler is one real singleton
+                // holding its registered
+                // coercers in-process.
+                "sharedCoercionHandler" | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptCoercionHandler",
+                            FoundationObject::ScriptCoercionHandler {
+                                coercers: Vec::new(),
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptCommand" => match selector {
+                // Gate widening 130. No command
+                // is executing in-process outside
+                // an execute call, so the
+                // current command is nil.
+                "currentCommand" | "current" => {
+                    Ok(FoundationValue::Null)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptExecutionContext" => match selector {
+                // Gate widening 132. The shared
+                // context is one real singleton
+                // holding its objects in-process.
+                "sharedScriptExecutionContext"
+                | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptExecutionContext",
+                            FoundationObject::ScriptExecutionContext {
+                                top_level_object: None,
+                                top_level_object_addr: 0,
+                                object_being_tested: None,
+                                object_being_tested_addr: 0,
+                                range_container_object: None,
+                                range_container_object_addr: 0,
+                            },
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSScriptSuiteRegistry" => match selector {
+                // Gate widening 134. The shared
+                // registry is one real singleton
+                // holding its loaded suites
+                // in-process; setShared: replaces
+                // it with a validated registry.
+                "sharedScriptSuiteRegistry"
+                | "shared" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "scriptSuiteRegistry",
+                            FoundationObject::ScriptSuiteRegistry {
+                                suites: Vec::new(),
+                                registered: Vec::new(),
+                                loaded_bundles:
+                                    Vec::new(),
+                            },
+                        ),
+                    ))
+                }
+                "setShared:" => {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::ScriptSuiteRegistry {
+                                    ..
+                                },
+                            )
+                        ) =>
+                        {
+                            self.singletons.insert(
+                                "scriptSuiteRegistry",
+                                *id,
+                            );
+                            Ok(FoundationValue::Void)
+                        }
+                        _ => Err(provider_invalid(
+                            "NSScriptSuiteRegistry shared registry must be an NSScriptSuiteRegistry",
+                        )),
+                    }
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -50641,6 +52310,5487 @@ impl FoundationRuntime {
             _ => Err(no_method(
                 "NSClassDescription",
                 selector)),
+        }
+    }
+
+    fn script_class_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 128. Suite name,
+        // class name, described class and
+        // the suite dictionary held as real
+        // values in-process. Plain init
+        // holds none of them.
+        // initWithSuiteName:className:
+        // dictionary: holds the validated
+        // names and dictionary. Key,
+        // Apple-event-code and command
+        // queries read the held dictionary
+        // for real when it is host-readable
+        // (Attributes, ToOneRelationships,
+        // ToManyRelationships, Commands and
+        // AppleEventCode entries); a guest
+        // dictionary is held opaque and
+        // queries answer empty, false or
+        // nil. No scripting suite is loaded
+        // from disk, no class is
+        // introspected and no Apple Event
+        // is sent anywhere. Nil, non-string
+        // or empty names or keys, a nil or
+        // non-object dictionary or described
+        // class, or a non-integer event
+        // code raise
+        // NSInvalidArgumentException with
+        // old values staying. Script
+        // description selectors do not leak
+        // onto other objects and their
+        // selectors do not leak onto the
+        // description. Identity equality
+        // and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptClassDescription {
+                    suite_name,
+                    class_name,
+                    described,
+                    described_addr,
+                    dictionary,
+                    dictionary_addr,
+                },
+            ) => (
+                suite_name.clone(),
+                class_name.clone(),
+                *described,
+                *described_addr,
+                *dictionary,
+                *dictionary_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptClassDescription",
+                ))
+            }
+        };
+        let (suite_name, class_name, described,
+            described_addr, dictionary,
+            dictionary_addr) = state;
+        // Host-readable held dictionary
+        // entries as (key text, value id).
+        let entries: Vec<(String, ObjectId)> =
+            match dictionary {
+                Some(id) => self
+                    .dict_entries(id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        self.string_value(k)
+                            .map(|t| (t, v))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+        let lookup = |name: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| *v)
+        };
+        let sub_entries = |this: &Self, name: &str| {
+            let mut out: Vec<(String, ObjectId)> =
+                Vec::new();
+            if let Some(id) = lookup(name) {
+                if let Ok(pairs) =
+                    this.dict_entries(id)
+                {
+                    for (k, v) in pairs {
+                        if let Some(t) =
+                            this.string_value(k)
+                        {
+                            out.push((t, v));
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let entry_field = |this: &Self,
+                           entry: ObjectId,
+                           field: &str| {
+            this.dict_entries(entry)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(k, _)| {
+                    this.string_value(*k)
+                        .as_deref()
+                        == Some(field)
+                })
+                .map(|(_, v)| v)
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        let key_arg = |this: &Self,
+                       args: &[FoundationValue]|
+         -> Result<String, FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptClassDescription key must be an NSString",
+                            )
+                        })?;
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription key must not be empty",
+                        ));
+                    }
+                    Ok(text)
+                }
+                Some(FoundationValue::String(text)) => {
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription key must not be empty",
+                        ));
+                    }
+                    Ok(text.clone())
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok(String::new()),
+                _ => Err(provider_invalid(
+                    "NSScriptClassDescription key must be an NSString",
+                )),
+            }
+        };
+        let sections = [
+            "Attributes",
+            "ToOneRelationships",
+            "ToManyRelationships",
+        ];
+        let find_key = |this: &Self, key: &str| {
+            for section in sections {
+                for (name, entry) in
+                    sub_entries(this, section)
+                {
+                    if name == key {
+                        return Some((section, entry));
+                    }
+                }
+            }
+            None
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptClassDescription {
+                        suite_name: None,
+                        class_name: None,
+                        described: None,
+                        described_addr: 0,
+                        dictionary: None,
+                        dictionary_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFor:" => {
+                let (id, addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(
+                        addr,
+                    )) if *addr != 0 => (None, *addr),
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription described class must be an object",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptClassDescription {
+                        described: slot,
+                        described_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithSuiteName:className:dictionary:" => {
+                let name = |i: usize, what: &str| {
+                    match args.get(i) {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            let text = self
+                                .string_value(*id)
+                                .ok_or_else(|| {
+                                    provider_invalid(what)
+                                })?;
+                            if text.is_empty() {
+                                return Err(
+                                    provider_invalid(what),
+                                );
+                            }
+                            Ok(text)
+                        }
+                        Some(FoundationValue::String(
+                            text,
+                        )) if !text.is_empty() => {
+                            Ok(text.clone())
+                        }
+                        _ => Err(provider_invalid(what)),
+                    }
+                };
+                let suite = name(
+                    0,
+                    "NSScriptClassDescription suite name must be a non-empty NSString",
+                )?;
+                let class = name(
+                    1,
+                    "NSScriptClassDescription class name must be a non-empty NSString",
+                )?;
+                let (dict, dict_addr) =
+                    match args.get(2) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptClassDescription dictionary must be an object",
+                            ))
+                        }
+                    };
+                if let Some(
+                    FoundationObject::ScriptClassDescription {
+                        suite_name: suite_slot,
+                        class_name: class_slot,
+                        dictionary: dict_slot,
+                        dictionary_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *suite_slot = Some(suite);
+                    *class_slot = Some(class);
+                    *dict_slot = dict;
+                    *addr_slot = dict_addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "suiteName" => Ok(match suite_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "className" => Ok(match class_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "implementationClassName" => {
+                let text = lookup("ImplementationClass")
+                    .and_then(|id| {
+                        self.string_value(id)
+                    })
+                    .or_else(|| class_name.clone());
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "defaultSubcontainerAttributeKey" => {
+                let text = lookup(
+                    "DefaultSubcontainerAttributeKey",
+                )
+                .and_then(|id| self.string_value(id));
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCode" => {
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "matchesAppleEventCode:" => {
+                let wanted = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription Apple event code must be an integer",
+                        ))
+                    }
+                };
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Bool(
+                    code != 0 && wanted == code,
+                ))
+            }
+            "keyWithAppleEventCode:" => {
+                let wanted = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptClassDescription Apple event code must be an integer",
+                        ))
+                    }
+                };
+                let mut found = None;
+                for section in sections {
+                    for (name, entry) in
+                        sub_entries(self, section)
+                    {
+                        let code = entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                        .and_then(|id| {
+                            code_of(self, id)
+                        });
+                        if code == Some(wanted)
+                            && wanted != 0
+                        {
+                            found = Some(name);
+                        }
+                    }
+                }
+                Ok(match found {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCodeForKey:" => {
+                let key = key_arg(self, args)?;
+                let code = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "attributeKeys"
+            | "toOneRelationshipKeys"
+            | "toManyRelationshipKeys" => {
+                let section = match selector {
+                    "attributeKeys" => "Attributes",
+                    "toOneRelationshipKeys" => {
+                        "ToOneRelationships"
+                    }
+                    _ => "ToManyRelationships",
+                };
+                let keys: Vec<ObjectId> =
+                    sub_entries(self, section)
+                        .into_iter()
+                        .map(|(name, _)| {
+                            self.nsstring(&name)
+                        })
+                        .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&keys),
+                ))
+            }
+            "inverseForRelationshipKey:" => {
+                let _ = key_arg(self, args)?;
+                Ok(FoundationValue::Null)
+            }
+            "forKey:" => {
+                let key = key_arg(self, args)?;
+                Ok(match find_key(self, &key) {
+                    Some((_, entry)) => {
+                        FoundationValue::Object(entry)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "hasPropertyForKey:" => {
+                let key = key_arg(self, args)?;
+                Ok(FoundationValue::Bool(
+                    find_key(self, &key).is_some(),
+                ))
+            }
+            "hasReadablePropertyForKey:"
+            | "hasWritablePropertyForKey:"
+            | "isReadOnlyKey:" => {
+                let key = key_arg(self, args)?;
+                let found = find_key(self, &key);
+                let access = found.and_then(
+                    |(_, entry)| {
+                        entry_field(self, entry, "Access")
+                    },
+                )
+                .and_then(|id| self.string_value(id));
+                let answer = match selector {
+                    "hasReadablePropertyForKey:" => {
+                        found.is_some()
+                            && access.as_deref()
+                                != Some("w")
+                    }
+                    "hasWritablePropertyForKey:" => {
+                        found.is_some()
+                            && access.as_deref()
+                                != Some("r")
+                    }
+                    _ => {
+                        found.is_some()
+                            && access.as_deref()
+                                == Some("r")
+                    }
+                };
+                Ok(FoundationValue::Bool(answer))
+            }
+            "hasOrderedToManyRelationshipForKey:" => {
+                let key = key_arg(self, args)?;
+                let ordered = sub_entries(
+                    self,
+                    "ToManyRelationships",
+                )
+                .into_iter()
+                .find(|(name, _)| *name == key)
+                .and_then(|(_, entry)| {
+                    entry_field(self, entry, "Ordered")
+                })
+                .map(|id| {
+                    self.string_value(id)
+                        .map(|t| {
+                            t == "YES" || t == "true"
+                        })
+                        .unwrap_or(matches!(
+                            self.objects.get(&id),
+                            Some(
+                                FoundationObject::Number(
+                                    NumberValue::Bool(true)
+                                )
+                            )
+                        ))
+                })
+                .unwrap_or(false);
+                Ok(FoundationValue::Bool(ordered))
+            }
+            "isLocationRequiredToCreateForKey:" => {
+                let key = key_arg(self, args)?;
+                let required = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "LocationRequired",
+                        )
+                    })
+                    .map(|id| {
+                        self.string_value(id)
+                            .map(|t| {
+                                t == "YES"
+                                    || t == "true"
+                            })
+                            .unwrap_or(matches!(
+                                self.objects.get(&id),
+                                Some(
+                                    FoundationObject::Number(
+                                        NumberValue::Bool(
+                                            true
+                                        )
+                                    )
+                                )
+                            ))
+                    })
+                    .unwrap_or(false);
+                Ok(FoundationValue::Bool(required))
+            }
+            "typeForKey:" => {
+                let key = key_arg(self, args)?;
+                let text = find_key(self, &key)
+                    .and_then(|(_, entry)| {
+                        entry_field(self, entry, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "supportsCommand:" => {
+                let key = key_arg(self, args)?;
+                let found = sub_entries(self, "Commands")
+                    .into_iter()
+                    .any(|(name, _)| name == key);
+                Ok(FoundationValue::Bool(found))
+            }
+            "selectorForCommand:" => {
+                let key = key_arg(self, args)?;
+                let text = sub_entries(self, "Commands")
+                    .into_iter()
+                    .find(|(name, _)| *name == key)
+                    .and_then(|(_, entry)| {
+                        entry_field(
+                            self,
+                            entry,
+                            "Selector",
+                        )
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::String(text)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptClassDescription: {:#x}> {{ suite: {}, class: {}, described: {}, dictionary: {}, attributeKeys: {}, toOneRelationshipKeys: {}, toManyRelationshipKeys: {} }}",
+                    receiver.0,
+                    suite_name.as_deref().unwrap_or("none"),
+                    class_name.as_deref().unwrap_or("none"),
+                    if described.is_some()
+                        || described_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if dictionary.is_some()
+                        || dictionary_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    sub_entries(self, "Attributes").len(),
+                    sub_entries(
+                        self,
+                        "ToOneRelationships"
+                    )
+                    .len(),
+                    sub_entries(
+                        self,
+                        "ToManyRelationships"
+                    )
+                    .len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptClassDescription",
+                selector)),
+        }
+    }
+
+    fn script_coercion_handler_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 129. Registered
+        // coercers held as real (from class,
+        // to class, coercer, selector)
+        // values in-process; re-registering
+        // the same pair replaces it. Plain
+        // init holds none. Built-in
+        // coercions run for real: a value
+        // already of the target class (or
+        // its mutable variant) returns
+        // itself, NSString parses to
+        // NSNumber and forms an NSURL,
+        // NSNumber and NSURL render to
+        // NSString, NSArray and NSSet
+        // convert to each other, and a
+        // lone value wraps in an NSArray.
+        // A registered host-readable
+        // coercer is dispatched its selector
+        // with the value for real; a guest
+        // coercer is held opaque and the
+        // value returns unchanged, as it
+        // does when no coercion is known.
+        // No Apple Event is sent anywhere.
+        // A nil or non-object coercer, an
+        // empty or non-selector selector, a
+        // nil or non-object from/to class,
+        // or a nil to class in coerce
+        // raises NSInvalidArgumentException
+        // with old registrations staying.
+        // Coercion selectors do not leak
+        // onto other objects and their
+        // selectors do not leak onto the
+        // handler. Identity equality and
+        // hash, no copy.
+        let coercers = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptCoercionHandler {
+                    coercers,
+                },
+            ) => coercers.clone(),
+            _ => {
+                return Err(missing(
+                    "NSScriptCoercionHandler",
+                ))
+            }
+        };
+        let class_name = |this: &Self,
+                          args: &[FoundationValue],
+                          i: usize|
+         -> Result<String, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    this.class_name_of(*id).map_err(
+                        |_| {
+                            provider_invalid(
+                                "NSScriptCoercionHandler class must be an object",
+                            )
+                        },
+                    )
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => {
+                    Ok(format!("guest:{addr:#x}"))
+                }
+                _ => Err(provider_invalid(
+                    "NSScriptCoercionHandler class must be an object",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCoercionHandler {
+                        coercers: Vec::new(),
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "registerCoercer:selector:toConvertFromClass:toClass:"
+            | "registerCoercer:selector:toConvertFrom:to:" => {
+                let (coercer, coercer_addr) =
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCoercionHandler coercer must be an object",
+                            ))
+                        }
+                    };
+                let sel = match args.get(1) {
+                    Some(FoundationValue::String(
+                        text,
+                    )) if !text.is_empty() => {
+                        text.clone()
+                    }
+                    Some(FoundationValue::Object(
+                        id,
+                    )) if id.0 != 0 => self
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptCoercionHandler selector must not be empty",
+                            )
+                        })?,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCoercionHandler selector must not be empty",
+                        ))
+                    }
+                };
+                let from = class_name(self, args, 2)?;
+                let to = class_name(self, args, 3)?;
+                if let Some(
+                    FoundationObject::ScriptCoercionHandler {
+                        coercers: slot,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    slot.retain(|(f, t, _, _, _)| {
+                        !(f == &from && t == &to)
+                    });
+                    slot.push((
+                        from,
+                        to,
+                        coercer,
+                        coercer_addr,
+                        sel,
+                    ));
+                }
+                Ok(FoundationValue::Void)
+            }
+            "coerceValue:toClass:" | "coerceValue:to:" => {
+                let to = class_name(self, args, 1)?;
+                let (value, value_class) =
+                    match args.get(0) {
+                        Some(FoundationValue::Null)
+                        | None => {
+                            return Ok(
+                                FoundationValue::Null,
+                            )
+                        }
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            let class = self
+                                .class_name_of(*id)
+                                .map_err(|_| {
+                                    provider_invalid(
+                                        "NSScriptCoercionHandler value must be an object",
+                                    )
+                                })?;
+                            (Some(*id), class)
+                        }
+                        Some(FoundationValue::String(
+                            text,
+                        )) => {
+                            let id = self.nsstring(text);
+                            (Some(id), "NSString".to_string())
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            return Ok(
+                                FoundationValue::GuestAddr(
+                                    *addr,
+                                ),
+                            )
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCoercionHandler value must be an object",
+                            ))
+                        }
+                    };
+                let value = value.unwrap();
+                let mutable_of = |name: &str| {
+                    name.strip_prefix("NSMutable")
+                        .map(|rest| {
+                            format!("NS{rest}")
+                        })
+                };
+                if value_class == to
+                    || mutable_of(&value_class)
+                        .as_deref()
+                        == Some(to.as_str())
+                    || mutable_of(&to).as_deref()
+                        == Some(value_class.as_str())
+                    || to == "NSObject"
+                {
+                    return Ok(FoundationValue::Object(
+                        value,
+                    ));
+                }
+                // Registered coercer wins over
+                // the built-ins.
+                if let Some((_, _, coercer, _, sel)) =
+                    coercers.iter().find(|(f, t, _, _, _)| {
+                        f == &value_class && t == &to
+                    })
+                {
+                    if let Some(coercer) = coercer {
+                        let coercer_class = self
+                            .class_name_of(*coercer)
+                            .unwrap_or_default();
+                        if let Ok(result) = self
+                            .send_message(
+                                &coercer_class,
+                                sel,
+                                *coercer,
+                                &[FoundationValue::Object(
+                                    value,
+                                )],
+                            )
+                        {
+                            return Ok(result);
+                        }
+                    }
+                    // Guest coercer held opaque:
+                    // value returns unchanged.
+                    return Ok(FoundationValue::Object(
+                        value,
+                    ));
+                }
+                let text = self.string_value(value);
+                let coerced = match (
+                    value_class.as_str(),
+                    to.as_str(),
+                ) {
+                    ("NSString", "NSNumber")
+                    | ("NSMutableString", "NSNumber") => {
+                        text.as_deref().and_then(|t| {
+                            let t = t.trim();
+                            if let Ok(v) =
+                                t.parse::<i64>()
+                            {
+                                Some(self.alloc(
+                                    FoundationObject::Number(
+                                        NumberValue::Int(v),
+                                    ),
+                                ))
+                            } else if let Ok(v) =
+                                t.parse::<f64>()
+                            {
+                                Some(self.alloc(
+                                    FoundationObject::Number(
+                                        NumberValue::Double(v),
+                                    ),
+                                ))
+                            } else {
+                                None
+                            }
+                        })
+                    }
+                    ("NSNumber", "NSString")
+                    | ("NSNumber", "NSMutableString") => {
+                        let rendered =
+                            self.object_description(value);
+                        Some(self.nsstring(&rendered))
+                    }
+                    ("NSString", "NSURL")
+                    | ("NSMutableString", "NSURL") => {
+                        text.as_deref()
+                            .filter(|t| !t.is_empty())
+                            .map(|t| {
+                                self.alloc(
+                                    FoundationObject::Url(
+                                        crate::parse_url(t),
+                                    ),
+                                )
+                            })
+                    }
+                    ("NSURL", "NSString")
+                    | ("NSURL", "NSMutableString") => {
+                        match self.objects.get(&value) {
+                            Some(FoundationObject::Url(
+                                parts,
+                            )) => {
+                                let rendered =
+                                    parts.string.clone();
+                                Some(
+                                    self.nsstring(&rendered),
+                                )
+                            }
+                            _ => None,
+                        }
+                    }
+                    ("NSArray", "NSSet")
+                    | ("NSMutableArray", "NSSet")
+                    | ("NSArray", "NSMutableSet")
+                    | ("NSMutableArray", "NSMutableSet") => {
+                        self.array_items(value).ok().map(
+                            |items| {
+                                self.alloc(
+                                    FoundationObject::Set(
+                                        items,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    ("NSSet", "NSArray")
+                    | ("NSMutableSet", "NSArray")
+                    | ("NSSet", "NSMutableArray")
+                    | ("NSMutableSet", "NSMutableArray") => {
+                        self.set_items(value).ok().map(
+                            |items| {
+                                self.alloc(
+                                    FoundationObject::Array(
+                                        items,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                    (_, "NSArray")
+                    | (_, "NSMutableArray") => {
+                        Some(self.nsarray(&[value]))
+                    }
+                    _ => None,
+                };
+                Ok(FoundationValue::Object(
+                    coerced.unwrap_or(value),
+                ))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let pairs: Vec<String> = coercers
+                    .iter()
+                    .map(|(f, t, _, _, sel)| {
+                        format!("{f}->{t} via {sel}")
+                    })
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSScriptCoercionHandler: {:#x}> {{ coercers: {}, pairs: [{}] }}",
+                        receiver.0,
+                        coercers.len(),
+                        pairs.join(", "),
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSScriptCoercionHandler",
+                selector)),
+        }
+    }
+
+    fn script_command_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 130. Command
+        // description, arguments, direct
+        // parameter, receivers specifier,
+        // Apple event and script error state
+        // held as real values in-process.
+        // Plain init holds none of them and
+        // is not well formed;
+        // initWithCommandDescription: holds
+        // the validated description and is
+        // well formed. evaluatedArguments
+        // answers the held arguments
+        // dictionary itself, or an empty
+        // dictionary when none is held;
+        // evaluatedReceivers answers the
+        // held receivers specifier in an
+        // array, or an empty array. The base
+        // command has no verb implementation
+        // in-process, so
+        // performDefaultImplementation and
+        // execute answer nil and no Apple
+        // Event is sent or received anywhere.
+        // suspendExecution marks the command
+        // suspended for real and answers
+        // true; resumeExecutionWithResult:
+        // holds the result and clears the
+        // suspension. A nil or non-object
+        // command description or coder, a
+        // non-object arguments, direct
+        // parameter, receivers specifier,
+        // Apple event or descriptor value, a
+        // non-integer script error number or
+        // a non-string script error string
+        // raises NSInvalidArgumentException
+        // with old values staying; nil
+        // clears the object setters. Command
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the command. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::ScriptCommand {
+                command_description,
+                command_description_addr,
+                arguments,
+                arguments_addr,
+                direct_parameter,
+                direct_parameter_addr,
+                receivers_specifier,
+                receivers_specifier_addr,
+                key_specifier,
+                key_specifier_addr,
+                apple_event,
+                apple_event_addr,
+                script_error_number,
+                script_error_string,
+                offending_descriptor,
+                offending_descriptor_addr,
+                expected_type_descriptor,
+                expected_type_descriptor_addr,
+                suspended,
+                result,
+                result_addr,
+                command_kind,
+            }) => (
+                *command_description,
+                *command_description_addr,
+                *arguments,
+                *arguments_addr,
+                *direct_parameter,
+                *direct_parameter_addr,
+                *receivers_specifier,
+                *receivers_specifier_addr,
+                *key_specifier,
+                *key_specifier_addr,
+                *apple_event,
+                *apple_event_addr,
+                *script_error_number,
+                script_error_string.clone(),
+                *offending_descriptor,
+                *offending_descriptor_addr,
+                *expected_type_descriptor,
+                *expected_type_descriptor_addr,
+                *suspended,
+                *result,
+                *result_addr,
+                *command_kind,
+            ),
+            _ => return Err(missing("NSScriptCommand")),
+        };
+        let (command_description,
+            command_description_addr, arguments,
+            arguments_addr, direct_parameter,
+            direct_parameter_addr, receivers_specifier,
+            receivers_specifier_addr, key_specifier,
+            key_specifier_addr, apple_event,
+            apple_event_addr, script_error_number,
+            script_error_string, offending_descriptor,
+            offending_descriptor_addr,
+            expected_type_descriptor,
+            expected_type_descriptor_addr, suspended,
+            result, result_addr,
+            command_kind) = state;
+        let class_name = match command_kind {
+            1 => "NSCountCommand",
+            2 => "NSExistsCommand",
+            3 => "NSGetCommand",
+            4 => "NSCloneCommand",
+            5 => "NSDeleteCommand",
+            6 => "NSMoveCommand",
+            7 => "NSSetCommand",
+            8 => "NSCloseCommand",
+            9 => "NSCreateCommand",
+            10 => "NSQuitCommand",
+            _ => "NSScriptCommand",
+        };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // NSCloseCommand (154) and
+        // NSQuitCommand (156) own
+        // saveOptions derives for real
+        // from the held arguments
+        // dictionary SaveOptions entry
+        // (NSSaveOptionsYes 0, No 1, Ask
+        // 2, Ask when absent, guest or
+        // non-dictionary arguments held
+        // opaque); setArguments:
+        // validates a host dictionary
+        // entry so an invalid value
+        // raises with old arguments
+        // staying.
+        let argument_entry = |this: &Self,
+                              name: &str|
+         -> Option<ObjectId> {
+            let dict = arguments?;
+            let entries = match this.objects.get(&dict) {
+                Some(FoundationObject::Dictionary {
+                    entries,
+                    ..
+                }) => entries.clone(),
+                _ => return None,
+            };
+            entries.into_iter().find_map(|(k, v)| {
+                (this.string_value(k).as_deref()
+                    == Some(name))
+                .then_some(v)
+            })
+        };
+        let save_options = |this: &Self| -> i64 {
+            match argument_entry(this, "SaveOptions")
+                .and_then(|id| this.nsnumber_value(id))
+            {
+                Some(v)
+                    if (0..=2).contains(&v.as_i64())
+                        && matches!(
+                            v,
+                            NumberValue::Int(_)
+                                | NumberValue::UInt(_)
+                                | NumberValue::Char(_)
+                                | NumberValue::UChar(_)
+                                | NumberValue::Short(_)
+                                | NumberValue::UShort(_)
+                                | NumberValue::LongLong(_)
+                                | NumberValue::ULongLong(_)
+                        ) =>
+                {
+                    v.as_i64()
+                }
+                _ => 2,
+            }
+        };
+        // NSCreateCommand (155) own
+        // createClassDescription and
+        // resolvedKeyDictionary derive
+        // for real from the held
+        // arguments dictionary
+        // CreateClassDescription and
+        // KeyDictionary (or
+        // ResolvedKeyDictionary) entries;
+        // absent or guest arguments held
+        // opaque answer nil and an empty
+        // dictionary. setArguments:
+        // validates host entries so an
+        // invalid value raises with old
+        // arguments staying.
+        let create_class_description =
+            |this: &Self| -> Option<ObjectId> {
+                argument_entry(
+                    this,
+                    "CreateClassDescription",
+                )
+                .filter(|id| {
+                    matches!(
+                        this.objects.get(id),
+                        Some(FoundationObject::ScriptClassDescription { .. })
+                    )
+                })
+            };
+        let resolved_key_dictionary =
+            |this: &Self| -> Option<ObjectId> {
+                argument_entry(this, "KeyDictionary")
+                    .or_else(|| {
+                        argument_entry(
+                            this,
+                            "ResolvedKeyDictionary",
+                        )
+                    })
+                    .filter(|id| {
+                        matches!(
+                            this.objects.get(id),
+                            Some(FoundationObject::Dictionary { .. })
+                        )
+                    })
+            };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(
+                        args,
+                        true,
+                        "NSScriptCommand coder must be an object",
+                    )?;
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCommand {
+                        command_description: None,
+                        command_description_addr: 0,
+                        arguments: None,
+                        arguments_addr: 0,
+                        direct_parameter: None,
+                        direct_parameter_addr: 0,
+                        receivers_specifier: None,
+                        receivers_specifier_addr: 0,
+                        key_specifier: None,
+                        key_specifier_addr: 0,
+                        apple_event: None,
+                        apple_event_addr: 0,
+                        script_error_number: 0,
+                        script_error_string: None,
+                        offending_descriptor: None,
+                        offending_descriptor_addr: 0,
+                        expected_type_descriptor: None,
+                        expected_type_descriptor_addr: 0,
+                        suspended: false,
+                        result: None,
+                        result_addr: 0,
+                        command_kind,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCommandDescription:" => {
+                let (id, addr) = object_arg(
+                    args,
+                    true,
+                    "NSScriptCommand command description must be an object",
+                )?;
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        command_description: slot,
+                        command_description_addr:
+                            addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "commandDescription" => Ok(held(
+                command_description,
+                command_description_addr,
+            )),
+            "appleEvent" => {
+                Ok(held(apple_event, apple_event_addr))
+            }
+            "arguments" => {
+                Ok(held(arguments, arguments_addr))
+            }
+            "directParameter" => Ok(held(
+                direct_parameter,
+                direct_parameter_addr,
+            )),
+            "receiversSpecifier" => Ok(held(
+                receivers_specifier,
+                receivers_specifier_addr,
+            )),
+            "keySpecifier" => {
+                if command_kind != 4
+                    && command_kind != 5
+                    && command_kind != 6
+                    && command_kind != 7
+                {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(
+                    key_specifier,
+                    key_specifier_addr,
+                ))
+            }
+            "saveOptions" => {
+                if command_kind != 8
+                    && command_kind != 10
+                {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    save_options(self),
+                ))
+            }
+            "createClassDescription" => {
+                if command_kind != 9 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(match create_class_description(self) {
+                    Some(id) => {
+                        FoundationValue::Object(id)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "resolvedKeyDictionary" => {
+                if command_kind != 9 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Object(
+                    match resolved_key_dictionary(self) {
+                        Some(id) => id,
+                        None => self
+                            .nsdictionary(&[])
+                            .unwrap_or_else(|_| {
+                                self.alloc(
+                                    FoundationObject::Dictionary {
+                                        entries: Vec::new(),
+                                        mutable: false,
+                                    },
+                                )
+                            }),
+                    },
+                ))
+            }
+            "scriptErrorOffendingObjectDescriptor" => {
+                Ok(held(
+                    offending_descriptor,
+                    offending_descriptor_addr,
+                ))
+            }
+            "scriptErrorExpectedTypeDescriptor" => {
+                Ok(held(
+                    expected_type_descriptor,
+                    expected_type_descriptor_addr,
+                ))
+            }
+            "setAppleEvent:" | "setArguments:"
+            | "setDirectParameter:"
+            | "setReceiversSpecifier:"
+            | "setScriptErrorOffendingObjectDescriptor:"
+            | "setScriptErrorExpectedTypeDescriptor:" => {
+                let what = match selector {
+                    "setAppleEvent:" => {
+                        "NSScriptCommand Apple event must be an object"
+                    }
+                    "setArguments:" => {
+                        "NSScriptCommand arguments must be an object"
+                    }
+                    "setDirectParameter:" => {
+                        "NSScriptCommand direct parameter must be an object"
+                    }
+                    "setReceiversSpecifier:" => {
+                        "NSScriptCommand receivers specifier must be an object"
+                    }
+                    "setScriptErrorOffendingObjectDescriptor:" => {
+                        "NSScriptCommand offending descriptor must be an object"
+                    }
+                    _ => {
+                        "NSScriptCommand expected type descriptor must be an object"
+                    }
+                };
+                let (id, addr) =
+                    object_arg(args, false, what)?;
+                if selector == "setArguments:"
+                    && (command_kind == 8
+                        || command_kind == 10)
+                {
+                    if let Some(dict) = id {
+                        let entries = match self
+                            .objects
+                            .get(&dict)
+                        {
+                            Some(FoundationObject::Dictionary {
+                                entries,
+                                ..
+                            }) => entries.clone(),
+                            _ => {
+                                return Err(provider_invalid(
+                                    if command_kind == 10 {
+                                        "NSQuitCommand arguments must be an NSDictionary"
+                                    } else {
+                                        "NSCloseCommand arguments must be an NSDictionary"
+                                    },
+                                ))
+                            }
+                        };
+                        for (k, v) in entries {
+                            if self
+                                .string_value(k)
+                                .as_deref()
+                                == Some("SaveOptions")
+                            {
+                                let valid = matches!(
+                                    self.nsnumber_value(v),
+                                    Some(n)
+                                        if (0..=2).contains(
+                                            &n.as_i64()
+                                        ) && matches!(
+                                            n,
+                                            NumberValue::Int(_)
+                                                | NumberValue::UInt(_)
+                                                | NumberValue::Char(_)
+                                                | NumberValue::UChar(_)
+                                                | NumberValue::Short(_)
+                                                | NumberValue::UShort(_)
+                                                | NumberValue::LongLong(_)
+                                                | NumberValue::ULongLong(_)
+                                        )
+                                );
+                                if !valid {
+                                    return Err(provider_invalid(
+                                        if command_kind == 10 {
+                                            "NSQuitCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk"
+                                        } else {
+                                            "NSCloseCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk"
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if selector == "setArguments:"
+                    && command_kind == 9
+                {
+                    if let Some(dict) = id {
+                        let entries = match self
+                            .objects
+                            .get(&dict)
+                        {
+                            Some(FoundationObject::Dictionary {
+                                entries,
+                                ..
+                            }) => entries.clone(),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSCreateCommand arguments must be an NSDictionary",
+                                ))
+                            }
+                        };
+                        for (k, v) in entries {
+                            match self
+                                .string_value(k)
+                                .as_deref()
+                            {
+                                Some(
+                                    "CreateClassDescription",
+                                ) if !matches!(
+                                    self.objects.get(&v),
+                                    Some(FoundationObject::ScriptClassDescription { .. })
+                                ) =>
+                                {
+                                    return Err(provider_invalid(
+                                        "NSCreateCommand CreateClassDescription must be an NSScriptClassDescription",
+                                    ));
+                                }
+                                Some("KeyDictionary")
+                                | Some(
+                                    "ResolvedKeyDictionary",
+                                ) if !matches!(
+                                    self.objects.get(&v),
+                                    Some(FoundationObject::Dictionary { .. })
+                                ) =>
+                                {
+                                    return Err(provider_invalid(
+                                        "NSCreateCommand KeyDictionary must be an NSDictionary",
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                // NSCloneCommand and
+                // NSDeleteCommand
+                // setReceiversSpecifier:
+                // splits a host specifier:
+                // its container specifier
+                // becomes the receivers
+                // specifier and the passed
+                // specifier itself becomes
+                // the key specifier. A
+                // guest or non-specifier
+                // value cannot be split
+                // in-process and is held
+                // as both; nil clears
+                // both. No object graph
+                // is evaluated.
+                let split = if selector
+                    == "setReceiversSpecifier:"
+                    && (command_kind == 4
+                        || command_kind == 5
+                        || command_kind == 6
+                        || command_kind == 7)
+                {
+                    let receivers = match id {
+                        Some(spec) => match self
+                            .objects
+                            .get(&spec)
+                        {
+                            Some(FoundationObject::ScriptObjectSpecifier {
+                                container_specifier,
+                                container_specifier_addr,
+                                ..
+                            }) => (
+                                *container_specifier,
+                                *container_specifier_addr,
+                            ),
+                            _ => (id, addr),
+                        },
+                        None => (id, addr),
+                    };
+                    Some((receivers, (id, addr)))
+                } else {
+                    None
+                };
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        apple_event: ae,
+                        apple_event_addr: ae_addr,
+                        arguments: ar,
+                        arguments_addr: ar_addr,
+                        direct_parameter: dp,
+                        direct_parameter_addr: dp_addr,
+                        receivers_specifier: rs,
+                        receivers_specifier_addr: rs_addr,
+                        key_specifier: ks,
+                        key_specifier_addr: ks_addr,
+                        offending_descriptor: od,
+                        offending_descriptor_addr: od_addr,
+                        expected_type_descriptor: et,
+                        expected_type_descriptor_addr:
+                            et_addr,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    let (slot, addr_slot) = match selector
+                    {
+                        "setAppleEvent:" => (ae, ae_addr),
+                        "setArguments:" => (ar, ar_addr),
+                        "setDirectParameter:" => {
+                            (dp, dp_addr)
+                        }
+                        "setReceiversSpecifier:" => {
+                            (&mut *rs, &mut *rs_addr)
+                        }
+                        "setScriptErrorOffendingObjectDescriptor:" => {
+                            (od, od_addr)
+                        }
+                        _ => (et, et_addr),
+                    };
+                    *slot = id;
+                    *addr_slot = addr;
+                    if let Some((
+                        (recv, recv_addr),
+                        (key, key_addr),
+                    )) = split
+                    {
+                        *rs = recv;
+                        *rs_addr = recv_addr;
+                        *ks = key;
+                        *ks_addr = key_addr;
+                    }
+                }
+                Ok(FoundationValue::Void)
+            }
+            "evaluatedArguments" => Ok(match arguments {
+                Some(id) => FoundationValue::Object(id),
+                None => FoundationValue::Object(
+                    self.nsdictionary(&[])
+                        .unwrap_or_else(|_| {
+                            self.alloc(
+                                FoundationObject::Dictionary {
+                                    entries: Vec::new(),
+                                    mutable: false,
+                                },
+                            )
+                        }),
+                ),
+            }),
+            "evaluatedReceivers" => {
+                let items: Vec<ObjectId> =
+                    match receivers_specifier {
+                        Some(id) => vec![id],
+                        None => Vec::new(),
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsarray(&items),
+                ))
+            }
+            "isWellFormed" => Ok(FoundationValue::Bool(
+                command_description.is_some()
+                    || command_description_addr != 0,
+            )),
+            "executeCommand" | "execute"
+            | "performDefaultImplementation" => {
+                if command_kind == 1 {
+                    // NSCountCommand counts
+                    // the held receivers
+                    // specifier entry, as
+                    // evaluatedReceivers
+                    // answers it; no object
+                    // graph is evaluated and
+                    // no Apple Event is sent.
+                    let count = if receivers_specifier
+                        .is_some()
+                        || receivers_specifier_addr != 0
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    Ok(FoundationValue::Object(
+                        self.nsnumber_int(count),
+                    ))
+                } else if command_kind == 2 {
+                    // NSExistsCommand answers
+                    // whether the held
+                    // receivers specifier
+                    // entry exists, as
+                    // evaluatedReceivers
+                    // answers it (held host
+                    // or guest opaque, none
+                    // absent) as an NSNumber
+                    // bool; no object graph
+                    // is evaluated and no
+                    // Apple Event is sent.
+                    Ok(FoundationValue::Object(
+                        self.nsnumber_bool(
+                            receivers_specifier
+                                .is_some()
+                                || receivers_specifier_addr
+                                    != 0,
+                        ),
+                    ))
+                } else if command_kind == 3 {
+                    // NSGetCommand answers
+                    // the held receivers
+                    // specifier entry as
+                    // evaluatedReceivers
+                    // answers it (one-entry
+                    // array held host, empty
+                    // none or guest opaque
+                    // held by address); no
+                    // object graph is
+                    // evaluated and no Apple
+                    // Event is sent.
+                    let items: Vec<ObjectId> =
+                        match receivers_specifier {
+                            Some(id) => vec![id],
+                            None => Vec::new(),
+                        };
+                    Ok(FoundationValue::Object(
+                        self.nsarray(&items),
+                    ))
+                } else if command_kind == 4
+                    || command_kind == 5
+                    || command_kind == 6
+                    || command_kind == 7
+                    || command_kind == 8
+                    || command_kind == 9
+                    || command_kind == 10
+                {
+                    // NSCloneCommand and
+                    // NSDeleteCommand have no
+                    // scriptable object graph
+                    // in-process to clone
+                    // into or delete from, so
+                    // execution answers nil
+                    // and nothing is cloned
+                    // or deleted; the held
+                    // key and receivers
+                    // specifiers stay as
+                    // split. No Apple Event
+                    // is built or sent.
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Null)
+                }
+            }
+            "suspendExecution" => {
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        suspended: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = true;
+                }
+                Ok(FoundationValue::Bool(true))
+            }
+            "resumeExecutionWithResult:" => {
+                let (id, addr) = object_arg(
+                    args,
+                    false,
+                    "NSScriptCommand result must be an object",
+                )?;
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        suspended: slot,
+                        result: result_slot,
+                        result_addr: addr_slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = false;
+                    *result_slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scriptErrorNumber" => Ok(
+                FoundationValue::Int(script_error_number),
+            ),
+            "setScriptErrorNumber:" => {
+                let number = match args.get(0) {
+                    Some(FoundationValue::Int(v)) => *v,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCommand script error number must be an integer",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        script_error_number: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = number;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "scriptErrorString" => {
+                Ok(match script_error_string {
+                    Some(text) => FoundationValue::Object(
+                        self.nsstring(&text),
+                    ),
+                    None => FoundationValue::Null,
+                })
+            }
+            "setScriptErrorString:" => {
+                let text = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(
+                            self.string_value(*id)
+                                .ok_or_else(|| {
+                                    provider_invalid(
+                                        "NSScriptCommand script error string must be an NSString",
+                                    )
+                                })?,
+                        )
+                    }
+                    Some(FoundationValue::String(
+                        text,
+                    )) => Some(text.clone()),
+                    Some(FoundationValue::Null)
+                    | None => None,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSScriptCommand script error string must be an NSString",
+                        ))
+                    }
+                };
+                if let Some(
+                    FoundationObject::ScriptCommand {
+                        script_error_string: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = text;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {}, set: {}, close: {}, create: {}, quit: {} }}",
+                    class_name,
+                    receiver.0,
+                    if command_description.is_some()
+                        || command_description_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if arguments.is_some()
+                        || arguments_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if direct_parameter.is_some()
+                        || direct_parameter_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if receivers_specifier.is_some()
+                        || receivers_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if apple_event.is_some()
+                        || apple_event_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    script_error_number,
+                    script_error_string
+                        .as_deref()
+                        .unwrap_or("none"),
+                    suspended,
+                    if result.is_some()
+                        || result_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if command_kind == 1
+                        && (receivers_specifier.is_some()
+                            || receivers_specifier_addr
+                                != 0)
+                    {
+                        1
+                    } else {
+                        0
+                    },
+                    if command_kind == 2
+                        && (receivers_specifier.is_some()
+                            || receivers_specifier_addr
+                                != 0)
+                    {
+                        "true"
+                    } else if command_kind == 2 {
+                        "false"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 3
+                        && (receivers_specifier.is_some()
+                            || receivers_specifier_addr
+                                != 0)
+                    {
+                        "held"
+                    } else if command_kind == 3 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if (command_kind == 4
+                        || command_kind == 5
+                        || command_kind == 6
+                        || command_kind == 7)
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 4
+                        || command_kind == 5
+                        || command_kind == 6
+                        || command_kind == 7
+                    {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 4
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 4 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 5
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 5 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 6
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 6 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 7
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 7 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 8 {
+                        match save_options(self) {
+                            0 => "yes",
+                            1 => "no",
+                            _ => "ask",
+                        }
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 9
+                        && create_class_description(self)
+                            .is_some()
+                    {
+                        "held"
+                    } else if command_kind == 9 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 10 {
+                        match save_options(self) {
+                            0 => "yes",
+                            1 => "no",
+                            _ => "ask",
+                        }
+                    } else {
+                        "n/a"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                class_name, selector)),
+        }
+    }
+
+    fn script_command_description_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 131. Suite name,
+        // command name and the suite
+        // dictionary held as real values
+        // in-process. Plain init holds none
+        // of them. initWithSuiteName:
+        // commandName:dictionary: holds the
+        // validated names and dictionary.
+        // Command class, Apple event codes,
+        // argument and return queries read
+        // the held dictionary for real when
+        // it is host-readable (CommandClass,
+        // AppleEventClassCode, AppleEventCode,
+        // Arguments and Result entries); a
+        // guest dictionary is held opaque
+        // and queries answer empty, zero,
+        // false or nil. createCommandInstance
+        // makes a real NSScriptCommand
+        // holding this description. No
+        // scripting suite is loaded from
+        // disk and no Apple Event is sent
+        // anywhere. Nil, non-string or empty
+        // names or argument names, a nil or
+        // non-object dictionary or coder, or
+        // a non-object zone raise
+        // NSInvalidArgumentException with
+        // old values staying. Description
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the description.
+        // Identity equality and hash, no
+        // copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptCommandDescription {
+                    suite_name,
+                    command_name,
+                    dictionary,
+                    dictionary_addr,
+                },
+            ) => (
+                suite_name.clone(),
+                command_name.clone(),
+                *dictionary,
+                *dictionary_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptCommandDescription",
+                ))
+            }
+        };
+        let (suite_name, command_name, dictionary,
+            dictionary_addr) = state;
+        let entries: Vec<(String, ObjectId)> =
+            match dictionary {
+                Some(id) => self
+                    .dict_entries(id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        self.string_value(k)
+                            .map(|t| (t, v))
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+        let lookup = |name: &str| {
+            entries
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| *v)
+        };
+        let sub_entries = |this: &Self, name: &str| {
+            let mut out: Vec<(String, ObjectId)> =
+                Vec::new();
+            if let Some(id) = lookup(name) {
+                if let Ok(pairs) =
+                    this.dict_entries(id)
+                {
+                    for (k, v) in pairs {
+                        if let Some(t) =
+                            this.string_value(k)
+                        {
+                            out.push((t, v));
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let entry_field = |this: &Self,
+                           entry: ObjectId,
+                           field: &str| {
+            this.dict_entries(entry)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(k, _)| {
+                    this.string_value(*k)
+                        .as_deref()
+                        == Some(field)
+                })
+                .map(|(_, v)| v)
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        let name_arg = |this: &Self,
+                        args: &[FoundationValue],
+                        i: usize,
+                        what: &str|
+         -> Result<String, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .ok_or_else(|| {
+                            provider_invalid(what)
+                        })?;
+                    if text.is_empty() {
+                        return Err(provider_invalid(
+                            what,
+                        ));
+                    }
+                    Ok(text)
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok(text.clone())
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 && i == 99 => {
+                    Ok(String::new())
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let argument_entry = |this: &Self,
+                              args: &[FoundationValue]|
+         -> Result<Option<ObjectId>, FoundationError> {
+            // Guest argument name: opaque, no
+            // entry can match.
+            if let Some(FoundationValue::GuestAddr(
+                addr,
+            )) = args.get(0)
+            {
+                if *addr != 0 {
+                    return Ok(None);
+                }
+            }
+            let name = name_arg(
+                this,
+                args,
+                0,
+                "NSScriptCommandDescription argument name must be a non-empty NSString",
+            )?;
+            Ok(sub_entries(this, "Arguments")
+                .into_iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v))
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptCommandDescription {
+                        suite_name: None,
+                        command_name: None,
+                        dictionary: None,
+                        dictionary_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithSuiteName:commandName:dictionary:" => {
+                let suite = name_arg(
+                    self,
+                    args,
+                    0,
+                    "NSScriptCommandDescription suite name must be a non-empty NSString",
+                )?;
+                let command = name_arg(
+                    self,
+                    args,
+                    1,
+                    "NSScriptCommandDescription command name must be a non-empty NSString",
+                )?;
+                let (dict, dict_addr) =
+                    match args.get(2) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {
+                            (None, *addr)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription dictionary must be an object",
+                            ))
+                        }
+                    };
+                if let Some(
+                    FoundationObject::ScriptCommandDescription {
+                        suite_name: suite_slot,
+                        command_name: command_slot,
+                        dictionary: dict_slot,
+                        dictionary_addr: addr_slot,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *suite_slot = Some(suite);
+                    *command_slot = Some(command);
+                    *dict_slot = dict;
+                    *addr_slot = dict_addr;
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "suiteName" => Ok(match suite_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "commandName" => Ok(match command_name {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None => FoundationValue::Null,
+            }),
+            "commandClassName" => {
+                let text = lookup("CommandClass")
+                    .and_then(|id| {
+                        self.string_value(id)
+                    })
+                    .or_else(|| {
+                        if suite_name.is_some() {
+                            Some(
+                                "NSScriptCommand"
+                                    .to_string(),
+                            )
+                        } else {
+                            None
+                        }
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventClassCode" => {
+                let code =
+                    lookup("AppleEventClassCode")
+                        .and_then(|id| {
+                            code_of(self, id)
+                        })
+                        .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "appleEventCode" => {
+                let code = lookup("AppleEventCode")
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "argumentNames" => {
+                let names: Vec<ObjectId> =
+                    sub_entries(self, "Arguments")
+                        .into_iter()
+                        .map(|(name, _)| {
+                            self.nsstring(&name)
+                        })
+                        .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&names),
+                ))
+            }
+            "appleEventCodeForArgumentWithName:" => {
+                let code = argument_entry(self, args)?
+                    .and_then(|entry| {
+                        entry_field(
+                            self,
+                            entry,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "typeForArgumentWithName:" => {
+                let text = argument_entry(self, args)?
+                    .and_then(|entry| {
+                        entry_field(self, entry, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "isOptionalArgumentWithName:" => {
+                let optional =
+                    argument_entry(self, args)?
+                        .and_then(|entry| {
+                            entry_field(
+                                self, entry, "Optional",
+                            )
+                        })
+                        .and_then(|id| {
+                            self.string_value(id)
+                        })
+                        .map(|t| {
+                            t == "YES" || t == "true"
+                        })
+                        .unwrap_or(false);
+                Ok(FoundationValue::Bool(optional))
+            }
+            "returnType" => {
+                let text = lookup("Result")
+                    .and_then(|id| {
+                        entry_field(self, id, "Type")
+                    })
+                    .and_then(|id| {
+                        self.string_value(id)
+                    });
+                Ok(match text {
+                    Some(text) => {
+                        FoundationValue::Object(
+                            self.nsstring(&text),
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "appleEventCodeForReturnType" => {
+                let code = lookup("Result")
+                    .and_then(|id| {
+                        entry_field(
+                            self,
+                            id,
+                            "AppleEventCode",
+                        )
+                    })
+                    .and_then(|id| code_of(self, id))
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "createCommandInstance"
+            | "createCommandInstanceWith:"
+            | "createCommandInstanceWithZone:" => {
+                if selector != "createCommandInstance" {
+                    match args.get(0) {
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            addr,
+                        )) if *addr != 0 => {}
+                        Some(FoundationValue::Null)
+                        | None => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptCommandDescription zone must be an object",
+                            ))
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::ScriptCommand {
+                        command_description: Some(
+                            receiver,
+                        ),
+                        command_description_addr: 0,
+                        arguments: None,
+                        arguments_addr: 0,
+                        direct_parameter: None,
+                        direct_parameter_addr: 0,
+                        receivers_specifier: None,
+                        receivers_specifier_addr: 0,
+                        key_specifier: None,
+                        key_specifier_addr: 0,
+                        apple_event: None,
+                        apple_event_addr: 0,
+                        script_error_number: 0,
+                        script_error_string: None,
+                        offending_descriptor: None,
+                        offending_descriptor_addr: 0,
+                        expected_type_descriptor: None,
+                        expected_type_descriptor_addr: 0,
+                        suspended: false,
+                        result: None,
+                        result_addr: 0,
+                        command_kind: 0,
+                    },
+                )))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptCommandDescription: {:#x}> {{ suite: {}, command: {}, dictionary: {}, argumentNames: {} }}",
+                    receiver.0,
+                    suite_name.as_deref().unwrap_or("none"),
+                    command_name
+                        .as_deref()
+                        .unwrap_or("none"),
+                    if dictionary.is_some()
+                        || dictionary_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    sub_entries(self, "Arguments").len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptCommandDescription",
+                selector)),
+        }
+    }
+
+    fn script_execution_context_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 132. Top level
+        // object, object being tested and
+        // range container object held as
+        // real values in-process. Plain init
+        // holds none of them; the setters
+        // hold validated values and nil
+        // clears. No script is executed and
+        // no Apple Event is sent anywhere.
+        // A nil or non-object coder or a
+        // non-object held value raises
+        // NSInvalidArgumentException with
+        // old values staying. Context
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the context. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptExecutionContext {
+                    top_level_object,
+                    top_level_object_addr,
+                    object_being_tested,
+                    object_being_tested_addr,
+                    range_container_object,
+                    range_container_object_addr,
+                },
+            ) => (
+                *top_level_object,
+                *top_level_object_addr,
+                *object_being_tested,
+                *object_being_tested_addr,
+                *range_container_object,
+                *range_container_object_addr,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptExecutionContext",
+                ))
+            }
+        };
+        let (top_level_object, top_level_object_addr,
+            object_being_tested,
+            object_being_tested_addr,
+            range_container_object,
+            range_container_object_addr) = state;
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(0) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(
+                        args,
+                        true,
+                        "NSScriptExecutionContext coder must be an object",
+                    )?;
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptExecutionContext {
+                        top_level_object: None,
+                        top_level_object_addr: 0,
+                        object_being_tested: None,
+                        object_being_tested_addr: 0,
+                        range_container_object: None,
+                        range_container_object_addr: 0,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "topLevelObject" => Ok(held(
+                top_level_object,
+                top_level_object_addr,
+            )),
+            "objectBeingTested" => Ok(held(
+                object_being_tested,
+                object_being_tested_addr,
+            )),
+            "rangeContainerObject" => Ok(held(
+                range_container_object,
+                range_container_object_addr,
+            )),
+            "setTopLevelObject:"
+            | "setObjectBeingTested:"
+            | "setRangeContainerObject:" => {
+                let what = match selector {
+                    "setTopLevelObject:" => {
+                        "NSScriptExecutionContext top level object must be an object"
+                    }
+                    "setObjectBeingTested:" => {
+                        "NSScriptExecutionContext object being tested must be an object"
+                    }
+                    _ => {
+                        "NSScriptExecutionContext range container object must be an object"
+                    }
+                };
+                let (id, addr) =
+                    object_arg(args, false, what)?;
+                if let Some(
+                    FoundationObject::ScriptExecutionContext {
+                        top_level_object: tl,
+                        top_level_object_addr: tl_addr,
+                        object_being_tested: ot,
+                        object_being_tested_addr:
+                            ot_addr,
+                        range_container_object: rc,
+                        range_container_object_addr:
+                            rc_addr,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    let (slot, addr_slot) =
+                        match selector {
+                            "setTopLevelObject:" => {
+                                (tl, tl_addr)
+                            }
+                            "setObjectBeingTested:" => {
+                                (ot, ot_addr)
+                            }
+                            _ => (rc, rc_addr),
+                        };
+                    *slot = id;
+                    *addr_slot = addr;
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptExecutionContext: {:#x}> {{ topLevelObject: {}, objectBeingTested: {}, rangeContainerObject: {} }}",
+                    receiver.0,
+                    if top_level_object.is_some()
+                        || top_level_object_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if object_being_tested.is_some()
+                        || object_being_tested_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if range_container_object.is_some()
+                        || range_container_object_addr
+                            != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptExecutionContext",
+                selector)),
+        }
+    }
+
+    fn script_object_specifier_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 133. Container
+        // class description, container
+        // specifier, key, descriptor and
+        // child held as real values
+        // in-process. Plain init holds
+        // none of them.
+        // initWithContainerClassDescription:
+        // containerSpecifier:key: and
+        // initWithContainerSpecifier:key:
+        // hold the validated values and
+        // link this specifier as the
+        // container specifier's child when
+        // the container is a host
+        // specifier. initWithDescriptor:
+        // holds the descriptor opaque.
+        // container answers the container
+        // specifier; containerIsObjectBeing
+        // Tested and containerIsRange
+        // ContainerObject read the held
+        // execution-context values for
+        // real. keyClassDescription and a
+        // descriptor that was never held
+        // answer nil: no scripting suite
+        // registry resolves the key and no
+        // Apple Event descriptor is
+        // synthesized. Evaluation answers
+        // nil and holds an evaluation
+        // error text (error number stays
+        // 0, no Apple Event error code is
+        // claimed): there is no container
+        // object graph to evaluate
+        // in-process, no script is executed
+        // and no Apple Event is sent
+        // anywhere. Nil or non-object
+        // class description, descriptor,
+        // coder or containers, a non-object
+        // container, or a nil, non-string
+        // or empty key raise
+        // NSInvalidArgumentException with
+        // old values staying. Specifier
+        // selectors do not leak onto other
+        // objects and their selectors do
+        // not leak onto the specifier.
+        // Identity equality and hash, no
+        // copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptObjectSpecifier {
+                    container_class_description,
+                    container_class_description_addr,
+                    container_specifier,
+                    container_specifier_addr,
+                    key,
+                    key_addr,
+                    key_text,
+                    descriptor,
+                    descriptor_addr,
+                    child,
+                    child_addr,
+                    evaluation_error,
+                    evaluation_error_number,
+                    specifier_kind,
+                    index_value,
+                    has_index,
+                    specifier_name,
+                    specifier_name_addr,
+                    specifier_name_text,
+                    range_start,
+                    range_start_addr,
+                    range_end,
+                    range_end_addr,
+                    unique_id,
+                    unique_id_addr,
+                    relative_position,
+                    has_relative_position,
+                    base_specifier,
+                    base_specifier_addr,
+                    whose_test,
+                    whose_test_addr,
+                    start_subelement_identifier,
+                    start_subelement_index,
+                    end_subelement_identifier,
+                    end_subelement_index,
+                },
+            ) => (
+                *container_class_description,
+                *container_class_description_addr,
+                *container_specifier,
+                *container_specifier_addr,
+                *key,
+                *key_addr,
+                key_text.clone(),
+                *descriptor,
+                *descriptor_addr,
+                *child,
+                *child_addr,
+                *evaluation_error,
+                *evaluation_error_number,
+                *specifier_kind,
+                *index_value,
+                *has_index,
+                *specifier_name,
+                *specifier_name_addr,
+                specifier_name_text.clone(),
+                *range_start,
+                *range_start_addr,
+                *range_end,
+                *range_end_addr,
+                *unique_id,
+                *unique_id_addr,
+                *relative_position,
+                *has_relative_position,
+                *base_specifier,
+                *base_specifier_addr,
+                *whose_test,
+                *whose_test_addr,
+                *start_subelement_identifier,
+                *start_subelement_index,
+                *end_subelement_identifier,
+                *end_subelement_index,
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptObjectSpecifier",
+                ))
+            }
+        };
+        let (container_class_description,
+            container_class_description_addr,
+            container_specifier,
+            container_specifier_addr,
+            key, key_addr, key_text,
+            descriptor, descriptor_addr,
+            child, child_addr,
+            evaluation_error,
+            evaluation_error_number,
+            specifier_kind, index_value,
+            has_index, specifier_name,
+            specifier_name_addr,
+            specifier_name_text, range_start,
+            range_start_addr, range_end,
+            range_end_addr, unique_id,
+            unique_id_addr, relative_position,
+            has_relative_position, base_specifier,
+            base_specifier_addr, whose_test,
+            whose_test_addr,
+            start_subelement_identifier,
+            start_subelement_index,
+            end_subelement_identifier,
+            end_subelement_index) = state;
+        let class_name = match specifier_kind {
+            1 => "NSIndexSpecifier",
+            2 => "NSNameSpecifier",
+            3 => "NSPropertySpecifier",
+            4 => "NSRangeSpecifier",
+            5 => "NSUniqueIDSpecifier",
+            6 => "NSRelativeSpecifier",
+            7 => "NSWhoseSpecifier",
+            8 => "NSMiddleSpecifier",
+            9 => "NSRandomSpecifier",
+            _ => "NSScriptObjectSpecifier",
+        };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Key: host NSString must be
+        // non-empty; a guest key is held
+        // opaque by address.
+        let key_arg = |this: &Self,
+                       args: &[FoundationValue],
+                       i: usize|
+         -> Result<(Option<ObjectId>, u64,
+            Option<String>), FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptObjectSpecifier key must be a non-empty NSString",
+                            )
+                        })?;
+                    Ok((Some(*id), 0, Some(text)))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok((None, 0, Some(text.clone())))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => {
+                    Ok((None, *addr, None))
+                }
+                _ => Err(provider_invalid(
+                    "NSScriptObjectSpecifier key must be a non-empty NSString",
+                )),
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:"
+            | "initWithDescriptor:"
+            | "initWithContainerSpecifier:key:"
+            | "initWithContainerClassDescription:containerSpecifier:key:"
+            | "initWithContainerClassDescription:containerSpecifier:key:index:"
+            | "initWithContainerClassDescription:containerSpecifier:key:name:"
+            | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
+            | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"
+            | "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"
+            | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"
+            | "initWithContainerClassDescription:containerSpecifier:key:test:" => {
+                let (mut class_desc, mut class_addr) =
+                    (None, 0u64);
+                let (mut container, mut cont_addr) =
+                    (None, 0u64);
+                let (mut new_key, mut new_key_addr,
+                    mut new_key_text) =
+                    (None, 0u64, None);
+                let (mut desc, mut desc_addr) =
+                    (None, 0u64);
+                let (mut new_index, mut new_has_index) =
+                    (0i64, false);
+                let (mut new_name, mut new_name_addr,
+                    mut new_name_text) =
+                    (None, 0u64, None);
+                let (mut new_start, mut new_start_addr) =
+                    (None, 0u64);
+                let (mut new_end, mut new_end_addr) =
+                    (None, 0u64);
+                let (mut new_unique, mut new_unique_addr) =
+                    (None, 0u64);
+                let (mut new_relative, mut new_has_relative) =
+                    (0i64, false);
+                let (mut new_base, mut new_base_addr) =
+                    (None, 0u64);
+                let (mut new_whose_test,
+                    mut new_whose_test_addr) =
+                    (None, 0u64);
+                match selector {
+                    "init" => {}
+                    "initWithCoder:" => {
+                        object_arg(args, 0, true,
+                            "NSScriptObjectSpecifier coder must be an object")?;
+                    }
+                    "initWithDescriptor:" => {
+                        let v = object_arg(args, 0,
+                            true,
+                            "NSScriptObjectSpecifier descriptor must be an object")?;
+                        desc = v.0;
+                        desc_addr = v.1;
+                    }
+                    "initWithContainerSpecifier:key:" => {
+                        let v = object_arg(args, 0,
+                            false,
+                            "NSScriptObjectSpecifier container specifier must be an object")?;
+                        container = v.0;
+                        cont_addr = v.1;
+                        let k = key_arg(self, args, 1)?;
+                        new_key = k.0;
+                        new_key_addr = k.1;
+                        new_key_text = k.2;
+                    }
+                    "initWithContainerClassDescription:containerSpecifier:key:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:index:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:name:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:start:end:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:startSpecifier:endSpecifier:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:uniqueID:"
+                    | "initWithContainerClassDescription:containerSpecifier:key:relativePosition:baseSpecifier:"
+            | "initWithContainerClassDescription:containerSpecifier:key:test:" => {
+                        if selector.ends_with(":index:")
+                            && specifier_kind != 1
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector.ends_with(":name:")
+                            && specifier_kind != 2
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if (selector.ends_with(":end:")
+                            || selector
+                                .ends_with(":endSpecifier:"))
+                            && specifier_kind != 4
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector.ends_with(":uniqueID:")
+                            && specifier_kind != 5
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector
+                            .ends_with(":baseSpecifier:")
+                            && specifier_kind != 6
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        if selector.ends_with(":test:")
+                            && specifier_kind != 7
+                        {
+                            return Err(no_method(
+                                class_name, selector));
+                        }
+                        let v = object_arg(args, 0,
+                            true,
+                            "NSScriptObjectSpecifier container class description must be an object")?;
+                        class_desc = v.0;
+                        class_addr = v.1;
+                        let v = object_arg(args, 1,
+                            false,
+                            "NSScriptObjectSpecifier container specifier must be an object")?;
+                        container = v.0;
+                        cont_addr = v.1;
+                        let k = key_arg(self, args, 2)?;
+                        new_key = k.0;
+                        new_key_addr = k.1;
+                        new_key_text = k.2;
+                        if selector.ends_with(":index:") {
+                            match args.get(3) {
+                                Some(FoundationValue::Int(n)) => {
+                                    new_index = *n;
+                                    new_has_index = true;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSIndexSpecifier index must be an integer",
+                                    ))
+                                }
+                            }
+                        }
+                        if selector.ends_with(":name:") {
+                            // Name: host NSString
+                            // must be non-empty;
+                            // a guest name is held
+                            // opaque by address.
+                            match args.get(3) {
+                                Some(FoundationValue::Object(id))
+                                    if id.0 != 0 =>
+                                {
+                                    let text = self
+                                        .string_value(*id)
+                                        .filter(|t| !t.is_empty())
+                                        .ok_or_else(|| {
+                                            provider_invalid(
+                                                "NSNameSpecifier name must be a non-empty NSString",
+                                            )
+                                        })?;
+                                    new_name = Some(*id);
+                                    new_name_text =
+                                        Some(text);
+                                }
+                                Some(FoundationValue::String(text))
+                                    if !text.is_empty() =>
+                                {
+                                    new_name_text =
+                                        Some(text.clone());
+                                }
+                                Some(FoundationValue::GuestAddr(addr))
+                                    if *addr != 0 =>
+                                {
+                                    new_name_addr = *addr;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSNameSpecifier name must be a non-empty NSString",
+                                    ))
+                                }
+                            }
+                        }
+                        if selector.ends_with(":end:")
+                            || selector
+                                .ends_with(":endSpecifier:")
+                        {
+                            // Start and end
+                            // specifiers held as
+                            // given; guest values
+                            // opaque by address,
+                            // never evaluated.
+                            let v = object_arg(args, 3,
+                                true,
+                                "NSRangeSpecifier start specifier must be an object")?;
+                            new_start = v.0;
+                            new_start_addr = v.1;
+                            let v = object_arg(args, 4,
+                                true,
+                                "NSRangeSpecifier end specifier must be an object")?;
+                            new_end = v.0;
+                            new_end_addr = v.1;
+                        }
+                        if selector.ends_with(":uniqueID:") {
+                            // Unique ID held as
+                            // given; a guest value
+                            // is opaque by address,
+                            // never evaluated.
+                            let v = object_arg(args, 3,
+                                true,
+                                "NSUniqueIDSpecifier unique ID must be an object")?;
+                            new_unique = v.0;
+                            new_unique_addr = v.1;
+                        }
+                        if selector
+                            .ends_with(":baseSpecifier:")
+                        {
+                            // Relative position
+                            // held as given; base
+                            // specifier held as
+                            // given, guest opaque
+                            // by address, never
+                            // evaluated.
+                            match args.get(3) {
+                                Some(FoundationValue::Int(n)) => {
+                                    new_relative = *n;
+                                    new_has_relative = true;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSRelativeSpecifier relative position must be an integer",
+                                    ))
+                                }
+                            }
+                            let v = object_arg(args, 4,
+                                true,
+                                "NSRelativeSpecifier base specifier must be an object")?;
+                            new_base = v.0;
+                            new_base_addr = v.1;
+                        }
+                        if selector.ends_with(":test:") {
+                            // Whose test held as
+                            // given; a host test
+                            // must be a whose-test
+                            // object, a guest test
+                            // is opaque by address,
+                            // never evaluated here.
+                            match args.get(3) {
+                                Some(FoundationValue::Object(id))
+                                    if id.0 != 0 =>
+                                {
+                                    match self.objects.get(id) {
+                                        Some(FoundationObject::ScriptWhoseTest { .. })
+                                        | Some(FoundationObject::LogicalTest { .. })
+                                        | Some(FoundationObject::SpecifierTest { .. }) => {
+                                            new_whose_test = Some(*id);
+                                        }
+                                        _ => {
+                                            return Err(provider_invalid(
+                                                "NSWhoseSpecifier test must be an NSScriptWhoseTest",
+                                            ))
+                                        }
+                                    }
+                                }
+                                Some(FoundationValue::GuestAddr(addr))
+                                    if *addr != 0 =>
+                                {
+                                    new_whose_test_addr = *addr;
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSWhoseSpecifier test must be an NSScriptWhoseTest",
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                if new_key.is_none()
+                    && new_key_addr == 0
+                {
+                    if let Some(text) =
+                        new_key_text.clone()
+                    {
+                        new_key =
+                            Some(self.nsstring(&text));
+                    }
+                }
+                if new_name.is_none()
+                    && new_name_addr == 0
+                {
+                    if let Some(text) =
+                        new_name_text.clone()
+                    {
+                        new_name =
+                            Some(self.nsstring(&text));
+                    }
+                }
+                // Unlink from the old
+                // container specifier.
+                if let Some(old) = container_specifier {
+                    if old != receiver {
+                        if let Some(
+                            FoundationObject::ScriptObjectSpecifier {
+                                child: old_child,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&old)
+                        {
+                            if *old_child
+                                == Some(receiver)
+                            {
+                                *old_child = None;
+                            }
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::ScriptObjectSpecifier {
+                        container_class_description:
+                            class_desc,
+                        container_class_description_addr:
+                            class_addr,
+                        container_specifier: container,
+                        container_specifier_addr:
+                            cont_addr,
+                        key: new_key,
+                        key_addr: new_key_addr,
+                        key_text: new_key_text,
+                        descriptor: desc,
+                        descriptor_addr: desc_addr,
+                        child: None,
+                        child_addr: 0,
+                        evaluation_error: None,
+                        evaluation_error_number: 0,
+                        specifier_kind,
+                        index_value: new_index,
+                        has_index: new_has_index,
+                        specifier_name: new_name,
+                        specifier_name_addr: new_name_addr,
+                        specifier_name_text: new_name_text,
+                        range_start: new_start,
+                        range_start_addr: new_start_addr,
+                        range_end: new_end,
+                        range_end_addr: new_end_addr,
+                        unique_id: new_unique,
+                        unique_id_addr: new_unique_addr,
+                        relative_position: new_relative,
+                        has_relative_position:
+                            new_has_relative,
+                        base_specifier: new_base,
+                        base_specifier_addr: new_base_addr,
+                        whose_test: new_whose_test,
+                        whose_test_addr: new_whose_test_addr,
+                        start_subelement_identifier: 0,
+                        start_subelement_index: 0,
+                        end_subelement_identifier: 0,
+                        end_subelement_index: 0,
+                    };
+                }
+                // Link as the new container
+                // specifier's child.
+                if let Some(parent) = container {
+                    if parent != receiver {
+                        if let Some(
+                            FoundationObject::ScriptObjectSpecifier {
+                                child: parent_child,
+                                child_addr:
+                                    parent_child_addr,
+                                ..
+                            },
+                        ) = self.objects.get_mut(&parent)
+                        {
+                            *parent_child =
+                                Some(receiver);
+                            *parent_child_addr = 0;
+                        }
+                    }
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "containerClassDescription" => Ok(held(
+                container_class_description,
+                container_class_description_addr,
+            )),
+            "container" => Ok(held(
+                container_specifier,
+                container_specifier_addr,
+            )),
+            "child" => Ok(held(child, child_addr)),
+            "key" => Ok(held(key, key_addr)),
+            "index" => {
+                if specifier_kind != 1 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(index_value))
+            }
+            "name" => {
+                if specifier_kind != 2 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(specifier_name,
+                    specifier_name_addr))
+            }
+            "startSpecifier" => {
+                if specifier_kind != 4 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(range_start,
+                    range_start_addr))
+            }
+            "endSpecifier" => {
+                if specifier_kind != 4 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(range_end, range_end_addr))
+            }
+            "uniqueID" => {
+                if specifier_kind != 5 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(unique_id, unique_id_addr))
+            }
+            "relativePosition" => {
+                if specifier_kind != 6 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    relative_position))
+            }
+            "baseSpecifier" => {
+                if specifier_kind != 6 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(base_specifier,
+                    base_specifier_addr))
+            }
+            "test" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(held(whose_test,
+                    whose_test_addr))
+            }
+            "startSubelementIdentifier" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    start_subelement_identifier))
+            }
+            "startSubelementIndex" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    start_subelement_index))
+            }
+            "endSubelementIdentifier" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    end_subelement_identifier))
+            }
+            "endSubelementIndex" => {
+                if specifier_kind != 7 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Int(
+                    end_subelement_index))
+            }
+            "keyClassDescription" => {
+                Ok(FoundationValue::Null)
+            }
+            "descriptor" => {
+                Ok(held(descriptor, descriptor_addr))
+            }
+            "containerIsObjectBeingTested"
+            | "containerIsRangeContainerObject" => {
+                let want_tested = selector
+                    == "containerIsObjectBeingTested";
+                let found = self.objects.values().any(
+                    |obj| match obj {
+                        FoundationObject::ScriptExecutionContext {
+                            object_being_tested,
+                            object_being_tested_addr,
+                            range_container_object,
+                            range_container_object_addr,
+                            ..
+                        } => {
+                            let (id, addr) =
+                                if want_tested {
+                                    (*object_being_tested,
+                                     *object_being_tested_addr)
+                                } else {
+                                    (*range_container_object,
+                                     *range_container_object_addr)
+                                };
+                            (id.is_some()
+                                && id
+                                    == container_specifier)
+                                || (addr != 0
+                                    && addr
+                                        == container_specifier_addr)
+                        }
+                        _ => false,
+                    },
+                );
+                Ok(FoundationValue::Bool(found))
+            }
+            "evaluationError" => Ok(held(
+                evaluation_error, 0)),
+            "evaluationErrorNumber" => {
+                Ok(FoundationValue::Int(
+                    evaluation_error_number))
+            }
+            "objectsByEvaluatingSpecifier"
+            | "objectsByEvaluatingWithContainers:"
+            | "indicesOfObjectsByEvaluatingWithContainer:count:" => {
+                if selector
+                    == "objectsByEvaluatingWithContainers:"
+                {
+                    object_arg(args, 0, true,
+                        "NSScriptObjectSpecifier containers must be an object")?;
+                }
+                if selector
+                    == "indicesOfObjectsByEvaluatingWithContainer:count:"
+                {
+                    object_arg(args, 0, false,
+                        "NSScriptObjectSpecifier container must be an object")?;
+                    match args.get(1) {
+                        Some(FoundationValue::GuestAddr(_))
+                        | Some(FoundationValue::Int(_))
+                        | Some(FoundationValue::Null)
+                        | None => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptObjectSpecifier count must be a pointer",
+                            ))
+                        }
+                    }
+                }
+                let error = self.nsstring(
+                    "NSScriptObjectSpecifier evaluation unavailable in-process: no container object graph",
+                );
+                if let Some(
+                    FoundationObject::ScriptObjectSpecifier {
+                        evaluation_error: slot,
+                        ..
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *slot = Some(error);
+                }
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<{}: {:#x}> {{ key: {}, container: {}, descriptor: {}, index: {}, name: {}, property: {}, start: {}, end: {}, uniqueID: {}, relative: {}, base: {}, whoseTest: {}, startSubelement: {}/{}, endSubelement: {}/{}, middle: {}, random: {} }}",
+                    class_name,
+                    receiver.0,
+                    key_text.as_deref().unwrap_or(
+                        if key.is_some()
+                            || key_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    ),
+                    if container_specifier.is_some()
+                        || container_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if descriptor.is_some()
+                        || descriptor_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if has_index {
+                        index_value.to_string()
+                    } else {
+                        "none".to_string()
+                    },
+                    specifier_name_text
+                        .as_deref()
+                        .unwrap_or(
+                            if specifier_name.is_some()
+                                || specifier_name_addr
+                                    != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        ),
+                    if specifier_kind == 3 {
+                        key_text.as_deref().unwrap_or(
+                            if key.is_some()
+                                || key_addr != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        )
+                    } else {
+                        "none"
+                    },
+                    if range_start.is_some()
+                        || range_start_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if range_end.is_some()
+                        || range_end_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if unique_id.is_some()
+                        || unique_id_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if has_relative_position {
+                        relative_position.to_string()
+                    } else {
+                        "none".to_string()
+                    },
+                    if base_specifier.is_some()
+                        || base_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if whose_test.is_some()
+                        || whose_test_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    start_subelement_identifier,
+                    start_subelement_index,
+                    end_subelement_identifier,
+                    end_subelement_index,
+                    if specifier_kind == 8 {
+                        key_text.as_deref().unwrap_or(
+                            if key.is_some()
+                                || key_addr != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        )
+                    } else {
+                        "none"
+                    },
+                    if specifier_kind == 9 {
+                        key_text.as_deref().unwrap_or(
+                            if key.is_some()
+                                || key_addr != 0
+                            {
+                                "held"
+                            } else {
+                                "none"
+                            },
+                        )
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                class_name, selector)),
+        }
+    }
+
+    fn positional_specifier_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 146.
+        // NSPositionalSpecifier is an
+        // NSObject subclass, not an
+        // NSScriptObjectSpecifier: held
+        // insertion position
+        // (NSInsertionPosition 0
+        // beginning, 1 end, 2 before,
+        // 3 after, 4 replace), held
+        // object specifier and held
+        // insertion class description as
+        // real values in-process; a guest
+        // specifier or class description
+        // is held opaque by address,
+        // never claimed as a host
+        // object. Plain init holds
+        // position 0 and no specifier.
+        // insertionReplaces is position
+        // replace; insertionContainer
+        // and insertionKey derive from
+        // the held host specifier's
+        // container and key (nil for a
+        // guest or absent specifier);
+        // insertionIndex is 0 at the
+        // beginning, the held index
+        // specifier's index before or
+        // replacing, index plus one
+        // after, and NSNotFound at the
+        // end or when no index is known.
+        // evaluate answers nil: no
+        // container object graph is
+        // evaluated in-process, no
+        // script is executed and no
+        // Apple Event is built or sent.
+        // A position outside 0-4, a nil
+        // or non-object or non-specifier
+        // host object specifier, a nil
+        // or non-object or
+        // non-description host insertion
+        // class description, or a nil
+        // coder raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Script object specifier and
+        // other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let (position, object_specifier,
+            object_specifier_addr,
+            insertion_class_description,
+            insertion_class_description_addr) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::PositionalSpecifier {
+                        position,
+                        object_specifier,
+                        object_specifier_addr,
+                        insertion_class_description,
+                        insertion_class_description_addr,
+                    },
+                ) => (
+                    *position,
+                    *object_specifier,
+                    *object_specifier_addr,
+                    *insertion_class_description,
+                    *insertion_class_description_addr,
+                ),
+                _ => {
+                    return Err(missing(
+                        "NSPositionalSpecifier",
+                    ))
+                }
+            };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match (id, addr) {
+                (Some(id), _) => {
+                    FoundationValue::Object(id)
+                }
+                (None, addr) if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                _ => FoundationValue::Null,
+            }
+        };
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Held host specifier facts for
+        // the derived insertion values.
+        let spec_facts = object_specifier.and_then(
+            |id| match self.objects.get(&id) {
+                Some(
+                    FoundationObject::ScriptObjectSpecifier {
+                        container_specifier,
+                        container_specifier_addr,
+                        key,
+                        key_addr,
+                        index_value,
+                        has_index,
+                        ..
+                    },
+                ) => Some((
+                    *container_specifier,
+                    *container_specifier_addr,
+                    *key,
+                    *key_addr,
+                    *index_value,
+                    *has_index,
+                )),
+                _ => None,
+            },
+        );
+        let store = |this: &mut Self,
+                     position: i64,
+                     spec: Option<ObjectId>,
+                     spec_addr: u64,
+                     desc: Option<ObjectId>,
+                     desc_addr: u64| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::PositionalSpecifier {
+                        position,
+                        object_specifier: spec,
+                        object_specifier_addr: spec_addr,
+                        insertion_class_description:
+                            desc,
+                        insertion_class_description_addr:
+                            desc_addr,
+                    };
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, 0, None, 0, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                object_arg(args, 0,
+                    "NSPositionalSpecifier coder must be an object")?;
+                store(self, 0, None, 0, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPosition:objectSpecifier:" => {
+                let new_position = match args.get(0) {
+                    Some(FoundationValue::Int(n))
+                        if (0..=4).contains(n) =>
+                    {
+                        *n
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier position must be an NSInsertionPosition (0-4)",
+                        ))
+                    }
+                };
+                let (spec, spec_addr) = object_arg(
+                    args, 1,
+                    "NSPositionalSpecifier object specifier must be an object")?;
+                if let Some(id) = spec {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(
+                            FoundationObject::ScriptObjectSpecifier { .. }
+                        )
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier object specifier must be an NSScriptObjectSpecifier",
+                        ));
+                    }
+                }
+                store(self, new_position, spec,
+                    spec_addr, None, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "position" => {
+                Ok(FoundationValue::Int(position))
+            }
+            "objectSpecifier" => Ok(held(
+                object_specifier,
+                object_specifier_addr,
+            )),
+            "insertionContainer" => Ok(match spec_facts
+            {
+                Some((container, cont_addr, ..)) => {
+                    held(container, cont_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "insertionKey" => Ok(match spec_facts {
+                Some((_, _, key, key_addr, ..)) => {
+                    held(key, key_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "insertionIndex" => {
+                let index = match (
+                    position, spec_facts,
+                ) {
+                    (0, Some(_)) => 0,
+                    (2, Some((.., idx, true))) => idx,
+                    (3, Some((.., idx, true))) => {
+                        idx + 1
+                    }
+                    (4, Some((.., idx, true))) => idx,
+                    _ => -1,
+                };
+                Ok(FoundationValue::Int(index))
+            }
+            "insertionReplaces" => Ok(
+                FoundationValue::Bool(position == 4),
+            ),
+            "setInsertionClassDescription:" => {
+                let (desc, desc_addr) = object_arg(
+                    args, 0,
+                    "NSPositionalSpecifier insertion class description must be an object")?;
+                if let Some(id) = desc {
+                    if !matches!(
+                        self.objects.get(&id),
+                        Some(
+                            FoundationObject::ScriptClassDescription { .. }
+                        ) | Some(
+                            FoundationObject::ClassDescription { .. }
+                        )
+                    ) {
+                        return Err(provider_invalid(
+                            "NSPositionalSpecifier insertion class description must be an NSScriptClassDescription",
+                        ));
+                    }
+                }
+                store(self, position,
+                    object_specifier,
+                    object_specifier_addr, desc,
+                    desc_addr);
+                Ok(FoundationValue::Null)
+            }
+            "evaluate" => Ok(FoundationValue::Null),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPositionalSpecifier: {:#x}> {{ position: {}, objectSpecifier: {}, insertionClassDescription: {}, insertionReplaces: {} }}",
+                    receiver.0,
+                    position,
+                    if object_specifier.is_some()
+                        || object_specifier_addr != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    if insertion_class_description
+                        .is_some()
+                        || insertion_class_description_addr
+                            != 0
+                    {
+                        "held"
+                    } else {
+                        "none"
+                    },
+                    position == 4,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSPositionalSpecifier", selector)),
+        }
+    }
+
+    fn script_suite_registry_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 134. Loaded suites,
+        // registered descriptions and loaded
+        // bundles held as real values
+        // in-process. Plain init holds none
+        // of them. loadSuiteWith:from:
+        // parses a host-readable suite
+        // dictionary for real (Name,
+        // AppleEventCode, Classes and
+        // Commands entries with their
+        // codes); a guest dictionary is held
+        // opaque with no suite name claimed.
+        // Loading a named suite again
+        // replaces it. loadSuitesFrom: holds
+        // the bundle; no .scriptSuite
+        // resource is read from disk, so it
+        // adds no suites by itself.
+        // register: folds a host script
+        // class or command description into
+        // its named suite for real; any
+        // other object is held registered
+        // with no suite invented.
+        // classDescriptionsInSuite: and
+        // commandDescriptionsInSuite: answer
+        // real description objects for a
+        // known suite and nil for an unknown
+        // one. aeteResource: answers nil: no
+        // aete resource is synthesized or
+        // loaded in-process. No Apple Event
+        // is sent anywhere. Nil or
+        // non-object dictionary, bundle,
+        // coder or registered description, a
+        // suite dictionary with no non-empty
+        // Name, a non-dictionary Classes or
+        // Commands section, a nil, non-string
+        // or empty suite name, or a
+        // non-integer Apple event code raise
+        // NSInvalidArgumentException with old
+        // values staying. Registry selectors
+        // do not leak onto other objects and
+        // their selectors do not leak onto
+        // the registry. Identity equality
+        // and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptSuiteRegistry {
+                    suites,
+                    registered,
+                    loaded_bundles,
+                },
+            ) => (
+                suites.clone(),
+                registered.clone(),
+                loaded_bundles.clone(),
+            ),
+            _ => {
+                return Err(missing(
+                    "NSScriptSuiteRegistry",
+                ))
+            }
+        };
+        let (mut suites, mut registered,
+            mut loaded_bundles) = state;
+        let object_arg = |args: &[FoundationValue],
+                          i: usize,
+                          required: bool,
+                          what: &str|
+         -> Result<(Option<ObjectId>, u64),
+            FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok((Some(*id), 0))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok((None, *addr)),
+                Some(FoundationValue::Null) | None
+                    if !required =>
+                {
+                    Ok((None, 0))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // Suite name: host NSString must be
+        // non-empty; a guest name is opaque
+        // (None) and matches no held suite.
+        let name_arg = |this: &Self,
+                        args: &[FoundationValue],
+                        i: usize|
+         -> Result<Option<String>, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    let text = this
+                        .string_value(*id)
+                        .filter(|t| !t.is_empty())
+                        .ok_or_else(|| {
+                            provider_invalid(
+                                "NSScriptSuiteRegistry suite name must be a non-empty NSString",
+                            )
+                        })?;
+                    Ok(Some(text))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok(Some(text.clone()))
+                }
+                Some(FoundationValue::GuestAddr(
+                    addr,
+                )) if *addr != 0 => Ok(None),
+                _ => Err(provider_invalid(
+                    "NSScriptSuiteRegistry suite name must be a non-empty NSString",
+                )),
+            }
+        };
+        let code_arg = |args: &[FoundationValue],
+                        i: usize|
+         -> Result<i64, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Int(v)) => Ok(*v),
+                _ => Err(provider_invalid(
+                    "NSScriptSuiteRegistry Apple event code must be an integer",
+                )),
+            }
+        };
+        let code_of = |this: &Self, id: ObjectId| {
+            if let Some(text) = this.string_value(id) {
+                let bytes = text.as_bytes();
+                if bytes.len() == 4 {
+                    return Some(
+                        ((bytes[0] as i64) << 24)
+                            | ((bytes[1] as i64) << 16)
+                            | ((bytes[2] as i64) << 8)
+                            | (bytes[3] as i64),
+                    );
+                }
+                return None;
+            }
+            match this.objects.get(&id) {
+                Some(FoundationObject::Number(
+                    NumberValue::Int(v),
+                )) => Some(*v),
+                _ => None,
+            }
+        };
+        // Host-readable dictionary entries as
+        // (key text, value id); None when the
+        // object is not a host dictionary.
+        let dict_text_entries =
+            |this: &Self, id: ObjectId| {
+                this.dict_entries(id).ok().map(|pairs| {
+                    pairs
+                        .into_iter()
+                        .filter_map(|(k, v)| {
+                            this.string_value(k)
+                                .map(|t| (t, v))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+        let write_back = |this: &mut Self,
+                          suites: Vec<_>,
+                          registered: Vec<_>,
+                          loaded_bundles: Vec<_>| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::ScriptSuiteRegistry {
+                        suites,
+                        registered,
+                        loaded_bundles,
+                    };
+            }
+        };
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    object_arg(args, 0, true,
+                        "NSScriptSuiteRegistry coder must be an object")?;
+                }
+                write_back(self, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "loadSuitesFrom:" => {
+                let bundle = object_arg(args, 0,
+                    true,
+                    "NSScriptSuiteRegistry bundle must be an object")?;
+                if !loaded_bundles.contains(&bundle) {
+                    loaded_bundles.push(bundle);
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "loadSuiteWith:from:" => {
+                let dict = object_arg(args, 0, true,
+                    "NSScriptSuiteRegistry suite dictionary must be an object")?;
+                let bundle = object_arg(args, 1,
+                    false,
+                    "NSScriptSuiteRegistry bundle must be an object")?;
+                // Parse fully before mutating so
+                // an invalid dictionary leaves
+                // old values staying.
+                let mut name: Option<String> = None;
+                let mut code: i64 = 0;
+                let mut classes: Vec<(
+                    String,
+                    i64,
+                    Option<ObjectId>,
+                    Option<ObjectId>,
+                )> = Vec::new();
+                let mut commands: Vec<(
+                    String,
+                    i64,
+                    i64,
+                    Option<ObjectId>,
+                    Option<ObjectId>,
+                )> = Vec::new();
+                if let Some(dict_id) = dict.0 {
+                    let entries = dict_text_entries(
+                        self, dict_id)
+                    .ok_or_else(|| {
+                        provider_invalid(
+                            "NSScriptSuiteRegistry suite dictionary must be an NSDictionary",
+                        )
+                    })?;
+                    let lookup = |key: &str| {
+                        entries
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .map(|(_, v)| *v)
+                    };
+                    name = lookup("Name")
+                        .and_then(|id| {
+                            self.string_value(id)
+                        })
+                        .filter(|t| !t.is_empty());
+                    if name.is_none() {
+                        return Err(provider_invalid(
+                            "NSScriptSuiteRegistry suite dictionary must hold a non-empty Name",
+                        ));
+                    }
+                    if let Some(id) =
+                        lookup("AppleEventCode")
+                    {
+                        code = code_of(self, id)
+                            .unwrap_or(0);
+                    }
+                    for section in
+                        ["Classes", "Commands"]
+                    {
+                        if let Some(section_id) =
+                            lookup(section)
+                        {
+                            let section_entries =
+                                dict_text_entries(
+                                    self, section_id)
+                                .ok_or_else(|| {
+                                    provider_invalid(
+                                        "NSScriptSuiteRegistry Classes and Commands must be dictionaries",
+                                    )
+                                })?;
+                            for (entry_name, entry_id)
+                                in section_entries
+                            {
+                                let fields =
+                                    dict_text_entries(
+                                        self, entry_id)
+                                    .unwrap_or_default();
+                                let field = |key: &str| {
+                                    fields
+                                        .iter()
+                                        .find(|(k, _)| {
+                                            k == key
+                                        })
+                                        .map(|(_, v)| *v)
+                                };
+                                let entry_code = field(
+                                    "AppleEventCode",
+                                )
+                                .and_then(|id| {
+                                    code_of(self, id)
+                                })
+                                .unwrap_or(0);
+                                if section == "Classes" {
+                                    classes.push((
+                                        entry_name,
+                                        entry_code,
+                                        None,
+                                        Some(entry_id),
+                                    ));
+                                } else {
+                                    let class_code =
+                                        field(
+                                            "AppleEventClassCode",
+                                        )
+                                        .and_then(|id| {
+                                            code_of(
+                                                self, id)
+                                        })
+                                        .unwrap_or(0);
+                                    commands.push((
+                                        entry_name,
+                                        class_code,
+                                        entry_code,
+                                        None,
+                                        Some(entry_id),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(existing) = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().position(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                {
+                    suites.remove(existing);
+                }
+                suites.push((
+                    name,
+                    code,
+                    bundle.0,
+                    bundle.1,
+                    dict.0,
+                    dict.1,
+                    classes,
+                    commands,
+                ));
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "register:" => {
+                let value = object_arg(args, 0, true,
+                    "NSScriptSuiteRegistry registered description must be an object")?;
+                let folded = match value.0 {
+                    Some(id) => match self
+                        .objects
+                        .get(&id)
+                    {
+                        Some(
+                            FoundationObject::ScriptClassDescription {
+                                suite_name,
+                                class_name,
+                                dictionary,
+                                ..
+                            },
+                        ) => match (
+                            suite_name.clone(),
+                            class_name.clone(),
+                        ) {
+                            (Some(suite), Some(class)) => {
+                                let dict = *dictionary;
+                                let code = dict
+                                    .and_then(|d| {
+                                        dict_text_entries(
+                                            self, d)
+                                    })
+                                    .and_then(|entries| {
+                                        entries
+                                            .into_iter()
+                                            .find(|(k, _)| {
+                                                k == "AppleEventCode"
+                                            })
+                                            .map(|(_, v)| v)
+                                    })
+                                    .and_then(|v| {
+                                        code_of(self, v)
+                                    })
+                                    .unwrap_or(0);
+                                Some((
+                                    suite,
+                                    true,
+                                    class,
+                                    0,
+                                    code,
+                                    id,
+                                    dict,
+                                ))
+                            }
+                            _ => None,
+                        },
+                        Some(
+                            FoundationObject::ScriptCommandDescription {
+                                suite_name,
+                                command_name,
+                                dictionary,
+                                ..
+                            },
+                        ) => match (
+                            suite_name.clone(),
+                            command_name.clone(),
+                        ) {
+                            (Some(suite), Some(cmd)) => {
+                                let dict = *dictionary;
+                                let fields = dict
+                                    .and_then(|d| {
+                                        dict_text_entries(
+                                            self, d)
+                                    })
+                                    .unwrap_or_default();
+                                let field =
+                                    |key: &str| {
+                                        fields
+                                            .iter()
+                                            .find(|(k, _)| {
+                                                k == key
+                                            })
+                                            .map(|(_, v)| *v)
+                                            .and_then(|v| {
+                                                code_of(
+                                                    self, v)
+                                            })
+                                            .unwrap_or(0)
+                                    };
+                                Some((
+                                    suite,
+                                    false,
+                                    cmd,
+                                    field(
+                                        "AppleEventClassCode",
+                                    ),
+                                    field(
+                                        "AppleEventCode",
+                                    ),
+                                    id,
+                                    dict,
+                                ))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    None => None,
+                };
+                match folded {
+                    Some((
+                        suite,
+                        is_class,
+                        entry_name,
+                        class_code,
+                        code,
+                        desc_id,
+                        dict,
+                    )) => {
+                        let pos = match suites
+                            .iter()
+                            .position(
+                                |(suite_name, ..)| {
+                                    suite_name.as_ref()
+                                        == Some(&suite)
+                                },
+                            ) {
+                            Some(pos) => pos,
+                            None => {
+                                suites.push((
+                                    Some(suite),
+                                    0,
+                                    None,
+                                    0,
+                                    None,
+                                    0,
+                                    Vec::new(),
+                                    Vec::new(),
+                                ));
+                                suites.len() - 1
+                            }
+                        };
+                        if is_class {
+                            let entries =
+                                &mut suites[pos].6;
+                            match entries.iter_mut().find(
+                                |(n, ..)| {
+                                    *n == entry_name
+                                },
+                            ) {
+                                Some(entry) => {
+                                    entry.1 = code;
+                                    entry.2 =
+                                        Some(desc_id);
+                                    entry.3 = dict;
+                                }
+                                None => entries.push((
+                                    entry_name,
+                                    code,
+                                    Some(desc_id),
+                                    dict,
+                                )),
+                            }
+                        } else {
+                            let entries =
+                                &mut suites[pos].7;
+                            match entries.iter_mut().find(
+                                |(n, ..)| {
+                                    *n == entry_name
+                                },
+                            ) {
+                                Some(entry) => {
+                                    entry.1 = class_code;
+                                    entry.2 = code;
+                                    entry.3 =
+                                        Some(desc_id);
+                                    entry.4 = dict;
+                                }
+                                None => entries.push((
+                                    entry_name,
+                                    class_code,
+                                    code,
+                                    Some(desc_id),
+                                    dict,
+                                )),
+                            }
+                        }
+                    }
+                    None => {
+                        if !registered.contains(&value) {
+                            registered.push(value);
+                        }
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Void)
+            }
+            "suiteNames" => {
+                let ids: Vec<ObjectId> = suites
+                    .iter()
+                    .filter_map(|(name, ..)| {
+                        name.clone()
+                    })
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|name| self.nsstring(&name))
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "appleEventCodeForSuite:" => {
+                let name = name_arg(self, args, 0)?;
+                let code = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().find(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                    .map(|(_, code, ..)| *code)
+                    .unwrap_or(0);
+                Ok(FoundationValue::Int(code))
+            }
+            "suiteForAppleEventCode:" => {
+                let code = code_arg(args, 0)?;
+                let name = if code == 0 {
+                    None
+                } else {
+                    suites
+                        .iter()
+                        .find(|(name, suite_code, ..)| {
+                            name.is_some()
+                                && *suite_code == code
+                        })
+                        .and_then(|(name, ..)| {
+                            name.clone()
+                        })
+                };
+                match name {
+                    Some(name) => Ok(
+                        FoundationValue::Object(
+                            self.nsstring(&name),
+                        ),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "bundleForSuite:" => {
+                let name = name_arg(self, args, 0)?;
+                let bundle = name
+                    .as_ref()
+                    .and_then(|n| {
+                        suites.iter().find(
+                            |(suite_name, ..)| {
+                                suite_name.as_ref()
+                                    == Some(n)
+                            },
+                        )
+                    })
+                    .map(|(_, _, bundle, addr, ..)| {
+                        (*bundle, *addr)
+                    });
+                match bundle {
+                    Some((Some(id), _)) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    Some((None, addr)) if addr != 0 => {
+                        Ok(FoundationValue::GuestAddr(
+                            addr,
+                        ))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "aeteResource:" => {
+                name_arg(self, args, 0)?;
+                Ok(FoundationValue::Null)
+            }
+            "classDescriptionsInSuite:"
+            | "commandDescriptionsInSuite:" => {
+                let want_classes = selector
+                    == "classDescriptionsInSuite:";
+                let name = name_arg(self, args, 0)?;
+                let pos = name.as_ref().and_then(|n| {
+                    suites.iter().position(
+                        |(suite_name, ..)| {
+                            suite_name.as_ref()
+                                == Some(n)
+                        },
+                    )
+                });
+                let pos = match pos {
+                    Some(pos) => pos,
+                    None => {
+                        return Ok(
+                            FoundationValue::Null,
+                        )
+                    }
+                };
+                let suite_name =
+                    suites[pos].0.clone();
+                let mut ids: Vec<ObjectId> =
+                    Vec::new();
+                if want_classes {
+                    for entry in
+                        suites[pos].6.iter_mut()
+                    {
+                        let id = match entry.2 {
+                            Some(id) => id,
+                            None => {
+                                let id = self.alloc(
+                                    FoundationObject::ScriptClassDescription {
+                                        suite_name:
+                                            suite_name
+                                                .clone(),
+                                        class_name: Some(
+                                            entry.0.clone(),
+                                        ),
+                                        described: None,
+                                        described_addr: 0,
+                                        dictionary: entry.3,
+                                        dictionary_addr: 0,
+                                    },
+                                );
+                                entry.2 = Some(id);
+                                id
+                            }
+                        };
+                        ids.push(id);
+                    }
+                } else {
+                    for entry in
+                        suites[pos].7.iter_mut()
+                    {
+                        let id = match entry.3 {
+                            Some(id) => id,
+                            None => {
+                                let id = self.alloc(
+                                    FoundationObject::ScriptCommandDescription {
+                                        suite_name:
+                                            suite_name
+                                                .clone(),
+                                        command_name: Some(
+                                            entry.0.clone(),
+                                        ),
+                                        dictionary: entry.4,
+                                        dictionary_addr: 0,
+                                    },
+                                );
+                                entry.3 = Some(id);
+                                id
+                            }
+                        };
+                        ids.push(id);
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                Ok(FoundationValue::Object(
+                    self.nsarray(&ids),
+                ))
+            }
+            "classDescriptionWithAppleEventCode:" => {
+                let code = code_arg(args, 0)?;
+                if code == 0 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut found: Option<ObjectId> =
+                    None;
+                for suite in suites.iter_mut() {
+                    let suite_name = suite.0.clone();
+                    for entry in suite.6.iter_mut() {
+                        if entry.1 == code {
+                            found = Some(match entry.2 {
+                                Some(id) => id,
+                                None => {
+                                    let id = self.alloc(
+                                        FoundationObject::ScriptClassDescription {
+                                            suite_name:
+                                                suite_name
+                                                    .clone(),
+                                            class_name:
+                                                Some(
+                                                    entry
+                                                        .0
+                                                        .clone(),
+                                                ),
+                                            described: None,
+                                            described_addr:
+                                                0,
+                                            dictionary:
+                                                entry.3,
+                                            dictionary_addr:
+                                                0,
+                                        },
+                                    );
+                                    entry.2 = Some(id);
+                                    id
+                                }
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                match found {
+                    Some(id) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "commandDescriptionWithAppleEventClass:andAppleEventCode:" => {
+                let class_code = code_arg(args, 0)?;
+                let code = code_arg(args, 1)?;
+                if class_code == 0 && code == 0 {
+                    return Ok(FoundationValue::Null);
+                }
+                let mut found: Option<ObjectId> =
+                    None;
+                for suite in suites.iter_mut() {
+                    let suite_name = suite.0.clone();
+                    for entry in suite.7.iter_mut() {
+                        if entry.1 == class_code
+                            && entry.2 == code
+                        {
+                            found = Some(match entry.3 {
+                                Some(id) => id,
+                                None => {
+                                    let id = self.alloc(
+                                        FoundationObject::ScriptCommandDescription {
+                                            suite_name:
+                                                suite_name
+                                                    .clone(),
+                                            command_name:
+                                                Some(
+                                                    entry
+                                                        .0
+                                                        .clone(),
+                                                ),
+                                            dictionary:
+                                                entry.4,
+                                            dictionary_addr:
+                                                0,
+                                        },
+                                    );
+                                    entry.3 = Some(id);
+                                    id
+                                }
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                write_back(self, suites, registered,
+                    loaded_bundles);
+                match found {
+                    Some(id) => Ok(
+                        FoundationValue::Object(id),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptSuiteRegistry: {:#x}> {{ suites: {}, registered: {}, loadedBundles: {} }}",
+                    receiver.0,
+                    suites
+                        .iter()
+                        .filter_map(|(name, ..)| {
+                            name.as_deref()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    registered.len(),
+                    loaded_bundles.len(),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptSuiteRegistry",
+                selector)),
+        }
+    }
+
+    fn script_whose_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 135. Evaluation
+        // count and last result held as real
+        // values in-process. Plain init
+        // holds no evaluations. The base
+        // whose test holds no criteria of
+        // its own, so isTrue answers false
+        // whether or not the shared
+        // execution context holds an object
+        // being tested (read for real); each
+        // evaluation is counted and its
+        // result held. No script is executed
+        // and no Apple Event is sent
+        // anywhere. A nil or non-object
+        // coder raises
+        // NSInvalidArgumentException with old
+        // values staying. Whose-test
+        // selectors do not leak onto other
+        // objects and their selectors do not
+        // leak onto the test. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::ScriptWhoseTest {
+                    evaluations,
+                    last_result,
+                },
+            ) => (*evaluations, *last_result),
+            _ => {
+                return Err(missing(
+                    "NSScriptWhoseTest",
+                ))
+            }
+        };
+        let (evaluations, last_result) = state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSScriptWhoseTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::ScriptWhoseTest {
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                // Read the held execution
+                // context for real; the base
+                // test has no criteria to
+                // match against it.
+                let _object_being_tested = self
+                    .objects
+                    .values()
+                    .any(|obj| match obj {
+                        FoundationObject::ScriptExecutionContext {
+                            object_being_tested,
+                            object_being_tested_addr,
+                            ..
+                        } => {
+                            object_being_tested
+                                .is_some()
+                                || *object_being_tested_addr
+                                    != 0
+                        }
+                        _ => false,
+                    });
+                if let Some(
+                    FoundationObject::ScriptWhoseTest {
+                        evaluations: count,
+                        last_result: result,
+                    },
+                ) = self.objects.get_mut(&receiver)
+                {
+                    *count += 1;
+                    *result = false;
+                }
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSScriptWhoseTest: {:#x}> {{ evaluations: {}, lastResult: {} }}",
+                    receiver.0,
+                    evaluations,
+                    last_result,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSScriptWhoseTest",
+                selector)),
+        }
+    }
+
+    fn logical_test_held(
+        &self,
+        value: Option<&FoundationValue>,
+    ) -> Result<(Option<ObjectId>, u64), FoundationError> {
+        // A held subtest must be a whose
+        // test (base or logical) on the
+        // host, or an opaque guest
+        // address. Anything else raises.
+        match value {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(
+                        FoundationObject::ScriptWhoseTest { .. },
+                    )
+                    | Some(
+                        FoundationObject::LogicalTest { .. },
+                    )
+                    | Some(
+                        FoundationObject::SpecifierTest { .. },
+                    ) => Ok((Some(*id), 0)),
+                    _ => Err(provider_invalid(
+                        "NSLogicalTest subtest must be an NSScriptWhoseTest",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(addr))
+                if *addr != 0 =>
+            {
+                Ok((None, *addr))
+            }
+            _ => Err(provider_invalid(
+                "NSLogicalTest subtest must be an NSScriptWhoseTest",
+            )),
+        }
+    }
+
+    fn evaluate_whose_test(
+        &mut self,
+        id: ObjectId,
+        seen: &mut Vec<ObjectId>,
+    ) -> Option<bool> {
+        // Real evaluation of a held host
+        // subtest. A cycle or a missing
+        // object is unproven (None), never
+        // claimed true. Each evaluation is
+        // counted on the subtest itself.
+        if seen.contains(&id) || seen.len() > 32 {
+            return None;
+        }
+        seen.push(id);
+        let result = match self.objects.get(&id) {
+            Some(
+                FoundationObject::ScriptWhoseTest { .. },
+            ) => {
+                if let Some(
+                    FoundationObject::ScriptWhoseTest {
+                        evaluations,
+                        last_result,
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = false;
+                }
+                Some(false)
+            }
+            Some(FoundationObject::SpecifierTest { .. }) => {
+                if let Some(
+                    FoundationObject::SpecifierTest {
+                        evaluations,
+                        last_result,
+                        ..
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = false;
+                }
+                Some(false)
+            }
+            Some(FoundationObject::LogicalTest {
+                operator,
+                tests,
+                ..
+            }) => {
+                let operator = *operator;
+                let tests = tests.clone();
+                let mut values: Vec<Option<bool>> =
+                    Vec::new();
+                for (sub, _addr) in &tests {
+                    match sub {
+                        Some(sub_id) => values.push(
+                            self.evaluate_whose_test(
+                                *sub_id, seen),
+                        ),
+                        None => values.push(None),
+                    }
+                }
+                let value = match operator {
+                    1 => {
+                        // And: true only when
+                        // every subtest is proven
+                        // true (empty and is
+                        // vacuously true).
+                        Some(
+                            values
+                                .iter()
+                                .all(|v| *v == Some(true)),
+                        )
+                    }
+                    2 => Some(
+                        values
+                            .iter()
+                            .any(|v| *v == Some(true)),
+                    ),
+                    3 => match values.first() {
+                        Some(Some(b)) => Some(!b),
+                        _ => None,
+                    },
+                    _ => Some(false),
+                };
+                if let Some(
+                    FoundationObject::LogicalTest {
+                        evaluations,
+                        last_result,
+                        ..
+                    },
+                ) = self.objects.get_mut(&id)
+                {
+                    *evaluations += 1;
+                    *last_result = value == Some(true);
+                }
+                value
+            }
+            _ => None,
+        };
+        seen.pop();
+        result
+    }
+
+    fn logical_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 136. Operator and
+        // held subtests as real values
+        // in-process. Plain init holds no
+        // operator and no subtests, so
+        // isTrue is false. And/or/not
+        // inits hold validated subtests
+        // (host whose tests, or opaque
+        // guest addresses never claimed
+        // true); isTrue evaluates held
+        // host subtests for real, counting
+        // each evaluation. No script is
+        // executed and no Apple Event is
+        // sent anywhere. Nil, non-test or
+        // non-array values raise
+        // NSInvalidArgumentException with
+        // old values staying. Logical-test
+        // selectors do not leak onto other
+        // objects and their selectors do
+        // not leak onto the test. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::LogicalTest {
+                operator,
+                tests,
+                evaluations,
+                last_result,
+            }) => (
+                *operator,
+                tests.clone(),
+                *evaluations,
+                *last_result,
+            ),
+            _ => return Err(missing("NSLogicalTest")),
+        };
+        let (operator, tests, evaluations, last_result) =
+            state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSLogicalTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: 0,
+                        tests: Vec::new(),
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAndTestWith:"
+            | "initWithOrTestWith:"
+            | "initWithNotTestWith:"
+            | "initWithNotTestWithTest:" => {
+                let held =
+                    self.logical_test_held(args.get(0))?;
+                let op = match selector {
+                    "initWithAndTestWith:" => 1,
+                    "initWithOrTestWith:" => 2,
+                    _ => 3,
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: op,
+                        tests: vec![held],
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAndTestWithTests:"
+            | "initWithOrTestWithTests:" => {
+                let array = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        *id
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSLogicalTest tests must be an array of NSScriptWhoseTest",
+                        ))
+                    }
+                };
+                let items = self
+                    .array_items(array)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSLogicalTest tests must be an array of NSScriptWhoseTest",
+                        )
+                    })?;
+                let mut held = Vec::new();
+                for item in items {
+                    held.push(self.logical_test_held(
+                        Some(&FoundationValue::Object(item)),
+                    )?);
+                }
+                let op =
+                    if selector == "initWithAndTestWithTests:" {
+                        1
+                    } else {
+                        2
+                    };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::LogicalTest {
+                        operator: op,
+                        tests: held,
+                        evaluations: 0,
+                        last_result: false,
+                    };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                let mut seen = Vec::new();
+                let value =
+                    self.evaluate_whose_test(receiver, &mut seen);
+                // evaluate_whose_test counted
+                // this evaluation and held the
+                // result; unproven is false.
+                Ok(FoundationValue::Bool(value == Some(true)))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let op_name = match operator {
+                    1 => "and",
+                    2 => "or",
+                    3 => "not",
+                    _ => "none",
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSLogicalTest: {:#x}> {{ operator: {}, tests: {}, evaluations: {}, lastResult: {} }}",
+                        receiver.0,
+                        op_name,
+                        tests.len(),
+                        evaluations,
+                        last_result,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSLogicalTest", selector)),
+        }
+    }
+
+    fn specifier_test_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 137. Held object
+        // specifier, comparison operator
+        // and test object as real values
+        // in-process. Plain init holds no
+        // specifier, no operator and no
+        // test object. The specifier inits
+        // hold a validated host
+        // NSScriptObjectSpecifier (or an
+        // opaque guest address), an
+        // operator in 0-7
+        // (NSTestComparisonOperation) and
+        // any held test object. Specifier
+        // evaluation yields no objects in
+        // this runtime, so there is no
+        // value to compare and isTrue is
+        // false, counted each time; no
+        // comparison result is invented, no
+        // script is executed and no Apple
+        // Event is sent anywhere. Nil,
+        // non-specifier, out-of-range
+        // operator or nil test object
+        // raise NSInvalidArgumentException
+        // with old values staying.
+        // Specifier-test selectors do not
+        // leak onto other objects and their
+        // selectors do not leak onto the
+        // test. Identity equality and
+        // hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::SpecifierTest {
+                specifier,
+                specifier_addr,
+                operator,
+                test_object,
+                test_object_addr,
+                evaluations,
+                last_result,
+            }) => (
+                *specifier,
+                *specifier_addr,
+                *operator,
+                *test_object,
+                *test_object_addr,
+                *evaluations,
+                *last_result,
+            ),
+            _ => return Err(missing("NSSpecifierTest")),
+        };
+        let (
+            specifier,
+            specifier_addr,
+            operator,
+            test_object,
+            test_object_addr,
+            evaluations,
+            last_result,
+        ) = state;
+        match selector {
+            "init" | "initWithCoder:" => {
+                if selector == "initWithCoder:" {
+                    match args.get(0) {
+                        Some(
+                            FoundationValue::Object(id),
+                        ) if id.0 != 0 => {}
+                        Some(
+                            FoundationValue::GuestAddr(
+                                addr,
+                            ),
+                        ) if *addr != 0 => {}
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSSpecifierTest coder must be an object",
+                            ))
+                        }
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::SpecifierTest {
+                            specifier: None,
+                            specifier_addr: 0,
+                            operator: -1,
+                            test_object: None,
+                            test_object_addr: 0,
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithObjectSpecifier:comparisonOperator:test:"
+            | "initWithObjectSpecifier:comparisonOperator:testObject:" => {
+                let (spec, spec_addr) = match args.get(0) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::ScriptObjectSpecifier { .. },
+                            ) => (Some(*id), 0),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSSpecifierTest specifier must be an NSScriptObjectSpecifier",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(addr))
+                        if *addr != 0 =>
+                    {
+                        (None, *addr)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpecifierTest specifier must be an NSScriptObjectSpecifier",
+                        ))
+                    }
+                };
+                let op = a_int(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSSpecifierTest comparison operator must be 0-7",
+                        )
+                    })?;
+                if !(0..=7).contains(&op) {
+                    return Err(provider_invalid(
+                        "NSSpecifierTest comparison operator must be 0-7",
+                    ));
+                }
+                let (held, held_addr) = match args.get(2) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(addr))
+                        if *addr != 0 =>
+                    {
+                        (None, *addr)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpecifierTest test object must be an object",
+                        ))
+                    }
+                };
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot =
+                        FoundationObject::SpecifierTest {
+                            specifier: spec,
+                            specifier_addr: spec_addr,
+                            operator: op,
+                            test_object: held,
+                            test_object_addr: held_addr,
+                            evaluations: 0,
+                            last_result: false,
+                        };
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isTrue" => {
+                let mut seen = Vec::new();
+                let value =
+                    self.evaluate_whose_test(receiver, &mut seen);
+                Ok(FoundationValue::Bool(value == Some(true)))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let op_name = match operator {
+                    0 => "equalTo",
+                    1 => "lessThanOrEqualTo",
+                    2 => "lessThan",
+                    3 => "greaterThanOrEqualTo",
+                    4 => "greaterThan",
+                    5 => "beginsWith",
+                    6 => "endsWith",
+                    7 => "contains",
+                    _ => "none",
+                };
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSSpecifierTest: {:#x}> {{ specifier: {}, operator: {}, testObject: {}, evaluations: {}, lastResult: {} }}",
+                        receiver.0,
+                        if specifier.is_some()
+                            || specifier_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        op_name,
+                        if test_object.is_some()
+                            || test_object_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        evaluations,
+                        last_result,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSSpecifierTest", selector)),
         }
     }
 

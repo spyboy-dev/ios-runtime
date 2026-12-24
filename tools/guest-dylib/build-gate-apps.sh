@@ -197,6 +197,36 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSDistantObjectRequest, _OBJC_METACLASS_$_NSDistantObjectRequest, "
          "_OBJC_CLASS_$_NSAttributedStringMarkdownParsingOptions, _OBJC_METACLASS_$_NSAttributedStringMarkdownParsingOptions, "
          "_OBJC_CLASS_$_NSClassDescription, _OBJC_METACLASS_$_NSClassDescription, "
+         "_OBJC_CLASS_$_NSScriptClassDescription, _OBJC_METACLASS_$_NSScriptClassDescription, "
+         "_OBJC_CLASS_$_NSScriptCoercionHandler, _OBJC_METACLASS_$_NSScriptCoercionHandler, "
+         "_OBJC_CLASS_$_NSScriptCommand, _OBJC_METACLASS_$_NSScriptCommand, "
+         "_OBJC_CLASS_$_NSScriptCommandDescription, _OBJC_METACLASS_$_NSScriptCommandDescription, "
+         "_OBJC_CLASS_$_NSScriptExecutionContext, _OBJC_METACLASS_$_NSScriptExecutionContext, "
+         "_OBJC_CLASS_$_NSScriptObjectSpecifier, _OBJC_METACLASS_$_NSScriptObjectSpecifier, "
+         "_OBJC_CLASS_$_NSScriptSuiteRegistry, _OBJC_METACLASS_$_NSScriptSuiteRegistry, "
+         "_OBJC_CLASS_$_NSScriptWhoseTest, _OBJC_METACLASS_$_NSScriptWhoseTest, "
+         "_OBJC_CLASS_$_NSLogicalTest, _OBJC_METACLASS_$_NSLogicalTest, "
+         "_OBJC_CLASS_$_NSSpecifierTest, _OBJC_METACLASS_$_NSSpecifierTest, "
+         "_OBJC_CLASS_$_NSIndexSpecifier, _OBJC_METACLASS_$_NSIndexSpecifier, "
+         "_OBJC_CLASS_$_NSNameSpecifier, _OBJC_METACLASS_$_NSNameSpecifier, "
+         "_OBJC_CLASS_$_NSPropertySpecifier, _OBJC_METACLASS_$_NSPropertySpecifier, "
+         "_OBJC_CLASS_$_NSRangeSpecifier, _OBJC_METACLASS_$_NSRangeSpecifier, "
+         "_OBJC_CLASS_$_NSUniqueIDSpecifier, _OBJC_METACLASS_$_NSUniqueIDSpecifier, "
+         "_OBJC_CLASS_$_NSRelativeSpecifier, _OBJC_METACLASS_$_NSRelativeSpecifier, "
+         "_OBJC_CLASS_$_NSWhoseSpecifier, _OBJC_METACLASS_$_NSWhoseSpecifier, "
+         "_OBJC_CLASS_$_NSMiddleSpecifier, _OBJC_METACLASS_$_NSMiddleSpecifier, "
+         "_OBJC_CLASS_$_NSPositionalSpecifier, _OBJC_METACLASS_$_NSPositionalSpecifier, "
+         "_OBJC_CLASS_$_NSCountCommand, _OBJC_METACLASS_$_NSCountCommand, "
+         "_OBJC_CLASS_$_NSExistsCommand, _OBJC_METACLASS_$_NSExistsCommand, "
+         "_OBJC_CLASS_$_NSGetCommand, _OBJC_METACLASS_$_NSGetCommand, "
+         "_OBJC_CLASS_$_NSCloneCommand, _OBJC_METACLASS_$_NSCloneCommand, "
+         "_OBJC_CLASS_$_NSDeleteCommand, _OBJC_METACLASS_$_NSDeleteCommand, "
+         "_OBJC_CLASS_$_NSMoveCommand, _OBJC_METACLASS_$_NSMoveCommand, "
+         "_OBJC_CLASS_$_NSSetCommand, _OBJC_METACLASS_$_NSSetCommand, "
+         "_OBJC_CLASS_$_NSCloseCommand, _OBJC_METACLASS_$_NSCloseCommand, "
+         "_OBJC_CLASS_$_NSCreateCommand, _OBJC_METACLASS_$_NSCreateCommand, "
+         "_OBJC_CLASS_$_NSQuitCommand, _OBJC_METACLASS_$_NSQuitCommand, "
+         "_OBJC_CLASS_$_NSRandomSpecifier, _OBJC_METACLASS_$_NSRandomSpecifier, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -407,3 +437,33 @@ build_one protocolchecker GateProtocolCheckerApp com.example.gate.protocolchecke
 build_one distantobjectrequest GateDistantObjectRequestApp com.example.gate.distantobjectrequest
 build_one markdownparsingoptions GateMarkdownParsingOptionsApp com.example.gate.markdownparsingoptions
 build_one classdescription GateClassDescriptionApp com.example.gate.classdescription
+build_one scriptclassdescription GateScriptClassDescriptionApp com.example.gate.scriptclassdescription
+build_one scriptcoercionhandler GateScriptCoercionHandlerApp com.example.gate.scriptcoercionhandler
+build_one scriptcommand GateScriptCommandApp com.example.gate.scriptcommand
+build_one scriptcommanddescription GateScriptCommandDescriptionApp com.example.gate.scriptcommanddescription
+build_one scriptexecutioncontext GateScriptExecutionContextApp com.example.gate.scriptexecutioncontext
+build_one scriptobjectspecifier GateScriptObjectSpecifierApp com.example.gate.scriptobjectspecifier
+build_one scriptsuitereregistry GateScriptSuiteRegistryApp com.example.gate.scriptsuitereregistry
+build_one scriptwhosetest GateScriptWhoseTestApp com.example.gate.scriptwhosetest
+build_one logicaltest GateLogicalTestApp com.example.gate.logicaltest
+build_one specifiertest GateSpecifierTestApp com.example.gate.specifiertest
+build_one indexspecifier GateIndexSpecifierApp com.example.gate.indexspecifier
+build_one namespecifier GateNameSpecifierApp com.example.gate.namespecifier
+build_one propertyspecifier GatePropertySpecifierApp com.example.gate.propertyspecifier
+build_one rangespecifier GateRangeSpecifierApp com.example.gate.rangespecifier
+build_one uniqueidspecifier GateUniqueIDSpecifierApp com.example.gate.uniqueidspecifier
+build_one relativespecifier GateRelativeSpecifierApp com.example.gate.relativespecifier
+build_one whosespecifier GateWhoseSpecifierApp com.example.gate.whosespecifier
+build_one middlespecifier GateMiddleSpecifierApp com.example.gate.middlespecifier
+build_one positionalspecifier GatePositionalSpecifierApp com.example.gate.positionalspecifier
+build_one countcommand GateCountCommandApp com.example.gate.countcommand
+build_one existscommand GateExistsCommandApp com.example.gate.existscommand
+build_one getcommand GateGetCommandApp com.example.gate.getcommand
+build_one clonecommand GateCloneCommandApp com.example.gate.clonecommand
+build_one deletecommand GateDeleteCommandApp com.example.gate.deletecommand
+build_one movecommand GateMoveCommandApp com.example.gate.movecommand
+build_one setcommand GateSetCommandApp com.example.gate.setcommand
+build_one closecommand GateCloseCommandApp com.example.gate.closecommand
+build_one createcommand GateCreateCommandApp com.example.gate.createcommand
+build_one quitcommand GateQuitCommandApp com.example.gate.quitcommand
+build_one randomspecifier GateRandomSpecifierApp com.example.gate.randomspecifier
