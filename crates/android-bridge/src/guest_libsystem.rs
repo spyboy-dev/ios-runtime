@@ -12060,6 +12060,12 @@ fn mkpath_guest(
                     Ok(_) => {
                         return Err(if is_final { EEXIST } else { ENOTDIR });
                     }
+                    // Host ENAMETOOLONG (36) is Darwin 63;
+                    // stat of an over-long component fails
+                    // this way before create is reached.
+                    Err(e) if e.raw_os_error() == Some(36) => {
+                        return Err(ENAMETOOLONG);
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         // Missing component (or a symlink
                         // whose target is missing): the
