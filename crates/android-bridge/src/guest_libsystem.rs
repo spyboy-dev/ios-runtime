@@ -39585,7 +39585,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39773,7 +39773,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39877,7 +39877,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40066,7 +40066,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40205,7 +40205,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40511,7 +40511,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40723,7 +40723,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40838,7 +40838,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40947,7 +40947,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41091,6 +41091,86 @@ mod tests {
         );
         assert!(root.join("atreg").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn umask_usershell_guest_round_trip() {
+        for (name, index) in [
+            ("_umask", libsys_fn::UMASK),
+            ("_getusershell", libsys_fn::GETUSERSHELL),
+            ("_setusershell", libsys_fn::SETUSERSHELL),
+            ("_endusershell", libsys_fn::ENDUSERSHELL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // Seeded 022; each call returns the
+        // previous mask and keeps only the
+        // permission bits of the new one.
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK, [0; 9]),
+            0o022
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o077, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o100_777, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0o077
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UMASK,
+                 [0o022, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0o777
+        );
+        // One modelled shell, then NULL;
+        // setusershell and endusershell both
+        // restart the iteration from the top.
+        let read_shell = |core: &mut BridgeCore,
+                          call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> u64|
+         -> Option<String> {
+            let addr = call(core, libsys_fn::GETUSERSHELL, [0; 9]);
+            if addr == 0 {
+                return None;
+            }
+            let bytes = core.read_bytes(addr, 16).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            Some(String::from_utf8(bytes[..end].to_vec()).unwrap())
+        };
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
+        call(&mut core, libsys_fn::SETUSERSHELL, [0; 9]);
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
+        call(&mut core, libsys_fn::ENDUSERSHELL, [0; 9]);
+        assert_eq!(
+            read_shell(&mut core, &mut call).as_deref(),
+            Some("/bin/sh")
+        );
+        assert_eq!(read_shell(&mut core, &mut call), None);
     }
 
 }
