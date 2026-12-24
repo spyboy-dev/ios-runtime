@@ -14931,3 +14931,239 @@ static NSData *gu_pasteboard_data_value(id value) {
 }
 
 @end
+
+
+// --- Timing parameters (gate widening 188+189) ---------------
+// Real values held; no animation
+// or spring motion is faked.
+
+static void gu_cubic_points(NSInteger curve, CGPoint *p1,
+                            CGPoint *p2) {
+    switch (curve) {
+    case UIViewAnimationCurveEaseIn:
+        *p1 = CGPointMake(0.42, 0);
+        *p2 = CGPointMake(1, 1);
+        break;
+    case UIViewAnimationCurveEaseOut:
+        *p1 = CGPointMake(0, 0);
+        *p2 = CGPointMake(0.58, 1);
+        break;
+    case UIViewAnimationCurveLinear:
+        *p1 = CGPointMake(0, 0);
+        *p2 = CGPointMake(1, 1);
+        break;
+    default:
+        *p1 = CGPointMake(0.42, 0);
+        *p2 = CGPointMake(0.58, 1);
+        break;
+    }
+}
+
+@implementation UICubicTimingParameters
+
+- (id)init {
+    return [self initWithAnimationCurve:
+        UIViewAnimationCurveEaseInOut];
+}
+
+- (id)initWithAnimationCurve:(UIViewAnimationCurve)curve {
+    self = [super init];
+    if (self) {
+        _curve = curve;
+        gu_cubic_points(curve, &_controlPoint1,
+                        &_controlPoint2);
+    }
+    return self;
+}
+
+- (id)initWithControlPoint1:(CGPoint)point1
+              controlPoint2:(CGPoint)point2 {
+    self = [super init];
+    if (self) {
+        _controlPoint1 = point1;
+        _controlPoint2 = point2;
+        _curve = UIViewAnimationCurveEaseInOut;
+        for (NSInteger curve = 0; curve <= 3; curve++) {
+            CGPoint p1, p2;
+            gu_cubic_points(curve, &p1, &p2);
+            if (p1.x == point1.x && p1.y == point1.y &&
+                p2.x == point2.x && p2.y == point2.y) {
+                _curve = curve;
+                break;
+            }
+        }
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (UIViewAnimationCurve)animationCurve {
+    return _curve;
+}
+
+- (CGPoint)controlPoint1 {
+    return _controlPoint1;
+}
+
+- (CGPoint)controlPoint2 {
+    return _controlPoint2;
+}
+
+- (UITimingCurveType)timingCurveType {
+    return UITimingCurveTypeCubic;
+}
+
+- (UICubicTimingParameters *)cubicTimingParameters {
+    return self;
+}
+
+- (id)springTimingParameters {
+    return nil;
+}
+
+- (id)copyWithZone:(void *)zone {
+    UICubicTimingParameters *copy =
+        [[UICubicTimingParameters alloc] init];
+    copy->_curve = _curve;
+    copy->_controlPoint1 = _controlPoint1;
+    copy->_controlPoint2 = _controlPoint2;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICubicTimingParameters: curve=%ld "
+        @"controlPoint1=(%g,%g) controlPoint2=(%g,%g)>",
+        (long)_curve,
+        _controlPoint1.x, _controlPoint1.y,
+        _controlPoint2.x, _controlPoint2.y];
+}
+
+@end
+
+@implementation UISpringTimingParameters
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _dampingRatio = 1;
+        _mass = 1;
+        _stiffness = 100;
+        _damping = 20;
+        _duration = 0;
+        _bounce = 0;
+        _initialVelocity = CGVectorMake(0, 0);
+    }
+    return self;
+}
+
+- (id)initWithDampingRatio:(CGFloat)ratio {
+    return [self initWithDampingRatio:ratio
+                      initialVelocity:CGVectorMake(0, 0)];
+}
+
+- (id)initWithDampingRatio:(CGFloat)ratio
+           initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _dampingRatio = ratio;
+        _damping = ratio * 20;
+        _initialVelocity = velocity;
+    }
+    return self;
+}
+
+- (id)initWithMass:(CGFloat)mass
+         stiffness:(CGFloat)stiffness
+           damping:(CGFloat)damping
+   initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _mass = mass;
+        _stiffness = stiffness;
+        _damping = damping;
+        _initialVelocity = velocity;
+        if (mass > 0 && stiffness > 0) {
+            double root = mass * stiffness;
+            double guess = root > 1 ? root : 1;
+            for (int i = 0; i < 40; i++) {
+                guess = 0.5 * (guess + root / guess);
+            }
+            _dampingRatio = damping / (2 * guess);
+        }
+    }
+    return self;
+}
+
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce {
+    return [self initWithDuration:duration
+                           bounce:bounce
+                  initialVelocity:CGVectorMake(0, 0)];
+}
+
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce
+       initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _duration = duration;
+        _bounce = bounce;
+        _dampingRatio = bounce >= 0 ? 1 - bounce
+                                    : 1 / (1 + bounce);
+        _initialVelocity = velocity;
+        if (duration > 0) {
+            double w = 2 * 3.141592653589793 / duration;
+            _stiffness = w * w;
+            _damping = 4 * 3.141592653589793 *
+                _dampingRatio / duration;
+        }
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (CGVector)initialVelocity {
+    return _initialVelocity;
+}
+
+- (UITimingCurveType)timingCurveType {
+    return UITimingCurveTypeSpring;
+}
+
+- (id)cubicTimingParameters {
+    return nil;
+}
+
+- (UISpringTimingParameters *)springTimingParameters {
+    return self;
+}
+
+- (id)copyWithZone:(void *)zone {
+    UISpringTimingParameters *copy =
+        [[UISpringTimingParameters alloc] init];
+    copy->_dampingRatio = _dampingRatio;
+    copy->_mass = _mass;
+    copy->_stiffness = _stiffness;
+    copy->_damping = _damping;
+    copy->_duration = _duration;
+    copy->_bounce = _bounce;
+    copy->_initialVelocity = _initialVelocity;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISpringTimingParameters: dampingRatio=%g "
+        @"initialVelocity=(%g,%g)>",
+        _dampingRatio,
+        _initialVelocity.dx, _initialVelocity.dy];
+}
+
+@end
