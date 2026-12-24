@@ -17,7 +17,8 @@ use crate::{
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
     ParagraphFields, UrlHandleState, UserNotificationActionState,
     UserNotificationCenterState, UserNotificationState,
-    UserAppleScriptTaskState, UserScriptTaskState,
+    SpellServerState, UserAppleScriptTaskState,
+    UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
     XpcCoderState,
 };
@@ -5839,6 +5840,33 @@ fn service_classes() -> Vec<ObjCClass> {
             ("executeCompletionHandler:", "v@:@?"),
             ("executeWithAppleEvent:completionHandler:", "v@:@@?"),
             ("executeAppleEvent:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserAutomatorTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("variables", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("executeWithInput:completionHandler:", "v@:@@?"),
+            ("executeInput:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSpellServer", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("registerLanguage:byVendor:", "c@:@@"),
+            ("isWordInUserDictionaries:caseSensitive:", "c@:@c"),
+            ("run", "v@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24911,6 +24939,12 @@ impl FoundationRuntime {
             "NSUserAppleScriptTask" => {
                 Self::user_applescript_task_state()
             }
+            "NSUserAutomatorTask" => {
+                Self::user_automator_task_state()
+            }
+            "NSSpellServer" => {
+                Self::spell_server_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25397,6 +25431,14 @@ impl FoundationRuntime {
             }
             "NSUserAppleScriptTask" => {
                 self.user_applescript_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserAutomatorTask" => {
+                self.user_automator_task_send(
+                    selector, receiver, args)
+            }
+            "NSSpellServer" => {
+                self.spell_server_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -64346,6 +64388,412 @@ impl FoundationRuntime {
                     } else {
                         "none"
                     },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn user_automator_task_state() -> FoundationObject {
+        FoundationObject::UserAutomatorTask(
+            UserAutomatorTaskState::default(),
+        )
+    }
+
+    fn user_automator_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 177. NSUserScriptTask
+        // subclass holding scriptURL, the variables
+        // dictionary and the last execute input as
+        // real values (guest objects opaque by
+        // address). Plain and coder init clear; the
+        // designated init requires an NSURL and
+        // starts variables as an empty mutable
+        // dictionary held in-process. The input may
+        // be nil or any object; a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no Automator or
+        // user script task service here: the
+        // workflow is not read, execute records the
+        // attempt, input and handler, it does not
+        // run the workflow or call the handler with
+        // an invented result. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSUserAutomatorTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserAutomatorTask(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserAutomatorTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserAutomatorTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserAutomatorTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    UserAutomatorTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                let variables = self.alloc(
+                    FoundationObject::Dictionary {
+                        entries: Vec::new(),
+                        mutable: true,
+                    },
+                );
+                save(
+                    self,
+                    UserAutomatorTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        variables: OptObj {
+                            id: Some(variables),
+                            addr: 0,
+                        },
+                        last_input: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "variables" => Ok(Self::opt_obj_value(
+                &state.variables,
+            )),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithInput:completionHandler:"
+            | "executeInput:completionHandler:" => {
+                let input = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserAutomatorTask input must be an object",
+                        ))
+                    }
+                };
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_input = input;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => {
+                let variables = match state.variables.id {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Dictionary {
+                            entries,
+                            ..
+                        }) => entries.len().to_string(),
+                        _ => "set".to_string(),
+                    },
+                    None if state.variables.addr != 0 => {
+                        "set".to_string()
+                    }
+                    None => "none".to_string(),
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSUserAutomatorTask: {:#x}> {{ scriptURL: {}, executes: {}, variables: {}, input: {} }}",
+                        receiver.0,
+                        state
+                            .base
+                            .script_url_text
+                            .as_deref()
+                            .unwrap_or("none"),
+                        state.base.executes,
+                        variables,
+                        if state.last_input.id.is_some()
+                            || state.last_input.addr != 0
+                        {
+                            "set"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn spell_server_state() -> FoundationObject {
+        FoundationObject::SpellServer(
+            SpellServerState::default(),
+        )
+    }
+
+    fn spell_server_string_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        message: &str,
+    ) -> Result<(OptObj, Option<String>), FoundationError>
+    {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(text),
+                    )),
+                    None => {
+                        Err(provider_invalid(message))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            _ => Err(provider_invalid(message)),
+        }
+    }
+
+    fn spell_server_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 178. Delegate, registered
+        // language and vendor and the last
+        // user-dictionary check held as real values
+        // (guest objects opaque by address). Plain
+        // and coder init clear; a nil delegate
+        // clears. A nil or wrong-type language,
+        // vendor, word, case flag or coder raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no spell server
+        // or user dictionary here: register records
+        // the attempt and answers NO, the word
+        // check answers NO, run records only and
+        // does not serve or block, and no delegate
+        // callback is faked. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSSpellServer";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::SpellServer(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: SpellServerState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::SpellServer(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, SpellServerState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, SpellServerState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(Self::opt_obj_value(
+                &state.delegate,
+            )),
+            "setDelegate:" => {
+                let delegate = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpellServer delegate must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.delegate = delegate;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "registerLanguage:byVendor:" => {
+                let (language, language_text) = self
+                    .spell_server_string_arg(
+                        args.first(),
+                        "NSSpellServer language must be an NSString",
+                    )?;
+                let (vendor, vendor_text) = self
+                    .spell_server_string_arg(
+                        args.get(1),
+                        "NSSpellServer vendor must be an NSString",
+                    )?;
+                let mut next = state;
+                next.language = language;
+                next.language_text = language_text;
+                next.vendor = vendor;
+                next.vendor_text = vendor_text;
+                next.registrations += 1;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "isWordInUserDictionaries:caseSensitive:" => {
+                let (_word, word_text) = self
+                    .spell_server_string_arg(
+                        args.first(),
+                        "NSSpellServer word must be an NSString",
+                    )?;
+                let case_sensitive = match args.get(1) {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpellServer caseSensitive must be a BOOL",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.checks += 1;
+                next.last_word_text = word_text;
+                next.last_case_sensitive = case_sensitive;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "run" => {
+                let mut next = state;
+                next.runs += 1;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSSpellServer: {:#x}> {{ delegate: {}, language: {}, vendor: {}, registrations: {}, runs: {}, checks: {}, word: {}, caseSensitive: {} }}",
+                    receiver.0,
+                    if state.delegate.id.is_some()
+                        || state.delegate.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state
+                        .language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state
+                        .vendor_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.registrations,
+                    state.runs,
+                    state.checks,
+                    state
+                        .last_word_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.last_case_sensitive,
                 )),
             )),
             _ => Err(no_method(class, selector)),

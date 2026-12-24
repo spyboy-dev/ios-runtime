@@ -387,6 +387,44 @@ pub(crate) struct UserAppleScriptTaskState {
     pub last_event: OptObj,
 }
 
+/// NSUserAutomatorTask state (gate widening 177).
+/// NSUserScriptTask subclass holding scriptURL, the
+/// variables dictionary and the last execute input
+/// as real values (guest objects opaque by address).
+/// No Automator or user script task service exists
+/// here: the workflow is not read, variables start
+/// empty, execute records the attempt, input and
+/// handler, it does not run the workflow or call
+/// the handler with an invented result.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserAutomatorTaskState {
+    pub base: UserScriptTaskState,
+    pub variables: OptObj,
+    pub last_input: OptObj,
+}
+
+/// NSSpellServer state (gate widening 178). Delegate,
+/// registered language and vendor and the last
+/// user-dictionary check held as real values (guest
+/// objects opaque by address). No spell server or
+/// user dictionary exists here: register records
+/// the attempt and answers NO, the word check
+/// answers NO, run records only and does not serve
+/// or block, and no delegate callback is faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct SpellServerState {
+    pub delegate: OptObj,
+    pub language: OptObj,
+    pub language_text: Option<String>,
+    pub vendor: OptObj,
+    pub vendor_text: Option<String>,
+    pub registrations: i64,
+    pub runs: i64,
+    pub checks: i64,
+    pub last_word_text: Option<String>,
+    pub last_case_sensitive: bool,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1598,6 +1636,14 @@ enum FoundationObject {
     /// NSUserScriptTask subclass; no script service,
     /// execute records only.
     UserAppleScriptTask(UserAppleScriptTaskState),
+    /// NSUserAutomatorTask (gate widening 177).
+    /// NSUserScriptTask subclass; no Automator
+    /// service, execute records only.
+    UserAutomatorTask(UserAutomatorTaskState),
+    /// NSSpellServer (gate widening 178). No spell
+    /// server or user dictionary; register and run
+    /// record only.
+    SpellServer(SpellServerState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2024,6 +2070,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUserScriptTask" => "NSObject",
         "NSUserUnixTask" => "NSUserScriptTask",
         "NSUserAppleScriptTask" => "NSUserScriptTask",
+        "NSUserAutomatorTask" => "NSUserScriptTask",
+        "NSSpellServer" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2814,6 +2862,12 @@ impl FoundationRuntime {
             }
             FoundationObject::UserAppleScriptTask(_) => {
                 "NSUserAppleScriptTask".to_string()
+            }
+            FoundationObject::UserAutomatorTask(_) => {
+                "NSUserAutomatorTask".to_string()
+            }
+            FoundationObject::SpellServer(_) => {
+                "NSSpellServer".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
