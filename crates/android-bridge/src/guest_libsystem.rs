@@ -3262,7 +3262,29 @@ pub mod libsys_fn {
     pub const SRANDOMDEV: u32 = 1665;
     pub const INITSTATE: u32 = 1666;
     pub const SETSTATE: u32 = 1667;
-    pub const LAST: u32 = 1667;
+    // DNS-SD TXTRecord family past BSD random so
+    // no existing index moves: all ten had no
+    // alias at all (registry symbols only).
+    // Real wire format (see txt_record_*):
+    // length-prefixed "key", "key=" or
+    // "key=value" strings in the caller's
+    // buffer, growing into bridge-owned storage
+    // when it fills; keys compare
+    // case-insensitively, SetValue replaces,
+    // illegal key bytes are kDNSServiceErr_
+    // Invalid (-65549), removing an absent key
+    // is kDNSServiceErr_NoSuchKey (-65556).
+    pub const TXT_RECORD_CREATE: u32 = 1668;
+    pub const TXT_RECORD_DEALLOCATE: u32 = 1669;
+    pub const TXT_RECORD_SET_VALUE: u32 = 1670;
+    pub const TXT_RECORD_REMOVE_VALUE: u32 = 1671;
+    pub const TXT_RECORD_GET_LENGTH: u32 = 1672;
+    pub const TXT_RECORD_GET_BYTES_PTR: u32 = 1673;
+    pub const TXT_RECORD_CONTAINS_KEY: u32 = 1674;
+    pub const TXT_RECORD_GET_VALUE_PTR: u32 = 1675;
+    pub const TXT_RECORD_GET_COUNT: u32 = 1676;
+    pub const TXT_RECORD_GET_ITEM_AT_INDEX: u32 = 1677;
+    pub const LAST: u32 = 1677;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4388,6 +4410,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_srandomdev" => f::SRANDOMDEV,
         "_initstate" => f::INITSTATE,
         "_setstate" => f::SETSTATE,
+        "_TXTRecordCreate" => f::TXT_RECORD_CREATE,
+        "_TXTRecordDeallocate" => f::TXT_RECORD_DEALLOCATE,
+        "_TXTRecordSetValue" => f::TXT_RECORD_SET_VALUE,
+        "_TXTRecordRemoveValue" => f::TXT_RECORD_REMOVE_VALUE,
+        "_TXTRecordGetLength" => f::TXT_RECORD_GET_LENGTH,
+        "_TXTRecordGetBytesPtr" => f::TXT_RECORD_GET_BYTES_PTR,
+        "_TXTRecordContainsKey" => f::TXT_RECORD_CONTAINS_KEY,
+        "_TXTRecordGetValuePtr" => f::TXT_RECORD_GET_VALUE_PTR,
+        "_TXTRecordGetCount" => f::TXT_RECORD_GET_COUNT,
+        "_TXTRecordGetItemAtIndex" => {
+            f::TXT_RECORD_GET_ITEM_AT_INDEX
+        }
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
@@ -9427,6 +9461,139 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// DNS-SD TXTRecord state inside the opaque
+/// 16-byte guest TXTRecordRef: buffer pointer,
+/// buffer/data lengths (u16 each) and an owned
+/// flag for bridge-allocated growth storage.
+/// Wire data is length-prefixed strings:
+/// "key" (no value), "key=" (empty) or
+/// "key=value"; keys compare case-insensitively.
+const TXT_ERR_NO_MEMORY: i64 = -65539;
+const TXT_ERR_BAD_PARAM: i64 = -65540;
+const TXT_ERR_INVALID: i64 = -65549;
+const TXT_ERR_NO_SUCH_KEY: i64 = -65556;
+
+fn txt_record_read(core: &BridgeCore, rec: u64) -> Option<(u64, u16, u16, bool)> {
+    if rec == 0 {
+        return None;
+    }
+    let raw = guest_bytes(core, rec, 16);
+    if raw.len() < 16 {
+        return None;
+    }
+    let buf = u64::from_le_bytes(raw[0..8].try_into().unwrap());
+    let cap = u16::from_le_bytes(raw[8..10].try_into().unwrap());
+    let len = u16::from_le_bytes(raw[10..12].try_into().unwrap());
+    Some((buf, cap, len, raw[12] != 0))
+}
+
+fn txt_record_write(
+    core: &mut BridgeCore,
+    rec: u64,
+    buf: u64,
+    cap: u16,
+    len: u16,
+    owned: bool,
+) {
+    let mut raw = [0u8; 16];
+    raw[0..8].copy_from_slice(&buf.to_le_bytes());
+    raw[8..10].copy_from_slice(&cap.to_le_bytes());
+    raw[10..12].copy_from_slice(&len.to_le_bytes());
+    raw[12] = u8::from(owned);
+    put_bytes(core, rec, &raw);
+}
+
+/// Split wire bytes into (key, value) pairs; a
+/// truncated tail string stops the walk, as
+/// the parsers do on malformed records. Value
+/// is None for a bare "key", Some for "key=..".
+fn txt_record_items(data: &[u8]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut items = Vec::new();
+    let mut at = 0usize;
+    while at < data.len() {
+        let n = data[at] as usize;
+        if n == 0 || at + 1 + n > data.len() {
+            break;
+        }
+        let body = &data[at + 1..at + 1 + n];
+        match body.iter().position(|&b| b == b'=') {
+            Some(eq) => items.push((
+                body[..eq].to_vec(),
+                Some(body[eq + 1..].to_vec()),
+            )),
+            None => items.push((body.to_vec(), None)),
+        }
+        at += 1 + n;
+    }
+    items
+}
+
+fn txt_record_encode(items: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (key, value) in items {
+        let body_len =
+            key.len() + value.as_ref().map_or(0, |v| 1 + v.len());
+        out.push(body_len as u8);
+        out.extend_from_slice(key);
+        if let Some(v) = value {
+            out.push(b'=');
+            out.extend_from_slice(v);
+        }
+    }
+    out
+}
+
+fn txt_key_valid(key: &[u8]) -> bool {
+    !key.is_empty()
+        && key.len() <= 255
+        && key.iter().all(|&b| (0x20..=0x7e).contains(&b) && b != b'=')
+}
+
+fn txt_key_eq(a: &[u8], b: &[u8]) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// Store encoded wire data back into the
+/// record, growing into owned storage when
+/// the caller buffer is too small.
+fn txt_record_store(
+    core: &mut BridgeCore,
+    rec: u64,
+    data: &[u8],
+) -> i64 {
+    let Some((buf, cap, _, owned)) = txt_record_read(core, rec) else {
+        return TXT_ERR_BAD_PARAM;
+    };
+    if data.len() > u16::MAX as usize {
+        return TXT_ERR_NO_MEMORY;
+    }
+    if buf != 0 && data.len() <= cap as usize {
+        put_bytes(core, buf, data);
+        txt_record_write(core, rec, buf, cap, data.len() as u16, owned);
+        return 0;
+    }
+    let new_cap = (data.len().max(256)).min(u16::MAX as usize);
+    let new_buf = core.data_alloc(new_cap as u64, 8);
+    if new_buf == 0 {
+        return TXT_ERR_NO_MEMORY;
+    }
+    put_bytes(core, new_buf, data);
+    txt_record_write(
+        core,
+        rec,
+        new_buf,
+        new_cap as u16,
+        data.len() as u16,
+        true,
+    );
+    0
+}
+
+fn txt_record_data(core: &BridgeCore, rec: u64) -> Option<(u64, Vec<u8>)> {
+    let (buf, _, len, _) = txt_record_read(core, rec)?;
+    Some((buf, guest_bytes(core, buf, len as usize)))
 }
 
 /// Zero a guest span in chunks without allocating
@@ -33039,6 +33206,164 @@ fn call_libsys_fn_census(
             let prev = state.libsys.bsd_random_setstate(core, x[0]);
             ret(gate, prev);
         }
+        f::TXT_RECORD_CREATE => {
+            if x[0] != 0 {
+                let cap = (x[1] & 0xffff) as u16;
+                if x[2] == 0 || cap == 0 {
+                    let buf = core.data_alloc(256, 8);
+                    txt_record_write(core, x[0], buf, 256, 0, true);
+                } else {
+                    txt_record_write(core, x[0], x[2], cap, 0, false);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::TXT_RECORD_DEALLOCATE => {
+            if x[0] != 0 {
+                txt_record_write(core, x[0], 0, 0, 0, false);
+            }
+            ret(gate, 0);
+        }
+        f::TXT_RECORD_SET_VALUE => {
+            let key = read_cstr_bytes(core, x[1], 512);
+            let rc = if x[0] == 0 || x[1] == 0 {
+                TXT_ERR_BAD_PARAM
+            } else if !txt_key_valid(&key)
+                || key.len() + 1 + (x[2] & 0xff) as usize > 255
+            {
+                TXT_ERR_INVALID
+            } else if let Some((_, data)) = txt_record_data(core, x[0]) {
+                let mut items = txt_record_items(&data);
+                items.retain(|(k, _)| !txt_key_eq(k, &key));
+                let value = if x[3] == 0 {
+                    None
+                } else {
+                    Some(guest_bytes(
+                        core,
+                        x[3],
+                        (x[2] & 0xff) as usize,
+                    ))
+                };
+                items.push((key, value));
+                txt_record_store(core, x[0], &txt_record_encode(&items))
+            } else {
+                TXT_ERR_BAD_PARAM
+            };
+            ret_i64(gate, rc);
+        }
+        f::TXT_RECORD_REMOVE_VALUE => {
+            let key = read_cstr_bytes(core, x[1], 512);
+            let rc = if x[0] == 0 || x[1] == 0 {
+                TXT_ERR_BAD_PARAM
+            } else if let Some((_, data)) = txt_record_data(core, x[0]) {
+                let mut items = txt_record_items(&data);
+                let before = items.len();
+                items.retain(|(k, _)| !txt_key_eq(k, &key));
+                if items.len() == before {
+                    TXT_ERR_NO_SUCH_KEY
+                } else {
+                    txt_record_store(
+                        core,
+                        x[0],
+                        &txt_record_encode(&items),
+                    )
+                }
+            } else {
+                TXT_ERR_BAD_PARAM
+            };
+            ret_i64(gate, rc);
+        }
+        f::TXT_RECORD_GET_LENGTH => {
+            let len = txt_record_read(core, x[0])
+                .map_or(0, |(_, _, len, _)| len);
+            ret(gate, u64::from(len));
+        }
+        f::TXT_RECORD_GET_BYTES_PTR => {
+            let buf = txt_record_read(core, x[0])
+                .map_or(0, |(buf, _, _, _)| buf);
+            ret(gate, buf);
+        }
+        f::TXT_RECORD_CONTAINS_KEY => {
+            let key = read_cstr_bytes(core, x[2], 512);
+            let data = guest_bytes(core, x[1], (x[0] & 0xffff) as usize);
+            let found = x[2] != 0
+                && txt_record_items(&data)
+                    .iter()
+                    .any(|(k, _)| txt_key_eq(k, &key));
+            ret(gate, u64::from(found));
+        }
+        f::TXT_RECORD_GET_VALUE_PTR => {
+            let key = read_cstr_bytes(core, x[2], 512);
+            let len = (x[0] & 0xffff) as usize;
+            let data = guest_bytes(core, x[1], len);
+            // Walk offsets so the returned pointer
+            // lands inside the guest record bytes.
+            let mut result = 0u64;
+            let mut value_len = 0u8;
+            let mut at = 0usize;
+            while at < data.len() {
+                let n = data[at] as usize;
+                if n == 0 || at + 1 + n > data.len() {
+                    break;
+                }
+                let body = &data[at + 1..at + 1 + n];
+                if let Some(eq) = body.iter().position(|&b| b == b'=') {
+                    if x[2] != 0 && txt_key_eq(&body[..eq], &key) {
+                        result = x[1] + (at + 2 + eq) as u64;
+                        value_len = (n - eq - 1) as u8;
+                        break;
+                    }
+                }
+                at += 1 + n;
+            }
+            if x[3] != 0 {
+                put_bytes(core, x[3], &[value_len]);
+            }
+            ret(gate, result);
+        }
+        f::TXT_RECORD_GET_COUNT => {
+            let data = guest_bytes(core, x[1], (x[0] & 0xffff) as usize);
+            ret(gate, txt_record_items(&data).len() as u64);
+        }
+        f::TXT_RECORD_GET_ITEM_AT_INDEX => {
+            let data = guest_bytes(core, x[1], (x[0] & 0xffff) as usize);
+            let items = txt_record_items(&data);
+            let idx = (x[2] & 0xffff) as usize;
+            let rc = if idx >= items.len() {
+                TXT_ERR_INVALID
+            } else if x[4] == 0
+                || (x[3] & 0xffff) as usize <= items[idx].0.len()
+            {
+                TXT_ERR_NO_MEMORY
+            } else {
+                let (key, value) = &items[idx];
+                let mut key_c = key.clone();
+                key_c.push(0);
+                put_bytes(core, x[4], &key_c);
+                if x[5] != 0 {
+                    put_bytes(
+                        core,
+                        x[5],
+                        &[value.as_ref().map_or(0, |v| v.len()) as u8],
+                    );
+                }
+                if x[6] != 0 {
+                    // Offset of this item's value
+                    // inside the guest record bytes.
+                    let mut off = 0usize;
+                    for (k, v) in &items[..idx] {
+                        off += 1 + k.len()
+                            + v.as_ref().map_or(0, |v| 1 + v.len());
+                    }
+                    let ptr = value.as_ref().map_or(0, |_| {
+                        x[1] + (off + 2 + key.len()) as u64
+                    });
+                    put_bytes(core, x[6], &ptr.to_le_bytes());
+                }
+                0
+            };
+            ret_i64(gate, rc);
+        }
         f::DIV_FN => {
             let a = x[0] as i32 as i64;
             let b = x[1] as i32 as i64;
@@ -52099,7 +52424,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETSTATE);
+        assert!(libsys_fn::LAST >= libsys_fn::SETSTATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
