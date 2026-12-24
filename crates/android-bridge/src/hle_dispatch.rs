@@ -6777,6 +6777,17 @@ fn foundation_interception(
                 FoundationValue::Bytes(core.read_bytes(ints[2], len).unwrap_or_default()),
             ])
         }
+        "descriptorWithDescriptorType:bytes:length:"
+        | "initWithDescriptorType:bytes:length:" => {
+            let len = ints[2].min(1 << 28) as usize;
+            Some(vec![
+                FoundationValue::Int(ints[0] as i64),
+                FoundationValue::Bytes(
+                    core.read_bytes(ints[1], len).unwrap_or_default(),
+                ),
+                FoundationValue::Int(len as i64),
+            ])
+        }
         "initWithUUIDBytes:" => Some(vec![FoundationValue::Bytes(
             core.read_bytes(ints[0], 16).unwrap_or_default(),
         )]),

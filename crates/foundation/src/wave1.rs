@@ -4963,6 +4963,69 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSAppleEventDescriptor", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAEDescNoCopy:", "@@:^v"),
+            ("initWithAeDescNoCopy:", "@@:^v"),
+            ("initWithApplicationURL:", "@@:@"),
+            ("initWithBoolean:", "@@:c"),
+            ("initWithBundleIdentifier:", "@@:@"),
+            ("initWithDate:", "@@:@"),
+            ("initWithDescriptorType:bytes:length:", "@@:I^vQ"),
+            ("initWithDescriptorType:data:", "@@:I@"),
+            ("initWithDouble:", "@@:d"),
+            ("initWithEnumCode:", "@@:I"),
+            ("initWithEventClass:eventID:targetDescriptor:returnID:transactionID:", "@@:II@qq"),
+            ("initWithFileURL:", "@@:@"),
+            ("initWithInt32:", "@@:i"),
+            ("initWithListDescriptor:", "@@:@"),
+            ("initWithProcessIdentifier:", "@@:i"),
+            ("initWithRecordDescriptor:", "@@:@"),
+            ("initWithString:", "@@:@"),
+            ("initWithTypeCode:", "@@:I"),
+            ("aeDesc", "^v@:"),
+            ("atIndex:", "@@:q"),
+            ("attributeDescriptorForKeyword:", "@@:I"),
+            ("booleanValue", "c@:"),
+            ("coerceToDescriptorType:", "@@:I"),
+            ("data", "@@:"),
+            ("dateValue", "@@:"),
+            ("descriptorType", "I@:"),
+            ("doubleValue", "d@:"),
+            ("enumCodeValue", "I@:"),
+            ("eventClass", "I@:"),
+            ("eventID", "I@:"),
+            ("fileURLValue", "@@:"),
+            ("forKeyword:", "@@:I"),
+            ("insert:at:", "v@:@q"),
+            ("int32Value", "i@:"),
+            ("isRecordDescriptor", "c@:"),
+            ("keywordForDescriptorAt:", "I@:q"),
+            ("numberOfItems", "q@:"),
+            ("paramDescriptorForKeyword:", "@@:I"),
+            ("removeAt:", "v@:q"),
+            ("removeParamDescriptorWithKeyword:", "v@:I"),
+            ("removeWithKeyword:", "v@:I"),
+            ("returnID", "q@:"),
+            ("sendEventOptions:timeout:", "@@:Qd"),
+            ("setAttribute:forKeyword:", "v@:@I"),
+            ("setDescriptor:forKeyword:", "v@:@I"),
+            ("setParam:forKeyword:", "v@:@I"),
+            ("stringValue", "@@:"),
+            ("transactionID", "q@:"),
+            ("typeCodeValue", "I@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("null", "@@:"),
+            ("list", "@@:"),
+            ("record", "@@:"),
+            ("currentProcess", "@@:"),
+            ("descriptorWithDescriptorType:bytes:length:", "@@:I^vQ"),
+            ("descriptorWithDescriptorType:data:", "@@:I@"),
+            ("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:", "@@:II@qq"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -23966,6 +24029,20 @@ impl FoundationRuntime {
                     end_subelement_index: 0,
                 }
             }
+            "NSAppleEventDescriptor" => {
+                FoundationObject::AppleEventDescriptor {
+                    descriptor_type: 0x6e75_6c6c,
+                    data: Vec::new(),
+                    items: Vec::new(),
+                    attributes: Vec::new(),
+                    event_class: 0,
+                    event_id: 0,
+                    return_id: 0,
+                    transaction_id: 0,
+                    target: None,
+                    target_addr: 0,
+                }
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24379,6 +24456,10 @@ impl FoundationRuntime {
             }
             "NSPositionalSpecifier" => {
                 self.positional_specifier_send(
+                    selector, receiver, args)
+            }
+            "NSAppleEventDescriptor" => {
+                self.apple_event_descriptor_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -24856,6 +24937,10 @@ impl FoundationRuntime {
                 }
                 _ => Err(no_method(class, selector)),
             },
+            "NSAppleEventDescriptor" => {
+                self.apple_event_descriptor_class(
+                    selector, args)
+            }
             "NSFileAccessIntent" => match selector {
                 "readingIntentWithURL:" => {
                     let url = self.coordinator_file_url(args, 0, selector)?;
@@ -55744,6 +55829,1136 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 class_name, selector)),
+        }
+    }
+
+    fn apple_event_descriptor_state(
+        descriptor_type: u32,
+        data: Vec<u8>,
+    ) -> FoundationObject {
+        FoundationObject::AppleEventDescriptor {
+            descriptor_type,
+            data,
+            items: Vec::new(),
+            attributes: Vec::new(),
+            event_class: 0,
+            event_id: 0,
+            return_id: 0,
+            transaction_id: 0,
+            target: None,
+            target_addr: 0,
+        }
+    }
+
+    fn apple_event_descriptor_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 158 class side.
+        // Factories hold the same real
+        // values the inits hold; no
+        // AEDesc is built and no Apple
+        // Event is sent.
+        let state = match selector {
+            "null" => Self::apple_event_descriptor_state(
+                0x6e75_6c6c, Vec::new()),
+            "list" => Self::apple_event_descriptor_state(
+                0x6c69_7374, Vec::new()),
+            "record" => Self::apple_event_descriptor_state(
+                0x7265_636f, Vec::new()),
+            "currentProcess" => {
+                let pid = std::process::id();
+                let mut data = 0u32.to_be_bytes().to_vec();
+                data.extend(pid.to_be_bytes());
+                Self::apple_event_descriptor_state(
+                    0x7073_6e20, data)
+            }
+            "descriptorWithDescriptorType:bytes:length:"
+            | "descriptorWithDescriptorType:data:" => {
+                let (ty, data) = self
+                    .apple_event_descriptor_typed_data(
+                        selector, args)?;
+                Self::apple_event_descriptor_state(ty, data)
+            }
+            "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:" => {
+                return self.apple_event_descriptor_event(
+                    args, None);
+            }
+            _ => {
+                return Err(no_method(
+                    "NSAppleEventDescriptor", selector))
+            }
+        };
+        Ok(FoundationValue::Object(self.alloc(state)))
+    }
+
+    fn apple_event_descriptor_typed_data(
+        &self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> Result<(u32, Vec<u8>), FoundationError> {
+        let ty = match args.first() {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                *n as u32
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSAppleEventDescriptor descriptor type must be a nonzero FourCC",
+                ))
+            }
+        };
+        let data = if selector.ends_with("bytes:length:") {
+            let len = match args.get(2) {
+                Some(FoundationValue::Int(n)) if *n >= 0 => {
+                    *n as usize
+                }
+                _ => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor length must be a non-negative integer",
+                    ))
+                }
+            };
+            match args.get(1) {
+                Some(FoundationValue::Bytes(b)) => {
+                    if b.len() < len {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor bytes shorter than length",
+                        ));
+                    }
+                    b[..len].to_vec()
+                }
+                _ if len == 0 => Vec::new(),
+                _ => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor bytes must be readable guest memory",
+                    ))
+                }
+            }
+        } else {
+            match a_opt_obj(args, 1)
+                .and_then(|id| self.nsdata_bytes(id))
+            {
+                Some(b) => b,
+                None => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor data must be an NSData",
+                    ))
+                }
+            }
+        };
+        Ok((ty, data))
+    }
+
+    fn apple_event_descriptor_event(
+        &mut self,
+        args: &[FoundationValue],
+        receiver: Option<ObjectId>,
+    ) -> FResult {
+        let code = |i: usize, what: &str| {
+            match args.get(i) {
+                Some(FoundationValue::Int(n)) if *n != 0 => {
+                    Ok(*n as u32)
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let event_class = code(0,
+            "NSAppleEventDescriptor event class must be a nonzero FourCC")?;
+        let event_id = code(1,
+            "NSAppleEventDescriptor event ID must be a nonzero FourCC")?;
+        let (target, target_addr) = match args.get(2) {
+            Some(FoundationValue::Null) | None => (None, 0),
+            Some(FoundationValue::Object(id)) if id.0 == 0 => {
+                (None, 0)
+            }
+            Some(FoundationValue::Object(id)) => {
+                if !matches!(
+                    self.objects.get(id),
+                    Some(
+                        FoundationObject::AppleEventDescriptor { .. }
+                    )
+                ) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor target must be an NSAppleEventDescriptor",
+                    ));
+                }
+                (Some(*id), 0)
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                (None, *a)
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSAppleEventDescriptor target must be an NSAppleEventDescriptor",
+                ))
+            }
+        };
+        let int_arg = |i: usize, what: &str| match args.get(i) {
+            Some(FoundationValue::Int(n)) => Ok(*n),
+            _ => Err(provider_invalid(what)),
+        };
+        let return_id = int_arg(3,
+            "NSAppleEventDescriptor return ID must be an integer")?;
+        let transaction_id = int_arg(4,
+            "NSAppleEventDescriptor transaction ID must be an integer")?;
+        let state = FoundationObject::AppleEventDescriptor {
+            descriptor_type: 0x6165_7674,
+            data: Vec::new(),
+            items: Vec::new(),
+            attributes: Vec::new(),
+            event_class,
+            event_id,
+            return_id,
+            transaction_id,
+            target,
+            target_addr,
+        };
+        Ok(FoundationValue::Object(match receiver {
+            Some(id) => {
+                if let Some(slot) = self.objects.get_mut(&id) {
+                    *slot = state;
+                }
+                id
+            }
+            None => self.alloc(state),
+        }))
+    }
+
+    fn apple_event_descriptor_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 158.
+        // NSAppleEventDescriptor holds a
+        // real descriptor type (FourCC),
+        // real data bytes, real
+        // list/record/event items and
+        // event attributes, and real
+        // event class/id, return and
+        // transaction IDs and target, all
+        // in-process. A guest descriptor
+        // is held opaque by address,
+        // never claimed as a host object.
+        // String data is UTF-16BE
+        // (typeUnicodeText), numbers and
+        // codes are big-endian, dates are
+        // seconds since 1904
+        // (typeLongDateTime). Plain init
+        // is the null descriptor. Item
+        // indexes are 1-based as on
+        // Apple; insert at 0 appends.
+        // aeDesc answers NULL and
+        // sendEventOptions:timeout:
+        // answers nil: no AEDesc is
+        // built, no Apple Event is sent
+        // to any process, and container
+        // data is empty rather than a
+        // faked serialization. Nil or
+        // wrong-type string, date, URL,
+        // data, bundle identifier, coder,
+        // descriptor or target, a zero
+        // type/event code or keyword, a
+        // non-positive process
+        // identifier, a negative length,
+        // a container mutation on a
+        // non-container, or an
+        // out-of-range remove/insert
+        // index raise
+        // NSInvalidArgumentException with
+        // old values staying. Re-init
+        // clears held values. Other
+        // objects' selectors do not leak
+        // onto it. Identity equality and
+        // hash, no copy.
+        type Item = (u32, Option<ObjectId>, u64);
+        let (ty, data, mut items, mut attributes,
+            event_class, event_id, return_id,
+            transaction_id, target, target_addr) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::AppleEventDescriptor {
+                        descriptor_type,
+                        data,
+                        items,
+                        attributes,
+                        event_class,
+                        event_id,
+                        return_id,
+                        transaction_id,
+                        target,
+                        target_addr,
+                    },
+                ) => (
+                    *descriptor_type,
+                    data.clone(),
+                    items.clone(),
+                    attributes.clone(),
+                    *event_class,
+                    *event_id,
+                    *return_id,
+                    *transaction_id,
+                    *target,
+                    *target_addr,
+                ),
+                _ => {
+                    return Err(missing(
+                        "NSAppleEventDescriptor",
+                    ))
+                }
+            };
+        const NULL: u32 = 0x6e75_6c6c;
+        const LIST: u32 = 0x6c69_7374;
+        const RECO: u32 = 0x7265_636f;
+        const AEVT: u32 = 0x6165_7674;
+        let is_container =
+            matches!(ty, LIST | RECO | AEVT);
+        let held = |item: &Item| match item {
+            (_, Some(id), _) => FoundationValue::Object(*id),
+            (_, None, addr) if *addr != 0 => {
+                FoundationValue::GuestAddr(*addr)
+            }
+            _ => FoundationValue::Null,
+        };
+        let be_u32 = |b: &[u8]| -> Option<u32> {
+            b.get(..4).map(|s| {
+                u32::from_be_bytes(s.try_into().unwrap())
+            })
+        };
+        let be_i32 = |b: &[u8]| -> Option<i32> {
+            be_u32(b).map(|v| v as i32)
+        };
+        let text_value = |ty: u32, data: &[u8]| -> Option<String> {
+            match ty {
+                0x7574_7874 => {
+                    let units: Vec<u16> = data
+                        .chunks_exact(2)
+                        .map(|c| {
+                            u16::from_be_bytes(
+                                c.try_into().unwrap())
+                        })
+                        .collect();
+                    String::from_utf16(&units).ok()
+                }
+                0x6675_726c | 0x6275_6e64 | 0x6170_706c => {
+                    String::from_utf8(data.to_vec()).ok()
+                }
+                _ => None,
+            }
+        };
+        let mut store = |this: &mut Self,
+                         ty: u32,
+                         data: Vec<u8>,
+                         items: Vec<Item>,
+                         attributes: Vec<Item>| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::AppleEventDescriptor {
+                        descriptor_type: ty,
+                        data,
+                        items,
+                        attributes,
+                        event_class: 0,
+                        event_id: 0,
+                        return_id: 0,
+                        transaction_id: 0,
+                        target: None,
+                        target_addr: 0,
+                    };
+            }
+        };
+        // Descriptor argument: host validated,
+        // guest opaque, nil only where allowed.
+        let descriptor_arg = |this: &Self,
+                              i: usize,
+                              allow_nil: bool|
+         -> Result<Option<Item>, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    if matches!(
+                        this.objects.get(id),
+                        Some(
+                            FoundationObject::AppleEventDescriptor { .. }
+                        )
+                    ) {
+                        Ok(Some((0, Some(*id), 0)))
+                    } else {
+                        Err(provider_invalid(
+                            "NSAppleEventDescriptor argument must be an NSAppleEventDescriptor",
+                        ))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(Some((0, None, *a)))
+                }
+                _ if allow_nil => Ok(None),
+                _ => Err(provider_invalid(
+                    "NSAppleEventDescriptor argument must be an NSAppleEventDescriptor",
+                )),
+            }
+        };
+        let keyword_arg = |i: usize| match args.get(i) {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                Ok(*n as u32)
+            }
+            _ => Err(provider_invalid(
+                "NSAppleEventDescriptor keyword must be a nonzero FourCC",
+            )),
+        };
+        let int_arg = |i: usize, what: &str| {
+            match args.get(i) {
+                Some(FoundationValue::Int(n)) => Ok(*n),
+                Some(FoundationValue::Bool(b)) => {
+                    Ok(*b as i64)
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, NULL, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor coder must be an object",
+                        ))
+                    }
+                }
+                store(self, NULL, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAEDescNoCopy:"
+            | "initWithAeDescNoCopy:" => {
+                // The guest AEDesc is not read;
+                // the descriptor holds no type
+                // or data rather than faking
+                // either. NULL raises.
+                if a_addr(args, 0) == 0 {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor AEDesc must not be NULL",
+                    ));
+                }
+                store(self, 0, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithBoolean:" => {
+                let v = match args.first() {
+                    Some(FoundationValue::Bool(b)) => *b,
+                    Some(FoundationValue::Int(n)) => *n != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor boolean must be a BOOL",
+                        ))
+                    }
+                };
+                store(self, 0x626f_6f6c,
+                    vec![v as u8], Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInt32:" => {
+                let v = int_arg(0,
+                    "NSAppleEventDescriptor int32 must be an integer")?;
+                store(self, 0x6c6f_6e67,
+                    (v as i32).to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDouble:" => {
+                let v = match args.first() {
+                    Some(FoundationValue::Double(d)) => *d,
+                    Some(FoundationValue::Int(n)) => {
+                        *n as f64
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor double must be a number",
+                        ))
+                    }
+                };
+                store(self, 0x646f_7562,
+                    v.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithEnumCode:" | "initWithTypeCode:" => {
+                let code = keyword_arg(0)?;
+                let ty = if selector.contains("Enum") {
+                    0x656e_756d
+                } else {
+                    0x7479_7065
+                };
+                store(self, ty,
+                    code.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithString:" | "initWithBundleIdentifier:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor string must be an NSString",
+                    )
+                })?;
+                let text = self.string_of(id, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor string must be an NSString",
+                    ))?;
+                if selector.contains("Bundle")
+                    && text.is_empty()
+                {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor bundle identifier must not be empty",
+                    ));
+                }
+                if selector.contains("Bundle") {
+                    store(self, 0x6275_6e64,
+                        text.into_bytes(),
+                        Vec::new(), Vec::new());
+                } else {
+                    let data: Vec<u8> = text
+                        .encode_utf16()
+                        .flat_map(|u| u.to_be_bytes())
+                        .collect();
+                    store(self, 0x7574_7874, data,
+                        Vec::new(), Vec::new());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDate:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor date must be an NSDate",
+                    )
+                })?;
+                let unix = self.nsdate_interval(id)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor date must be an NSDate",
+                    ))?;
+                let secs = (unix + 2_082_844_800.0) as i64;
+                store(self, 0x6c64_7420,
+                    secs.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFileURL:" | "initWithApplicationURL:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor URL must be an NSURL",
+                    )
+                })?;
+                let text = self.nsurl_absolute_string(id)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor URL must be an NSURL",
+                    ))?;
+                if text.is_empty() {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor URL must not be empty",
+                    ));
+                }
+                let ty = if selector.contains("File") {
+                    0x6675_726c
+                } else {
+                    0x6170_706c
+                };
+                store(self, ty, text.into_bytes(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithProcessIdentifier:" => {
+                let pid = int_arg(0,
+                    "NSAppleEventDescriptor process identifier must be an integer")?;
+                if pid <= 0 {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor process identifier must be positive",
+                    ));
+                }
+                store(self, 0x6b70_6964,
+                    (pid as i32).to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDescriptorType:bytes:length:"
+            | "initWithDescriptorType:data:" => {
+                let (ty, data) = self
+                    .apple_event_descriptor_typed_data(
+                        selector, args)?;
+                store(self, ty, data,
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithListDescriptor:"
+            | "initWithRecordDescriptor:" => {
+                // A host descriptor argument
+                // contributes its items; any
+                // other argument starts empty.
+                let mut held_items = Vec::new();
+                if let Some(id) = a_opt_obj(args, 0) {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            items: src, ..
+                        },
+                    ) = self.objects.get(&id)
+                    {
+                        held_items = src.clone();
+                    }
+                }
+                let ty = if selector.contains("List") {
+                    LIST
+                } else {
+                    RECO
+                };
+                store(self, ty, Vec::new(),
+                    held_items, Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithEventClass:eventID:targetDescriptor:returnID:transactionID:" => {
+                self.apple_event_descriptor_event(
+                    args, Some(receiver))
+            }
+            "descriptorType" => {
+                Ok(FoundationValue::Int(ty as i64))
+            }
+            "data" => Ok(FoundationValue::Object(
+                self.nsdata(&data))),
+            "aeDesc" => Ok(FoundationValue::Int(0)),
+            "booleanValue" => Ok(FoundationValue::Bool(
+                match ty {
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0) != 0
+                    }
+                    0x6c6f_6e67 | 0x656e_756d
+                    | 0x7479_7065 => {
+                        be_u32(&data).unwrap_or(0) != 0
+                    }
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap()) != 0.0
+                        })
+                        .unwrap_or(false),
+                    _ => false,
+                },
+            )),
+            "int32Value" => Ok(FoundationValue::Int(
+                match ty {
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0)
+                            as i64
+                    }
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                                as i64
+                        })
+                        .unwrap_or(0),
+                    _ => be_i32(&data).unwrap_or(0) as i64,
+                },
+            )),
+            "doubleValue" => Ok(FoundationValue::Double(
+                match ty {
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                        })
+                        .unwrap_or(0.0),
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0)
+                            as f64
+                    }
+                    _ => be_i32(&data).unwrap_or(0) as f64,
+                },
+            )),
+            "enumCodeValue" | "typeCodeValue" => {
+                Ok(FoundationValue::Int(
+                    be_u32(&data).unwrap_or(0) as i64,
+                ))
+            }
+            "stringValue" => {
+                let text = text_value(ty, &data).or_else(|| {
+                    match ty {
+                        0x6c6f_6e67 => Some(
+                            be_i32(&data).unwrap_or(0)
+                                .to_string()),
+                        0x626f_6f6c => Some(
+                            if data.first().copied()
+                                .unwrap_or(0) != 0
+                            {
+                                "true".to_string()
+                            } else {
+                                "false".to_string()
+                            }),
+                        0x646f_7562 => data.get(..8).map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                            .to_string()
+                        }),
+                        _ => None,
+                    }
+                });
+                Ok(match text {
+                    Some(t) => FoundationValue::Object(
+                        self.nsstring(&t)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "dateValue" => {
+                if ty != 0x6c64_7420 || data.len() < 8 {
+                    return Ok(FoundationValue::Null);
+                }
+                let secs = i64::from_be_bytes(
+                    data[..8].try_into().unwrap());
+                Ok(FoundationValue::Object(self.nsdate(
+                    secs as f64 - 2_082_844_800.0,
+                )))
+            }
+            "fileURLValue" => {
+                match text_value(ty, &data) {
+                    Some(t)
+                        if matches!(
+                            ty, 0x6675_726c | 0x6170_706c
+                        ) =>
+                    {
+                        Ok(FoundationValue::Object(
+                            self.nsurl(&t)))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "isRecordDescriptor" => {
+                Ok(FoundationValue::Bool(ty == RECO))
+            }
+            "numberOfItems" => Ok(FoundationValue::Int(
+                if is_container {
+                    items.len() as i64
+                } else {
+                    0
+                },
+            )),
+            "eventClass" => Ok(FoundationValue::Int(
+                event_class as i64)),
+            "eventID" => Ok(FoundationValue::Int(
+                event_id as i64)),
+            "returnID" => {
+                Ok(FoundationValue::Int(return_id))
+            }
+            "transactionID" => {
+                Ok(FoundationValue::Int(transaction_id))
+            }
+            "atIndex:" => {
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if !is_container || index < 1 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(items
+                    .get((index - 1) as usize)
+                    .map(|item| held(item))
+                    .unwrap_or(FoundationValue::Null))
+            }
+            "keywordForDescriptorAt:" => {
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if !is_container || index < 1 {
+                    return Ok(FoundationValue::Int(0));
+                }
+                Ok(FoundationValue::Int(
+                    items
+                        .get((index - 1) as usize)
+                        .map(|item| item.0 as i64)
+                        .unwrap_or(0),
+                ))
+            }
+            "forKeyword:" | "paramDescriptorForKeyword:"
+            | "attributeDescriptorForKeyword:" => {
+                let keyword = keyword_arg(0)?;
+                let source = if selector
+                    .starts_with("attribute")
+                {
+                    &attributes
+                } else {
+                    &items
+                };
+                Ok(source
+                    .iter()
+                    .find(|item| item.0 == keyword)
+                    .map(|item| held(item))
+                    .unwrap_or(FoundationValue::Null))
+            }
+            "insert:at:" => {
+                if !is_container {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor insert requires a list, record or event descriptor",
+                    ));
+                }
+                let item = descriptor_arg(self, 0, false)?
+                    .unwrap();
+                let index = int_arg(1,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if index == 0 {
+                    items.push(item);
+                } else if index >= 1
+                    && (index as usize) <= items.len() + 1
+                {
+                    items.insert((index - 1) as usize, item);
+                } else {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor insert index out of range",
+                    ));
+                }
+                store(self, ty, data, items, attributes);
+                // store clears event fields;
+                // restore them for events.
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "removeAt:" => {
+                if !is_container {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor remove requires a list, record or event descriptor",
+                    ));
+                }
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if index < 1
+                    || (index as usize) > items.len()
+                {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor remove index out of range",
+                    ));
+                }
+                items.remove((index - 1) as usize);
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "setDescriptor:forKeyword:"
+            | "setParam:forKeyword:"
+            | "setAttribute:forKeyword:" => {
+                let want = if selector.starts_with("setParam") {
+                    AEVT
+                } else if selector
+                    .starts_with("setAttribute")
+                {
+                    AEVT
+                } else {
+                    RECO
+                };
+                if ty != want && !(want == RECO && ty == AEVT) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor keyword set requires a record or event descriptor",
+                    ));
+                }
+                let keyword = keyword_arg(1)?;
+                let value = descriptor_arg(self, 0, true)?;
+                let dest = if selector
+                    .starts_with("setAttribute")
+                {
+                    &mut attributes
+                } else {
+                    &mut items
+                };
+                dest.retain(|item| item.0 != keyword);
+                if let Some(mut item) = value {
+                    item.0 = keyword;
+                    dest.push(item);
+                }
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "removeWithKeyword:"
+            | "removeParamDescriptorWithKeyword:" => {
+                if !matches!(ty, RECO | AEVT) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor keyword remove requires a record or event descriptor",
+                    ));
+                }
+                let keyword = keyword_arg(0)?;
+                items.retain(|item| item.0 != keyword);
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "coerceToDescriptorType:" => {
+                let want = keyword_arg(0)?;
+                if want == ty {
+                    let mut state =
+                        Self::apple_event_descriptor_state(
+                            ty, data.clone());
+                    if let FoundationObject::AppleEventDescriptor {
+                        items: si,
+                        attributes: sa,
+                        event_class: ec,
+                        event_id: ei,
+                        return_id: ri,
+                        transaction_id: ti,
+                        target: tg,
+                        target_addr: ta,
+                        ..
+                    } = &mut state
+                    {
+                        *si = items.clone();
+                        *sa = attributes.clone();
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                    return Ok(FoundationValue::Object(
+                        self.alloc(state)));
+                }
+                let coerced: Option<Vec<u8>> = (|| match want {
+                    0x6c6f_6e67 => Some(
+                        (match ty {
+                            0x626f_6f6c => data
+                                .first().copied()
+                                .unwrap_or(0) as i32,
+                            0x646f_7562 => data
+                                .get(..8)
+                                .map(|s| {
+                                    f64::from_be_bytes(
+                                        s.try_into()
+                                            .unwrap())
+                                        as i32
+                                })
+                                .unwrap_or(0),
+                            0x7574_7874 => text_value(ty, &data)
+                                .and_then(|t| {
+                                    t.parse::<i32>().ok()
+                                })?,
+                            _ => be_i32(&data)?,
+                        })
+                        .to_be_bytes()
+                        .to_vec(),
+                    ),
+                    0x646f_7562 => Some(
+                        (match ty {
+                            0x646f_7562 => data
+                                .get(..8)
+                                .map(|s| {
+                                    f64::from_be_bytes(
+                                        s.try_into()
+                                            .unwrap())
+                                })
+                                .unwrap_or(0.0),
+                            0x7574_7874 => text_value(ty, &data)
+                                .and_then(|t| {
+                                    t.parse::<f64>().ok()
+                                })?,
+                            _ => be_i32(&data)? as f64,
+                        })
+                        .to_be_bytes()
+                        .to_vec(),
+                    ),
+                    0x626f_6f6c => Some(vec![
+                        if data.iter().any(|b| *b != 0) {
+                            1
+                        } else {
+                            0
+                        },
+                    ]),
+                    0x7574_7874 => {
+                        let text = text_value(ty, &data)
+                            .or_else(|| match ty {
+                                0x6c6f_6e67 => Some(
+                                    be_i32(&data)
+                                        .unwrap_or(0)
+                                        .to_string()),
+                                0x646f_7562 => {
+                                    data.get(..8).map(|s| {
+                                        f64::from_be_bytes(
+                                            s.try_into()
+                                                .unwrap())
+                                        .to_string()
+                                    })
+                                }
+                                _ => None,
+                            })?;
+                        Some(
+                            text.encode_utf16()
+                                .flat_map(|u| {
+                                    u.to_be_bytes()
+                                })
+                                .collect(),
+                        )
+                    }
+                    0x656e_756d | 0x7479_7065 => {
+                        be_u32(&data)
+                            .map(|v| v.to_be_bytes().to_vec())
+                    }
+                    _ => None,
+                })();
+                Ok(match coerced {
+                    Some(bytes) => FoundationValue::Object(
+                        self.alloc(
+                            Self::apple_event_descriptor_state(
+                                want, bytes))),
+                    None => FoundationValue::Null,
+                })
+            }
+            "sendEventOptions:timeout:" => {
+                int_arg(0,
+                    "NSAppleEventDescriptor send options must be an integer")?;
+                match args.get(1) {
+                    Some(FoundationValue::Double(_))
+                    | Some(FoundationValue::Int(_)) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor timeout must be a number",
+                        ))
+                    }
+                }
+                // Nothing is sent: there is
+                // no target process here.
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let fourcc = |code: u32| {
+                    String::from_utf8_lossy(
+                        &code.to_be_bytes())
+                    .to_string()
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleEventDescriptor: {:#x}> {{ type: {}, dataLength: {}, items: {}, attributes: {}, eventClass: {}, eventID: {}, returnID: {}, transactionID: {}, target: {} }}",
+                        receiver.0,
+                        fourcc(ty),
+                        data.len(),
+                        items.len(),
+                        attributes.len(),
+                        fourcc(event_class),
+                        fourcc(event_id),
+                        return_id,
+                        transaction_id,
+                        if target.is_some()
+                            || target_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleEventDescriptor", selector)),
         }
     }
 

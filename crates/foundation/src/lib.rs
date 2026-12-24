@@ -1119,6 +1119,30 @@ enum FoundationObject {
         insertion_class_description: Option<ObjectId>,
         insertion_class_description_addr: u64,
     },
+    /// NSAppleEventDescriptor (gate
+    /// widening 158). Held descriptor
+    /// type (FourCC), held data bytes,
+    /// held list/record/event items
+    /// and attributes (keyword 0 for
+    /// list items; guest descriptors
+    /// held opaque by address), and
+    /// held event class/id, return and
+    /// transaction IDs and target.
+    /// Values are real in-process; no
+    /// AEDesc is built, no Apple Event
+    /// is sent to any process.
+    AppleEventDescriptor {
+        descriptor_type: u32,
+        data: Vec<u8>,
+        items: Vec<(u32, Option<ObjectId>, u64)>,
+        attributes: Vec<(u32, Option<ObjectId>, u64)>,
+        event_class: u32,
+        event_id: u32,
+        return_id: i64,
+        transaction_id: i64,
+        target: Option<ObjectId>,
+        target_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1527,6 +1551,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
         "NSRandomSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
+        "NSAppleEventDescriptor" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2258,6 +2283,9 @@ impl FoundationRuntime {
             FoundationObject::PositionalSpecifier {
                 ..
             } => "NSPositionalSpecifier".to_string(),
+            FoundationObject::AppleEventDescriptor {
+                ..
+            } => "NSAppleEventDescriptor".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
