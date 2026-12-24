@@ -45303,15 +45303,20 @@ mod tests {
             call(&mut core, libsys_fn::CLONEFILE, [src, dst, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
-        assert_eq!(read_all(&mut core, dst), b"clone-me");
-        let (src_mode, src_ino, src_atime, src_mtime) =
-            stat_of(&mut core, libsys_fn::STAT, src);
+        // Stat before reading the clone back: a
+        // read moves atime (relatime, atime older
+        // than mtime), so the preserved stamps are
+        // only observable before any read.
         let (dst_mode, dst_ino, dst_atime, dst_mtime) =
             stat_of(&mut core, libsys_fn::STAT, dst);
+        assert_eq!(read_all(&mut core, dst), b"clone-me");
+        let (src_mode, src_ino, _src_atime, src_mtime) =
+            stat_of(&mut core, libsys_fn::STAT, src);
         assert_eq!(src_mode & 0o7777, 0o640);
         assert_eq!(dst_mode & 0o7777, 0o640);
         assert_ne!(src_ino, dst_ino);
-        assert_eq!((dst_atime, dst_mtime), (src_atime, src_mtime));
+        assert_eq!(dst_atime, (1_000_000_000, 123_000_000));
+        assert_eq!(dst_mtime, (1_100_000_000, 456_000_000));
         assert_eq!(src_mtime, (1_100_000_000, 456_000_000));
 
         // Destination must not exist; cloning onto
