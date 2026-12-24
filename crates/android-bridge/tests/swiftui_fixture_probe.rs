@@ -309,6 +309,16 @@ fn swiftui_fixture_runs_on_guest_components() {
             changed > 50,
             "Count text changes after Increment tap (changed bytes {changed})"
         );
+        // The Increment label must persist after the tap:
+        // v0.241.0 tester showed Count 0->1 with the label
+        // row gone (5 dark rows, layout slot intact).
+        let clusters2 = dark_clusters(_w2, _h2, &frame2);
+        eprintln!("dark clusters after tap: {clusters2:?}");
+        assert_eq!(
+            clusters2.len(),
+            clusters.len(),
+            "Increment label row persists after tap: before {clusters:?} after {clusters2:?}"
+        );
         assert!(
             session.unknown_dispatches().is_empty(),
             "0 unknown dispatches after tap: {:?}",
