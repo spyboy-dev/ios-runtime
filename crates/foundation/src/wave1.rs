@@ -5564,6 +5564,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSMorphologyCustomPronoun", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isSupportedForLanguage:", "c@:@"),
+            ("requiredKeysForLanguage:", "@@:@"),
+            ("subjectForm", "@@:"),
+            ("setSubjectForm:", "v@:@"),
+            ("objectForm", "@@:"),
+            ("setObjectForm:", "v@:@"),
+            ("possessiveForm", "@@:"),
+            ("setPossessiveForm:", "v@:@"),
+            ("possessiveAdjectiveForm", "@@:"),
+            ("setPossessiveAdjectiveForm:", "v@:@"),
+            ("reflexiveForm", "@@:"),
+            ("setReflexiveForm:", "v@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMorphologyPronoun", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPronoun:morphology:dependentMorphology:", "@@:@@@"),
+            ("pronoun", "@@:"),
+            ("morphology", "@@:"),
+            ("dependentMorphology", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24602,6 +24636,12 @@ impl FoundationRuntime {
             "NSMorphology" => {
                 Self::morphology_state()
             }
+            "NSMorphologyCustomPronoun" => {
+                Self::morphology_custom_pronoun_state()
+            }
+            "NSMorphologyPronoun" => {
+                Self::morphology_pronoun_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25043,6 +25083,14 @@ impl FoundationRuntime {
             }
             "NSMorphology" => {
                 self.morphology_send(
+                    selector, receiver, args)
+            }
+            "NSMorphologyCustomPronoun" => {
+                self.morphology_custom_pronoun_send(
+                    selector, receiver, args)
+            }
+            "NSMorphologyPronoun" => {
+                self.morphology_pronoun_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -26094,6 +26142,9 @@ impl FoundationRuntime {
                 )),
                 _ => Err(no_method(class, selector)),
             },
+            "NSMorphologyCustomPronoun" => {
+                self.morphology_custom_pronoun_class(selector, args)
+            }
             "NSGarbageCollector" => match selector {
                 "defaultCollector" => Ok(FoundationValue::Object(
                     self.get_or_make_singleton(
@@ -59912,6 +59963,647 @@ impl FoundationRuntime {
                 ),
             ))),
             _ => Err(no_method("NSMorphology", selector)),
+        }
+    }
+
+    fn morphology_custom_pronoun_state() -> FoundationObject {
+        FoundationObject::MorphologyCustomPronoun {
+            subject: None,
+            subject_addr: 0,
+            object: None,
+            object_addr: 0,
+            possessive: None,
+            possessive_addr: 0,
+            possessive_adjective: None,
+            possessive_adjective_addr: 0,
+            reflexive: None,
+            reflexive_addr: 0,
+        }
+    }
+
+    // A language the agreement
+    // model here covers, by its
+    // primary subtag.
+    fn morphology_language_supported(text: &str) -> bool {
+        let primary = text
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        matches!(
+            primary.as_str(),
+            "en" | "es" | "fr" | "it" | "pt" | "de"
+        )
+    }
+
+    fn morphology_custom_pronoun_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 165 class
+        // side: supported-language
+        // check and required keys.
+        // A guest language is opaque,
+        // so it answers supported
+        // with the five keys; a host
+        // language is checked by
+        // primary subtag. Nil or a
+        // wrong type raises.
+        let supported = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                match self.string_value(*id) {
+                    Some(text) if !text.is_empty() => {
+                        Self::morphology_language_supported(&text)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun language must be an NSString",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => true,
+            Some(FoundationValue::String(text))
+                if !text.is_empty() =>
+            {
+                Self::morphology_language_supported(text)
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSMorphologyCustomPronoun language must be an NSString",
+                ))
+            }
+        };
+        match selector {
+            "isSupportedForLanguage:" => {
+                Ok(FoundationValue::Bool(supported))
+            }
+            "requiredKeysForLanguage:" => {
+                let keys = if supported {
+                    [
+                        "subjectForm",
+                        "objectForm",
+                        "possessiveForm",
+                        "possessiveAdjectiveForm",
+                        "reflexiveForm",
+                    ]
+                    .iter()
+                    .map(|k| self.nsstring(k))
+                    .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Set(keys)),
+                ))
+            }
+            _ => Err(no_method(
+                "NSMorphologyCustomPronoun",
+                selector,
+            )),
+        }
+    }
+
+    fn morphology_custom_pronoun_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 165. The
+        // five forms held as real
+        // strings (guest forms opaque
+        // by address), nil unset, a
+        // nil setter clears. Empty or
+        // wrong-type forms and a nil
+        // or wrong-type coder raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears. Other
+        // objects' selectors do not
+        // leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        if matches!(
+            selector,
+            "isSupportedForLanguage:"
+                | "requiredKeysForLanguage:"
+        ) {
+            return self.morphology_custom_pronoun_class(
+                selector, args,
+            );
+        }
+        let forms = match self.objects.get(&receiver) {
+            Some(FoundationObject::MorphologyCustomPronoun {
+                subject,
+                subject_addr,
+                object,
+                object_addr,
+                possessive,
+                possessive_addr,
+                possessive_adjective,
+                possessive_adjective_addr,
+                reflexive,
+                reflexive_addr,
+            }) => [
+                (subject.clone(), *subject_addr),
+                (object.clone(), *object_addr),
+                (possessive.clone(), *possessive_addr),
+                (
+                    possessive_adjective.clone(),
+                    *possessive_adjective_addr,
+                ),
+                (reflexive.clone(), *reflexive_addr),
+            ],
+            _ => {
+                return Err(missing(
+                    "NSMorphologyCustomPronoun",
+                ))
+            }
+        };
+        let make = |f: &[(Option<String>, u64); 5]| {
+            FoundationObject::MorphologyCustomPronoun {
+                subject: f[0].0.clone(),
+                subject_addr: f[0].1,
+                object: f[1].0.clone(),
+                object_addr: f[1].1,
+                possessive: f[2].0.clone(),
+                possessive_addr: f[2].1,
+                possessive_adjective: f[3].0.clone(),
+                possessive_adjective_addr: f[3].1,
+                reflexive: f[4].0.clone(),
+                reflexive_addr: f[4].1,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        let index = match selector {
+            "subjectForm" | "setSubjectForm:" => Some(0),
+            "objectForm" | "setObjectForm:" => Some(1),
+            "possessiveForm" | "setPossessiveForm:" => Some(2),
+            "possessiveAdjectiveForm"
+            | "setPossessiveAdjectiveForm:" => Some(3),
+            "reflexiveForm" | "setReflexiveForm:" => Some(4),
+            _ => None,
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    Self::morphology_custom_pronoun_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    Self::morphology_custom_pronoun_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "subjectForm" | "objectForm" | "possessiveForm"
+            | "possessiveAdjectiveForm" | "reflexiveForm" => {
+                let (text, addr) = &forms[index.unwrap()];
+                Ok(match text {
+                    Some(text) => FoundationValue::Object(
+                        self.nsstring(text),
+                    ),
+                    None if *addr != 0 => {
+                        FoundationValue::GuestAddr(*addr)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setSubjectForm:" | "setObjectForm:"
+            | "setPossessiveForm:"
+            | "setPossessiveAdjectiveForm:"
+            | "setReflexiveForm:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => {
+                                (Some(text), 0)
+                            }
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSMorphologyCustomPronoun form must be an NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        (Some(text.clone()), 0)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun form must be an NSString",
+                        ))
+                    }
+                };
+                let mut next = forms.clone();
+                next[index.unwrap()] = value;
+                save(self, make(&next));
+                Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(make(&forms)),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::MorphologyCustomPronoun {
+                                subject,
+                                subject_addr,
+                                object,
+                                object_addr,
+                                possessive,
+                                possessive_addr,
+                                possessive_adjective,
+                                possessive_adjective_addr,
+                                reflexive,
+                                reflexive_addr,
+                            },
+                        ) => {
+                            let other = [
+                                (subject.clone(), *subject_addr),
+                                (object.clone(), *object_addr),
+                                (
+                                    possessive.clone(),
+                                    *possessive_addr,
+                                ),
+                                (
+                                    possessive_adjective.clone(),
+                                    *possessive_adjective_addr,
+                                ),
+                                (
+                                    reflexive.clone(),
+                                    *reflexive_addr,
+                                ),
+                            ];
+                            other == forms
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: i64 = 17;
+                for (text, addr) in &forms {
+                    let part = text
+                        .as_deref()
+                        .map(|t| {
+                            t.bytes().fold(0i64, |acc, b| {
+                                acc.wrapping_mul(31)
+                                    .wrapping_add(b as i64)
+                            })
+                        })
+                        .unwrap_or(*addr as i64);
+                    hash = hash
+                        .wrapping_mul(31)
+                        .wrapping_add(part);
+                }
+                Ok(FoundationValue::Int(
+                    hash.wrapping_mul(1099511628211),
+                ))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSMorphologyCustomPronoun: {:#x}> {{ subject: {}, object: {}, possessive: {}, possessiveAdjective: {}, reflexive: {} }}",
+                    receiver.0,
+                    forms[0].0.as_deref().unwrap_or("none"),
+                    forms[1].0.as_deref().unwrap_or("none"),
+                    forms[2].0.as_deref().unwrap_or("none"),
+                    forms[3].0.as_deref().unwrap_or("none"),
+                    forms[4].0.as_deref().unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSMorphologyCustomPronoun",
+                selector,
+            )),
+        }
+    }
+
+    fn morphology_pronoun_state() -> FoundationObject {
+        FoundationObject::MorphologyPronoun {
+            pronoun: None,
+            pronoun_addr: 0,
+            morphology: None,
+            morphology_addr: 0,
+            dependent: None,
+            dependent_addr: 0,
+        }
+    }
+
+    fn morphology_pronoun_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 166. Pronoun
+        // string plus morphology and
+        // dependent morphology held
+        // as real values (guest
+        // values opaque by address).
+        // Plain init and coder init
+        // hold nils. The designated
+        // init needs a non-empty
+        // pronoun string and a
+        // morphology (a host one must
+        // be NSMorphology); the
+        // dependent may be nil. Bad
+        // values raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Other objects' selectors do
+        // not leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::MorphologyPronoun {
+                pronoun,
+                pronoun_addr,
+                morphology,
+                morphology_addr,
+                dependent,
+                dependent_addr,
+            }) => (
+                pronoun.clone(),
+                *pronoun_addr,
+                *morphology,
+                *morphology_addr,
+                *dependent,
+                *dependent_addr,
+            ),
+            _ => return Err(missing("NSMorphologyPronoun")),
+        };
+        let (pronoun, pronoun_addr, morphology,
+            morphology_addr, dependent, dependent_addr) =
+            state;
+        let make = |state: &(
+            Option<String>,
+            u64,
+            Option<ObjectId>,
+            u64,
+            Option<ObjectId>,
+            u64,
+        )| {
+            FoundationObject::MorphologyPronoun {
+                pronoun: state.0.clone(),
+                pronoun_addr: state.1,
+                morphology: state.2,
+                morphology_addr: state.3,
+                dependent: state.4,
+                dependent_addr: state.5,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A morphology argument: host
+        // NSMorphology or guest
+        // opaque; nil only where
+        // allowed.
+        let morphology_arg = |rt: &Self,
+                              index: usize,
+                              allow_nil: bool|
+         -> Result<(Option<ObjectId>, u64), FoundationError> {
+            match args.get(index) {
+                None | Some(FoundationValue::Null)
+                    if allow_nil =>
+                {
+                    Ok((None, 0))
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.objects.get(id) {
+                        Some(FoundationObject::Morphology {
+                            ..
+                        }) => Ok((Some(*id), 0)),
+                        _ => Err(provider_invalid(
+                            "NSMorphologyPronoun morphology must be an NSMorphology",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok((None, *a))
+                }
+                _ => Err(provider_invalid(
+                    "NSMorphologyPronoun morphology must be an NSMorphology",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::morphology_pronoun_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyPronoun coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::morphology_pronoun_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPronoun:morphology:dependentMorphology:" => {
+                let (pronoun, pronoun_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            match self.string_value(*id) {
+                                Some(text)
+                                    if !text.is_empty() =>
+                                {
+                                    (Some(text), 0)
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSMorphologyPronoun pronoun must be an NSString",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        Some(FoundationValue::String(text))
+                            if !text.is_empty() =>
+                        {
+                            (Some(text.clone()), 0)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSMorphologyPronoun pronoun must be an NSString",
+                            ))
+                        }
+                    };
+                let (morphology, morphology_addr) =
+                    morphology_arg(self, 1, false)?;
+                let (dependent, dependent_addr) =
+                    morphology_arg(self, 2, true)?;
+                save(
+                    self,
+                    make(&(
+                        pronoun,
+                        pronoun_addr,
+                        morphology,
+                        morphology_addr,
+                        dependent,
+                        dependent_addr,
+                    )),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "pronoun" => Ok(match &pronoun {
+                Some(text) => {
+                    FoundationValue::Object(self.nsstring(text))
+                }
+                None if pronoun_addr != 0 => {
+                    FoundationValue::GuestAddr(pronoun_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "morphology" => Ok(match morphology {
+                Some(id) => FoundationValue::Object(id),
+                None if morphology_addr != 0 => {
+                    FoundationValue::GuestAddr(morphology_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "dependentMorphology" => Ok(match dependent {
+                Some(id) => FoundationValue::Object(id),
+                None if dependent_addr != 0 => {
+                    FoundationValue::GuestAddr(dependent_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(make(&state)),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::MorphologyPronoun {
+                                pronoun: other_pronoun,
+                                pronoun_addr: other_pronoun_addr,
+                                morphology: other_morphology,
+                                morphology_addr:
+                                    other_morphology_addr,
+                                dependent: other_dependent,
+                                dependent_addr:
+                                    other_dependent_addr,
+                            },
+                        ) => {
+                            *other_pronoun == pronoun
+                                && *other_pronoun_addr
+                                    == pronoun_addr
+                                && *other_morphology
+                                    == morphology
+                                && *other_morphology_addr
+                                    == morphology_addr
+                                && *other_dependent
+                                    == dependent
+                                && *other_dependent_addr
+                                    == dependent_addr
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                pronoun
+                    .as_deref()
+                    .map(|t| {
+                        t.bytes().fold(0i64, |acc, b| {
+                            acc.wrapping_mul(31)
+                                .wrapping_add(b as i64)
+                        })
+                    })
+                    .unwrap_or(pronoun_addr as i64)
+                    .wrapping_mul(31)
+                    .wrapping_add(
+                        morphology.map(|id| id.0 as i64)
+                            .unwrap_or(morphology_addr as i64),
+                    )
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSMorphologyPronoun: {:#x}> {{ pronoun: {}, morphology: {}, dependentMorphology: {} }}",
+                    receiver.0,
+                    pronoun.as_deref().unwrap_or("none"),
+                    if morphology.is_some()
+                        || morphology_addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if dependent.is_some()
+                        || dependent_addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSMorphologyPronoun",
+                selector,
+            )),
         }
     }
 

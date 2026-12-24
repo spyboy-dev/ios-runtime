@@ -1275,6 +1275,48 @@ enum FoundationObject {
         custom_language: Option<String>,
         custom_language_addr: u64,
     },
+    /// NSMorphologyCustomPronoun
+    /// (gate widening 165). The
+    /// five pronoun forms held as
+    /// real strings in-process
+    /// (guest forms opaque by
+    /// address), nil when unset.
+    /// Supported languages are the
+    /// grammatical-agreement ones
+    /// modelled here (en, es, fr,
+    /// it, pt, de); required keys
+    /// are the five form names for
+    /// a supported language, an
+    /// empty set otherwise.
+    MorphologyCustomPronoun {
+        subject: Option<String>,
+        subject_addr: u64,
+        object: Option<String>,
+        object_addr: u64,
+        possessive: Option<String>,
+        possessive_addr: u64,
+        possessive_adjective: Option<String>,
+        possessive_adjective_addr: u64,
+        reflexive: Option<String>,
+        reflexive_addr: u64,
+    },
+    /// NSMorphologyPronoun (gate
+    /// widening 166). Pronoun
+    /// string plus morphology and
+    /// dependent morphology held
+    /// as real values in-process
+    /// (guest values opaque by
+    /// address). Plain init holds
+    /// nils; the designated init
+    /// holds what it was given.
+    MorphologyPronoun {
+        pronoun: Option<String>,
+        pronoun_addr: u64,
+        morphology: Option<ObjectId>,
+        morphology_addr: u64,
+        dependent: Option<ObjectId>,
+        dependent_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1690,6 +1732,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSExtensionContext" => "NSObject",
         "NSGarbageCollector" => "NSObject",
         "NSMorphology" => "NSObject",
+        "NSMorphologyCustomPronoun" => "NSObject",
+        "NSMorphologyPronoun" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2442,6 +2486,12 @@ impl FoundationRuntime {
             FoundationObject::Morphology {
                 ..
             } => "NSMorphology".to_string(),
+            FoundationObject::MorphologyCustomPronoun {
+                ..
+            } => "NSMorphologyCustomPronoun".to_string(),
+            FoundationObject::MorphologyPronoun {
+                ..
+            } => "NSMorphologyPronoun".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
