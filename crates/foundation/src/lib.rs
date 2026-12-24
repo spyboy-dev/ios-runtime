@@ -25993,6 +25993,419 @@ mod tests {
         }
     }
     #[test]
+    fn user_automator_task_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserAutomatorTask";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSUserScriptTask")
+        );
+        let task = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", task, &[]).unwrap();
+        for sel in ["scriptURL", "variables"] {
+            assert_eq!(
+                rt.send_message(cls, sel, task, &[])
+                    .unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        let url = rt.alloc(FoundationObject::Url(
+            crate::parse_url(
+                "file:///Workflows/hello.workflow",
+            ),
+        ));
+        rt.send_message(cls, "initWithURL:", task, &[ov(url)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "scriptURL", task, &[])
+                .unwrap(),
+            ov(url)
+        );
+        let variables = rt
+            .send_message(cls, "variables", task, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                "NSMutableDictionary",
+                "count",
+                variables,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(0)
+        );
+        let key = rt.nsstring("name");
+        let value = rt.nsstring("world");
+        rt.send_message(
+            "NSMutableDictionary",
+            "setObject:forKey:",
+            variables,
+            &[ov(value), ov(key)],
+        )
+        .unwrap();
+        // Execute with input records
+        // only: no Automator service
+        // runs the workflow and the
+        // handler is not called.
+        let input = rt.nsstring("hello");
+        rt.send_message(
+            cls,
+            "executeWithInput:completionHandler:",
+            task,
+            &[ov(input), FoundationValue::GuestAddr(0x6900)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "executeWithInput:completionHandler:",
+            task,
+            &[
+                FoundationValue::Null,
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "executeWithCompletionHandler:",
+            task,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        let text = rt
+            .send_message(cls, "description", task, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("file:///Workflows/hello.workflow"),
+            "{text}"
+        );
+        assert!(text.contains("executes: 3"), "{text}");
+        assert!(text.contains("variables: 1"), "{text}");
+        assert!(text.contains("input: none"), "{text}");
+        // Guest URL and guest input
+        // opaque, variables restart.
+        rt.send_message(
+            cls,
+            "initWithUrl:",
+            task,
+            &[FoundationValue::GuestAddr(0x6a00)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "executeInput:completionHandler:",
+            task,
+            &[
+                FoundationValue::GuestAddr(0x6b00),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "scriptURL", task, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x6a00)
+        );
+        let text = rt
+            .send_message(cls, "description", task, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("executes: 1"), "{text}");
+        assert!(text.contains("variables: 0"), "{text}");
+        assert!(text.contains("input: set"), "{text}");
+        // Nil or wrong types raise, old
+        // values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, args) in [
+            ("initWithURL:", vec![FoundationValue::Null]),
+            ("initWithURL:", vec![ov(number)]),
+            (
+                "executeWithInput:completionHandler:",
+                vec![FoundationValue::Int(3), FoundationValue::Null],
+            ),
+            (
+                "executeWithInput:completionHandler:",
+                vec![ov(input), FoundationValue::Int(3)],
+            ),
+            (
+                "executeWithCompletionHandler:",
+                vec![FoundationValue::Int(3)],
+            ),
+        ] {
+            assert!(
+                rt.send_message(cls, sel, task, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "scriptURL", task, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x6a00)
+        );
+        let text = rt
+            .send_message(cls, "description", task, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("executes: 1"), "{text}");
+        assert!(text.contains("input: set"), "{text}");
+        // Coder init resets; nil coder
+        // raises. Identity, no copy,
+        // other selectors do not leak.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                task,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(cls, "initWithCoder:", task, &[ov(coder)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "variables", task, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", task, &[ov(task)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", task, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "setScriptURL:",
+            "setVariables:",
+            "standardInput",
+            "executeWithAppleEvent:completionHandler:",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, task, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn spell_server_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSSpellServer";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let server = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", server, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            server,
+            &[ov(delegate)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            ov(delegate)
+        );
+        // Register and word check
+        // record only and answer NO:
+        // no spell server or user
+        // dictionary here.
+        let language = rt.nsstring("en");
+        let vendor = rt.nsstring("Example");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "registerLanguage:byVendor:",
+                server,
+                &[ov(language), ov(vendor)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let word = rt.nsstring("hello");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isWordInUserDictionaries:caseSensitive:",
+                server,
+                &[ov(word), FoundationValue::Bool(true)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        rt.send_message(cls, "run", server, &[]).unwrap();
+        let text = rt
+            .send_message(cls, "description", server, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("delegate: set"), "{text}");
+        assert!(text.contains("language: en"), "{text}");
+        assert!(text.contains("vendor: Example"), "{text}");
+        assert!(text.contains("registrations: 1"), "{text}");
+        assert!(text.contains("runs: 1"), "{text}");
+        assert!(text.contains("checks: 1"), "{text}");
+        assert!(text.contains("word: hello"), "{text}");
+        assert!(text.contains("caseSensitive: true"), "{text}");
+        // Guest delegate and guest
+        // strings opaque; nil clears.
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            server,
+            &[FoundationValue::GuestAddr(0x6c00)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x6c00)
+        );
+        rt.send_message(
+            cls,
+            "registerLanguage:byVendor:",
+            server,
+            &[
+                FoundationValue::GuestAddr(0x6d00),
+                FoundationValue::GuestAddr(0x6e00),
+            ],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            server,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Nil or wrong types raise, old
+        // values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            server,
+            &[ov(delegate)],
+        )
+        .unwrap();
+        for (sel, args) in [
+            ("setDelegate:", vec![FoundationValue::Int(3)]),
+            (
+                "registerLanguage:byVendor:",
+                vec![FoundationValue::Null, ov(vendor)],
+            ),
+            (
+                "registerLanguage:byVendor:",
+                vec![ov(language), ov(number)],
+            ),
+            (
+                "isWordInUserDictionaries:caseSensitive:",
+                vec![FoundationValue::Null, FoundationValue::Bool(true)],
+            ),
+            (
+                "isWordInUserDictionaries:caseSensitive:",
+                vec![ov(word), ov(number)],
+            ),
+        ] {
+            assert!(
+                rt.send_message(cls, sel, server, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            ov(delegate)
+        );
+        let text = rt
+            .send_message(cls, "description", server, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("registrations: 2"), "{text}");
+        assert!(text.contains("checks: 1"), "{text}");
+        // Coder init resets; nil coder
+        // raises. Identity, no copy,
+        // other selectors do not leak.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                server,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(cls, "initWithCoder:", server, &[ov(coder)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", server, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", server, &[ov(server)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", server, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "scriptURL",
+            "variables",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, server, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
