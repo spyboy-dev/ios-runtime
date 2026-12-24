@@ -1205,6 +1205,34 @@ enum FoundationObject {
         tz_name: Option<String>,
         tz_addr: u64,
     },
+    /// NSExtensionContext (gate
+    /// widening 162). Held input
+    /// items, completed items, cancel
+    /// error, last open URL, largest
+    /// widget display mode and
+    /// notification actions as real
+    /// values in-process; guest
+    /// values held opaque by
+    /// address. There is no
+    /// extension host here: nothing
+    /// is presented, dismissed,
+    /// opened or broadcast and no
+    /// completion handler is called.
+    ExtensionContext {
+        input_items: Option<ObjectId>,
+        input_addr: u64,
+        completed_items: Option<ObjectId>,
+        completed_addr: u64,
+        completed: bool,
+        cancelled_error: Option<ObjectId>,
+        cancelled_addr: u64,
+        open_url: Option<String>,
+        open_addr: u64,
+        widget_largest: i64,
+        notification_actions: Option<ObjectId>,
+        notification_actions_addr: u64,
+        flags: i64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1617,6 +1645,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSAppleEventManager" => "NSObject",
         "NSAppleScript" => "NSObject",
         "NSCalendarDate" => "NSDate",
+        "NSExtensionContext" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2360,6 +2389,9 @@ impl FoundationRuntime {
             FoundationObject::CalendarDate {
                 ..
             } => "NSCalendarDate".to_string(),
+            FoundationObject::ExtensionContext {
+                ..
+            } => "NSExtensionContext".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

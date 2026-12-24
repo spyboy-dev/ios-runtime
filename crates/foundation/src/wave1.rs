@@ -5488,6 +5488,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("years:months:days:hours:minutes:seconds:sinceDate:", "v@:^^^^^^@"),
             ("refCount", "Q@:"),
         ]),
+        cls("NSExtensionContext", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInputItems:", "@@:@"),
+            ("inputItems", "@@:"),
+            ("completeRequestReturningItems:completionHandler:", "v@:@@?"),
+            ("cancelRequestWithError:", "v@:@"),
+            ("openURL:completionHandler:", "v@:@@?"),
+            ("open:completionHandler:", "v@:@@?"),
+            ("completeRequestWithBroadcast:setupInfo:", "v@:@@"),
+            ("completeRequestWithBroadcast:broadcastConfiguration:setupInfo:", "v@:@@@"),
+            ("completeRequestWithBroadcastURL:setupInfo:", "v@:@@"),
+            ("completeRequestWithBroadcastURL:broadcastConfiguration:setupInfo:", "v@:@@@"),
+            ("loadBroadcastingApplicationInfoCompletion:", "v@:@?"),
+            ("loadBroadcastingApplicationInfoWithCompletion:", "v@:@?"),
+            ("intent", "@@:"),
+            ("interfaceParametersDescription", "@@:"),
+            ("hostedViewMinimumAllowedSize", "{CGSize=dd}@:"),
+            ("hostedViewMaximumAllowedSize", "{CGSize=dd}@:"),
+            ("widgetActiveDisplayMode", "q@:"),
+            ("widgetLargestAvailableDisplayMode", "q@:"),
+            ("setWidgetLargestAvailableDisplayMode:", "v@:q"),
+            ("widgetMaximumSizeForDisplayMode:", "{CGSize=dd}@:q"),
+            ("widgetMaximumSizeFor:", "{CGSize=dd}@:q"),
+            ("notificationActions", "@@:"),
+            ("setNotificationActions:", "v@:@"),
+            ("performNotificationDefaultAction", "v@:"),
+            ("dismissNotificationContentExtension", "v@:"),
+            ("mediaPlayingStarted", "v@:"),
+            ("mediaPlayingPaused", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24517,6 +24551,9 @@ impl FoundationRuntime {
             "NSCalendarDate" => {
                 self.calendar_date_state(0.0)
             }
+            "NSExtensionContext" => {
+                Self::extension_context_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24946,6 +24983,10 @@ impl FoundationRuntime {
             }
             "NSCalendarDate" => {
                 self.calendar_date_send(
+                    selector, receiver, args)
+            }
+            "NSExtensionContext" => {
+                self.extension_context_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -58760,6 +58801,545 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSCalendarDate", selector)),
+        }
+    }
+
+    fn extension_context_state() -> FoundationObject {
+        FoundationObject::ExtensionContext {
+            input_items: None,
+            input_addr: 0,
+            completed_items: None,
+            completed_addr: 0,
+            completed: false,
+            cancelled_error: None,
+            cancelled_addr: 0,
+            open_url: None,
+            open_addr: 0,
+            widget_largest: 0,
+            notification_actions: None,
+            notification_actions_addr: 0,
+            flags: 0,
+        }
+    }
+
+    fn extension_context_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 162.
+        // NSExtensionContext holds
+        // input items, completed
+        // items, the cancel error, the
+        // last open URL, the largest
+        // widget display mode and
+        // notification actions as real
+        // values in-process; guest
+        // items, errors, URLs, actions
+        // and completion handlers are
+        // held opaque by address.
+        // There is no extension host
+        // here: nothing is presented,
+        // dismissed, opened or
+        // broadcast, no completion
+        // handler is called, and no
+        // notification action runs.
+        // Hosted view and widget sizes
+        // answer zero, the active
+        // widget mode compact, intent
+        // and interface parameters nil.
+        // Nil or wrong-type items,
+        // error, URL, broadcast value
+        // or coder, and a widget mode
+        // outside 0-1, raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::ExtensionContext {
+                input_items,
+                input_addr,
+                completed_items,
+                completed_addr,
+                completed,
+                cancelled_error,
+                cancelled_addr,
+                open_url,
+                open_addr,
+                widget_largest,
+                notification_actions,
+                notification_actions_addr,
+                flags,
+            }) => (
+                *input_items,
+                *input_addr,
+                *completed_items,
+                *completed_addr,
+                *completed,
+                *cancelled_error,
+                *cancelled_addr,
+                open_url.clone(),
+                *open_addr,
+                *widget_largest,
+                *notification_actions,
+                *notification_actions_addr,
+                *flags,
+            ),
+            _ => return Err(missing("NSExtensionContext")),
+        };
+        let (input_items, input_addr, completed_items,
+            completed_addr, completed, cancelled_error,
+            cancelled_addr, open_url, open_addr,
+            widget_largest, notification_actions,
+            notification_actions_addr, flags) = state;
+        let mut next = FoundationObject::ExtensionContext {
+            input_items,
+            input_addr,
+            completed_items,
+            completed_addr,
+            completed,
+            cancelled_error,
+            cancelled_addr,
+            open_url: open_url.clone(),
+            open_addr,
+            widget_largest,
+            notification_actions,
+            notification_actions_addr,
+            flags,
+        };
+        // An items argument: nil or a
+        // host array held for real, a
+        // guest array held opaque,
+        // anything else raises.
+        let items_arg = |rt: &Self,
+                         index: usize,
+                         what: &str|
+         -> Result<
+            (Option<ObjectId>, u64),
+            FoundationError,
+        > {
+            match args.get(index) {
+                None | Some(FoundationValue::Null) => {
+                    Ok((None, 0))
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.objects.get(id) {
+                        Some(
+                            FoundationObject::Array(_),
+                        )
+                        | Some(
+                            FoundationObject::MutableArray(
+                                _,
+                            ),
+                        ) => Ok((Some(*id), 0)),
+                        _ => Err(provider_invalid(what)),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok((None, *a))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // A completion handler: nil or
+        // a guest block, held opaque
+        // and never called (no host).
+        let handler_arg = |index: usize,
+                           what: &str|
+         -> Result<(), FoundationError> {
+            match args.get(index) {
+                None | Some(FoundationValue::Null) => {
+                    Ok(())
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(())
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok(())
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let save = |rt: &mut Self,
+                    state: FoundationObject| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::extension_context_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::extension_context_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInputItems:" => {
+                let (items, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext input items must be an NSArray",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    input_items,
+                    input_addr,
+                    ..
+                } = &mut next
+                {
+                    *input_items = items;
+                    *input_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "inputItems" => Ok(match input_items {
+                Some(id) => FoundationValue::Object(id),
+                None if input_addr != 0 => {
+                    FoundationValue::GuestAddr(input_addr)
+                }
+                None => FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(
+                        Vec::new(),
+                    )),
+                ),
+            }),
+            "completeRequestReturningItems:completionHandler:" => {
+                let (items, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext completed items must be an NSArray",
+                )?;
+                handler_arg(
+                    1,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    completed_items,
+                    completed_addr,
+                    completed,
+                    ..
+                } = &mut next
+                {
+                    *completed_items = items;
+                    *completed_addr = addr;
+                    *completed = true;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "cancelRequestWithError:" => {
+                let (error, addr) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::Error {
+                                    ..
+                                },
+                            ) => (Some(*id), 0),
+                            _ => {
+                                return Err(
+                                    provider_invalid(
+                                    "NSExtensionContext cancel error must be an NSError",
+                                ),
+                                )
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext cancel error must be an NSError",
+                        ))
+                    }
+                };
+                if let FoundationObject::ExtensionContext {
+                    cancelled_error,
+                    cancelled_addr,
+                    ..
+                } = &mut next
+                {
+                    *cancelled_error = error;
+                    *cancelled_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "openURL:completionHandler:"
+            | "open:completionHandler:" => {
+                let (url, addr) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.nsurl_absolute_string(
+                            *id,
+                        ) {
+                            Ok(text)
+                                if !text.is_empty() =>
+                            {
+                                (Some(text), 0)
+                            }
+                            _ => {
+                                return Err(
+                                    provider_invalid(
+                                    "NSExtensionContext open URL must be an NSURL",
+                                ),
+                                )
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext open URL must be an NSURL",
+                        ))
+                    }
+                };
+                handler_arg(
+                    1,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    open_url,
+                    open_addr,
+                    ..
+                } = &mut next
+                {
+                    *open_url = url;
+                    *open_addr = addr;
+                }
+                save(self, next);
+                // No host app opens the
+                // URL and the handler is
+                // not called.
+                Ok(FoundationValue::Void)
+            }
+            "completeRequestWithBroadcast:setupInfo:"
+            | "completeRequestWithBroadcast:broadcastConfiguration:setupInfo:"
+            | "completeRequestWithBroadcastURL:setupInfo:"
+            | "completeRequestWithBroadcastURL:broadcastConfiguration:setupInfo:" => {
+                // The broadcast URL or
+                // configuration and the
+                // setup info must be
+                // objects or nil; nothing
+                // is broadcast (no host).
+                for index in 0..args.len() {
+                    match args.get(index) {
+                        None
+                        | Some(FoundationValue::Null) => {}
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            a,
+                        )) if *a != 0 => {}
+                        _ => {
+                            return Err(
+                                provider_invalid(
+                                "NSExtensionContext broadcast values must be objects",
+                            ),
+                            )
+                        }
+                    }
+                }
+                if let FoundationObject::ExtensionContext {
+                    completed,
+                    flags,
+                    ..
+                } = &mut next
+                {
+                    *completed = true;
+                    *flags |= 1;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "loadBroadcastingApplicationInfoCompletion:"
+            | "loadBroadcastingApplicationInfoWithCompletion:" => {
+                handler_arg(
+                    0,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                // No broadcasting host:
+                // the handler is not
+                // called with invented
+                // application info.
+                Ok(FoundationValue::Void)
+            }
+            "intent" | "interfaceParametersDescription" => {
+                Ok(FoundationValue::Null)
+            }
+            "hostedViewMinimumAllowedSize"
+            | "hostedViewMaximumAllowedSize" => {
+                Ok(FoundationValue::Size(0.0, 0.0))
+            }
+            "widgetActiveDisplayMode" => {
+                Ok(FoundationValue::Int(0))
+            }
+            "widgetLargestAvailableDisplayMode" => {
+                Ok(FoundationValue::Int(widget_largest))
+            }
+            "setWidgetLargestAvailableDisplayMode:" => {
+                let mode = a_int(args, 0, selector)?;
+                if !(0..=1).contains(&mode) {
+                    return Err(provider_invalid(
+                        "NSExtensionContext widget display mode must be 0 or 1",
+                    ));
+                }
+                if let FoundationObject::ExtensionContext {
+                    widget_largest,
+                    ..
+                } = &mut next
+                {
+                    *widget_largest = mode;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "widgetMaximumSizeForDisplayMode:"
+            | "widgetMaximumSizeFor:" => {
+                let mode = a_int(args, 0, selector)?;
+                if !(0..=1).contains(&mode) {
+                    return Err(provider_invalid(
+                        "NSExtensionContext widget display mode must be 0 or 1",
+                    ));
+                }
+                Ok(FoundationValue::Size(0.0, 0.0))
+            }
+            "notificationActions" => {
+                Ok(match notification_actions {
+                    Some(id) => {
+                        FoundationValue::Object(id)
+                    }
+                    None
+                        if notification_actions_addr
+                            != 0 =>
+                    {
+                        FoundationValue::GuestAddr(
+                            notification_actions_addr,
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setNotificationActions:" => {
+                let (actions, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext notification actions must be an NSArray",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    notification_actions,
+                    notification_actions_addr,
+                    ..
+                } = &mut next
+                {
+                    *notification_actions = actions;
+                    *notification_actions_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "performNotificationDefaultAction"
+            | "dismissNotificationContentExtension"
+            | "mediaPlayingStarted"
+            | "mediaPlayingPaused" => {
+                let bit = match selector {
+                    "performNotificationDefaultAction" => {
+                        2
+                    }
+                    "dismissNotificationContentExtension" => {
+                        4
+                    }
+                    "mediaPlayingStarted" => 8,
+                    _ => 16,
+                };
+                if let FoundationObject::ExtensionContext {
+                    flags,
+                    ..
+                } = &mut next
+                {
+                    *flags |= bit;
+                }
+                save(self, next);
+                // No notification host:
+                // nothing is performed,
+                // dismissed or played.
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let input_count = match input_items {
+                    Some(id) => match self
+                        .objects
+                        .get(&id)
+                    {
+                        Some(FoundationObject::Array(
+                            items,
+                        )) => items.len(),
+                        _ => 0,
+                    },
+                    None => 0,
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSExtensionContext: {:#x}> {{ inputItems: {}, completed: {}, cancelled: {}, openURL: {}, widgetLargest: {}, flags: {} }}",
+                        receiver.0,
+                        input_count,
+                        completed,
+                        cancelled_error.is_some()
+                            || cancelled_addr != 0,
+                        open_url
+                            .as_deref()
+                            .unwrap_or("none"),
+                        widget_largest,
+                        flags,
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSExtensionContext", selector)),
         }
     }
 
