@@ -5510,6 +5510,60 @@ typedef NSInteger NSGrammaticalPronounType;
 - (id)additionalActivationAction;
 @end
 
+// NSUserNotificationAction:
+// NSObject subclass holding
+// identifier and title as
+// read-only real values after
+// init (guest strings opaque
+// by address). Plain init
+// leaves both nil; the
+// designated init requires two
+// strings. Identity equality
+// and hash; copy makes an
+// equal-fields instance.
+@interface NSUserNotificationAction : NSObject
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title;
+- (NSString *)identifier;
+- (NSString *)title;
+@end
+
+// NSUserNotificationCenter:
+// NSObject subclass holding
+// the delegate and scheduled
+// and delivered notifications
+// as real values in this
+// process (guest objects
+// opaque by address). The
+// default center is one shared
+// instance. No notification
+// daemon exists here:
+// scheduling records without
+// firing at the delivery date,
+// delivering moves to the
+// delivered list and marks
+// presented in-process, and no
+// delegate callback is faked.
+// Identity equality and hash,
+// no copy.
+@interface NSUserNotificationCenter : NSObject
++ (NSUserNotificationCenter *)
+    defaultUserNotificationCenter;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)deliverNotification:
+    (NSUserNotification *)notification;
+- (void)scheduleNotification:
+    (NSUserNotification *)notification;
+- (NSArray *)scheduledNotifications;
+- (NSArray *)deliveredNotifications;
+- (void)removeScheduledNotification:
+    (NSUserNotification *)notification;
+- (void)removeDeliveredNotification:
+    (NSUserNotification *)notification;
+- (void)removeAllDeliveredNotifications;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the

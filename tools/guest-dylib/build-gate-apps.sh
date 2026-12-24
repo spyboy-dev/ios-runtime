@@ -240,6 +240,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSProxy, _OBJC_METACLASS_$_NSProxy, "
          "_OBJC_CLASS_$_NSURLHandle, _OBJC_METACLASS_$_NSURLHandle, "
          "_OBJC_CLASS_$_NSUserNotification, _OBJC_METACLASS_$_NSUserNotification, "
+         "_OBJC_CLASS_$_NSUserNotificationAction, _OBJC_METACLASS_$_NSUserNotificationAction, "
+         "_OBJC_CLASS_$_NSUserNotificationCenter, _OBJC_METACLASS_$_NSUserNotificationCenter, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -493,3 +495,5 @@ build_one presentationintent GatePresentationIntentApp com.example.gate.presenta
 build_one proxy GateProxyApp com.example.gate.proxy
 build_one urlhandle GateURLHandleApp com.example.gate.urlhandle
 build_one usernotification GateUserNotificationApp com.example.gate.usernotification
+build_one usernotificationaction GateUserNotificationActionApp com.example.gate.usernotificationaction
+build_one usernotificationcenter GateUserNotificationCenterApp com.example.gate.usernotificationcenter
