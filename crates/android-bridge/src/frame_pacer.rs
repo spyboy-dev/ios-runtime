@@ -479,13 +479,14 @@ pub struct FramePacer {
 }
 
 /// Minimum presents the post-touch window guarantees,
-/// however slow each render is. At the 32 ms guest-time
-/// step each touch-window frame advances (see
-/// `render_frame`), 18 presents span 576 ms of guest
-/// time, past the 0.47 s SwiftUI Button press
-/// animation, so the guest gets run loop turns across
-/// the whole animation even when one render takes
-/// hundreds of wall milliseconds.
+/// however slow each render is. Each touch-window frame
+/// advances guest time by the real elapsed time since
+/// the previous present, floored at 32 ms (see
+/// `render_frame`), so even at the floor 18 presents
+/// span 576 ms of guest time, past the 0.47 s SwiftUI
+/// Button press animation, and the guest gets run loop
+/// turns across the whole animation even when one
+/// render takes hundreds of wall milliseconds.
 pub const TOUCH_WINDOW_MIN_PRESENTS: u64 = 18;
 
 impl FramePacer {
