@@ -4215,4 +4215,55 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 196+197: data
+// asset and menu item. Real
+// values held in the guest
+// objects; no asset catalog is
+// loaded and no menu is shown
+// or faked. Invalid arguments
+// raise NSInvalidArgumentException
+// on the host; in the guest the
+// init returns nil or the setter
+// is refused and the old values
+// stay.
+@interface NSDataAsset : NSObject {
+@public
+    NSString *_name;
+    NSData *_data;
+    NSString *_typeIdentifier;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name;
+- (id)initWithName:(NSString *)name
+            bundle:(id)bundle;
+// Internal construction path a
+// real asset catalog would use;
+// public properties below stay
+// read-only.
+- (id)initWithName:(NSString *)name
+              data:(NSData *)data
+    typeIdentifier:(NSString *)typeIdentifier;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (NSData *)data;
+- (NSString *)typeIdentifier;
+- (NSString *)description;
+@end
+
+@interface UIMenuItem : NSObject {
+@public
+    NSString *_title;
+    SEL _action;
+}
+- (id)init;
+- (id)initWithTitle:(NSString *)title
+             action:(SEL)action;
+- (id)initWithCoder:(id)coder;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (SEL)action;
+- (void)setAction:(SEL)action;
+- (NSString *)description;
+@end
+
 #endif

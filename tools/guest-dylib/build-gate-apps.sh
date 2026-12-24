@@ -536,3 +536,5 @@ build_one screenmode GateScreenModeApp com.example.gate.screenmode
 build_one dictationphrase GateDictationPhraseApp com.example.gate.dictationphrase
 build_one lexiconentry GateLexiconEntryApp com.example.gate.lexiconentry
 build_one stringdrawingcontext GateStringDrawingContextApp com.example.gate.stringdrawingcontext
+build_one dataasset GateDataAssetApp com.example.gate.dataasset
+build_one menuitem GateMenuItemApp com.example.gate.menuitem

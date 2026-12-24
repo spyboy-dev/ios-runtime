@@ -15494,3 +15494,134 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// --- Data asset and menu item (gate widening 196+197) ---
+// Real values held; no asset
+// catalog is loaded and no menu
+// is shown or faked. Invalid
+// arguments return nil or are
+// refused and the old values
+// stay.
+
+@implementation NSDataAsset
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = @"";
+        _data = nil;
+        _typeIdentifier = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name {
+    return [self initWithName:name bundle:nil];
+}
+
+- (id)initWithName:(NSString *)name
+            bundle:(id)bundle {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _data = nil;
+        _typeIdentifier = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+              data:(NSData *)data
+    typeIdentifier:(NSString *)typeIdentifier {
+    if (!name || !data) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _data = data;
+        _typeIdentifier = typeIdentifier;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (NSData *)data {
+    return _data;
+}
+
+- (NSString *)typeIdentifier {
+    return _typeIdentifier;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<NSDataAsset: name=%@ dataLength=%lu>",
+        _name, (unsigned long)[_data length]];
+}
+
+@end
+
+@implementation UIMenuItem
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = @"";
+        _action = (SEL)0;
+    }
+    return self;
+}
+
+- (id)initWithTitle:(NSString *)title
+             action:(SEL)action {
+    if (!title) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _title = title;
+        _action = action;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)title {
+    return _title;
+}
+
+- (void)setTitle:(NSString *)title {
+    if (!title) {
+        return;
+    }
+    _title = title;
+}
+
+- (SEL)action {
+    return _action;
+}
+
+- (void)setAction:(SEL)action {
+    _action = action;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIMenuItem: title=%@>", _title];
+}
+
+@end
