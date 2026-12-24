@@ -1187,6 +1187,24 @@ enum FoundationObject {
         url: Option<String>,
         compiled: bool,
     },
+    /// NSCalendarDate (gate widening
+    /// 161), an NSDate subclass.
+    /// Seconds since the reference
+    /// date like NSDate, plus held
+    /// calendar format text and held
+    /// time zone name as real values
+    /// in-process; a guest format or
+    /// time zone is held opaque by
+    /// address. Components, adding
+    /// and formatting are computed
+    /// for real in the held zone.
+    CalendarDate {
+        seconds: f64,
+        format: Option<String>,
+        format_addr: u64,
+        tz_name: Option<String>,
+        tz_addr: u64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1598,6 +1616,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSAppleEventDescriptor" => "NSObject",
         "NSAppleEventManager" => "NSObject",
         "NSAppleScript" => "NSObject",
+        "NSCalendarDate" => "NSDate",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2338,6 +2357,9 @@ impl FoundationRuntime {
             FoundationObject::AppleScript {
                 ..
             } => "NSAppleScript".to_string(),
+            FoundationObject::CalendarDate {
+                ..
+            } => "NSCalendarDate".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
@@ -4011,6 +4033,16 @@ impl FoundationRuntime {
                 format!("{{({})}}", items.join(", "))
             }
             O::Date(t) => crate::wave1::date_description(*t),
+            O::CalendarDate {
+                seconds,
+                format,
+                tz_name,
+                ..
+            } => crate::wave1::calendar_date_description(
+                *seconds,
+                format.as_deref(),
+                tz_name.as_deref(),
+            ),
             O::DateInterval { start, duration } => {
                 let duration_text = if *duration == duration.trunc() && duration.abs() < 1e15 {
                     format!("{}", *duration as i64)

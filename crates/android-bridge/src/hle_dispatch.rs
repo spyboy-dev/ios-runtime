@@ -6857,6 +6857,39 @@ fn foundation_interception(
         return Some(Ok(MsgSendResult::Value(state.encodings_addr)));
     }
 
+    // NSCalendarDate component
+    // difference out pointers: the
+    // foundation layer computes the
+    // six values, the bridge writes
+    // each non-null guest pointer.
+    if class == "NSCalendarDate"
+        && selector
+            == "years:months:days:hours:minutes:seconds:sinceDate:"
+        && !call.is_class_method
+    {
+        if let (Some(receiver_id), Some(since_id)) = (
+            state.foundation_id_of(core, call.object_addr),
+            state.foundation_id_of(core, ints[6]),
+        ) {
+            if let Some(diff) = state
+                .foundation
+                .calendar_date_diff(receiver_id, since_id)
+            {
+                for (index, value) in
+                    diff.iter().enumerate()
+                {
+                    if ints[index] != 0 {
+                        let _ = core.write_bytes(
+                            ints[index],
+                            &value.to_le_bytes(),
+                        );
+                    }
+                }
+            }
+        }
+        return Some(Ok(MsgSendResult::Void));
+    }
+
     // NSData bytes accessors.
     if (class == "NSData" || class == "NSMutableData") && !call.is_class_method {
         if let Some(id) = state.foundation_id_of(core, call.object_addr) {

@@ -1852,6 +1852,374 @@ pub fn date_description(seconds: f64) -> String {
     )
 }
 
+
+/// NSCalendarDate's default calendar
+/// format (gate widening 161).
+pub const CALENDAR_DATE_DEFAULT_FORMAT: &str =
+    "%Y-%m-%d %H:%M:%S %z";
+
+/// Broken-down wall time of a
+/// reference-date seconds value in a
+/// named zone (GMT when the zone is a
+/// guest object held opaque).
+pub fn calendar_date_civil(
+    seconds: f64,
+    tz_name: Option<&str>,
+) -> crate::formatter::CivilDate {
+    let offset = match tz_name {
+        Some(name) => zone_offset_seconds(name, seconds),
+        None => 0,
+    };
+    crate::formatter::civil_from_seconds(
+        seconds + REFERENCE_DATE_EPOCH + offset as f64,
+    )
+}
+
+/// Render NSCalendarDate text with
+/// the classic strftime-style tokens
+/// NSCalendarDate uses: %Y %y %m %d
+/// %e %H %I %M %S %p %j %w %a %A %b
+/// %B %h %z %Z %%. An unknown token
+/// stays literal. A missing format
+/// (guest format held opaque) uses
+/// the default format.
+pub fn calendar_date_description(
+    seconds: f64,
+    format: Option<&str>,
+    tz_name: Option<&str>,
+) -> String {
+    let format =
+        format.unwrap_or(CALENDAR_DATE_DEFAULT_FORMAT);
+    let offset = match tz_name {
+        Some(name) => zone_offset_seconds(name, seconds),
+        None => 0,
+    };
+    let c = calendar_date_civil(seconds, tz_name);
+    let jan1 = crate::formatter::CivilDate {
+        year: c.year,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        weekday: 0,
+    };
+    let day_of_year = ((crate::formatter::seconds_from_civil(
+        &crate::formatter::CivilDate {
+            hour: 0,
+            minute: 0,
+            second: 0,
+            ..c
+        },
+    ) - crate::formatter::seconds_from_civil(&jan1))
+        / 86_400.0) as i64
+        + 1;
+    const WEEKDAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let hour12 = match c.hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let mut out = String::new();
+    let mut chars = format.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => {
+                out.push_str(&format!("{:04}", c.year))
+            }
+            Some('y') => out.push_str(&format!(
+                "{:02}",
+                c.year.rem_euclid(100)
+            )),
+            Some('m') => {
+                out.push_str(&format!("{:02}", c.month))
+            }
+            Some('d') => {
+                out.push_str(&format!("{:02}", c.day))
+            }
+            Some('e') => {
+                out.push_str(&format!("{:2}", c.day))
+            }
+            Some('H') => {
+                out.push_str(&format!("{:02}", c.hour))
+            }
+            Some('I') => {
+                out.push_str(&format!("{hour12:02}"))
+            }
+            Some('M') => {
+                out.push_str(&format!("{:02}", c.minute))
+            }
+            Some('S') => {
+                out.push_str(&format!("{:02}", c.second))
+            }
+            Some('p') => out.push_str(if c.hour < 12 {
+                "AM"
+            } else {
+                "PM"
+            }),
+            Some('j') => {
+                out.push_str(&format!("{day_of_year:03}"))
+            }
+            Some('w') => {
+                out.push_str(&format!("{}", c.weekday))
+            }
+            Some('a') => out.push_str(
+                &WEEKDAYS[c.weekday as usize][..3],
+            ),
+            Some('A') => {
+                out.push_str(WEEKDAYS[c.weekday as usize])
+            }
+            Some('b') | Some('h') => out.push_str(
+                &MONTHS[(c.month - 1) as usize][..3],
+            ),
+            Some('B') => {
+                out.push_str(MONTHS[(c.month - 1) as usize])
+            }
+            Some('z') => {
+                let sign = if offset < 0 { '-' } else { '+' };
+                let abs = offset.abs();
+                out.push_str(&format!(
+                    "{sign}{:02}{:02}",
+                    abs / 3600,
+                    (abs % 3600) / 60
+                ));
+            }
+            Some('Z') => match tz_name {
+                Some(name) => out.push_str(
+                    &zone_abbreviation(name, seconds),
+                ),
+                None => out.push_str("GMT"),
+            },
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// Parse NSCalendarDate text against
+/// a calendar format. Numeric tokens
+/// %Y %y %m %d %e %H %I %M %S %j and
+/// %z, %p, %% and literals are
+/// supported; unspecified fields
+/// default to 2001-01-01 00:00:00.
+/// Returns the wall time and the
+/// parsed zone offset when %z was
+/// present. None when the text does
+/// not match.
+pub fn calendar_date_parse(
+    text: &str,
+    format: &str,
+) -> Option<(crate::formatter::CivilDate, Option<i64>)> {
+    let mut year: i64 = 2001;
+    let mut month: u32 = 1;
+    let mut day: u32 = 1;
+    let mut hour: u32 = 0;
+    let mut minute: u32 = 0;
+    let mut second: u32 = 0;
+    let mut pm: Option<bool> = None;
+    let mut zone_offset: Option<i64> = None;
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    let mut chars = format.chars().peekable();
+    let number = |pos: &mut usize,
+                  max_digits: usize|
+     -> Option<i64> {
+        let start = *pos;
+        let mut value: i64 = 0;
+        while *pos < bytes.len()
+            && bytes[*pos].is_ascii_digit()
+            && *pos - start < max_digits
+        {
+            value =
+                value * 10 + (bytes[*pos] - b'0') as i64;
+            *pos += 1;
+        }
+        if *pos == start {
+            None
+        } else {
+            Some(value)
+        }
+    };
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            if ch.is_whitespace() {
+                while pos < bytes.len()
+                    && (bytes[pos] as char).is_whitespace()
+                {
+                    pos += 1;
+                }
+            } else {
+                if pos >= bytes.len()
+                    || bytes[pos] as char != ch
+                {
+                    return None;
+                }
+                pos += 1;
+            }
+            continue;
+        }
+        match chars.next()? {
+            'Y' => year = number(&mut pos, 4)?,
+            'y' => {
+                let value = number(&mut pos, 2)?;
+                year = if value >= 69 {
+                    1900 + value
+                } else {
+                    2000 + value
+                };
+            }
+            'm' => month = number(&mut pos, 2)? as u32,
+            'd' | 'e' => {
+                while pos < bytes.len() && bytes[pos] == b' '
+                {
+                    pos += 1;
+                }
+                day = number(&mut pos, 2)? as u32;
+            }
+            'H' => hour = number(&mut pos, 2)? as u32,
+            'I' => hour = number(&mut pos, 2)? as u32,
+            'M' => minute = number(&mut pos, 2)? as u32,
+            'S' => second = number(&mut pos, 2)? as u32,
+            'j' => {
+                let ordinal = number(&mut pos, 3)?;
+                if !(1..=366).contains(&ordinal) {
+                    return None;
+                }
+                let jan1 = crate::formatter::CivilDate {
+                    year,
+                    month: 1,
+                    day: 1,
+                    hour: 0,
+                    minute: 0,
+                    second: 0,
+                    weekday: 0,
+                };
+                let date =
+                    crate::formatter::civil_from_seconds(
+                        crate::formatter::seconds_from_civil(
+                            &jan1,
+                        ) + (ordinal - 1) as f64
+                            * 86_400.0,
+                    );
+                month = date.month;
+                day = date.day;
+            }
+            'p' => {
+                let rest = &text[pos..];
+                if rest.starts_with("AM")
+                    || rest.starts_with("am")
+                {
+                    pm = Some(false);
+                } else if rest.starts_with("PM")
+                    || rest.starts_with("pm")
+                {
+                    pm = Some(true);
+                } else {
+                    return None;
+                }
+                pos += 2;
+            }
+            'z' => {
+                if pos >= bytes.len()
+                    || (bytes[pos] != b'+'
+                        && bytes[pos] != b'-')
+                {
+                    return None;
+                }
+                let sign = if bytes[pos] == b'-' {
+                    -1
+                } else {
+                    1
+                };
+                pos += 1;
+                let hours = number(&mut pos, 2)?;
+                if pos < bytes.len() && bytes[pos] == b':' {
+                    pos += 1;
+                }
+                let minutes = number(&mut pos, 2)?;
+                zone_offset = Some(
+                    sign * (hours * 3600 + minutes * 60),
+                );
+            }
+            'Z' => {
+                // Zone abbreviation text is
+                // skipped; the offset comes
+                // from the default zone.
+                while pos < bytes.len()
+                    && (bytes[pos] as char)
+                        .is_ascii_alphabetic()
+                {
+                    pos += 1;
+                }
+            }
+            '%' => {
+                if pos >= bytes.len() || bytes[pos] != b'%'
+                {
+                    return None;
+                }
+                pos += 1;
+            }
+            _ => return None,
+        }
+    }
+    if let Some(is_pm) = pm {
+        hour = match (hour % 12, is_pm) {
+            (h, true) => h + 12,
+            (h, false) => h,
+        };
+    }
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    Some((
+        crate::formatter::CivilDate {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second: second.min(59),
+            weekday: 0,
+        },
+        zone_offset,
+    ))
+}
+
 fn ms(class: &str, list: &[(&str, &str)]) -> Vec<objc_runtime::ObjCMethod> {
     list.iter().map(|(name, types)| method(class, name, types)).collect()
 }
@@ -5065,6 +5433,60 @@ fn service_classes() -> Vec<ObjCClass> {
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
+        ]),
+        cls("NSCalendarDate", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithString:", "@@:@"),
+            ("initWithString:calendarFormat:", "@@:@@"),
+            ("initWithString:calendarFormat:locale:", "@@:@@@"),
+            ("initWithYear:month:day:hour:minute:second:timeZone:", "@@:qqqqqq@"),
+            ("initWithTimeIntervalSinceReferenceDate:", "@@:d"),
+            ("initWithTimeIntervalSince1970:", "@@:d"),
+            ("initWithTimeIntervalSinceNow:", "@@:d"),
+            ("initWithTimeInterval:sinceDate:", "@@:d@"),
+            ("calendarDate", "@@:"),
+            ("date", "@@:"),
+            ("dateWithString:calendarFormat:", "@@:@@"),
+            ("dateWithString:calendarFormat:locale:", "@@:@@@"),
+            ("dateWithYear:month:day:hour:minute:second:timeZone:", "@@:qqqqqq@"),
+            ("dateWithTimeIntervalSinceReferenceDate:", "@@:d"),
+            ("dateWithTimeIntervalSince1970:", "@@:d"),
+            ("dateWithTimeIntervalSinceNow:", "@@:d"),
+            ("dateWithTimeInterval:sinceDate:", "@@:d@"),
+            ("distantPast", "@@:"),
+            ("distantFuture", "@@:"),
+            ("timeIntervalSinceReferenceDate", "d@:"),
+            ("timeIntervalSince1970", "d@:"),
+            ("timeIntervalSinceNow", "d@:"),
+            ("timeIntervalSinceDate:", "d@:@"),
+            ("dateByAddingTimeInterval:", "@@:d"),
+            ("earlierDate:", "@@:@"),
+            ("laterDate:", "@@:@"),
+            ("compare:", "q@:@"),
+            ("isEqualToDate:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("descriptionWithLocale:", "@@:@"),
+            ("descriptionWithCalendarFormat:", "@@:@"),
+            ("descriptionWithCalendarFormat:locale:", "@@:@@"),
+            ("calendarFormat", "@@:"),
+            ("setCalendarFormat:", "v@:@"),
+            ("timeZone", "@@:"),
+            ("setTimeZone:", "v@:@"),
+            ("yearOfCommonEra", "q@:"),
+            ("monthOfYear", "q@:"),
+            ("dayOfMonth", "q@:"),
+            ("dayOfWeek", "q@:"),
+            ("dayOfYear", "q@:"),
+            ("dayOfCommonEra", "q@:"),
+            ("hourOfDay", "q@:"),
+            ("minuteOfHour", "q@:"),
+            ("secondOfMinute", "q@:"),
+            ("dateByAddingYears:months:days:hours:minutes:seconds:", "@@:qqqqqq"),
+            ("years:months:days:hours:minutes:seconds:sinceDate:", "v@:^^^^^^@"),
+            ("refCount", "Q@:"),
         ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
@@ -19231,6 +19653,9 @@ impl FoundationRuntime {
     pub fn date_value(&self, id: ObjectId) -> Result<f64, FoundationError> {
         match self.objects.get(&id) {
             Some(FoundationObject::Date(seconds)) => Ok(*seconds),
+            Some(FoundationObject::CalendarDate {
+                seconds, ..
+            }) => Ok(*seconds),
             Some(_) => Err(FoundationError::TypeMismatch {
                 expected: "NSDate",
                 value: format!("object {id:?}"),
@@ -24089,6 +24514,9 @@ impl FoundationRuntime {
             "NSAppleScript" => {
                 Self::apple_script_state(None, 0, None)
             }
+            "NSCalendarDate" => {
+                self.calendar_date_state(0.0)
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24514,6 +24942,10 @@ impl FoundationRuntime {
             }
             "NSAppleScript" => {
                 self.apple_script_send(
+                    selector, receiver, args)
+            }
+            "NSCalendarDate" => {
+                self.calendar_date_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -25553,6 +25985,9 @@ impl FoundationRuntime {
             },
             "NSCalendar" => self.calendar_class(selector, args),
             "NSTimeZone" => self.time_zone_class(selector, args),
+            "NSCalendarDate" => {
+                self.calendar_date_class(selector, args)
+            }
             "NSLocale" => self.locale_class(selector, args),
             "NSDateInterval" => match selector {
                 _ => Err(no_method(class, selector)),
@@ -57423,6 +57858,910 @@ impl FoundationRuntime {
         }
     }
 
+
+    fn calendar_date_state(
+        &self,
+        seconds: f64,
+    ) -> FoundationObject {
+        FoundationObject::CalendarDate {
+            seconds,
+            format: Some(
+                CALENDAR_DATE_DEFAULT_FORMAT
+                    .to_string(),
+            ),
+            format_addr: 0,
+            tz_name: Some(self.default_zone_name()),
+            tz_addr: 0,
+        }
+    }
+
+    fn calendar_date_parts(
+        &self,
+        receiver: ObjectId,
+    ) -> Result<
+        (f64, Option<String>, u64, Option<String>, u64),
+        FoundationError,
+    > {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::CalendarDate {
+                seconds,
+                format,
+                format_addr,
+                tz_name,
+                tz_addr,
+            }) => Ok((
+                *seconds,
+                format.clone(),
+                *format_addr,
+                tz_name.clone(),
+                *tz_addr,
+            )),
+            _ => Err(missing("NSCalendarDate")),
+        }
+    }
+
+    /// A time zone argument: nil is
+    /// the default zone, a host
+    /// NSTimeZone holds its name, a
+    /// guest zone is held opaque by
+    /// address (its offset is not
+    /// readable here, so components
+    /// are computed at GMT), and any
+    /// other host object raises.
+    fn calendar_date_tz_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(Option<String>, u64), FoundationError>
+    {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => {
+                Ok((Some(self.default_zone_name()), 0))
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::TimeZone {
+                        name,
+                    }) => Ok((Some(name.clone()), 0)),
+                    _ => Err(provider_invalid(
+                        "NSCalendarDate time zone must be an NSTimeZone",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate time zone must be an NSTimeZone",
+            )),
+        }
+    }
+
+    /// A format argument: host text
+    /// held for real, a guest string
+    /// held opaque by address (the
+    /// default format is used to
+    /// render), nil or wrong type
+    /// raises.
+    fn calendar_date_format_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(Option<String>, u64), FoundationError>
+    {
+        match args.get(index) {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => Ok((Some(text), 0)),
+                    None => Err(provider_invalid(
+                        "NSCalendarDate calendar format must be an NSString",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate calendar format must be an NSString",
+            )),
+        }
+    }
+
+    fn calendar_date_locale_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(), FoundationError> {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(()),
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Locale {
+                        ..
+                    }) => Ok(()),
+                    _ => Err(provider_invalid(
+                        "NSCalendarDate locale must be an NSLocale",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(())
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate locale must be an NSLocale",
+            )),
+        }
+    }
+
+    fn calendar_date_from_components(
+        &self,
+        args: &[FoundationValue],
+        base: usize,
+    ) -> Result<FoundationObject, FoundationError> {
+        let year = a_int(args, base, "NSCalendarDate")?;
+        let month = a_int(args, base + 1, "NSCalendarDate")?;
+        let day = a_int(args, base + 2, "NSCalendarDate")?;
+        let hour = a_int(args, base + 3, "NSCalendarDate")?;
+        let minute =
+            a_int(args, base + 4, "NSCalendarDate")?;
+        let second =
+            a_int(args, base + 5, "NSCalendarDate")?;
+        let (tz_name, tz_addr) =
+            self.calendar_date_tz_arg(args, base + 6)?;
+        if !(1..=12).contains(&month)
+            || !(1..=31).contains(&day)
+            || !(0..=23).contains(&hour)
+            || !(0..=59).contains(&minute)
+            || !(0..=60).contains(&second)
+        {
+            return Err(provider_invalid(
+                "NSCalendarDate date components out of range",
+            ));
+        }
+        // Components are wall time in
+        // the held zone; a guest zone
+        // offset is unreadable, GMT.
+        let offset = match &tz_name {
+            Some(name) => {
+                zone_offset_seconds(name, 0.0)
+            }
+            None => 0,
+        };
+        let civil = crate::formatter::CivilDate {
+            year,
+            month: month as u32,
+            day: day as u32,
+            hour: hour as u32,
+            minute: minute as u32,
+            second: second.min(59) as u32,
+            weekday: 0,
+        };
+        let unix =
+            crate::formatter::seconds_from_civil(&civil)
+                - offset as f64;
+        Ok(FoundationObject::CalendarDate {
+            seconds: unix - REFERENCE_DATE_EPOCH,
+            format: Some(
+                CALENDAR_DATE_DEFAULT_FORMAT
+                    .to_string(),
+            ),
+            format_addr: 0,
+            tz_name,
+            tz_addr,
+        })
+    }
+
+    fn calendar_date_from_string(
+        &self,
+        args: &[FoundationValue],
+        with_format: bool,
+        with_locale: bool,
+    ) -> Result<Option<FoundationObject>, FoundationError>
+    {
+        let text = match args.first() {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => text,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSCalendarDate string must be an NSString",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                // Guest text is not
+                // readable here: the
+                // parse fails, nil.
+                return Ok(None);
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSCalendarDate string must be an NSString",
+                ))
+            }
+        };
+        let (format, format_addr) = if with_format {
+            self.calendar_date_format_arg(args, 1)?
+        } else {
+            (
+                Some(
+                    CALENDAR_DATE_DEFAULT_FORMAT
+                        .to_string(),
+                ),
+                0,
+            )
+        };
+        if with_locale {
+            self.calendar_date_locale_arg(args, 2)?;
+        }
+        let Some(format_text) = format.clone() else {
+            // A guest format is not
+            // readable here: nil.
+            return Ok(None);
+        };
+        let Some((civil, zone_offset)) =
+            calendar_date_parse(&text, &format_text)
+        else {
+            return Ok(None);
+        };
+        let tz_name = Some(self.default_zone_name());
+        let offset = match zone_offset {
+            Some(offset) => offset,
+            None => zone_offset_seconds(
+                tz_name.as_deref().unwrap_or("UTC"),
+                0.0,
+            ),
+        };
+        let unix =
+            crate::formatter::seconds_from_civil(&civil)
+                - offset as f64;
+        Ok(Some(FoundationObject::CalendarDate {
+            seconds: unix - REFERENCE_DATE_EPOCH,
+            format,
+            format_addr,
+            tz_name,
+            tz_addr: 0,
+        }))
+    }
+
+    /// Component difference for
+    /// years:months:days:hours:
+    /// minutes:seconds:sinceDate:,
+    /// computed in the receiver's
+    /// held zone. The bridge writes
+    /// the six values through the
+    /// guest out pointers; the
+    /// foundation layer has no guest
+    /// memory to write.
+    pub fn calendar_date_diff(
+        &self,
+        receiver: ObjectId,
+        since: ObjectId,
+    ) -> Option<[i64; 6]> {
+        let (seconds, _, _, tz_name, _) =
+            self.calendar_date_parts(receiver).ok()?;
+        let since_seconds =
+            self.date_value(since).ok()?;
+        let offset = match &tz_name {
+            Some(name) => {
+                zone_offset_seconds(name, seconds)
+            }
+            None => 0,
+        };
+        let end = crate::formatter::civil_from_seconds(
+            seconds + REFERENCE_DATE_EPOCH
+                + offset as f64,
+        );
+        let start =
+            crate::formatter::civil_from_seconds(
+                since_seconds + REFERENCE_DATE_EPOCH
+                    + offset as f64,
+            );
+        let (lo, hi, sign) = if seconds >= since_seconds {
+            (start, end, 1i64)
+        } else {
+            (end, start, -1i64)
+        };
+        let mut years = hi.year - lo.year;
+        let mut months =
+            hi.month as i64 - lo.month as i64;
+        let mut days = hi.day as i64 - lo.day as i64;
+        let mut hours =
+            hi.hour as i64 - lo.hour as i64;
+        let mut minutes =
+            hi.minute as i64 - lo.minute as i64;
+        let mut secs =
+            hi.second as i64 - lo.second as i64;
+        if secs < 0 {
+            secs += 60;
+            minutes -= 1;
+        }
+        if minutes < 0 {
+            minutes += 60;
+            hours -= 1;
+        }
+        if hours < 0 {
+            hours += 24;
+            days -= 1;
+        }
+        if days < 0 {
+            // Borrow the length of the
+            // month before hi's month.
+            let (by, bm) = if hi.month == 1 {
+                (hi.year - 1, 12)
+            } else {
+                (hi.year, hi.month - 1)
+            };
+            let first = crate::formatter::CivilDate {
+                year: by,
+                month: bm,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                weekday: 0,
+            };
+            let next = crate::formatter::CivilDate {
+                year: hi.year,
+                month: hi.month,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                weekday: 0,
+            };
+            days += ((crate::formatter::seconds_from_civil(
+                &next,
+            ) - crate::formatter::seconds_from_civil(
+                &first,
+            )) / 86_400.0) as i64;
+            months -= 1;
+        }
+        if months < 0 {
+            months += 12;
+            years -= 1;
+        }
+        Some([
+            sign * years,
+            sign * months,
+            sign * days,
+            sign * hours,
+            sign * minutes,
+            sign * secs,
+        ])
+    }
+
+    fn calendar_date_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "calendarDate" | "date" => {
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            "dateWithYear:month:day:hour:minute:second:timeZone:" => {
+                let state = self
+                    .calendar_date_from_components(args, 0)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            "dateWithString:calendarFormat:"
+            | "dateWithString:calendarFormat:locale:" => {
+                let with_locale = selector
+                    .ends_with("locale:");
+                match self.calendar_date_from_string(
+                    args, true, with_locale,
+                )? {
+                    Some(state) => Ok(
+                        FoundationValue::Object(
+                            self.alloc(state),
+                        ),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "dateWithTimeIntervalSinceReferenceDate:"
+            | "dateWithTimeIntervalSince1970:"
+            | "dateWithTimeIntervalSinceNow:"
+            | "dateWithTimeInterval:sinceDate:"
+            | "distantPast" | "distantFuture" => {
+                let seconds = match selector {
+                    "dateWithTimeIntervalSinceReferenceDate:" => {
+                        a_dbl(args, 0, selector)?
+                    }
+                    "dateWithTimeIntervalSince1970:" => {
+                        a_dbl(args, 0, selector)?
+                            - REFERENCE_DATE_EPOCH
+                    }
+                    "dateWithTimeIntervalSinceNow:" => {
+                        self.now()
+                            - REFERENCE_DATE_EPOCH
+                            + a_dbl(args, 0, selector)?
+                    }
+                    "dateWithTimeInterval:sinceDate:" => {
+                        a_dbl(args, 0, selector)?
+                            + self.date_value(a_obj(
+                                args, 1, selector,
+                            )?)?
+                    }
+                    "distantPast" => -63113904000.0,
+                    _ => 63113904000.0,
+                };
+                let state =
+                    self.calendar_date_state(seconds);
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            _ => Err(no_method(
+                "NSCalendarDate", selector)),
+        }
+    }
+
+    fn calendar_date_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 161.
+        // NSCalendarDate is an NSDate
+        // subclass holding seconds
+        // since the reference date,
+        // calendar format text and a
+        // time zone name as real
+        // values in-process; a guest
+        // format or time zone is held
+        // opaque by address and its
+        // text or offset is not
+        // readable here, so rendering
+        // uses the default format and
+        // components are computed at
+        // GMT for a guest zone.
+        // Components, adding, parsing
+        // and formatting with the
+        // classic %Y %m %d %H %M %S
+        // %z style tokens are computed
+        // for real in the held zone.
+        // A string that does not parse
+        // answers nil with old values
+        // staying. Nil or wrong-type
+        // string, format, time zone,
+        // locale or coder, and
+        // out-of-range components,
+        // raise NSInvalidArgument
+        // Exception with old values
+        // staying. Re-init clears held
+        // values. NSDate selectors
+        // answer from the held
+        // seconds; equality and hash
+        // are by seconds like NSDate.
+        // Other objects' selectors do
+        // not leak onto it.
+        let (seconds, format, format_addr, tz_name,
+            tz_addr) =
+            self.calendar_date_parts(receiver)?;
+        let replace = |rt: &mut Self, state| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+            FoundationValue::Object(receiver)
+        };
+        let civil = calendar_date_civil(
+            seconds,
+            tz_name.as_deref(),
+        );
+        match selector {
+            "init" => {
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(replace(self, state))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSCalendarDate coder must be an object",
+                        ))
+                    }
+                }
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(replace(self, state))
+            }
+            "initWithYear:month:day:hour:minute:second:timeZone:" => {
+                let state = self
+                    .calendar_date_from_components(args, 0)?;
+                Ok(replace(self, state))
+            }
+            "initWithString:"
+            | "initWithString:calendarFormat:"
+            | "initWithString:calendarFormat:locale:" => {
+                let with_format =
+                    selector.contains("calendarFormat:");
+                let with_locale =
+                    selector.ends_with("locale:");
+                match self.calendar_date_from_string(
+                    args, with_format, with_locale,
+                )? {
+                    Some(state) => {
+                        Ok(replace(self, state))
+                    }
+                    // Unparseable string:
+                    // failing init answers
+                    // nil, old values stay.
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "initWithTimeIntervalSinceReferenceDate:"
+            | "initWithTimeIntervalSince1970:"
+            | "initWithTimeIntervalSinceNow:"
+            | "initWithTimeInterval:sinceDate:" => {
+                let value = match selector {
+                    "initWithTimeIntervalSinceReferenceDate:" => {
+                        a_dbl(args, 0, selector)?
+                    }
+                    "initWithTimeIntervalSince1970:" => {
+                        a_dbl(args, 0, selector)?
+                            - REFERENCE_DATE_EPOCH
+                    }
+                    "initWithTimeIntervalSinceNow:" => {
+                        self.now()
+                            - REFERENCE_DATE_EPOCH
+                            + a_dbl(args, 0, selector)?
+                    }
+                    _ => {
+                        a_dbl(args, 0, selector)?
+                            + self.date_value(a_obj(
+                                args, 1, selector,
+                            )?)?
+                    }
+                };
+                Ok(replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds: value,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                ))
+            }
+            "calendarFormat" => Ok(match format {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None if format_addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        format_addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "setCalendarFormat:" => {
+                let (new_format, new_addr) = self
+                    .calendar_date_format_arg(args, 0)?;
+                replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds,
+                        format: new_format,
+                        format_addr: new_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "timeZone" => Ok(match tz_name {
+                Some(name) => FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::TimeZone {
+                            name,
+                        },
+                    ),
+                ),
+                None if tz_addr != 0 => {
+                    FoundationValue::GuestAddr(tz_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "setTimeZone:" => {
+                // Unlike creation, a nil
+                // zone here raises.
+                if matches!(
+                    args.first(),
+                    None | Some(FoundationValue::Null)
+                ) {
+                    return Err(provider_invalid(
+                        "NSCalendarDate time zone must be an NSTimeZone",
+                    ));
+                }
+                let (new_name, new_addr) =
+                    self.calendar_date_tz_arg(args, 0)?;
+                replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds,
+                        format,
+                        format_addr,
+                        tz_name: new_name,
+                        tz_addr: new_addr,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "yearOfCommonEra" => {
+                Ok(FoundationValue::Int(civil.year))
+            }
+            "monthOfYear" => Ok(FoundationValue::Int(
+                civil.month as i64,
+            )),
+            "dayOfMonth" => Ok(FoundationValue::Int(
+                civil.day as i64,
+            )),
+            "dayOfWeek" => Ok(FoundationValue::Int(
+                civil.weekday as i64,
+            )),
+            "dayOfYear" => {
+                let jan1 =
+                    crate::formatter::CivilDate {
+                        year: civil.year,
+                        month: 1,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let days = ((crate::formatter::seconds_from_civil(
+                    &crate::formatter::CivilDate {
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        ..civil
+                    },
+                ) - crate::formatter::seconds_from_civil(
+                    &jan1,
+                )) / 86_400.0) as i64;
+                Ok(FoundationValue::Int(days + 1))
+            }
+            "dayOfCommonEra" => {
+                let offset = match &tz_name {
+                    Some(name) => {
+                        zone_offset_seconds(name, seconds)
+                    }
+                    None => 0,
+                };
+                let unix_days = ((seconds
+                    + REFERENCE_DATE_EPOCH
+                    + offset as f64)
+                    / 86_400.0)
+                    .floor() as i64;
+                // 0001-01-01 is day 1 of
+                // the common era and unix
+                // day -719162.
+                Ok(FoundationValue::Int(
+                    unix_days + 719_163,
+                ))
+            }
+            "hourOfDay" => Ok(FoundationValue::Int(
+                civil.hour as i64,
+            )),
+            "minuteOfHour" => Ok(FoundationValue::Int(
+                civil.minute as i64,
+            )),
+            "secondOfMinute" => Ok(FoundationValue::Int(
+                civil.second as i64,
+            )),
+            "dateByAddingYears:months:days:hours:minutes:seconds:" => {
+                let years = a_int(args, 0, selector)?;
+                let months = a_int(args, 1, selector)?;
+                let days = a_int(args, 2, selector)?;
+                let hours = a_int(args, 3, selector)?;
+                let minutes = a_int(args, 4, selector)?;
+                let secs = a_int(args, 5, selector)?;
+                let total_months = (civil.year * 12
+                    + civil.month as i64 - 1)
+                    + years * 12
+                    + months;
+                let new_year =
+                    total_months.div_euclid(12);
+                let new_month =
+                    total_months.rem_euclid(12) as u32
+                        + 1;
+                // Clamp the day to the
+                // target month's length.
+                let month_first =
+                    crate::formatter::CivilDate {
+                        year: new_year,
+                        month: new_month,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let (next_year, next_month) =
+                    if new_month == 12 {
+                        (new_year + 1, 1)
+                    } else {
+                        (new_year, new_month + 1)
+                    };
+                let next_first =
+                    crate::formatter::CivilDate {
+                        year: next_year,
+                        month: next_month,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let month_len =
+                    ((crate::formatter::seconds_from_civil(
+                        &next_first,
+                    ) - crate::formatter::seconds_from_civil(
+                        &month_first,
+                    )) / 86_400.0) as u32;
+                let new_civil =
+                    crate::formatter::CivilDate {
+                        year: new_year,
+                        month: new_month,
+                        day: civil.day.min(month_len),
+                        hour: civil.hour,
+                        minute: civil.minute,
+                        second: civil.second,
+                        weekday: 0,
+                    };
+                let offset = match &tz_name {
+                    Some(name) => {
+                        zone_offset_seconds(name, seconds)
+                    }
+                    None => 0,
+                };
+                let unix =
+                    crate::formatter::seconds_from_civil(
+                        &new_civil,
+                    ) - offset as f64
+                        + (days * 86_400
+                            + hours * 3_600
+                            + minutes * 60
+                            + secs) as f64;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::CalendarDate {
+                        seconds: unix
+                            - REFERENCE_DATE_EPOCH,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                )))
+            }
+            "years:months:days:hours:minutes:seconds:sinceDate:" => {
+                // Validate the since date;
+                // the bridge writes the
+                // component difference
+                // through the guest out
+                // pointers (see
+                // calendar_date_diff).
+                let since = a_obj(args, 6, selector)?;
+                let _ = self.date_value(since)?;
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let text = calendar_date_description(
+                    seconds,
+                    format.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "descriptionWithCalendarFormat:"
+            | "descriptionWithCalendarFormat:locale:" => {
+                let (given, _) = self
+                    .calendar_date_format_arg(args, 0)?;
+                if selector.ends_with("locale:") {
+                    self.calendar_date_locale_arg(
+                        args, 1,
+                    )?;
+                }
+                let text = calendar_date_description(
+                    seconds,
+                    given.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "descriptionWithLocale:" => {
+                self.calendar_date_locale_arg(args, 0)?;
+                let text = calendar_date_description(
+                    seconds,
+                    format.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "dateByAddingTimeInterval:" => {
+                let interval = a_dbl(args, 0, selector)?;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::CalendarDate {
+                        seconds: seconds + interval,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                )))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) => self
+                        .date_value(other)
+                        .map(|value| value == seconds)
+                        .unwrap_or(false),
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                seconds.to_bits() as i64,
+            )),
+            "refCount" => Ok(FoundationValue::Int(1)),
+            // NSDate selectors answer
+            // from the held seconds.
+            "timeIntervalSinceReferenceDate"
+            | "timeIntervalSince1970"
+            | "timeIntervalSinceNow"
+            | "timeIntervalSinceDate:"
+            | "earlierDate:" | "laterDate:"
+            | "compare:" | "isEqualToDate:" => {
+                self.nsdate_send(selector, receiver, args)
+            }
+            _ => Err(no_method(
+                "NSCalendarDate", selector)),
+        }
+    }
 
     fn apple_script_state(
         source: Option<String>,
