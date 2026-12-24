@@ -3235,7 +3235,34 @@ pub mod libsys_fn {
     pub const FGETATTRLIST: u32 = 1661;
     pub const GETATTRLISTAT: u32 = 1662;
     pub const GETATTRLISTBULK: u32 = 1663;
-    pub const LAST: u32 = 1663;
+    // BSD random family past getattrlist so no
+    // existing index moves: srandom and
+    // srandomdev were NOOP_ZERO (the seed was
+    // silently dropped and random() answered
+    // from an unrelated xorshift) and
+    // initstate/setstate had no alias at all
+    // (registry symbols only). Real BSD
+    // semantics (see bsd_random_*): the state
+    // lives in the guest buffer itself, word 0
+    // is the type (0-4 by buffer size
+    // 8/32/64/128/256), the following words are
+    // the additive state; srandom seeds with
+    // the Park-Miller fill and discards
+    // 10*degree outputs, random() is
+    // (state[f] += state[r]) >> 1 masked to
+    // 31 bits, TYPE_0 is the classic LCG.
+    // The default state is TYPE_3 seeded 1,
+    // srandomdev seeds from host entropy,
+    // initstate/setstate return the previous
+    // buffer (NULL for a NULL/too-small buffer
+    // or an unknown type word, current state
+    // untouched) and setstate resets the
+    // front/rear pointers like libSystem.
+    pub const SRANDOM: u32 = 1664;
+    pub const SRANDOMDEV: u32 = 1665;
+    pub const INITSTATE: u32 = 1666;
+    pub const SETSTATE: u32 = 1667;
+    pub const LAST: u32 = 1667;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4357,7 +4384,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___maskrune" => f::MASKRUNE,
         "____mb_cur_max_l" => f::MB_CUR_MAX,
         "_random" => f::RANDOM_FN,
-        "_srandomdev" | "_srandom" => f::NOOP_ZERO,
+        "_srandom" => f::SRANDOM,
+        "_srandomdev" => f::SRANDOMDEV,
+        "_initstate" => f::INITSTATE,
+        "_setstate" => f::SETSTATE,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
@@ -5104,6 +5134,18 @@ pub struct LibSysState {
     /// (1<<16)|0x330E until srand moves it, kept
     /// apart from the rand48 family's state.
     rand_x48: u64,
+    /// BSD random()/srandom() state: the guest
+    /// buffer holding type word + additive
+    /// state (0 until the default TYPE_3
+    /// buffer is allocated), its type/degree/
+    /// separation and front/rear indices into
+    /// the state words.
+    bsd_random_buf: u64,
+    bsd_random_type: i32,
+    bsd_random_deg: usize,
+    bsd_random_sep: usize,
+    bsd_random_fptr: usize,
+    bsd_random_rptr: usize,
     /// getopt globals and scan state: optind
     /// starts at 1, opterr at 1, getopt_next is
     /// the next cluster character inside the
@@ -5497,6 +5539,12 @@ impl LibSysState {
             rand48_c: 0xb,
             rand48_seed_buf: 0,
             rand_x48: (1 << 16) | 0x330e,
+            bsd_random_buf: 0,
+            bsd_random_type: 3,
+            bsd_random_deg: 31,
+            bsd_random_sep: 3,
+            bsd_random_fptr: 3,
+            bsd_random_rptr: 0,
             optind: 1,
             optopt: 0,
             opterr: 1,
@@ -5702,6 +5750,153 @@ impl LibSysState {
             let v = self.next_rand().to_le_bytes();
             chunk.copy_from_slice(&v[..chunk.len()]);
         }
+    }
+
+    /// Degree/separation for a BSD random type.
+    fn bsd_random_shape(ty: i32) -> Option<(usize, usize)> {
+        match ty {
+            0 => Some((0, 0)),
+            1 => Some((7, 3)),
+            2 => Some((15, 1)),
+            3 => Some((31, 3)),
+            4 => Some((63, 1)),
+            _ => None,
+        }
+    }
+
+    fn bsd_random_word(core: &BridgeCore, buf: u64, i: usize) -> i32 {
+        let bytes = guest_bytes(core, buf + 4 * i as u64, 4);
+        if bytes.len() == 4 {
+            i32::from_le_bytes(bytes.try_into().unwrap())
+        } else {
+            0
+        }
+    }
+
+    fn bsd_random_put(core: &mut BridgeCore, buf: u64, i: usize, v: i32) {
+        put_bytes(core, buf + 4 * i as u64, &v.to_le_bytes());
+    }
+
+    /// The current BSD random buffer, allocating
+    /// and seeding the default TYPE_3 state
+    /// (seed 1, like libSystem) on first use.
+    fn bsd_random_ensure(&mut self, core: &mut BridgeCore) -> u64 {
+        if self.bsd_random_buf == 0 {
+            self.bsd_random_buf = core.data_alloc(128, 8);
+            self.bsd_random_type = 3;
+            self.bsd_random_deg = 31;
+            self.bsd_random_sep = 3;
+            self.bsd_random_seed(core, 1);
+        }
+        self.bsd_random_buf
+    }
+
+    /// srandom(seed) over the current buffer.
+    fn bsd_random_seed(&mut self, core: &mut BridgeCore, seed: u32) {
+        let buf = self.bsd_random_buf;
+        Self::bsd_random_put(core, buf, 0, self.bsd_random_type);
+        if self.bsd_random_deg == 0 {
+            Self::bsd_random_put(core, buf, 1, seed as i32);
+            self.bsd_random_fptr = 0;
+            self.bsd_random_rptr = 0;
+            return;
+        }
+        let deg = self.bsd_random_deg;
+        let mut state = vec![0i32; deg];
+        state[0] = if seed == 0 { 1 } else { seed as i32 };
+        for i in 1..deg {
+            let prev = i64::from(state[i - 1]);
+            let hi = prev / 127_773;
+            let lo = prev % 127_773;
+            let mut test = 16_807 * lo - 2_836 * hi;
+            if test < 0 {
+                test += 2_147_483_647;
+            }
+            state[i] = test as i32;
+        }
+        for (i, v) in state.iter().enumerate() {
+            Self::bsd_random_put(core, buf, i + 1, *v);
+        }
+        self.bsd_random_fptr = self.bsd_random_sep;
+        self.bsd_random_rptr = 0;
+        for _ in 0..10 * deg {
+            self.bsd_random_next(core);
+        }
+    }
+
+    /// One random() step over the current buffer.
+    fn bsd_random_next(&mut self, core: &mut BridgeCore) -> u32 {
+        let buf = self.bsd_random_ensure(core);
+        if self.bsd_random_deg == 0 {
+            let v = Self::bsd_random_word(core, buf, 1)
+                .wrapping_mul(1_103_515_245)
+                .wrapping_add(12_345);
+            Self::bsd_random_put(core, buf, 1, v);
+            return ((v >> 16) & 0x7fff) as u32;
+        }
+        let deg = self.bsd_random_deg;
+        let f = self.bsd_random_fptr % deg;
+        let r = self.bsd_random_rptr % deg;
+        let v = Self::bsd_random_word(core, buf, f + 1)
+            .wrapping_add(Self::bsd_random_word(core, buf, r + 1));
+        Self::bsd_random_put(core, buf, f + 1, v);
+        self.bsd_random_fptr = (f + 1) % deg;
+        self.bsd_random_rptr = (r + 1) % deg;
+        ((v >> 1) & 0x7fff_ffff) as u32
+    }
+
+    /// initstate(seed, buf, n): switch to buf,
+    /// seed it, return the previous buffer.
+    fn bsd_random_initstate(
+        &mut self,
+        core: &mut BridgeCore,
+        seed: u32,
+        buf: u64,
+        n: u64,
+    ) -> u64 {
+        if buf == 0 || n < 8 {
+            return 0;
+        }
+        let ty = if n < 32 {
+            0
+        } else if n < 64 {
+            1
+        } else if n < 128 {
+            2
+        } else if n < 256 {
+            3
+        } else {
+            4
+        };
+        let prev = self.bsd_random_ensure(core);
+        let (deg, sep) = Self::bsd_random_shape(ty).unwrap();
+        self.bsd_random_buf = buf;
+        self.bsd_random_type = ty;
+        self.bsd_random_deg = deg;
+        self.bsd_random_sep = sep;
+        self.bsd_random_seed(core, seed);
+        prev
+    }
+
+    /// setstate(buf): switch to a buffer an
+    /// earlier initstate seeded, return the
+    /// previous buffer.
+    fn bsd_random_setstate(&mut self, core: &mut BridgeCore, buf: u64) -> u64 {
+        if buf == 0 {
+            return 0;
+        }
+        let ty = Self::bsd_random_word(core, buf, 0);
+        let Some((deg, sep)) = Self::bsd_random_shape(ty) else {
+            return 0;
+        };
+        let prev = self.bsd_random_ensure(core);
+        self.bsd_random_buf = buf;
+        self.bsd_random_type = ty;
+        self.bsd_random_deg = deg;
+        self.bsd_random_sep = sep;
+        self.bsd_random_fptr = sep;
+        self.bsd_random_rptr = 0;
+        prev
     }
 
     /// One rand48 step over modelled state,
@@ -32810,7 +33005,39 @@ fn call_libsys_fn_census(
         f::MB_CUR_MAX => ret(gate, 4),
         f::RANDOM_FN => {
             let mut state = cell.borrow_mut();
-            ret(gate, (state.libsys.next_rand() >> 33) & 0x7fff_ffff);
+            let v = state.libsys.bsd_random_next(core);
+            ret(gate, u64::from(v));
+        }
+        f::SRANDOM => {
+            let mut state = cell.borrow_mut();
+            state.libsys.bsd_random_ensure(core);
+            state.libsys.bsd_random_seed(core, x[0] as u32);
+            ret(gate, 0);
+        }
+        f::SRANDOMDEV => {
+            let mut state = cell.borrow_mut();
+            state.libsys.bsd_random_ensure(core);
+            let mut seed = [0u8; 4];
+            state.libsys.fill_random(&mut seed);
+            state
+                .libsys
+                .bsd_random_seed(core, u32::from_le_bytes(seed));
+            ret(gate, 0);
+        }
+        f::INITSTATE => {
+            let mut state = cell.borrow_mut();
+            let prev = state.libsys.bsd_random_initstate(
+                core,
+                x[0] as u32,
+                x[1],
+                x[2],
+            );
+            ret(gate, prev);
+        }
+        f::SETSTATE => {
+            let mut state = cell.borrow_mut();
+            let prev = state.libsys.bsd_random_setstate(core, x[0]);
+            ret(gate, prev);
         }
         f::DIV_FN => {
             let a = x[0] as i32 as i64;
@@ -51854,6 +52081,134 @@ mod tests {
             call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
+    }
+
+    #[test]
+    fn bsd_random_family_guest_round_trip() {
+        // srandom/srandomdev were NOOP_ZERO (seed
+        // dropped); initstate/setstate had no
+        // alias (registry symbols only).
+        for (symbol, index) in [
+            ("_srandom", libsys_fn::SRANDOM),
+            ("_srandomdev", libsys_fn::SRANDOMDEV),
+            ("_initstate", libsys_fn::INITSTATE),
+            ("_setstate", libsys_fn::SETSTATE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETSTATE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let next = |core: &mut BridgeCore| -> i64 {
+            call(core, libsys_fn::RANDOM_FN, [0; 9])
+        };
+        // Default state: TYPE_3 seeded 1, the
+        // classic BSD/glibc sequence.
+        assert_eq!(next(&mut core), 1_804_289_383);
+        assert_eq!(next(&mut core), 846_930_886);
+        assert_eq!(next(&mut core), 1_681_692_777);
+        // srandom(42) reseeds for real.
+        call(&mut core, libsys_fn::SRANDOM, [42, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(next(&mut core), 71_876_166);
+        assert_eq!(next(&mut core), 708_592_740);
+        assert_eq!(next(&mut core), 1_483_128_881);
+        // srandom(0) is seed 1.
+        call(&mut core, libsys_fn::SRANDOM, [0; 9]);
+        assert_eq!(next(&mut core), 1_804_289_383);
+        // initstate with a 128-byte buffer: TYPE_3,
+        // returns the previous (default) buffer,
+        // type word lands in the guest buffer.
+        let buf = core.data_alloc(128, 8);
+        let prev = call(
+            &mut core,
+            libsys_fn::INITSTATE,
+            [42, buf, 128, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(prev != 0 && prev as u64 != buf, "prev {prev:#x}");
+        let raw = core.read_bytes(buf, 4).unwrap();
+        assert_eq!(i32::from_le_bytes(raw.try_into().unwrap()), 3);
+        assert_eq!(next(&mut core), 71_876_166);
+        assert_eq!(next(&mut core), 708_592_740);
+        // setstate back to the default buffer
+        // returns the initstate buffer.
+        let back = call(
+            &mut core,
+            libsys_fn::SETSTATE,
+            [prev as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(back as u64, buf);
+        let v = next(&mut core);
+        assert!((0..=0x7fff_ffff).contains(&v), "random {v}");
+        // 8-byte buffer: TYPE_0 classic LCG.
+        let small = core.data_alloc(8, 8);
+        let prev = call(
+            &mut core,
+            libsys_fn::INITSTATE,
+            [1, small, 8, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(prev != 0);
+        let raw = core.read_bytes(small, 4).unwrap();
+        assert_eq!(i32::from_le_bytes(raw.try_into().unwrap()), 0);
+        assert_eq!(next(&mut core), 16_838);
+        assert_eq!(next(&mut core), 5_758);
+        // Too-small / NULL buffers and NULL or
+        // bad-type setstate return NULL and leave
+        // the current generator untouched.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::INITSTATE,
+                [9, small, 7, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::INITSTATE,
+                [9, 0, 128, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(call(&mut core, libsys_fn::SETSTATE, [0; 9]), 0);
+        let bad = core.data_alloc(128, 8);
+        core.write_bytes(bad, &99i32.to_le_bytes()).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETSTATE,
+                [bad, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(next(&mut core), 10_113);
+        // srandomdev reseeds from entropy: values
+        // stay in range, then srandom restores
+        // the deterministic sequence.
+        call(&mut core, libsys_fn::SETSTATE, [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::SRANDOMDEV, [0; 9]);
+        for _ in 0..8 {
+            let v = next(&mut core);
+            assert!((0..=0x7fff_ffff).contains(&v), "random {v}");
+        }
+        call(&mut core, libsys_fn::SRANDOM, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(next(&mut core), 1_804_289_383);
     }
 
 }
