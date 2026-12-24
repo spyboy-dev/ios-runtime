@@ -5688,6 +5688,63 @@ typedef NSInteger NSGrammaticalPronounType;
     (void (^)(NSError *error))handler;
 @end
 
+// NSUserAutomatorTask:
+// NSUserScriptTask subclass
+// holding scriptURL, the
+// variables dictionary and the
+// last execute input as real
+// values (guest objects opaque
+// by address). No Automator
+// service exists here: the
+// workflow is not read, variables
+// start empty, execute records
+// the attempt, input and handler,
+// it does not run the workflow
+// or call the handler with an
+// invented result. A nil input
+// is allowed; a wrong-type input,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserAutomatorTask : NSUserScriptTask
+- (NSDictionary *)variables;
+- (void)executeWithInput:(id)input
+    completionHandler:
+    (void (^)(id result, NSError *error))handler;
+@end
+
+// NSSpellServer: NSObject
+// subclass holding delegate,
+// registered language and vendor
+// and the last user-dictionary
+// check as real values (guest
+// objects opaque by address).
+// No spell server or user
+// dictionary exists here:
+// registerLanguage records the
+// attempt and answers NO, the
+// word check answers NO, run
+// records only and does not
+// serve or block, and no
+// delegate callback is faked.
+// A nil delegate clears; a nil
+// or wrong-type language,
+// vendor or word raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSSpellServer : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)registerLanguage:(NSString *)language
+    byVendor:(NSString *)vendor;
+- (BOOL)isWordInUserDictionaries:(NSString *)word
+    caseSensitive:(BOOL)caseSensitive;
+- (void)run;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the

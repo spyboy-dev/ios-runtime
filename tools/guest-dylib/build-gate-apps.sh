@@ -247,6 +247,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSUserScriptTask, _OBJC_METACLASS_$_NSUserScriptTask, "
          "_OBJC_CLASS_$_NSUserUnixTask, _OBJC_METACLASS_$_NSUserUnixTask, "
          "_OBJC_CLASS_$_NSUserAppleScriptTask, _OBJC_METACLASS_$_NSUserAppleScriptTask, "
+         "_OBJC_CLASS_$_NSUserAutomatorTask, _OBJC_METACLASS_$_NSUserAutomatorTask, "
+         "_OBJC_CLASS_$_NSSpellServer, _OBJC_METACLASS_$_NSSpellServer, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -506,3 +508,5 @@ build_one xpccoder GateXPCCoderApp com.example.gate.xpccoder
 build_one userscripttask GateUserScriptTaskApp com.example.gate.userscripttask
 build_one userunixtask GateUserUnixTaskApp com.example.gate.userunixtask
 build_one userapplescripttask GateUserAppleScriptTaskApp com.example.gate.userapplescripttask
+build_one userautomatortask GateUserAutomatorTaskApp com.example.gate.userautomatortask
+build_one spellserver GateSpellServerApp com.example.gate.spellserver
