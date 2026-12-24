@@ -5203,6 +5203,250 @@ fn menu_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: 
     Some(Ok(result))
 }
 
+fn custom_rotor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 198. Real name,
+    // attributed name, system
+    // rotor type and item search
+    // block handle held as given;
+    // no accessibility search is
+    // run or faked. Nil name or a
+    // negative system rotor type
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .custom_rotors
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIAccessibilityCustomRotor {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .custom_rotors
+                .insert(handle, CustomRotorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:itemSearch:" | "initWithName:itemSearchBlock:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    system_rotor_type: 0,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributedName:itemSearch:"
+        | "initWithAttributedName:itemSearchBlock:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: name.clone(),
+                    attributed_name: name.clone(),
+                    system_rotor_type: 0,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithSystemType:itemSearch:"
+        | "initWithSystemType:itemSearchBlock:" => {
+            let system_type = int_arg(args, 0);
+            if system_type < 0 {
+                return invalid("system rotor type must not be negative");
+            }
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: String::new(),
+                    attributed_name: String::new(),
+                    system_rotor_type: system_type,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => {
+            if state.name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.name.clone())
+            }
+        }
+        "setName:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default)
+                .name = name.clone();
+            DispatchValue::Void
+        }
+        "attributedName" => {
+            if state.attributed_name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.attributed_name.clone())
+            }
+        }
+        "setAttributedName:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            let entry = rt
+                .wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default);
+            entry.attributed_name = name.clone();
+            entry.name = name.clone();
+            DispatchValue::Void
+        }
+        "systemRotorType" => dv_int(state.system_rotor_type),
+        "itemSearchBlock" => DispatchValue::Object(state.item_search_block),
+        "setItemSearchBlock:" => {
+            rt.wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default)
+                .item_search_block = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotor: name={:?} systemRotorType={}>",
+            state.name, state.system_rotor_type
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_button_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 199. Real bar
+    // button item handles,
+    // representative item, hidden
+    // and always available flags
+    // and menu representation
+    // handle held as given; no
+    // toolbar is shown or faked,
+    // so the representative item
+    // is never reported as
+    // displaying. Nil bar button
+    // items raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .bar_button_groups
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = || {
+        Some(Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIBarButtonItemGroup bar button items must not be nil"
+                .to_string(),
+        )))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_button_groups
+                .insert(handle, BarButtonGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithBarButtonItems:representativeItem:" => {
+            let Some(DispatchArg::Objects(items)) = args.first() else {
+                return invalid();
+            };
+            rt.wave2.bar_button_groups.insert(
+                handle,
+                BarButtonGroupState {
+                    bar_button_items: items.clone(),
+                    representative_item: object_arg(args, 1),
+                    hidden: false,
+                    always_available: false,
+                    menu_representation: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "barButtonItems" => {
+            DispatchValue::Objects(state.bar_button_items.clone())
+        }
+        "setBarButtonItems:" => {
+            let Some(DispatchArg::Objects(items)) = args.first() else {
+                return invalid();
+            };
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .bar_button_items = items.clone();
+            DispatchValue::Void
+        }
+        "representativeItem" => {
+            DispatchValue::Object(state.representative_item)
+        }
+        "isHidden" | "hidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "alwaysAvailable" => dv_int(i64::from(state.always_available)),
+        "setAlwaysAvailable:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .always_available = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "menuRepresentation" => {
+            DispatchValue::Object(state.menu_representation)
+        }
+        "setMenuRepresentation:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .menu_representation = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isDisplayingRepresentativeItem" => dv_int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarButtonItemGroup: items={} hidden={}>",
+            state.bar_button_items.len(),
+            state.hidden
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6683,6 +6927,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(MenuItemState::default);
     }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotor") {
+        rt.wave2
+            .custom_rotors
+            .entry(handle)
+            .or_insert_with(CustomRotorState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarButtonItemGroup") {
+        rt.wave2
+            .bar_button_groups
+            .entry(handle)
+            .or_insert_with(BarButtonGroupState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7683,6 +7939,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.menu_items.contains_key(&object) {
         return menu_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.custom_rotors.contains_key(&object) {
+        return custom_rotor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_button_groups.contains_key(&object) {
+        return bar_button_group_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -8771,6 +9033,45 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setTitle:", "v@:@"),
             ("action", ":@:"),
             ("setAction:", "v@::"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotor" => vec![
+            ("init", "@@:"),
+            ("initWithName:itemSearch:", "@@:@ @?"),
+            ("initWithName:itemSearchBlock:", "@@:@ @?"),
+            ("initWithAttributedName:itemSearch:", "@@:@ @?"),
+            ("initWithAttributedName:itemSearchBlock:", "@@:@ @?"),
+            ("initWithSystemType:itemSearch:", "@@:q @?"),
+            ("initWithSystemType:itemSearchBlock:", "@@:q @?"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("setName:", "v@:@"),
+            ("attributedName", "@@:"),
+            ("setAttributedName:", "v@:@"),
+            ("systemRotorType", "q@:"),
+            ("itemSearchBlock", "@?@:"),
+            ("setItemSearchBlock:", "v@:@?"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarButtonItemGroup" => vec![
+            ("init", "@@:"),
+            ("initWithBarButtonItems:representativeItem:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("barButtonItems", "@@:"),
+            ("setBarButtonItems:", "v@:@"),
+            ("representativeItem", "@@:"),
+            ("isHidden", "B@:"),
+            ("hidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("alwaysAvailable", "B@:"),
+            ("setAlwaysAvailable:", "v@:B"),
+            ("menuRepresentation", "@@:"),
+            ("setMenuRepresentation:", "v@:@"),
+            ("isDisplayingRepresentativeItem", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

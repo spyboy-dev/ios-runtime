@@ -254,6 +254,8 @@ pub struct Wave2State {
     pub drawing_contexts: HashMap<u64, DrawingContextState>,
     pub data_assets: HashMap<u64, DataAssetState>,
     pub menu_items: HashMap<u64, MenuItemState>,
+    pub custom_rotors: HashMap<u64, CustomRotorState>,
+    pub bar_button_groups: HashMap<u64, BarButtonGroupState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1879,6 +1881,42 @@ pub struct DataAssetState {
 pub struct MenuItemState {
     pub title: String,
     pub action: String,
+}
+
+/// A UIAccessibilityCustomRotor
+/// (gate widening 198). Real
+/// values only: name and
+/// attributed name as given,
+/// system rotor type as given,
+/// item search block handle as
+/// given. No accessibility
+/// search is run or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CustomRotorState {
+    pub name: String,
+    pub attributed_name: String,
+    pub system_rotor_type: i64,
+    pub item_search_block: u64,
+}
+
+/// A UIBarButtonItemGroup (gate
+/// widening 199). Real values
+/// only: bar button item handles
+/// and representative item as
+/// given, hidden and always
+/// available flags as set, menu
+/// representation handle as
+/// given. No toolbar is shown
+/// or faked here, so the
+/// representative item is never
+/// reported as displaying.
+#[derive(Debug, Clone, Default)]
+pub struct BarButtonGroupState {
+    pub bar_button_items: Vec<u64>,
+    pub representative_item: u64,
+    pub hidden: bool,
+    pub always_available: bool,
+    pub menu_representation: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7360,6 +7398,10 @@ impl UIKitRuntime {
             Some("NSDataAsset")
         } else if w.menu_items.contains_key(&handle) {
             Some("UIMenuItem")
+        } else if w.custom_rotors.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotor")
+        } else if w.bar_button_groups.contains_key(&handle) {
+            Some("UIBarButtonItemGroup")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

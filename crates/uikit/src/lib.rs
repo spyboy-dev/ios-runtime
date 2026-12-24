@@ -3759,6 +3759,8 @@ impl UIKitRuntime {
             ("NSStringDrawingContext", Some("NSObject")),
             ("NSDataAsset", Some("NSObject")),
             ("UIMenuItem", Some("NSObject")),
+            ("UIAccessibilityCustomRotor", Some("NSObject")),
+            ("UIBarButtonItemGroup", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
