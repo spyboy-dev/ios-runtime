@@ -22744,6 +22744,167 @@ mod tests {
         }
     }
     #[test]
+    fn garbage_collector_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSGarbageCollector";
+        let ov = FoundationValue::Object;
+        let gc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isCollecting", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "zone", gc, &[]).unwrap(),
+            FoundationValue::GuestAddr(0)
+        );
+        // The default collector is one
+        // shared instance.
+        let first = rt
+            .send_class_message(cls, "defaultCollector", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let second = rt
+            .send_class_message(cls, "defaultCollector", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(first, second);
+        // Enable and disable toggle the
+        // held flag; collects record
+        // counts only, nothing is
+        // collected and isCollecting
+        // stays NO.
+        rt.send_message(cls, "enable", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        rt.send_message(cls, "collectIfNeeded", gc, &[]).unwrap();
+        rt.send_message(cls, "collectIfNeeded", gc, &[]).unwrap();
+        rt.send_message(cls, "collectExhaustively", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isCollecting", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Disabled pointers held by
+        // address, duplicates once,
+        // enable clears one.
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "enableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("enabled: true"), "{text}");
+        assert!(text.contains("collectIfNeeded: 2"), "{text}");
+        assert!(text.contains("collectExhaustively: 1"), "{text}");
+        assert!(text.contains("disabledPointers: 1"), "{text}");
+        rt.send_message(cls, "disable", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            (
+                "disableCollectorForPointer:",
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+            (
+                "enableCollectorForPointer:",
+                vec![FoundationValue::Null],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+            (
+                "initWithCoder:",
+                vec![FoundationValue::Int(3)],
+            ),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, gc, &args).is_err(),
+                "{sel}"
+            );
+        }
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("disabledPointers: 1"), "{text}");
+        // Re-init clears held values.
+        rt.send_message(cls, "enable", gc, &[]).unwrap();
+        rt.send_message(cls, "init", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("collectIfNeeded: 0"), "{text}");
+        assert!(text.contains("disabledPointers: 0"), "{text}");
+        for sel in ["inputItems", "source", "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, gc, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", gc, &[ov(gc)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", gc, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_ne!(
+            rt.send_message(cls, "hash", gc, &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap()
+        );
+    }
+    #[test]
     fn extension_context_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSExtensionContext";
