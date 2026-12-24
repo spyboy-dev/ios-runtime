@@ -987,7 +987,8 @@ enum FoundationObject {
         /// 5 NSUniqueIDSpecifier (142),
         /// 6 NSRelativeSpecifier (143),
         /// 7 NSWhoseSpecifier (144),
-        /// 8 NSMiddleSpecifier (145).
+        /// 8 NSMiddleSpecifier (145),
+        /// 9 NSRandomSpecifier (157).
         specifier_kind: i64,
         index_value: i64,
         has_index: bool,
@@ -1524,6 +1525,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSRelativeSpecifier" => "NSScriptObjectSpecifier",
         "NSWhoseSpecifier" => "NSScriptObjectSpecifier",
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
+        "NSRandomSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
@@ -2238,6 +2240,7 @@ impl FoundationRuntime {
                 6 => "NSRelativeSpecifier".to_string(),
                 7 => "NSWhoseSpecifier".to_string(),
                 8 => "NSMiddleSpecifier".to_string(),
+                9 => "NSRandomSpecifier".to_string(),
                 _ => "NSScriptObjectSpecifier".to_string(),
             },
             FoundationObject::ScriptSuiteRegistry {

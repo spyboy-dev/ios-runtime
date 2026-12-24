@@ -2202,6 +2202,8 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSProxy", "respondsTo:"),
     ("NSProxy", "retainWeakReference"),
     ("NSQuitCommand", "saveOptions"),
+    ("NSRandomSpecifier", "initWithCoder:"),
+    ("NSRandomSpecifier", "initWithContainerClassDescription:containerSpecifier:key:"),
     ("NSRangeSpecifier", "endSpecifier"),
     ("NSRangeSpecifier", "initWithCoder:"),
     ("NSRangeSpecifier", "initWithContainerClassDescription:containerSpecifier:key:start:end:"),
@@ -3482,6 +3484,7 @@ impl FoundationRuntime {
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
+            | "NSRandomSpecifier"
             | "NSPositionalSpecifier"
             | "NSCountCommand"
             | "NSExistsCommand"
@@ -3625,6 +3628,7 @@ impl FoundationRuntime {
             | "NSRelativeSpecifier"
             | "NSWhoseSpecifier"
             | "NSMiddleSpecifier"
+            | "NSRandomSpecifier"
             | "NSPositionalSpecifier"
             | "NSCountCommand"
             | "NSExistsCommand"
