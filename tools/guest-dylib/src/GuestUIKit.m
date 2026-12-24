@@ -15270,3 +15270,101 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// --- Screen mode and dictation phrase (gate widening 192+193) ---
+// Real values held; no display
+// mode is switched and no
+// dictation is recognized or
+// faked. Invalid value-init
+// arguments return nil and the
+// old values stay.
+
+@implementation UIScreenMode
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _size = CGSizeMake(0, 0);
+        _pixelAspectRatio = 1;
+    }
+    return self;
+}
+
+- (id)initWithSize:(CGSize)size
+    pixelAspectRatio:(double)pixelAspectRatio {
+    if (!(size.width >= 0) || !(size.height >= 0) ||
+        !(pixelAspectRatio > 0)) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _size = size;
+        _pixelAspectRatio = pixelAspectRatio;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (CGSize)size {
+    return _size;
+}
+
+- (double)pixelAspectRatio {
+    return _pixelAspectRatio;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScreenMode: size=%gx%g pixelAspectRatio=%g>",
+        _size.width, _size.height, _pixelAspectRatio];
+}
+
+@end
+
+@implementation UIDictationPhrase
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _text = @"";
+        _alternatives = [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithText:(NSString *)text
+    alternativeInterpretations:(NSArray *)alternatives {
+    if (!text) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _text = text;
+        _alternatives = alternatives ?
+            alternatives : [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)text {
+    return _text;
+}
+
+- (NSArray *)alternativeInterpretations {
+    return _alternatives;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDictationPhrase: text=%@ alternatives=%lu>",
+        _text, (unsigned long)[_alternatives count]];
+}
+
+@end

@@ -532,3 +532,5 @@ build_one cubictimingparameters GateCubicTimingApp com.example.gate.cubictimingp
 build_one springtimingparameters GateSpringTimingApp com.example.gate.springtimingparameters
 build_one acceleration GateAccelerationApp com.example.gate.acceleration
 build_one accelerometer GateAccelerometerApp com.example.gate.accelerometer
+build_one screenmode GateScreenModeApp com.example.gate.screenmode
+build_one dictationphrase GateDictationPhraseApp com.example.gate.dictationphrase

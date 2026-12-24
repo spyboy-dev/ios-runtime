@@ -4117,4 +4117,51 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 192+193: screen
+// mode and dictation phrase. Real
+// values held in the guest
+// objects; no display mode is
+// switched and no dictation is
+// recognized or faked. Invalid
+// value-init arguments raise
+// NSInvalidArgumentException on
+// the host; in the guest the
+// init returns nil and the old
+// values stay.
+@interface UIScreenMode : NSObject {
+@public
+    CGSize _size;
+    double _pixelAspectRatio;
+}
+- (id)init;
+// Internal construction path a
+// real screen would use; public
+// properties below stay
+// read-only.
+- (id)initWithSize:(CGSize)size
+    pixelAspectRatio:(double)pixelAspectRatio;
+- (id)initWithCoder:(id)coder;
+- (CGSize)size;
+- (double)pixelAspectRatio;
+- (NSString *)description;
+@end
+
+@interface UIDictationPhrase : NSObject {
+@public
+    NSString *_text;
+    NSArray *_alternatives;
+}
+- (id)init;
+// Internal construction path a
+// real dictation delivery would
+// use; public properties below
+// stay read-only.
+- (id)initWithText:(NSString *)text
+    alternativeInterpretations:(NSArray *)alternatives;
+- (id)initWithCoder:(id)coder;
+- (NSString *)text;
+- (NSArray *)alternativeInterpretations;
+- (NSString *)description;
+@end
+
 #endif
