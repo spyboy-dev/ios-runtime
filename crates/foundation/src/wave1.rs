@@ -17,7 +17,8 @@ use crate::{
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
     ParagraphFields, UrlHandleState, UserNotificationActionState,
     UserNotificationCenterState, UserNotificationState,
-    UserScriptTaskState, ValuePayload, XpcCoderField,
+    UserAppleScriptTaskState, UserScriptTaskState,
+    UserUnixTaskState, ValuePayload, XpcCoderField,
     XpcCoderState,
 };
 use objc_runtime::ObjCClass;
@@ -5804,6 +5805,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("scriptURL", "@@:"),
             ("executeWithCompletionHandler:", "v@:@?"),
             ("executeCompletionHandler:", "v@:@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserUnixTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("standardInput", "@@:"),
+            ("setStandardInput:", "v@:@"),
+            ("standardOutput", "@@:"),
+            ("setStandardOutput:", "v@:@"),
+            ("standardError", "@@:"),
+            ("setStandardError:", "v@:@"),
+            ("executeWithArguments:completionHandler:", "v@:@@?"),
+            ("executeArguments:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserAppleScriptTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("executeWithAppleEvent:completionHandler:", "v@:@@?"),
+            ("executeAppleEvent:completionHandler:", "v@:@@?"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24870,6 +24905,12 @@ impl FoundationRuntime {
             "NSUserScriptTask" => {
                 Self::user_script_task_state()
             }
+            "NSUserUnixTask" => {
+                Self::user_unix_task_state()
+            }
+            "NSUserAppleScriptTask" => {
+                Self::user_applescript_task_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25348,6 +25389,14 @@ impl FoundationRuntime {
             }
             "NSUserScriptTask" => {
                 self.user_script_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserUnixTask" => {
+                self.user_unix_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserAppleScriptTask" => {
+                self.user_applescript_task_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -63816,6 +63865,490 @@ impl FoundationRuntime {
                 "NSUserScriptTask",
                 selector,
             )),
+        }
+    }
+
+    fn script_task_coder_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<(), FoundationError> {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0
+                    && self.extension_item_is_a(
+                        *id, "NSCoder",
+                    ) =>
+            {
+                Ok(())
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(())
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} coder must be an NSCoder"
+            ))),
+        }
+    }
+
+    fn script_task_url_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<
+        (OptObj, Option<String>),
+        FoundationError,
+    > {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Url(
+                        parts,
+                    )) => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(parts.string.clone()),
+                    )),
+                    _ => Err(provider_invalid(
+                        &format!(
+                            "{class} scriptURL must be an NSURL"
+                        ),
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} scriptURL must be an NSURL"
+            ))),
+        }
+    }
+
+    fn script_task_handler_arg(
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<OptObj, FoundationError> {
+        match arg {
+            None | Some(FoundationValue::Null) => {
+                Ok(OptObj::default())
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                Ok(OptObj {
+                    id: Some(*id),
+                    addr: 0,
+                })
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(OptObj {
+                    id: None,
+                    addr: *a,
+                })
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} completion handler must be a block"
+            ))),
+        }
+    }
+
+    fn script_task_typed_opt_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        want: &str,
+        message: &str,
+    ) -> Result<OptObj, FoundationError> {
+        match arg {
+            None | Some(FoundationValue::Null) => {
+                Ok(OptObj::default())
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0
+                    && self
+                        .extension_item_is_a(*id, want) =>
+            {
+                Ok(OptObj {
+                    id: Some(*id),
+                    addr: 0,
+                })
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(OptObj {
+                    id: None,
+                    addr: *a,
+                })
+            }
+            _ => Err(provider_invalid(message)),
+        }
+    }
+
+    fn opt_obj_value(value: &OptObj) -> FoundationValue {
+        match value.id {
+            Some(id) => FoundationValue::Object(id),
+            None if value.addr != 0 => {
+                FoundationValue::GuestAddr(value.addr)
+            }
+            None => FoundationValue::Null,
+        }
+    }
+
+    fn user_unix_task_state() -> FoundationObject {
+        FoundationObject::UserUnixTask(
+            UserUnixTaskState::default(),
+        )
+    }
+
+    fn user_unix_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 175. NSUserScriptTask
+        // subclass holding scriptURL, the standard
+        // input/output/error file handles and the
+        // last execute arguments as real values
+        // (guest objects opaque by address). Plain
+        // and coder init clear; the designated init
+        // requires an NSURL. Handles and arguments
+        // may be nil; a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no user script
+        // task service here: execute records the
+        // attempt, arguments and handler, it does
+        // not run the script, read or write the
+        // handles, or call the handler with an
+        // invented result. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSUserUnixTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserUnixTask(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserUnixTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserUnixTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UserUnixTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, UserUnixTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                save(
+                    self,
+                    UserUnixTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        ..Default::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "standardInput" => Ok(Self::opt_obj_value(
+                &state.standard_input,
+            )),
+            "standardOutput" => Ok(Self::opt_obj_value(
+                &state.standard_output,
+            )),
+            "standardError" => Ok(Self::opt_obj_value(
+                &state.standard_error,
+            )),
+            "setStandardInput:"
+            | "setStandardOutput:"
+            | "setStandardError:" => {
+                let handle = self.script_task_typed_opt_arg(
+                    args.first(),
+                    "NSFileHandle",
+                    "NSUserUnixTask standard handle must be an NSFileHandle",
+                )?;
+                let mut next = state;
+                match selector {
+                    "setStandardInput:" => {
+                        next.standard_input = handle;
+                    }
+                    "setStandardOutput:" => {
+                        next.standard_output = handle;
+                    }
+                    _ => {
+                        next.standard_error = handle;
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithArguments:completionHandler:"
+            | "executeArguments:completionHandler:" => {
+                let arguments = self
+                    .script_task_typed_opt_arg(
+                        args.first(),
+                        "NSArray",
+                        "NSUserUnixTask arguments must be an NSArray",
+                    )?;
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let count = match arguments.id {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Array(
+                            items,
+                        )) => Some(items.len() as i64),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_arguments = arguments;
+                next.last_arguments_count = count;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserUnixTask: {:#x}> {{ scriptURL: {}, executes: {}, standardInput: {}, standardOutput: {}, standardError: {}, arguments: {} }}",
+                    receiver.0,
+                    state
+                        .base
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.base.executes,
+                    if state.standard_input.id.is_some()
+                        || state.standard_input.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.standard_output.id.is_some()
+                        || state.standard_output.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.standard_error.id.is_some()
+                        || state.standard_error.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    match state.last_arguments_count {
+                        Some(count) => count.to_string(),
+                        None if state
+                            .last_arguments
+                            .addr
+                            != 0 =>
+                        {
+                            "set".to_string()
+                        }
+                        None => "none".to_string(),
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn user_applescript_task_state() -> FoundationObject {
+        FoundationObject::UserAppleScriptTask(
+            UserAppleScriptTaskState::default(),
+        )
+    }
+
+    fn user_applescript_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 176. NSUserScriptTask
+        // subclass holding scriptURL and the last
+        // execute Apple event as real values (guest
+        // objects opaque by address). Plain and
+        // coder init clear; the designated init
+        // requires an NSURL. The event may be nil;
+        // a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no user script
+        // task service here: execute records the
+        // attempt, event and handler, it does not
+        // run the script or call the handler with
+        // an invented result. Identity equality
+        // and hash, no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSUserAppleScriptTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserAppleScriptTask(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserAppleScriptTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserAppleScriptTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserAppleScriptTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    UserAppleScriptTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                save(
+                    self,
+                    UserAppleScriptTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        last_event: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithAppleEvent:completionHandler:"
+            | "executeAppleEvent:completionHandler:" => {
+                let event = self.script_task_typed_opt_arg(
+                    args.first(),
+                    "NSAppleEventDescriptor",
+                    "NSUserAppleScriptTask event must be an NSAppleEventDescriptor",
+                )?;
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_event = event;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserAppleScriptTask: {:#x}> {{ scriptURL: {}, executes: {}, event: {} }}",
+                    receiver.0,
+                    state
+                        .base
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.base.executes,
+                    if state.last_event.id.is_some()
+                        || state.last_event.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
         }
     }
 

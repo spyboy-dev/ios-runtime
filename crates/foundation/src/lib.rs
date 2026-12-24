@@ -355,6 +355,38 @@ pub(crate) struct UserScriptTaskState {
     pub handler: OptObj,
 }
 
+/// NSUserUnixTask state (gate widening 175).
+/// NSUserScriptTask subclass holding scriptURL, the
+/// standard input/output/error file handles and the
+/// last execute arguments as real values (guest objects
+/// opaque by address). No user script task service
+/// exists here: execute records the attempt, arguments
+/// and handler, it does not run the script, read or
+/// write the handles, or call the handler with an
+/// invented result.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserUnixTaskState {
+    pub base: UserScriptTaskState,
+    pub standard_input: OptObj,
+    pub standard_output: OptObj,
+    pub standard_error: OptObj,
+    pub last_arguments: OptObj,
+    pub last_arguments_count: Option<i64>,
+}
+
+/// NSUserAppleScriptTask state (gate widening 176).
+/// NSUserScriptTask subclass holding scriptURL and the
+/// last execute Apple event as real values (guest
+/// objects opaque by address). No user script task
+/// service exists here: execute records the attempt,
+/// event and handler, it does not run the script or
+/// call the handler with an invented result.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserAppleScriptTaskState {
+    pub base: UserScriptTaskState,
+    pub last_event: OptObj,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1558,6 +1590,14 @@ enum FoundationObject {
     /// NSUserScriptTask (gate widening 174). No user
     /// script task service; execute records only.
     UserScriptTask(UserScriptTaskState),
+    /// NSUserUnixTask (gate widening 175).
+    /// NSUserScriptTask subclass; no script service,
+    /// execute records only.
+    UserUnixTask(UserUnixTaskState),
+    /// NSUserAppleScriptTask (gate widening 176).
+    /// NSUserScriptTask subclass; no script service,
+    /// execute records only.
+    UserAppleScriptTask(UserAppleScriptTaskState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1982,6 +2022,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSUserNotificationCenter" => "NSObject",
         "NSXPCCoder" => "NSCoder",
         "NSUserScriptTask" => "NSObject",
+        "NSUserUnixTask" => "NSUserScriptTask",
+        "NSUserAppleScriptTask" => "NSUserScriptTask",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2766,6 +2808,12 @@ impl FoundationRuntime {
             }
             FoundationObject::UserScriptTask(_) => {
                 "NSUserScriptTask".to_string()
+            }
+            FoundationObject::UserUnixTask(_) => {
+                "NSUserUnixTask".to_string()
+            }
+            FoundationObject::UserAppleScriptTask(_) => {
+                "NSUserAppleScriptTask".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
