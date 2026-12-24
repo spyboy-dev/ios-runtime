@@ -24393,6 +24393,506 @@ mod tests {
         }
     }
     #[test]
+    fn user_notification_action_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotificationAction";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let action = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", action, &[]).unwrap();
+        for sel in ["identifier", "title"] {
+            assert_eq!(
+                rt.send_message(cls, sel, action, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Designated init holds both.
+        let ident = rt.nsstring("open-action");
+        let title = rt.nsstring("Open");
+        rt.send_message(
+            cls,
+            "initWithIdentifier:title:",
+            action,
+            &[ov(ident), ov(title)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "identifier", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "open-action"
+        );
+        let back = rt
+            .send_message(cls, "title", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Open");
+        let text = rt
+            .send_message(cls, "description", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("identifier: open-action"),
+            "{text}"
+        );
+        assert!(text.contains("title: Open"), "{text}");
+        // Copy holds the same fields;
+        // identity equality.
+        let copy = rt
+            .send_message(cls, "copy", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, action);
+        let back = rt
+            .send_message(cls, "title", copy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Open");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                action,
+                &[ov(action)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", action, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Guest strings opaque.
+        rt.send_message(
+            cls,
+            "initWithIdentifier:title:",
+            action,
+            &[
+                FoundationValue::GuestAddr(0x1111),
+                FoundationValue::GuestAddr(0x2222),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        assert_eq!(
+            rt.send_message(cls, "title", action, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x2222)
+        );
+        // Nil or wrong types raise,
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null, ov(title)],
+            vec![ov(ident), FoundationValue::Null],
+            vec![ov(number), ov(title)],
+            vec![ov(ident), ov(number)],
+            vec![ov(ident)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithIdentifier:title:",
+                    action,
+                    &args,
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        // Coder init resets; nil coder
+        // raises.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                action,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap_or(action);
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            action,
+            &[ov(coder)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Read-only: no setters, other
+        // selectors do not leak.
+        for sel in [
+            "setIdentifier:",
+            "setTitle:",
+            "deliverNotification:",
+            "scheduledNotifications",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, action, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn user_notification_center_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotificationCenter";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        // Default center is one shared
+        // instance under both names.
+        let center = rt
+            .send_class_message(
+                cls,
+                "defaultUserNotificationCenter",
+                &[],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let again = rt
+            .send_class_message(cls, "default", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(center, again);
+        rt.send_message(cls, "init", center, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        let count = |rt: &mut FoundationRuntime,
+                     sel: &str,
+                     who: ObjectId|
+         -> i64 {
+            let list = rt
+                .send_message(cls, sel, who, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            match rt
+                .send_message("NSArray", "count", list, &[])
+                .unwrap()
+            {
+                FoundationValue::Int(n) => n,
+                other => panic!("count {other:?}"),
+            }
+        };
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        // Delegate round-trips, nil
+        // clears, guest opaque.
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[ov(delegate)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            ov(delegate)
+        );
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[FoundationValue::GuestAddr(0x3333)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3333)
+        );
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Schedule records, dedupes,
+        // does not deliver.
+        let note = rt.alloc_default("NSUserNotification").unwrap();
+        let other = rt.alloc_default("NSUserNotification").unwrap();
+        for _ in 0..2 {
+            rt.send_message(
+                cls,
+                "scheduleNotification:",
+                center,
+                &[ov(note)],
+            )
+            .unwrap();
+        }
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[ov(other)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 2);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        let list = rt
+            .send_message(cls, "scheduledNotifications", center, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                "NSArray",
+                "objectAtIndex:",
+                list,
+                &[FoundationValue::Int(0)],
+            )
+            .unwrap(),
+            ov(note)
+        );
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Deliver moves scheduled to
+        // delivered and marks it
+        // presented with a date.
+        rt.send_message(
+            cls,
+            "deliverNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 1);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_ne!(
+            rt.send_message(
+                "NSUserNotification",
+                "actualDeliveryDate",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Re-deliver dedupes; the
+        // deliver: alias works.
+        rt.send_message(cls, "deliver:", center, &[ov(note)])
+            .unwrap();
+        rt.send_message(cls, "deliver:", center, &[ov(other)])
+            .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 2);
+        let text = rt
+            .send_message(cls, "description", center, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("delivered: 2"), "{text}");
+        // Remove one delivered clears
+        // its presented mark; remove
+        // all clears the rest.
+        rt.send_message(
+            cls,
+            "removeDeliveredNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 1);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "actualDeliveryDate",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        rt.send_message(
+            cls,
+            "removeAllDeliveredNotifications",
+            center,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                other,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Remove scheduled; removing
+        // an absent one is a no-op.
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[ov(other)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        // Guest notification opaque by
+        // address, removable by the
+        // same address.
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        // Nil or wrong types raise,
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, arg) in [
+            ("scheduleNotification:", FoundationValue::Null),
+            ("scheduleNotification:", ov(number)),
+            ("deliverNotification:", ov(delegate)),
+            ("removeScheduledNotification:", ov(number)),
+            ("removeDeliveredNotification:", FoundationValue::Null),
+            // Delegate is any object;
+            // only a non-object raises.
+            ("setDelegate:", FoundationValue::Int(3)),
+        ] {
+            assert!(
+                rt.send_message(cls, sel, center, &[arg])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Identity equality, no copy,
+        // other selectors do not leak.
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", center, &[ov(center)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_ne!(fresh, center);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", center, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "identifier",
+            "title",
+            "setScheduledNotifications:",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, center, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
