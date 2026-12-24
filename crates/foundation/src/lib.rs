@@ -1233,6 +1233,23 @@ enum FoundationObject {
         notification_actions_addr: u64,
         flags: i64,
     },
+    /// NSGarbageCollector (gate
+    /// widening 163). Enabled flag,
+    /// collect counts and the set of
+    /// pointers with collection
+    /// disabled held as real values
+    /// in-process. There is no
+    /// garbage collector here (ARC
+    /// and manual retain/release
+    /// only): nothing is collected,
+    /// isCollecting is always NO and
+    /// the zone is nil.
+    GarbageCollector {
+        enabled: bool,
+        collect_if_needed: i64,
+        collect_exhaustively: i64,
+        disabled_pointers: Vec<u64>,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1646,6 +1663,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSAppleScript" => "NSObject",
         "NSCalendarDate" => "NSDate",
         "NSExtensionContext" => "NSObject",
+        "NSGarbageCollector" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2392,6 +2410,9 @@ impl FoundationRuntime {
             FoundationObject::ExtensionContext {
                 ..
             } => "NSExtensionContext".to_string(),
+            FoundationObject::GarbageCollector {
+                ..
+            } => "NSGarbageCollector".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {

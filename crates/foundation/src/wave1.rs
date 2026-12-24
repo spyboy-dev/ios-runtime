@@ -5522,6 +5522,23 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSGarbageCollector", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("defaultCollector", "@@:"),
+            ("isEnabled", "c@:"),
+            ("enable", "v@:"),
+            ("disable", "v@:"),
+            ("isCollecting", "c@:"),
+            ("collectIfNeeded", "v@:"),
+            ("collectExhaustively", "v@:"),
+            ("disableCollectorForPointer:", "v@:^^v"),
+            ("enableCollectorForPointer:", "v@:^^v"),
+            ("zone", "^^v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24554,6 +24571,9 @@ impl FoundationRuntime {
             "NSExtensionContext" => {
                 Self::extension_context_state()
             }
+            "NSGarbageCollector" => {
+                Self::garbage_collector_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24987,6 +25007,10 @@ impl FoundationRuntime {
             }
             "NSExtensionContext" => {
                 self.extension_context_send(
+                    selector, receiver, args)
+            }
+            "NSGarbageCollector" => {
+                self.garbage_collector_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -26029,6 +26053,15 @@ impl FoundationRuntime {
             "NSCalendarDate" => {
                 self.calendar_date_class(selector, args)
             }
+            "NSGarbageCollector" => match selector {
+                "defaultCollector" => Ok(FoundationValue::Object(
+                    self.get_or_make_singleton(
+                        "garbageCollector",
+                        Self::garbage_collector_state(),
+                    ),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
             "NSLocale" => self.locale_class(selector, args),
             "NSDateInterval" => match selector {
                 _ => Err(no_method(class, selector)),
@@ -59340,6 +59373,180 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSExtensionContext", selector)),
+        }
+    }
+
+
+    fn garbage_collector_state() -> FoundationObject {
+        FoundationObject::GarbageCollector {
+            enabled: false,
+            collect_if_needed: 0,
+            collect_exhaustively: 0,
+            disabled_pointers: Vec::new(),
+        }
+    }
+
+    fn garbage_collector_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 163.
+        // NSGarbageCollector holds the
+        // enabled flag, collect counts
+        // and the pointers with
+        // collection disabled as real
+        // values in-process. There is
+        // no garbage collector here
+        // (ARC and manual retain and
+        // release only): nothing is
+        // collected, isCollecting is
+        // always NO and the zone is
+        // nil. The default collector
+        // is one shared instance. A
+        // nil pointer or a nil or
+        // wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let (enabled, if_needed, exhaustively, disabled) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::GarbageCollector {
+                    enabled,
+                    collect_if_needed,
+                    collect_exhaustively,
+                    disabled_pointers,
+                }) => (
+                    *enabled,
+                    *collect_if_needed,
+                    *collect_exhaustively,
+                    disabled_pointers.clone(),
+                ),
+                _ => return Err(missing("NSGarbageCollector")),
+            };
+        let mut next = FoundationObject::GarbageCollector {
+            enabled,
+            collect_if_needed: if_needed,
+            collect_exhaustively: exhaustively,
+            disabled_pointers: disabled.clone(),
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A pointer argument: a guest
+        // address or a nonzero integer
+        // address; nil raises.
+        let pointer_arg = |index: usize| -> Result<u64, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => Ok(*a),
+                Some(FoundationValue::Int(v)) if *v != 0 => Ok(*v as u64),
+                Some(FoundationValue::Object(id)) if id.0 != 0 => Ok(id.0),
+                _ => Err(provider_invalid(
+                    "NSGarbageCollector pointer must not be nil",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::garbage_collector_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a)) if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSGarbageCollector coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::garbage_collector_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "defaultCollector" => Ok(FoundationValue::Object(
+                self.get_or_make_singleton(
+                    "garbageCollector",
+                    Self::garbage_collector_state(),
+                ),
+            )),
+            "isEnabled" => Ok(FoundationValue::Bool(enabled)),
+            "enable" | "disable" => {
+                if let FoundationObject::GarbageCollector {
+                    enabled, ..
+                } = &mut next
+                {
+                    *enabled = selector == "enable";
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // No collector thread runs
+            // here, so a collection is
+            // never in progress.
+            "isCollecting" => Ok(FoundationValue::Bool(false)),
+            "collectIfNeeded" | "collectExhaustively" => {
+                if let FoundationObject::GarbageCollector {
+                    collect_if_needed,
+                    collect_exhaustively,
+                    ..
+                } = &mut next
+                {
+                    if selector == "collectIfNeeded" {
+                        *collect_if_needed += 1;
+                    } else {
+                        *collect_exhaustively += 1;
+                    }
+                }
+                save(self, next);
+                // Recorded only: there is
+                // no garbage to collect.
+                Ok(FoundationValue::Void)
+            }
+            "disableCollectorForPointer:"
+            | "enableCollectorForPointer:" => {
+                let pointer = pointer_arg(0)?;
+                if let FoundationObject::GarbageCollector {
+                    disabled_pointers, ..
+                } = &mut next
+                {
+                    if selector == "disableCollectorForPointer:" {
+                        if !disabled_pointers.contains(&pointer) {
+                            disabled_pointers.push(pointer);
+                        }
+                    } else {
+                        disabled_pointers.retain(|p| *p != pointer);
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // No collector zone exists
+            // without a collector.
+            "zone" => Ok(FoundationValue::GuestAddr(0)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSGarbageCollector: {:#x}> {{ enabled: {}, collecting: false, collectIfNeeded: {}, collectExhaustively: {}, disabledPointers: {} }}",
+                    receiver.0,
+                    enabled,
+                    if_needed,
+                    exhaustively,
+                    disabled.len(),
+                ),
+            ))),
+            _ => Err(no_method("NSGarbageCollector", selector)),
         }
     }
 
