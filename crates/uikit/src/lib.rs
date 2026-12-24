@@ -3749,6 +3749,8 @@ impl UIKitRuntime {
             ("ChartView", Some("UIView")),
             ("MKMapView", Some("UIView")),
             ("ContentUnavailableView", Some("UIView")),
+            ("UICubicTimingParameters", Some("NSObject")),
+            ("UISpringTimingParameters", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);

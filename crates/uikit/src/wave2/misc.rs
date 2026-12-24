@@ -4328,6 +4328,259 @@ fn activity_object_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, 
     Some(Ok(result))
 }
 
+fn cubic_curve_points(curve: i64) -> ((f64, f64), (f64, f64)) {
+    // UIViewAnimationCurve named
+    // curves as cubic Bezier control
+    // points, matching the values
+    // CAMediaTimingFunction reports
+    // for the same curves.
+    match curve {
+        1 => ((0.42, 0.0), (1.0, 1.0)),
+        2 => ((0.0, 0.0), (0.58, 1.0)),
+        3 => ((0.0, 0.0), (1.0, 1.0)),
+        _ => ((0.42, 0.0), (0.58, 1.0)),
+    }
+}
+
+fn cubic_timing_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 188. Real curve
+    // and control points held; no
+    // animation is run or faked.
+    // Custom points that exactly
+    // match a named curve report
+    // that curve; other custom
+    // points keep the default
+    // ease-in-out curve value.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .cubic_timings
+                .insert(handle, CubicTimingState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAnimationCurve:" => {
+            let curve = int_arg(args, 0);
+            let (p1, p2) = cubic_curve_points(curve);
+            rt.wave2.cubic_timings.insert(
+                handle,
+                CubicTimingState {
+                    curve,
+                    control_point1: p1,
+                    control_point2: p2,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithControlPoint1:controlPoint2:" => {
+            let a = point_arg(args, 0);
+            let b = point_arg(args, 1);
+            let p1 = (a.x as f64, a.y as f64);
+            let p2 = (b.x as f64, b.y as f64);
+            let curve = (0..=3)
+                .find(|c| cubic_curve_points(*c) == (p1, p2))
+                .unwrap_or(0);
+            rt.wave2.cubic_timings.insert(
+                handle,
+                CubicTimingState {
+                    curve,
+                    control_point1: p1,
+                    control_point2: p2,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "animationCurve" => dv_int(
+            rt.wave2
+                .cubic_timings
+                .get(&handle)
+                .map(|s| s.curve)
+                .unwrap_or(0),
+        ),
+        "controlPoint1" => {
+            let p = rt
+                .wave2
+                .cubic_timings
+                .get(&handle)
+                .map(|s| s.control_point1)
+                .unwrap_or((0.42, 0.0));
+            DispatchValue::Point(CGPoint::new(p.0 as f32, p.1 as f32))
+        }
+        "controlPoint2" => {
+            let p = rt
+                .wave2
+                .cubic_timings
+                .get(&handle)
+                .map(|s| s.control_point2)
+                .unwrap_or((0.58, 1.0));
+            DispatchValue::Point(CGPoint::new(p.0 as f32, p.1 as f32))
+        }
+        "timingCurveType" => dv_int(0),
+        "cubicTimingParameters" => DispatchValue::Object(handle),
+        "springTimingParameters" => DispatchValue::Object(0),
+        "copyWithZone:" => {
+            let state = rt
+                .wave2
+                .cubic_timings
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            let copy = rt.alloc_aux("UICubicTimingParameters");
+            rt.wave2.cubic_timings.insert(copy, state);
+            DispatchValue::Object(copy)
+        }
+        "description" => {
+            let s = rt
+                .wave2
+                .cubic_timings
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UICubicTimingParameters: curve={} controlPoint1=({},{}) controlPoint2=({},{})>",
+                s.curve,
+                s.control_point1.0,
+                s.control_point1.1,
+                s.control_point2.0,
+                s.control_point2.1
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn spring_timing_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 189. Real spring
+    // values held; only
+    // initialVelocity is public on
+    // iOS, the rest stay internal.
+    // No spring motion is faked.
+    let velocity = |args: &[DispatchArg], i: usize| {
+        let v = point_arg(args, i);
+        (v.x as f64, v.y as f64)
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .spring_timings
+                .insert(handle, SpringTimingState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDampingRatio:" | "initWithDampingRatio:initialVelocity:" => {
+            let ratio = float_arg(args, 0);
+            let mut state = SpringTimingState {
+                damping_ratio: ratio,
+                initial_velocity: if selector.contains("initialVelocity") {
+                    velocity(args, 1)
+                } else {
+                    (0.0, 0.0)
+                },
+                ..SpringTimingState::default()
+            };
+            // Keep the internal physics
+            // relation damping =
+            // ratio * 2 * sqrt(mass *
+            // stiffness) true.
+            state.damping =
+                ratio * 2.0 * (state.mass * state.stiffness).sqrt();
+            rt.wave2.spring_timings.insert(handle, state);
+            DispatchValue::Object(handle)
+        }
+        "initWithMass:stiffness:damping:initialVelocity:" => {
+            let mass = float_arg(args, 0);
+            let stiffness = float_arg(args, 1);
+            let damping = float_arg(args, 2);
+            let ratio = if mass > 0.0 && stiffness > 0.0 {
+                damping / (2.0 * (mass * stiffness).sqrt())
+            } else {
+                0.0
+            };
+            rt.wave2.spring_timings.insert(
+                handle,
+                SpringTimingState {
+                    damping_ratio: ratio,
+                    mass,
+                    stiffness,
+                    damping,
+                    initial_velocity: velocity(args, 3),
+                    ..SpringTimingState::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithDuration:bounce:"
+        | "initWithDuration:bounce:initialVelocity:" => {
+            let duration = float_arg(args, 0);
+            let bounce = float_arg(args, 1);
+            let ratio = if bounce >= 0.0 {
+                1.0 - bounce
+            } else {
+                1.0 / (1.0 + bounce)
+            };
+            let (stiffness, damping) = if duration > 0.0 {
+                let w = 2.0 * std::f64::consts::PI / duration;
+                (w * w, 4.0 * std::f64::consts::PI * ratio / duration)
+            } else {
+                (100.0, ratio * 20.0)
+            };
+            rt.wave2.spring_timings.insert(
+                handle,
+                SpringTimingState {
+                    damping_ratio: ratio,
+                    stiffness,
+                    damping,
+                    duration,
+                    bounce,
+                    initial_velocity: if selector.contains("initialVelocity") {
+                        velocity(args, 2)
+                    } else {
+                        (0.0, 0.0)
+                    },
+                    ..SpringTimingState::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initialVelocity" => {
+            let v = rt
+                .wave2
+                .spring_timings
+                .get(&handle)
+                .map(|s| s.initial_velocity)
+                .unwrap_or((0.0, 0.0));
+            DispatchValue::Point(CGPoint::new(v.0 as f32, v.1 as f32))
+        }
+        "timingCurveType" => dv_int(1),
+        "cubicTimingParameters" => DispatchValue::Object(0),
+        "springTimingParameters" => DispatchValue::Object(handle),
+        "copyWithZone:" => {
+            let state = rt
+                .wave2
+                .spring_timings
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            let copy = rt.alloc_aux("UISpringTimingParameters");
+            rt.wave2.spring_timings.insert(copy, state);
+            DispatchValue::Object(copy)
+        }
+        "description" => {
+            let s = rt
+                .wave2
+                .spring_timings
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UISpringTimingParameters: dampingRatio={} initialVelocity=({},{})>",
+                s.damping_ratio, s.initial_velocity.0, s.initial_velocity.1
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -5748,6 +6001,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ActivityObjectState::default);
     }
+    if rt.class_inherits(class_name, "UICubicTimingParameters") {
+        rt.wave2
+            .cubic_timings
+            .entry(handle)
+            .or_insert_with(CubicTimingState::default);
+    }
+    if rt.class_inherits(class_name, "UISpringTimingParameters") {
+        rt.wave2
+            .spring_timings
+            .entry(handle)
+            .or_insert_with(SpringTimingState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -6711,6 +6976,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.activity_objects.contains_key(&object) {
         return activity_object_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.cubic_timings.contains_key(&object) {
+        return cubic_timing_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.spring_timings.contains_key(&object) {
+        return spring_timing_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -7683,6 +7954,35 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("localizedSubtitle", "@@:"),
             ("icon", "@@:"),
             ("userInfo", "@@:"),
+        ],
+        "UICubicTimingParameters" => vec![
+            ("init", "@@:"),
+            ("initWithAnimationCurve:", "@@:q"),
+            ("initWithControlPoint1:controlPoint2:", "@@:{CGPoint=dd}{CGPoint=dd}"),
+            ("initWithCoder:", "@@:@"),
+            ("animationCurve", "q@:"),
+            ("controlPoint1", "{CGPoint=dd}@:"),
+            ("controlPoint2", "{CGPoint=dd}@:"),
+            ("timingCurveType", "q@:"),
+            ("cubicTimingParameters", "@@:"),
+            ("springTimingParameters", "@@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("description", "@@:"),
+        ],
+        "UISpringTimingParameters" => vec![
+            ("init", "@@:"),
+            ("initWithDampingRatio:", "@@:d"),
+            ("initWithDampingRatio:initialVelocity:", "@@:d{CGVector=dd}"),
+            ("initWithMass:stiffness:damping:initialVelocity:", "@@:ddd{CGVector=dd}"),
+            ("initWithDuration:bounce:", "@@:dd"),
+            ("initWithDuration:bounce:initialVelocity:", "@@:dd{CGVector=dd}"),
+            ("initWithCoder:", "@@:@"),
+            ("initialVelocity", "{CGVector=dd}@:"),
+            ("timingCurveType", "q@:"),
+            ("cubicTimingParameters", "@@:"),
+            ("springTimingParameters", "@@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("description", "@@:"),
         ],
         "UIEvent" => vec![
             ("type", "q@:"),
