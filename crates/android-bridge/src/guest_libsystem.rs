@@ -2756,7 +2756,39 @@ pub mod libsys_fn {
     pub const SETGRENT: u32 = 1595;
     pub const ENDGRENT: u32 = 1596;
     pub const SETPASSENT: u32 = 1597;
-    pub const LAST: u32 = 1597;
+    // asctime/ctime family past setpassent so
+    // no existing index moves: none had a
+    // symbol alias and all answered ENOSYS
+    // (registry symbols only), while gmtime,
+    // localtime, mktime and strftime are wired
+    // at 897-900. The format is the C-locale
+    // Darwin one, "Thu Jan  1 00:00:00 1970\n"
+    // (day space-padded, trailing newline);
+    // there is no locale model, so the English
+    // abbreviations strftime already publishes
+    // are the only ones. ctime is
+    // asctime(localtime(t)) and inherits the
+    // localtime model: the guest zone is UTC
+    // (fill_tm, tzset a no-op), so ctime and
+    // gmtime agree. asctime/ctime share one
+    // static buffer, overwritten by the next
+    // call like libSystem; the _r forms write
+    // the caller's buffer, which Darwin
+    // requires to hold at least 26 bytes. A
+    // NULL tm, time_t or buffer answers NULL
+    // with EFAULT, an out-of-range tm field
+    // (sec past 60, mon past 11, wday past 6
+    // and the like) NULL with EINVAL instead
+    // of the C standard's undefined result,
+    // and a year that cannot fit the 26-byte
+    // _r contract NULL with EOVERFLOW; the
+    // static buffer is larger, so asctime and
+    // ctime still print such years in full.
+    pub const ASCTIME: u32 = 1598;
+    pub const ASCTIME_R: u32 = 1599;
+    pub const CTIME: u32 = 1600;
+    pub const CTIME_R: u32 = 1601;
+    pub const LAST: u32 = 1601;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2978,6 +3010,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setgrent" => f::SETGRENT,
         "_endgrent" => f::ENDGRENT,
         "_setpassent" => f::SETPASSENT,
+        "_asctime" => f::ASCTIME,
+        "_asctime_r" => f::ASCTIME_R,
+        "_ctime" => f::CTIME,
+        "_ctime_r" => f::CTIME_R,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4504,6 +4540,9 @@ pub struct LibSysState {
     grent_cursor: usize,
     passwd_addr: u64,
     group_addr: u64,
+    /// asctime/ctime static result buffer,
+    /// allocated once; 0 until first use.
+    asctime_addr: u64,
     h_errno_slot: u64,
     /// glob(3) allocations by guest glob_t address:
     /// (pathv vector, string blocks, gl_offs), so
@@ -4863,6 +4902,7 @@ impl LibSysState {
             grent_cursor: 0,
             passwd_addr: 0,
             group_addr: 0,
+            asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             regex_compiled: HashMap::new(),
@@ -20741,6 +20781,52 @@ fn call_libsys_fn_tail(
             state.libsys.grent_cursor = 0;
             ret(gate, 0);
         }
+        f::ASCTIME | f::ASCTIME_R | f::CTIME | f::CTIME_R => {
+            // See the ASCTIME index comment.
+            let reentrant = matches!(index, f::ASCTIME_R | f::CTIME_R);
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || (reentrant && x[1] == 0) {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let tm = if matches!(index, f::CTIME | f::CTIME_R) {
+                match core.read_u64(x[0]) {
+                    Ok(epoch) => tm_fields_from_epoch(epoch as i64),
+                    Err(_) => {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            } else {
+                read_tm(core, x[0])
+            };
+            let Some(text) = format_asctime(tm) else {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            };
+            if reentrant {
+                // The _r buffer contract is 26
+                // bytes including the NUL.
+                if text.len() > 25 {
+                    state.libsys.set_errno(core, EOVERFLOW);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                write_cstr(core, x[1], &text, 26);
+                ret(gate, x[1]);
+            } else {
+                if state.libsys.asctime_addr == 0 {
+                    state.libsys.asctime_addr =
+                        core.data_alloc(64, 8);
+                }
+                let buf = state.libsys.asctime_addr;
+                write_cstr(core, buf, &text, 64);
+                ret(gate, buf);
+            }
+        }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
             let mut state = cell.borrow_mut();
@@ -26333,6 +26419,59 @@ fn read_tm(core: &BridgeCore, addr: u64) -> [i32; 9] {
         }
     }
     out
+}
+
+/// The nine read_tm fields for an epoch second,
+/// in the guest's UTC zone: the same calendar
+/// math fill_tm writes into a guest struct tm.
+fn tm_fields_from_epoch(epoch: i64) -> [i32; 9] {
+    let days = epoch.div_euclid(86400);
+    let secs = epoch.rem_euclid(86400);
+    let (year, month, day) = civil_from_days(days);
+    let wday = (days + 4).rem_euclid(7); // 1970-01-01 was Thursday
+    let yday = days - days_from_civil(year, 1, 1);
+    [
+        (secs % 60) as i32,
+        ((secs / 60) % 60) as i32,
+        (secs / 3600) as i32,
+        day as i32,
+        month as i32 - 1,
+        (year - 1900) as i32,
+        wday as i32,
+        yday as i32,
+        0,
+    ]
+}
+
+/// asctime text for read_tm fields, or None for
+/// an out-of-range field; see the ASCTIME index
+/// comment for the format and its limits.
+fn format_asctime(tm: [i32; 9]) -> Option<String> {
+    let [sec, min, hour, mday, mon, year, wday, _, _] = tm;
+    if !(0..=60).contains(&sec)
+        || !(0..=59).contains(&min)
+        || !(0..=23).contains(&hour)
+        || !(1..=31).contains(&mday)
+        || !(0..=11).contains(&mon)
+        || !(0..=6).contains(&wday)
+    {
+        return None;
+    }
+    let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+        "Oct", "Nov", "Dec",
+    ];
+    Some(format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {:04}\n",
+        weekdays[wday as usize],
+        months[mon as usize],
+        mday,
+        hour,
+        min,
+        sec,
+        year + 1900
+    ))
 }
 
 fn cxx_string_read(core: &BridgeCore, addr: u64) -> String {
@@ -39801,7 +39940,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39989,7 +40128,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40093,7 +40232,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40282,7 +40421,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40421,7 +40560,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40727,7 +40866,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40939,7 +41078,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41054,7 +41193,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41163,7 +41302,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41320,7 +41459,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41407,7 +41546,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
