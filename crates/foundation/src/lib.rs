@@ -27203,6 +27203,277 @@ mod tests {
         }
     }
     #[test]
+    fn file_security_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSFileSecurity";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // sets the flag. No ACL
+        // contents are exposed.
+        let security = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, security);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        rt.send_message(cls, "init", security, &[])
+            .unwrap();
+        let text = desc(&mut rt, security);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // supportsSecureCoding, class
+        // and instance side.
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "supportsSecureCoding",
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "supportsSecureCoding",
+                security,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Copy makes a fresh
+        // instance carrying the
+        // flag; identity equality.
+        let copied = rt
+            .send_message(cls, "copy", security, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copied, security);
+        let text = desc(&mut rt, copied);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        let zoned = rt
+            .send_message(
+                cls,
+                "copyWithZone:",
+                security,
+                &[FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(zoned, security);
+        assert_ne!(zoned, copied);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                security,
+                &[ov(security)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                security,
+                &[ov(copied)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Nil or wrong-type coder
+        // raises, old values staying;
+        // a real coder initializes.
+        let bare = rt.alloc_default(cls).unwrap();
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithCoder:",
+                    bare,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = desc(&mut rt, bare);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            bare,
+            &[ov(coder)],
+        )
+        .unwrap();
+        let text = desc(&mut rt, bare);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // Other selectors do not leak.
+        for sel in [
+            "invalidate",
+            "automatic",
+            "languageIdentifier",
+            "pronouns",
+            "delegate",
+            "fileAttributes",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, security, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn key_value_observation_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSKeyValueObservation";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Fresh observation is valid
+        // with no invalidations.
+        let observation =
+            rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", observation, &[])
+            .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: true"), "{text}");
+        assert!(
+            text.contains("invalidations: 0"),
+            "{text}"
+        );
+        // invalidate flips once and
+        // is idempotent after that.
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: false"), "{text}");
+        assert!(
+            text.contains("invalidations: 1"),
+            "{text}"
+        );
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: false"), "{text}");
+        assert!(
+            text.contains("invalidations: 1"),
+            "{text}"
+        );
+        // A second observation is
+        // independent; re-init resets.
+        let other = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, other);
+        assert!(text.contains("valid: true"), "{text}");
+        rt.send_message(cls, "init", observation, &[])
+            .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: true"), "{text}");
+        assert!(
+            text.contains("invalidations: 0"),
+            "{text}"
+        );
+        // Identity, no copy, other
+        // selectors do not leak.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                observation,
+                &[ov(observation)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                observation,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "supportsSecureCoding",
+            "automatic",
+            "delegate",
+            "observedObject",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, observation, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
