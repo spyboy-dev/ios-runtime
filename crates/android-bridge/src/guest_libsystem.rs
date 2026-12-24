@@ -39801,7 +39801,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -39989,7 +39989,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40093,7 +40093,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40282,7 +40282,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40421,7 +40421,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40727,7 +40727,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40939,7 +40939,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41054,7 +41054,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41163,7 +41163,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41320,7 +41320,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::ENDUSERSHELL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41387,6 +41387,126 @@ mod tests {
             Some("/bin/sh")
         );
         assert_eq!(read_shell(&mut core, &mut call), None);
+    }
+
+    #[test]
+    fn passwd_group_guest_round_trip() {
+        for (name, index) in [
+            ("_getpwnam", libsys_fn::GETPWNAM),
+            ("_getpwuid", libsys_fn::GETPWUID),
+            ("_getgrnam", libsys_fn::GETGRNAM),
+            ("_getgrgid", libsys_fn::GETGRGID),
+            ("_getpwent", libsys_fn::GETPWENT),
+            ("_setpwent", libsys_fn::SETPWENT),
+            ("_endpwent", libsys_fn::ENDPWENT),
+            ("_getgrent", libsys_fn::GETGRENT),
+            ("_setgrent", libsys_fn::SETGRENT),
+            ("_endgrent", libsys_fn::ENDGRENT),
+            ("_setpassent", libsys_fn::SETPASSENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::SETPASSENT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let cstr_at = |core: &BridgeCore, addr: u64| -> String {
+            let bytes = core.read_bytes(addr, 80).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            String::from_utf8(bytes[..end].to_vec()).unwrap()
+        };
+        // The one modelled user, by name and uid,
+        // in the same static buffer.
+        let mobile = write_cstr(&mut core, "mobile");
+        let pw = call(&mut core, libsys_fn::GETPWNAM,
+                      [mobile, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(pw, 0);
+        assert_eq!(cstr_at(&core, core.read_u64(pw).unwrap()), "mobile");
+        assert_eq!(cstr_at(&core, core.read_u64(pw + 8).unwrap()), "*");
+        assert_eq!(core.read_u64(pw + 16).unwrap(), 501 | (20u64 << 32));
+        assert_eq!(cstr_at(&core, core.read_u64(pw + 56).unwrap()), "/bin/sh");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWUID,
+                 [501, 0, 0, 0, 0, 0, 0, 0, 0]),
+            pw
+        );
+        // Unknown name/uid: NULL with ENOENT;
+        // NULL name: NULL with EFAULT.
+        let nobody = write_cstr(&mut core, "nobody");
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWNAM,
+                 [nobody, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETPWUID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(call(&mut core, libsys_fn::GETPWNAM, [0; 9]), 0);
+        assert_eq!(errno(&mut core, &mut call), 14);
+        // Iteration: the entry once, then NULL;
+        // setpwent, setpassent and endpwent all
+        // restart from the top.
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETPWENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETPASSENT, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        call(&mut core, libsys_fn::ENDPWENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), pw);
+        assert_eq!(call(&mut core, libsys_fn::GETPWENT, [0; 9]), 0);
+        // The one modelled group, member mobile.
+        let staff = write_cstr(&mut core, "staff");
+        let gr = call(&mut core, libsys_fn::GETGRNAM,
+                      [staff, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(gr, 0);
+        assert_eq!(cstr_at(&core, core.read_u64(gr).unwrap()), "staff");
+        assert_eq!(core.read_u64(gr + 16).unwrap(), 20);
+        let mem = core.read_u64(gr + 24).unwrap();
+        assert_eq!(cstr_at(&core, core.read_u64(mem).unwrap()), "mobile");
+        assert_eq!(core.read_u64(mem + 8).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGRGID,
+                 [20, 0, 0, 0, 0, 0, 0, 0, 0]),
+            gr
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETGRGID,
+                 [12, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(call(&mut core, libsys_fn::GETGRNAM, [0; 9]), 0);
+        assert_eq!(errno(&mut core, &mut call), 14);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), 0);
+        call(&mut core, libsys_fn::SETGRENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        call(&mut core, libsys_fn::ENDGRENT, [0; 9]);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), gr);
+        assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), 0);
     }
 
 }
