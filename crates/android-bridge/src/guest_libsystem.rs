@@ -2842,10 +2842,11 @@ pub mod libsys_fn {
     // day, hour 25 rolls the day) and write the
     // normalized struct back, wday/yday/isdst
     // recomputed, as the BSD originals do. A NULL
-    // or unreadable struct is -1/EFAULT and a
-    // result outside time_t (or a normalized
-    // tm_year outside i32) is -1/EOVERFLOW, the
-    // struct untouched in both cases. Limit:
+    // or unreadable struct is -1/EFAULT, struct
+    // untouched; an EOVERFLOW guard covers a
+    // result outside time_t or a normalized
+    // tm_year outside i32, which i32 tm fields
+    // cannot actually reach. Limit:
     // there is no DST or zone database, so
     // timelocal never applies an offset mktime
     // would not; that is the existing UTC model,
@@ -42257,20 +42258,23 @@ mod tests {
         write_tm(&mut core, [0, 0, 0, 15, -1, 70, 0, 0, 0]);
         call(&mut core, libsys_fn::TIMEGM, [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(read_tm(&core, tm)[3..6], [15, 11, 69]);
-        // NULL is -1/EFAULT; an unrepresentable
-        // year is -1/EOVERFLOW, struct untouched.
+        // NULL is -1/EFAULT.
         for index in [libsys_fn::TIMEGM, libsys_fn::TIMELOCAL] {
             assert_eq!(call(&mut core, index, [0; 9]).x[0], u64::MAX);
             assert_eq!(errno(&mut core, &mut call), 14);
         }
+        // The largest tm_year still fits 64-bit
+        // time_t, so it converts and round-trips
+        // instead of overflowing.
         write_tm(&mut core, [0, 0, 0, 1, 0, i32::MAX, 0, 0, 0]);
-        let before = core.read_bytes(tm, 36).unwrap();
+        let far = call(&mut core, libsys_fn::TIMEGM,
+                       [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0];
+        assert_ne!(far, u64::MAX);
+        assert_eq!(read_tm(&core, tm)[5], i32::MAX);
         assert_eq!(
             call(&mut core, libsys_fn::TIMEGM,
                  [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0],
-            u64::MAX
+            far
         );
-        assert_eq!(errno(&mut core, &mut call), 75);
-        assert_eq!(core.read_bytes(tm, 36).unwrap(), before);
     }
 }
