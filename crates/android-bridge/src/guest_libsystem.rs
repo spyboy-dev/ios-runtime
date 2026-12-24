@@ -41648,4 +41648,165 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::GETGRENT, [0; 9]), 0);
     }
 
+    #[test]
+    fn asctime_ctime_guest_round_trip() {
+        for (name, index) in [
+            ("_asctime", libsys_fn::ASCTIME),
+            ("_asctime_r", libsys_fn::ASCTIME_R),
+            ("_ctime", libsys_fn::CTIME),
+            ("_ctime_r", libsys_fn::CTIME_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let cstr_at = |core: &BridgeCore, addr: u64| -> String {
+            let bytes = core.read_bytes(addr, 64).unwrap();
+            let end = bytes.iter().position(|b| *b == 0).unwrap();
+            String::from_utf8(bytes[..end].to_vec()).unwrap()
+        };
+        let epoch_at = |core: &mut BridgeCore, epoch: i64| -> u64 {
+            let addr = core.data_alloc(8, 8);
+            put_bytes(core, addr, &epoch.to_le_bytes());
+            addr
+        };
+        // Epoch zero in the guest UTC zone, day
+        // space-padded, trailing newline, in the
+        // one static buffer the next call reuses.
+        let zero = epoch_at(&mut core, 0);
+        let text = call(&mut core, libsys_fn::CTIME,
+                        [zero, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(text, 0);
+        assert_eq!(cstr_at(&core, text), "Thu Jan  1 00:00:00 1970\n");
+        let later = epoch_at(&mut core, 1_700_000_000);
+        assert_eq!(
+            call(&mut core, libsys_fn::CTIME,
+                 [later, 0, 0, 0, 0, 0, 0, 0, 0]),
+            text
+        );
+        assert_eq!(cstr_at(&core, text), "Tue Nov 14 22:13:20 2023\n");
+        // Before the epoch, and the _r form into a
+        // caller buffer of exactly the 26-byte
+        // contract: NUL at 25, byte 26 untouched,
+        // static buffer not clobbered.
+        let before = epoch_at(&mut core, -1);
+        let buf = core.data_alloc(32, 8);
+        put_bytes(&mut core, buf, &[0xad; 32]);
+        assert_eq!(
+            call(&mut core, libsys_fn::CTIME_R,
+                 [before, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Wed Dec 31 23:59:59 1969\n");
+        assert_eq!(core.read_bytes(buf + 25, 1).unwrap(), vec![0]);
+        assert_eq!(core.read_bytes(buf + 26, 1).unwrap(), vec![0xad]);
+        assert_eq!(cstr_at(&core, text), "Tue Nov 14 22:13:20 2023\n");
+        // asctime on a hand-built struct tm, both
+        // forms; a leap second prints as :60.
+        let tm = core.data_alloc(56, 8);
+        let write_tm = |core: &mut BridgeCore, fields: [i32; 9]| {
+            for (i, value) in fields.iter().enumerate() {
+                put_bytes(core, tm + (i * 4) as u64, &value.to_le_bytes());
+            }
+        };
+        write_tm(&mut core, [8, 49, 21, 30, 5, 93, 3, 180, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Wed Jun 30 21:49:08 1993\n");
+        write_tm(&mut core, [60, 59, 23, 31, 11, 116, 6, 365, 0]);
+        let leap = call(&mut core, libsys_fn::ASCTIME,
+                        [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(leap, text);
+        assert_eq!(cstr_at(&core, leap), "Sat Dec 31 23:59:60 2016\n");
+        // Round trip: gmtime_r fills a struct tm
+        // whose asctime is the ctime text.
+        let gtm = core.data_alloc(56, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::GMTIME,
+                 [later, gtm, 0, 0, 0, 0, 0, 0, 0]),
+            gtm
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [gtm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            buf
+        );
+        assert_eq!(cstr_at(&core, buf), "Tue Nov 14 22:13:20 2023\n");
+        // NULL arguments are EFAULT.
+        for (index, args) in [
+            (libsys_fn::ASCTIME, [0, 0]),
+            (libsys_fn::ASCTIME_R, [tm, 0]),
+            (libsys_fn::ASCTIME_R, [0, buf]),
+            (libsys_fn::CTIME, [0, 0]),
+            (libsys_fn::CTIME_R, [later, 0]),
+            (libsys_fn::CTIME_R, [0, buf]),
+        ] {
+            assert_eq!(
+                call(&mut core, index,
+                     [args[0], args[1], 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        // Out-of-range fields are EINVAL and the
+        // caller buffer is left untouched.
+        for fields in [
+            [61, 0, 0, 1, 0, 70, 4, 0, 0],
+            [0, 60, 0, 1, 0, 70, 4, 0, 0],
+            [0, 0, 24, 1, 0, 70, 4, 0, 0],
+            [0, 0, 0, 0, 0, 70, 4, 0, 0],
+            [0, 0, 0, 32, 0, 70, 4, 0, 0],
+            [0, 0, 0, 1, 12, 70, 4, 0, 0],
+            [0, 0, 0, 1, 0, 70, 7, 0, 0],
+        ] {
+            write_tm(&mut core, fields);
+            put_bytes(&mut core, buf, &[0xad; 32]);
+            assert_eq!(
+                call(&mut core, libsys_fn::ASCTIME_R,
+                     [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "{fields:?}"
+            );
+            assert_eq!(errno(&mut core, &mut call), 22);
+            assert_eq!(core.read_bytes(buf, 32).unwrap(), vec![0xad; 32]);
+        }
+        // A five-digit year cannot fit the _r
+        // contract (EOVERFLOW, buffer untouched)
+        // but the static buffer prints it in full.
+        write_tm(&mut core, [0, 0, 0, 1, 0, 8100, 6, 0, 0]);
+        put_bytes(&mut core, buf, &[0xad; 32]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ASCTIME_R,
+                 [tm, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core, &mut call), 75);
+        assert_eq!(core.read_bytes(buf, 32).unwrap(), vec![0xad; 32]);
+        let wide = call(&mut core, libsys_fn::ASCTIME,
+                        [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cstr_at(&core, wide), "Sat Jan  1 00:00:00 10000\n");
+    }
+
 }
