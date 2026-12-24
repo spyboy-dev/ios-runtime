@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.242.0 (2026-12-24)
+
+Audio thread crash fix: stopVolumeSync nulls the AudioManager while the writer thread is mid-iteration, and maxStep/applyStep re-read the field, so the v0.241.0 utility tester died with an NPE at AudioOutput.maxStep from writeLoop. Both now take the caller's snapshot and the field is volatile. SwiftUI Increment label: the presenter went Idle after the touch frame (no pending commit, no active display link), freezing the Button press-opacity animation mid-state with the label dropped from the display list; presents now continue on the grid for one second after a touch so the guest run loop turns the animation to completion. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.241.0 (2026-12-24)
 
 SwiftUI tap crash fix: the Text.Resolved append closure reads the attribute dictionary count and bucket array through the Cocoa-tagged storage pointer on the swift_once-done fast path (0x8a991c/0x8a9938, 0x8a9984/0x8a999c); only the once-path site was masked, so the v0.240.0 centre tap faulted on the tag bits the emulator does not ignore. The four exact sites now mask the base into x16 in caves, identity under top-byte-ignore. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
