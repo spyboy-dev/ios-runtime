@@ -3491,6 +3491,7 @@ impl FoundationRuntime {
             | "NSMoveCommand"
             | "NSSetCommand"
             | "NSCloseCommand"
+            | "NSCreateCommand"
         ) {
             return None;
         }
@@ -3632,6 +3633,7 @@ impl FoundationRuntime {
             | "NSMoveCommand"
             | "NSSetCommand"
             | "NSCloseCommand"
+            | "NSCreateCommand"
         ) {
             return None;
         }

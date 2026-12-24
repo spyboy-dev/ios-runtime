@@ -925,7 +925,8 @@ enum FoundationObject {
         /// NSDeleteCommand (151), 6
         /// NSMoveCommand (152), 7
         /// NSSetCommand (153), 8
-        /// NSCloseCommand (154).
+        /// NSCloseCommand (154), 9
+        /// NSCreateCommand (155).
         command_kind: i64,
     },
     /// NSScriptCommandDescription (gate
@@ -1531,6 +1532,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMoveCommand" => "NSScriptCommand",
         "NSSetCommand" => "NSScriptCommand",
         "NSCloseCommand" => "NSScriptCommand",
+        "NSCreateCommand" => "NSScriptCommand",
         "NSFileAccessIntent" => "NSObject",
         "NSItemProvider" => "NSObject",
         "NSFilePromiseProvider" => "NSItemProvider",
@@ -2213,6 +2215,7 @@ impl FoundationRuntime {
                 6 => "NSMoveCommand".to_string(),
                 7 => "NSSetCommand".to_string(),
                 8 => "NSCloseCommand".to_string(),
+                9 => "NSCreateCommand".to_string(),
                 _ => "NSScriptCommand".to_string(),
             },
             FoundationObject::ScriptCommandDescription {

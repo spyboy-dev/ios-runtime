@@ -4554,6 +4554,41 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSCreateCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("createClassDescription", "@@:"),
+            ("resolvedKeyDictionary", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -23414,6 +23449,32 @@ impl FoundationRuntime {
                     command_kind: 8,
                 }
             }
+            "NSCreateCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 9,
+                }
+            }
             "NSScriptCommandDescription" => {
                 FoundationObject::ScriptCommandDescription {
                     suite_name: None,
@@ -24153,7 +24214,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" | "NSSetCommand" | "NSCloseCommand" => {
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" | "NSSetCommand" | "NSCloseCommand" | "NSCreateCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -53023,6 +53084,7 @@ impl FoundationRuntime {
             6 => "NSMoveCommand",
             7 => "NSSetCommand",
             8 => "NSCloseCommand",
+            9 => "NSCreateCommand",
             _ => "NSScriptCommand",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53110,6 +53172,49 @@ impl FoundationRuntime {
                 _ => 2,
             }
         };
+        // NSCreateCommand (155) own
+        // createClassDescription and
+        // resolvedKeyDictionary derive
+        // for real from the held
+        // arguments dictionary
+        // CreateClassDescription and
+        // KeyDictionary (or
+        // ResolvedKeyDictionary) entries;
+        // absent or guest arguments held
+        // opaque answer nil and an empty
+        // dictionary. setArguments:
+        // validates host entries so an
+        // invalid value raises with old
+        // arguments staying.
+        let create_class_description =
+            |this: &Self| -> Option<ObjectId> {
+                argument_entry(
+                    this,
+                    "CreateClassDescription",
+                )
+                .filter(|id| {
+                    matches!(
+                        this.objects.get(id),
+                        Some(FoundationObject::ScriptClassDescription { .. })
+                    )
+                })
+            };
+        let resolved_key_dictionary =
+            |this: &Self| -> Option<ObjectId> {
+                argument_entry(this, "KeyDictionary")
+                    .or_else(|| {
+                        argument_entry(
+                            this,
+                            "ResolvedKeyDictionary",
+                        )
+                    })
+                    .filter(|id| {
+                        matches!(
+                            this.objects.get(id),
+                            Some(FoundationObject::Dictionary { .. })
+                        )
+                    })
+            };
         match selector {
             "init" | "initWithCoder:" => {
                 if selector == "initWithCoder:" {
@@ -53210,6 +53315,39 @@ impl FoundationRuntime {
                     save_options(self),
                 ))
             }
+            "createClassDescription" => {
+                if command_kind != 9 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(match create_class_description(self) {
+                    Some(id) => {
+                        FoundationValue::Object(id)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "resolvedKeyDictionary" => {
+                if command_kind != 9 {
+                    return Err(no_method(
+                        class_name, selector));
+                }
+                Ok(FoundationValue::Object(
+                    match resolved_key_dictionary(self) {
+                        Some(id) => id,
+                        None => self
+                            .nsdictionary(&[])
+                            .unwrap_or_else(|_| {
+                                self.alloc(
+                                    FoundationObject::Dictionary {
+                                        entries: Vec::new(),
+                                        mutable: false,
+                                    },
+                                )
+                            }),
+                    },
+                ))
+            }
             "scriptErrorOffendingObjectDescriptor" => {
                 Ok(held(
                     offending_descriptor,
@@ -53295,6 +53433,57 @@ impl FoundationRuntime {
                                         "NSCloseCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk",
                                     ));
                                 }
+                            }
+                        }
+                    }
+                }
+                if selector == "setArguments:"
+                    && command_kind == 9
+                {
+                    if let Some(dict) = id {
+                        let entries = match self
+                            .objects
+                            .get(&dict)
+                        {
+                            Some(FoundationObject::Dictionary {
+                                entries,
+                                ..
+                            }) => entries.clone(),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSCreateCommand arguments must be an NSDictionary",
+                                ))
+                            }
+                        };
+                        for (k, v) in entries {
+                            match self
+                                .string_value(k)
+                                .as_deref()
+                            {
+                                Some(
+                                    "CreateClassDescription",
+                                ) if !matches!(
+                                    self.objects.get(&v),
+                                    Some(FoundationObject::ScriptClassDescription { .. })
+                                ) =>
+                                {
+                                    return Err(provider_invalid(
+                                        "NSCreateCommand CreateClassDescription must be an NSScriptClassDescription",
+                                    ));
+                                }
+                                Some("KeyDictionary")
+                                | Some(
+                                    "ResolvedKeyDictionary",
+                                ) if !matches!(
+                                    self.objects.get(&v),
+                                    Some(FoundationObject::Dictionary { .. })
+                                ) =>
+                                {
+                                    return Err(provider_invalid(
+                                        "NSCreateCommand KeyDictionary must be an NSDictionary",
+                                    ));
+                                }
+                                _ => {}
                             }
                         }
                     }
@@ -53487,6 +53676,7 @@ impl FoundationRuntime {
                     || command_kind == 6
                     || command_kind == 7
                     || command_kind == 8
+                    || command_kind == 9
                 {
                     // NSCloneCommand and
                     // NSDeleteCommand have no
@@ -53614,7 +53804,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {}, set: {}, close: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {}, set: {}, close: {}, create: {} }}",
                     class_name,
                     receiver.0,
                     if command_description.is_some()
@@ -53758,6 +53948,16 @@ impl FoundationRuntime {
                             1 => "no",
                             _ => "ask",
                         }
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 9
+                        && create_class_description(self)
+                            .is_some()
+                    {
+                        "held"
+                    } else if command_kind == 9 {
+                        "none"
                     } else {
                         "n/a"
                     },
