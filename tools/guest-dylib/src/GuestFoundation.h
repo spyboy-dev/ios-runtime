@@ -5931,6 +5931,24 @@ typedef NSInteger NSGrammaticalPronounType;
 - (id)copyWithZone:(void *)zone;
 @end
 
+// NSXPCListenerEndpoint:
+// NSObject subclass, opaque
+// endpoint token holding the
+// initialized flag as a real
+// value. Apple exposes no
+// public accessors for its
+// contents and no listener or
+// connection is invented here;
+// plain and coder init set the
+// flag, supportsSecureCoding
+// answers YES. Identity
+// equality and hash, no copy.
+@interface NSXPCListenerEndpoint : NSObject
++ (BOOL)supportsSecureCoding;
+- (BOOL)supportsSecureCoding;
+- (id)initWithCoder:(id)coder;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the

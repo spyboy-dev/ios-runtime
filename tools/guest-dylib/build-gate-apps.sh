@@ -257,6 +257,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSKeyValueObservation, _OBJC_METACLASS_$_NSKeyValueObservation, "
          "_OBJC_CLASS_$_NSKeyValueSharedObserversSnapshot, _OBJC_METACLASS_$_NSKeyValueSharedObserversSnapshot, "
          "_OBJC_CLASS_$_NSPurgeableData, _OBJC_METACLASS_$_NSPurgeableData, "
+         "_OBJC_CLASS_$_NSXPCListenerEndpoint, _OBJC_METACLASS_$_NSXPCListenerEndpoint, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -526,3 +527,4 @@ build_one filesecurity GateFileSecurityApp com.example.gate.filesecurity
 build_one keyvalueobservation GateKeyValueObservationApp com.example.gate.keyvalueobservation
 build_one keyvaluesharedobserverssnapshot GateKeyValueSharedObserversSnapshotApp com.example.gate.keyvaluesharedobserverssnapshot
 build_one purgeabledata GatePurgeableDataApp com.example.gate.purgeabledata
+build_one xpclistenerendpoint GateXPCListenerEndpointApp com.example.gate.xpclistenerendpoint
