@@ -675,15 +675,51 @@ impl FramePacer {
         }
     }
 
+    /// Link-only fire decision: one present per grid
+    /// tick, fired at the first poll at or after the
+    /// tick. The v0.242.0 form waited for
+    /// `next_grid_after(now)`, which is always in the
+    /// future at poll time and recomputed further out
+    /// at every vsync poll, so a link-only present
+    /// never fired: the post-touch window
+    /// (`touch_window_active`) produced no guest run
+    /// loop turns, the SwiftUI Button press animation
+    /// froze after the touch frame, and the Increment
+    /// label view removed at the first post-tap layout
+    /// was never reinserted (tester 51490002104:
+    /// HOSTINGCALL layouts only at taps, none in the
+    /// 3 s after). Fire for the latest tick at or
+    /// before `now_ns` unless a present already fired
+    /// at or after that tick.
+    fn link_only_decision(&self, now_ns: u64) -> Decision {
+        let tick = self.grid_tick_stamp_ns(self.grid_tick_index(now_ns));
+        if tick > now_ns {
+            return Decision::WaitUntil(tick);
+        }
+        if let Some(last) = self.last_fire_ns {
+            if last >= tick {
+                return Decision::WaitUntil(self.next_grid_after(now_ns));
+            }
+            if !self.spacing_ok(now_ns) {
+                return Decision::WaitUntil(
+                    last.saturating_add(MIN_FIRE_SPACING_NS),
+                );
+            }
+        }
+        Decision::FireNow
+    }
+
     fn decide_legacy(&self, now_ns: u64, links_active: bool) -> Decision {
         if !self.has_pending() && !links_active {
             return Decision::Idle;
         }
+        if self.queue.is_empty() {
+            return self.link_only_decision(now_ns);
+        }
         // Present at the first grid tick after the oldest
-        // queued commit (or the next tick for link-only),
-        // at most one present per grid period: a
-        // free-running timer fires once per tick however
-        // deep the queue is.
+        // queued commit, at most one present per grid
+        // period: a free-running timer fires once per
+        // tick however deep the queue is.
         let mut due = match self.queue.front() {
             Some(oldest) => self.next_grid_after(oldest.commit_ns),
             None => self.next_grid_after(now_ns),
@@ -728,13 +764,9 @@ impl FramePacer {
             }
             return Decision::WaitUntil(at);
         }
-        // Link-only: fire on the grid, spacing-guarded.
-        let at = self.grid_at_or_after(next_grid);
-        if now_ns >= at {
-            Decision::FireNow
-        } else {
-            Decision::WaitUntil(at)
-        }
+        // Link-only: fire once per grid tick (see
+        // `link_only_decision`).
+        self.link_only_decision(now_ns)
     }
 
     /// Consume the commit to present at `now_ns` and
@@ -1137,11 +1169,9 @@ mod tests {
     fn idle_without_work() {
         let pacer = FramePacer::new(PacerMode::CommitVsync, 0);
         assert_eq!(pacer.decide(100 * MS, false), Decision::Idle);
-        // Links active: grid fire due.
-        assert_eq!(
-            pacer.decide(100 * MS, true),
-            Decision::WaitUntil(pacer.next_grid_after(100 * MS))
-        );
+        // Links active, no present yet: the latest grid
+        // tick is unfired, so fire now.
+        assert_eq!(pacer.decide(100 * MS, true), Decision::FireNow);
     }
 
     #[test]
@@ -1563,5 +1593,35 @@ mod tests {
         assert!(pacer.touch_window_active(200 * MS));
         assert!(pacer.touch_window_active(200 * MS + 999 * MS));
         assert!(!pacer.touch_window_active(200 * MS + 1_000 * MS));
+    }
+
+    #[test]
+    fn link_only_polls_fire_once_per_grid_tick() {
+        // v0.242.0 regression: vsync polls offset from
+        // the pacer grid never fired link-only, so the
+        // post-touch window gave the guest no run loop
+        // turns. Poll at a fixed offset inside each
+        // period; every poll must fire exactly once.
+        for mode in [PacerMode::CommitVsync, PacerMode::LegacyGrid] {
+            let mut pacer = FramePacer::new(mode, 0);
+            let offset = PERIOD / 3;
+            for k in 1..=10u64 {
+                let now = k * PERIOD + offset;
+                assert_eq!(
+                    pacer.decide(now, true),
+                    Decision::FireNow,
+                    "mode {mode:?} tick {k}"
+                );
+                pacer.begin_present(now, now);
+                // Same tick again: already fired, wait.
+                assert_eq!(
+                    pacer.decide(now + MS, true),
+                    Decision::WaitUntil(pacer.next_grid_after(now + MS)),
+                    "mode {mode:?} tick {k} repeat"
+                );
+            }
+            // No links, no commit: idle again.
+            assert_eq!(pacer.decide(20 * PERIOD, false), Decision::Idle);
+        }
     }
 }
