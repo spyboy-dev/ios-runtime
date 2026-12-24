@@ -4882,6 +4882,842 @@ enum {
     : NSScriptObjectSpecifier
 @end
 
+// NSAppleEventDescriptor: NSObject
+// subclass holding descriptor type
+// FourCC, data bytes and
+// list/record/event items and
+// attributes as real values
+// in-process; a guest descriptor is
+// held opaque by address. Plain
+// init is the null descriptor.
+// String data is UTF-16BE, numbers
+// and codes big-endian, dates
+// seconds since 1904. Item indexes
+// are 1-based; insert at 0 appends.
+// aeDesc answers NULL and sending
+// answers nil: no AEDesc is built
+// and no Apple Event is sent to any
+// process. Nil or wrong-type
+// values, zero codes or keywords,
+// or out-of-range indexes raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality and
+// hash are by identity; no copy.
+typedef unsigned int AEDescType;
+typedef unsigned int AEKeyword;
+@interface NSAppleEventDescriptor : NSObject
++ (NSAppleEventDescriptor *)null;
++ (NSAppleEventDescriptor *)list;
++ (NSAppleEventDescriptor *)record;
++ (NSAppleEventDescriptor *)currentProcess;
++ (NSAppleEventDescriptor *)
+    descriptorWithDescriptorType:(AEDescType)type
+    bytes:(const void *)bytes
+    length:(NSUInteger)length;
++ (NSAppleEventDescriptor *)
+    descriptorWithDescriptorType:(AEDescType)type
+    data:(NSData *)data;
++ (NSAppleEventDescriptor *)
+    appleEventWithEventClass:(AEDescType)eventClass
+    eventID:(AEDescType)eventID
+    targetDescriptor:(NSAppleEventDescriptor *)target
+    returnID:(NSInteger)returnID
+    transactionID:(NSInteger)transactionID;
+- (instancetype)initWithString:(NSString *)string;
+- (instancetype)initWithInt32:(int)value;
+- (instancetype)initWithBoolean:(BOOL)value;
+- (instancetype)initWithDouble:(double)value;
+- (instancetype)initWithEnumCode:(AEDescType)code;
+- (instancetype)initWithTypeCode:(AEDescType)code;
+- (instancetype)initWithDate:(NSDate *)date;
+- (instancetype)initWithFileURL:(NSURL *)url;
+- (instancetype)initWithApplicationURL:(NSURL *)url;
+- (instancetype)
+    initWithBundleIdentifier:(NSString *)identifier;
+- (instancetype)initWithProcessIdentifier:(int)pid;
+- (instancetype)
+    initWithDescriptorType:(AEDescType)type
+    bytes:(const void *)bytes
+    length:(NSUInteger)length;
+- (instancetype)
+    initWithDescriptorType:(AEDescType)type
+    data:(NSData *)data;
+- (instancetype)
+    initWithEventClass:(AEDescType)eventClass
+    eventID:(AEDescType)eventID
+    targetDescriptor:(NSAppleEventDescriptor *)target
+    returnID:(NSInteger)returnID
+    transactionID:(NSInteger)transactionID;
+- (AEDescType)descriptorType;
+- (NSData *)data;
+- (const void *)aeDesc;
+- (BOOL)booleanValue;
+- (int)int32Value;
+- (double)doubleValue;
+- (AEDescType)enumCodeValue;
+- (AEDescType)typeCodeValue;
+- (NSString *)stringValue;
+- (NSDate *)dateValue;
+- (NSURL *)fileURLValue;
+- (BOOL)isRecordDescriptor;
+- (NSInteger)numberOfItems;
+- (AEDescType)eventClass;
+- (AEDescType)eventID;
+- (NSInteger)returnID;
+- (NSInteger)transactionID;
+- (NSAppleEventDescriptor *)atIndex:(NSInteger)index;
+- (AEKeyword)keywordForDescriptorAt:(NSInteger)index;
+- (NSAppleEventDescriptor *)
+    forKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    paramDescriptorForKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    attributeDescriptorForKeyword:(AEKeyword)keyword;
+- (void)insert:(NSAppleEventDescriptor *)descriptor
+    at:(NSInteger)index;
+- (void)removeAt:(NSInteger)index;
+- (void)setDescriptor:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)setParam:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)setAttribute:(NSAppleEventDescriptor *)descriptor
+    forKeyword:(AEKeyword)keyword;
+- (void)removeWithKeyword:(AEKeyword)keyword;
+- (void)removeParamDescriptorWithKeyword:(AEKeyword)keyword;
+- (NSAppleEventDescriptor *)
+    coerceToDescriptorType:(AEDescType)type;
+- (NSAppleEventDescriptor *)
+    sendEventOptions:(NSUInteger)options
+    timeout:(double)timeout;
+@end
+
+// NSAppleEventManager: NSObject
+// subclass holding event handlers
+// by event class/id FourCC (guest
+// handler opaque by address,
+// selector held as text), current
+// and reply Apple Events, and
+// suspended events by suspension
+// ID as real values in-process.
+// shared vends one singleton.
+// Suspending holds current/reply
+// under a fresh positive ID and
+// clears current; resuming
+// restores them. dispatchRaw
+// answers NO: a raw AEDesc is not
+// readable here, no handler is
+// invoked, and no Apple Event is
+// received or sent. Nil handler,
+// empty selector, zero event
+// class/id, NULL raw event, or
+// unknown suspension ID raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by identity; no
+// copy.
+typedef NSInteger
+    NSAppleEventManagerSuspensionID;
+@interface NSAppleEventManager : NSObject
++ (NSAppleEventManager *)shared;
++ (NSAppleEventManager *)
+    sharedAppleEventManager;
+- (NSAppleEventDescriptor *)
+    currentAppleEvent;
+- (NSAppleEventDescriptor *)
+    currentReplyAppleEvent;
+- (void)setEventHandler:(id)handler
+    andSelector:(SEL)selector
+    forEventClass:(AEDescType)eventClass
+    andEventID:(AEDescType)eventID;
+- (void)removeEventHandlerForEventClass:
+        (AEDescType)eventClass
+    andEventID:(AEDescType)eventID;
+- (BOOL)dispatchRawAppleEvent:
+        (const void *)event
+    withRawReply:(void *)reply
+    handlerRefCon:(NSInteger)handlerRefCon;
+- (NSAppleEventManagerSuspensionID)
+    suspendCurrentAppleEvent;
+- (void)resumeWithSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (NSAppleEventDescriptor *)
+    appleEventForSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (NSAppleEventDescriptor *)
+    replyAppleEventForSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (void)
+    setCurrentAppleEventAndReplyEventWithSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+@end
+
+typedef double NSTimeInterval;
+typedef NSInteger NSComparisonResult;
+
+// NSDate: host Foundation class;
+// only the selectors guest
+// surfaces need are declared
+// here. NSCalendarDate below
+// subclasses it.
+@interface NSDate : NSObject
++ (NSDate *)date;
++ (NSDate *)dateWithTimeIntervalSince1970:
+    (NSTimeInterval)interval;
++ (NSDate *)dateWithTimeIntervalSinceReferenceDate:
+    (NSTimeInterval)interval;
++ (NSDate *)distantPast;
++ (NSDate *)distantFuture;
+- (NSTimeInterval)timeIntervalSince1970;
+- (NSTimeInterval)timeIntervalSinceReferenceDate;
+- (NSTimeInterval)timeIntervalSinceDate:
+    (NSDate *)anotherDate;
+- (NSDate *)dateByAddingTimeInterval:
+    (NSTimeInterval)interval;
+- (NSComparisonResult)compare:(NSDate *)other;
+- (BOOL)isEqualToDate:(NSDate *)otherDate;
+@end
+
+// NSCalendarDate: NSDate subclass
+// holding reference-date seconds,
+// calendar format text and a time
+// zone name as real values
+// in-process; a guest format or
+// time zone is held opaque by
+// address, rendering uses the
+// default format and components
+// are computed at GMT for a guest
+// zone. Components, adding,
+// parsing and formatting with the
+// classic percent tokens are
+// computed for real in the held
+// zone. A string that does not
+// parse answers nil with old
+// values staying. Nil or
+// wrong-type string, format, time
+// zone, locale or coder, and
+// out-of-range components, raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by seconds.
+@interface NSCalendarDate : NSDate
++ (NSCalendarDate *)calendarDate;
++ (NSCalendarDate *)dateWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format;
++ (NSCalendarDate *)dateWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format
+    locale:(NSLocale *)locale;
++ (NSCalendarDate *)dateWithYear:(NSInteger)year
+    month:(NSUInteger)month
+    day:(NSUInteger)day
+    hour:(NSUInteger)hour
+    minute:(NSUInteger)minute
+    second:(NSUInteger)second
+    timeZone:(NSTimeZone *)aTimeZone;
+- (instancetype)initWithString:
+    (NSString *)description;
+- (instancetype)initWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format;
+- (instancetype)initWithString:
+        (NSString *)description
+    calendarFormat:(NSString *)format
+    locale:(NSLocale *)locale;
+- (instancetype)initWithYear:(NSInteger)year
+    month:(NSUInteger)month
+    day:(NSUInteger)day
+    hour:(NSUInteger)hour
+    minute:(NSUInteger)minute
+    second:(NSUInteger)second
+    timeZone:(NSTimeZone *)aTimeZone;
+- (NSString *)calendarFormat;
+- (void)setCalendarFormat:(NSString *)format;
+- (NSTimeZone *)timeZone;
+- (void)setTimeZone:(NSTimeZone *)aTimeZone;
+- (NSInteger)yearOfCommonEra;
+- (NSInteger)monthOfYear;
+- (NSInteger)dayOfMonth;
+- (NSInteger)dayOfWeek;
+- (NSInteger)dayOfYear;
+- (NSInteger)dayOfCommonEra;
+- (NSInteger)hourOfDay;
+- (NSInteger)minuteOfHour;
+- (NSInteger)secondOfMinute;
+- (NSCalendarDate *)dateByAddingYears:
+        (NSInteger)years
+    months:(NSInteger)months
+    days:(NSInteger)days
+    hours:(NSInteger)hours
+    minutes:(NSInteger)minutes
+    seconds:(NSInteger)seconds;
+- (void)years:(NSInteger *)years
+    months:(NSInteger *)months
+    days:(NSInteger *)days
+    hours:(NSInteger *)hours
+    minutes:(NSInteger *)minutes
+    seconds:(NSInteger *)seconds
+    sinceDate:(NSCalendarDate *)date;
+- (NSString *)descriptionWithCalendarFormat:
+    (NSString *)format;
+- (NSString *)descriptionWithCalendarFormat:
+        (NSString *)format
+    locale:(NSLocale *)locale;
+@end
+
+// NSMorphology: NSObject
+// subclass holding grammatical
+// gender, number and part of
+// speech as real enum values
+// in-process, plus one custom
+// pronoun held by language
+// (guest pronoun and language
+// opaque by address).
+// Definiteness, determination,
+// grammatical case, grammatical
+// person and pronoun type
+// answer notSet: no pronoun or
+// user profile here derives
+// them, and userMorphology is a
+// fresh unspecified instance.
+// Enum values outside the known
+// cases, a nil or wrong-type
+// language or pronoun, and a
+// nil or wrong-type coder raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Value equality and hash; copy
+// makes an equal instance.
+typedef NSInteger NSGrammaticalGender;
+typedef NSInteger NSGrammaticalNumber;
+typedef NSInteger NSGrammaticalPartOfSpeech;
+typedef NSInteger NSGrammaticalDefiniteness;
+typedef NSInteger NSGrammaticalDetermination;
+typedef NSInteger NSGrammaticalCase;
+typedef NSInteger NSGrammaticalPerson;
+typedef NSInteger NSGrammaticalPronounType;
+@interface NSMorphology : NSObject
++ (NSMorphology *)userMorphology;
+- (NSGrammaticalGender)grammaticalGender;
+- (void)setGrammaticalGender:
+    (NSGrammaticalGender)gender;
+- (NSGrammaticalNumber)number;
+- (void)setNumber:(NSGrammaticalNumber)number;
+- (NSGrammaticalPartOfSpeech)partOfSpeech;
+- (void)setPartOfSpeech:
+    (NSGrammaticalPartOfSpeech)partOfSpeech;
+- (NSGrammaticalDefiniteness)definiteness;
+- (NSGrammaticalDetermination)determination;
+- (NSGrammaticalCase)grammaticalCase;
+- (NSGrammaticalPerson)grammaticalPerson;
+- (NSGrammaticalPronounType)pronounType;
+- (BOOL)isUnspecified;
+- (id)customPronounForLanguage:(NSString *)language;
+- (BOOL)setCustomPronoun:(id)pronoun
+    forLanguage:(NSString *)language
+    error:(NSError **)error;
+@end
+
+// NSMorphologyCustomPronoun:
+// NSObject subclass holding the
+// five pronoun forms as real
+// strings in-process (guest
+// forms opaque by address), nil
+// unset, a nil setter clears.
+// Supported languages are the
+// grammatical-agreement ones
+// modelled here (en, es, fr,
+// it, pt, de); required keys
+// are the five form names for a
+// supported language, an empty
+// set otherwise. Empty or
+// wrong-type form, language or
+// coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears. Value
+// equality and hash; copy makes
+// an equal instance.
+@interface NSMorphologyCustomPronoun : NSObject
++ (BOOL)isSupportedForLanguage:(NSString *)language;
++ (NSSet *)requiredKeysForLanguage:
+    (NSString *)language;
+- (NSString *)subjectForm;
+- (void)setSubjectForm:(NSString *)form;
+- (NSString *)objectForm;
+- (void)setObjectForm:(NSString *)form;
+- (NSString *)possessiveForm;
+- (void)setPossessiveForm:(NSString *)form;
+- (NSString *)possessiveAdjectiveForm;
+- (void)setPossessiveAdjectiveForm:(NSString *)form;
+- (NSString *)reflexiveForm;
+- (void)setReflexiveForm:(NSString *)form;
+@end
+
+// NSMorphologyPronoun: NSObject
+// subclass holding pronoun
+// string plus morphology and
+// dependent morphology as real
+// values in-process (guest
+// values opaque by address).
+// Plain and coder init hold
+// nils; the designated init
+// holds what it was given, the
+// dependent may be nil. Empty
+// or wrong-type pronoun, a
+// non-NSMorphology host
+// morphology, or a nil or
+// wrong-type coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Value equality and hash; copy
+// makes an equal instance.
+@interface NSMorphologyPronoun : NSObject
+- (id)initWithPronoun:(NSString *)pronoun
+    morphology:(NSMorphology *)morphology
+    dependentMorphology:(NSMorphology *)dependent;
+- (NSString *)pronoun;
+- (NSMorphology *)morphology;
+- (NSMorphology *)dependentMorphology;
+@end
+
+// NSPresentationIntent: NSObject
+// subclass holding kind, identity,
+// parent and the kind parameters
+// as real values in-process
+// (guest parent, language hint
+// and alignments opaque by
+// address). Plain and coder init
+// are a paragraph, identity 0, no
+// parent. Indentation level is
+// the parent chain depth. Header
+// level 1-6, ordinal at least 1,
+// column count at least 1 with
+// nil alignments all left or one
+// alignment 0-2 per column, row
+// and column at least 0, language
+// hint nil or non-empty; bad
+// values raise
+// NSInvalidArgumentException.
+// Equivalence compares kind and
+// kind parameters only; equality
+// also identity and parent. Copy
+// makes an equal instance.
+@interface NSPresentationIntent : NSObject
++ (NSPresentationIntent *)
+    paragraphIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    headerIntentWithIdentity:(NSInteger)identity
+    level:(NSInteger)level
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    orderedListIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    unorderedListIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    listItemIntentWithIdentity:(NSInteger)identity
+    ordinal:(NSInteger)ordinal
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    codeBlockIntentWithIdentity:(NSInteger)identity
+    languageHint:(NSString *)languageHint
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    blockQuoteIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableIntentWithIdentity:(NSInteger)identity
+    columnCount:(NSInteger)columnCount
+    alignments:(NSArray *)alignments
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableHeaderRowIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableRowIntentWithIdentity:(NSInteger)identity
+    row:(NSInteger)row
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableCellIntentWithIdentity:(NSInteger)identity
+    column:(NSInteger)column
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    thematicBreakIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
+- (NSInteger)identity;
+- (NSInteger)intentKind;
+- (NSPresentationIntent *)parentIntent;
+- (NSInteger)indentationLevel;
+- (NSInteger)headerLevel;
+- (NSInteger)ordinal;
+- (NSString *)languageHint;
+- (NSInteger)columnCount;
+- (NSArray *)columnAlignments;
+- (NSInteger)row;
+- (NSInteger)column;
+- (BOOL)isEquivalentToPresentationIntent:
+    (NSPresentationIntent *)other;
+@end
+
+// NSProxy: a root class, not an
+// NSObject subclass, so its
+// superclass is nil. Identity
+// equality and hash, no copy.
+// The base proxy forwards
+// nothing: forwardInvocation
+// counts the attempt and raises,
+// and methodSignatureForSelector
+// counts the query and answers
+// nil instead of inventing a
+// signature. Weak references are
+// allowed and isProxy is YES.
+@interface NSProxy {
+    Class isa;
+}
++ (id)alloc;
++ (Class)class;
+- (id)init;
+- (Class)class;
+- (Class)superclass;
+- (id)self;
+- (BOOL)isKindOfClass:(Class)aClass;
+- (BOOL)isMemberOfClass:(Class)aClass;
+- (BOOL)respondsToSelector:(SEL)selector;
+- (id)retain;
+- (void)release;
+- (id)autorelease;
+- (NSUInteger)retainCount;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+- (NSString *)debugDescription;
+- (BOOL)isProxy;
+- (BOOL)allowsWeakReference;
+- (BOOL)retainWeakReference;
+- (void)forwardInvocation:(id)invocation;
+- (id)methodSignatureForSelector:(SEL)selector;
+- (void)dealloc;
+- (void)finalize;
+@end
+
+// NSURLHandle: NSObject subclass
+// holding URL, cache flag, load
+// status, loaded bytes,
+// properties and clients as real
+// values in-process (guest URL,
+// property values and clients
+// opaque by address). Loading is
+// real for file and data URLs in
+// the sandbox; other schemes fail
+// honestly, no network load is
+// faked. Status: notLoaded 0,
+// loadSucceeded 1, loadInProgress
+// 2, loadFailed 3. Identity
+// equality and hash, no copy.
+// Wrong-type URL, key, data,
+// client or class raises
+// NSInvalidArgumentException.
+@interface NSURLHandle : NSObject
++ (BOOL)canInitWithURL:(NSURL *)url;
++ (NSURLHandle *)cachedHandleForURL:(NSURL *)url;
++ (void)registerURLHandleClass:(Class)handleClass;
+- (id)initWithURL:(NSURL *)url cached:(BOOL)cached;
+- (NSInteger)status;
+- (NSString *)failureReason;
+- (NSData *)resourceData;
+- (NSData *)availableResourceData;
+- (NSInteger)expectedResourceDataSize;
+- (BOOL)loadInForeground;
+- (void)loadInBackground;
+- (void)beginLoadInBackground;
+- (void)cancelLoadInBackground;
+- (void)endLoadInBackground;
+- (void)flushCachedData;
+- (void)didLoadBytes:(NSData *)data
+    loadComplete:(BOOL)loadComplete;
+- (void)backgroundLoadDidFailWithReason:
+    (NSString *)reason;
+- (void)addClient:(id)client;
+- (void)removeClient:(id)client;
+- (id)propertyForKey:(NSString *)key;
+- (id)propertyForKeyIfAvailable:(NSString *)key;
+- (BOOL)writeProperty:(id)property
+    forKey:(NSString *)key;
+- (BOOL)writeData:(NSData *)data;
+@end
+
+// NSUserNotification: NSObject
+// subclass holding the writable
+// notification fields as real
+// values in-process (guest
+// strings and objects opaque by
+// address). Nil setters clear a
+// field; wrong-type host values
+// raise NSInvalidArgumentException
+// with old values staying.
+// Delivery facts are read-only
+// and stay undelivered: there is
+// no notification daemon here and
+// none is faked. Identity
+// equality and hash; copy makes
+// an equal-fields instance.
+@interface NSUserNotification : NSObject
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (NSString *)subtitle;
+- (void)setSubtitle:(NSString *)subtitle;
+- (NSString *)informativeText;
+- (void)setInformativeText:(NSString *)text;
+- (id)contentImage;
+- (void)setContentImage:(id)image;
+- (NSString *)soundName;
+- (void)setSoundName:(NSString *)soundName;
+- (NSDate *)deliveryDate;
+- (void)setDeliveryDate:(NSDate *)date;
+- (NSDateComponents *)deliveryRepeatInterval;
+- (void)setDeliveryRepeatInterval:
+    (NSDateComponents *)interval;
+- (NSTimeZone *)deliveryTimeZone;
+- (void)setDeliveryTimeZone:(NSTimeZone *)zone;
+- (NSDate *)actualDeliveryDate;
+- (BOOL)isPresented;
+- (BOOL)isRemote;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+- (NSString *)actionButtonTitle;
+- (void)setActionButtonTitle:(NSString *)title;
+- (NSString *)otherButtonTitle;
+- (void)setOtherButtonTitle:(NSString *)title;
+- (BOOL)hasActionButton;
+- (void)setHasActionButton:(BOOL)has;
+- (BOOL)hasReplyButton;
+- (void)setHasReplyButton:(BOOL)has;
+- (NSString *)responsePlaceholder;
+- (void)setResponsePlaceholder:(NSString *)text;
+- (id)response;
+- (NSInteger)activationType;
+- (NSArray *)additionalActions;
+- (void)setAdditionalActions:(NSArray *)actions;
+- (id)additionalActivationAction;
+@end
+
+// NSUserNotificationAction:
+// NSObject subclass holding
+// identifier and title as
+// read-only real values after
+// init (guest strings opaque
+// by address). Plain init
+// leaves both nil; the
+// designated init requires two
+// strings. Identity equality
+// and hash; copy makes an
+// equal-fields instance.
+@interface NSUserNotificationAction : NSObject
+- (id)initWithIdentifier:(NSString *)identifier
+                   title:(NSString *)title;
+- (NSString *)identifier;
+- (NSString *)title;
+@end
+
+// NSUserNotificationCenter:
+// NSObject subclass holding
+// the delegate and scheduled
+// and delivered notifications
+// as real values in this
+// process (guest objects
+// opaque by address). The
+// default center is one shared
+// instance. No notification
+// daemon exists here:
+// scheduling records without
+// firing at the delivery date,
+// delivering moves to the
+// delivered list and marks
+// presented in-process, and no
+// delegate callback is faked.
+// Identity equality and hash,
+// no copy.
+@interface NSUserNotificationCenter : NSObject
++ (NSUserNotificationCenter *)
+    defaultUserNotificationCenter;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)deliverNotification:
+    (NSUserNotification *)notification;
+- (void)scheduleNotification:
+    (NSUserNotification *)notification;
+- (NSArray *)scheduledNotifications;
+- (NSArray *)deliveredNotifications;
+- (void)removeScheduledNotification:
+    (NSUserNotification *)notification;
+- (void)removeDeliveredNotification:
+    (NSUserNotification *)notification;
+- (void)removeAllDeliveredNotifications;
+@end
+
+// NSGarbageCollector: NSObject
+// subclass holding the enabled
+// flag, collect counts and the
+// pointers with collection
+// disabled as real values
+// in-process. There is no
+// garbage collector here (ARC
+// and manual retain and release
+// only): nothing is collected,
+// isCollecting is always NO and
+// the zone is nil. The default
+// collector is one shared
+// instance. A nil pointer or a
+// nil or wrong-type coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Equality and hash are by
+// identity; no copy.
+@interface NSGarbageCollector : NSObject
++ (NSGarbageCollector *)defaultCollector;
+- (BOOL)isEnabled;
+- (void)enable;
+- (void)disable;
+- (BOOL)isCollecting;
+- (void)collectIfNeeded;
+- (void)collectExhaustively;
+- (void)disableCollectorForPointer:(void *)ptr;
+- (void)enableCollectorForPointer:(void *)ptr;
+- (void *)zone;
+@end
+
+// NSExtensionContext: NSObject
+// subclass holding input items,
+// completed items, cancel error,
+// last open URL, largest widget
+// display mode and notification
+// actions as real values
+// in-process; guest values and
+// completion handlers are held
+// opaque by address. There is no
+// extension host here: nothing
+// is presented, dismissed,
+// opened or broadcast, no
+// completion handler is called
+// and no notification action
+// runs. Hosted view and widget
+// maximum sizes answer zero, the
+// active widget mode compact,
+// intent and interface
+// parameters nil. Nil or
+// wrong-type items, error, URL,
+// broadcast value or coder, and
+// a widget mode outside 0-1,
+// raise NSInvalidArgument
+// Exception with old values
+// staying. Re-init clears held
+// values. Equality and hash are
+// by identity; no copy. Sizes
+// use a two-double struct with
+// the CGSize layout.
+typedef struct NSExtensionContextSize {
+    double width;
+    double height;
+} NSExtensionContextSize;
+typedef NSInteger NCWidgetDisplayMode;
+@interface NSExtensionContext : NSObject
+- (instancetype)initWithInputItems:
+    (NSArray *)inputItems;
+- (NSArray *)inputItems;
+- (void)completeRequestReturningItems:
+        (NSArray *)items
+    completionHandler:
+        (void (^)(BOOL expired))completionHandler;
+- (void)cancelRequestWithError:(NSError *)error;
+- (void)openURL:(NSURL *)URL
+    completionHandler:
+        (void (^)(BOOL success))completionHandler;
+- (id)intent;
+- (NSString *)interfaceParametersDescription;
+- (NSExtensionContextSize)
+    hostedViewMinimumAllowedSize;
+- (NSExtensionContextSize)
+    hostedViewMaximumAllowedSize;
+- (NCWidgetDisplayMode)widgetActiveDisplayMode;
+- (NCWidgetDisplayMode)
+    widgetLargestAvailableDisplayMode;
+- (void)setWidgetLargestAvailableDisplayMode:
+    (NCWidgetDisplayMode)mode;
+- (NSExtensionContextSize)
+    widgetMaximumSizeForDisplayMode:
+        (NCWidgetDisplayMode)mode;
+- (NSArray *)notificationActions;
+- (void)setNotificationActions:(NSArray *)actions;
+- (void)performNotificationDefaultAction;
+- (void)dismissNotificationContentExtension;
+- (void)mediaPlayingStarted;
+- (void)mediaPlayingPaused;
+@end
+
+// NSAppleScript: NSObject subclass
+// holding source text (guest
+// source opaque by address) and
+// contents URL text as real values
+// in-process. initWithContentsOf
+// URL reads a readable file URL's
+// contents as the held source;
+// unreadable, non-file or guest
+// URL answers nil with old values
+// staying and no error dictionary
+// written. richTextSource is an
+// NSAttributedString of the held
+// host source. No OSA component:
+// isCompiled stays NO, compile
+// answers NO, execute answers
+// nil, nothing is compiled or
+// executed and no Apple Event is
+// built or sent. Error info holds
+// no error. Nil or wrong-type
+// source, URL, coder or event
+// descriptor raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by identity; no
+// copy.
+@interface NSAppleScript : NSObject
+- (instancetype)initWithSource:
+    (NSString *)source;
+- (instancetype)initWithContentsOfURL:
+        (NSURL *)url
+    error:(NSDictionary **)error;
+- (instancetype)initWithContentsOf:
+        (NSURL *)url
+    error:(NSDictionary **)error;
+- (NSString *)source;
+- (NSAttributedString *)richTextSource;
+- (BOOL)isCompiled;
+- (BOOL)compileAndReturnError:
+    (NSDictionary **)error;
+- (NSAppleEventDescriptor *)
+    executeAndReturnError:
+    (NSDictionary **)error;
+- (NSAppleEventDescriptor *)
+    executeAppleEvent:
+        (NSAppleEventDescriptor *)event
+    error:(NSDictionary **)error;
+- (NSString *)errorAppName;
+- (NSString *)errorBriefMessage;
+- (NSString *)errorMessage;
+- (NSInteger)errorNumber;
+- (NSRange)errorRange;
+@end
+
 // NSPositionalSpecifier: NSObject
 // subclass, not an
 // NSScriptObjectSpecifier. Held

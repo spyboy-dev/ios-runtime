@@ -472,7 +472,21 @@ pub struct FramePacer {
     /// Last touch-commit instant: bounds the post-touch
     /// present window (see `touch_window_active`).
     last_touch_ns: Option<u64>,
+    /// Presents begun since the last touch commit. The
+    /// post-touch window guarantees a minimum count, not
+    /// just a wall-clock span (see `touch_window_active`).
+    presents_since_touch: u64,
 }
+
+/// Minimum presents the post-touch window guarantees,
+/// however slow each render is. At the 32 ms guest-time
+/// step each touch-window frame advances (see
+/// `render_frame`), 18 presents span 576 ms of guest
+/// time, past the 0.47 s SwiftUI Button press
+/// animation, so the guest gets run loop turns across
+/// the whole animation even when one render takes
+/// hundreds of wall milliseconds.
+pub const TOUCH_WINDOW_MIN_PRESENTS: u64 = 18;
 
 impl FramePacer {
     pub fn new(mode: PacerMode, anchor_ns: u64) -> Self {
@@ -500,6 +514,7 @@ impl FramePacer {
             guest_millihz: 60_000,
             screen_millihz: 60_000,
             last_touch_ns: None,
+            presents_since_touch: 0,
         }
     }
 
@@ -532,6 +547,7 @@ impl FramePacer {
         self.pace_gate.stop();
         self.stop_detector.reset();
         self.last_touch_ns = None;
+        self.presents_since_touch = 0;
     }
 
     pub fn period_ns(&self) -> u64 {
@@ -558,6 +574,7 @@ impl FramePacer {
     pub fn post_commit(&mut self, now_ns: u64, touch_ns: Option<u64>) -> u64 {
         if touch_ns.is_some() {
             self.last_touch_ns = touch_ns;
+            self.presents_since_touch = 0;
         }
         self.next_seq += 1;
         let commit = Commit {
@@ -603,9 +620,27 @@ impl FramePacer {
     /// bounded window gives the guest those turns. The
     /// window is one second, past the longest standard
     /// press animation, and polls outside it stay Idle.
+    ///
+    /// The wall-clock bound alone is not enough: on a
+    /// slow translator one render takes hundreds of
+    /// milliseconds, so the one-second window produced
+    /// only two post-touch presents in the v0.244.0
+    /// tester (four in v0.243.0, where the label
+    /// survived), the press animation never got turns
+    /// across its span, and the Increment label view
+    /// removed at the first post-tap layout was never
+    /// reinserted. The window therefore also stays
+    /// active until `TOUCH_WINDOW_MIN_PRESENTS` presents
+    /// have begun since the touch, however long they
+    /// take in wall time; guest time advances per
+    /// presented frame, so the animation still completes
+    /// in guest time. Polls outside both bounds stay
+    /// Idle.
     pub fn touch_window_active(&self, now_ns: u64) -> bool {
-        self.last_touch_ns
-            .is_some_and(|touch| now_ns.saturating_sub(touch) < 1_000_000_000)
+        self.last_touch_ns.is_some_and(|touch| {
+            now_ns.saturating_sub(touch) < 1_000_000_000
+                || self.presents_since_touch < TOUCH_WINDOW_MIN_PRESENTS
+        })
     }
 
     fn has_pending(&self) -> bool {
@@ -783,6 +818,9 @@ impl FramePacer {
         // render_frame call is an explicit present by the
         // caller and records its fire as-is.
         self.last_fire_ns = Some(now_ns);
+        if self.last_touch_ns.is_some() {
+            self.presents_since_touch = self.presents_since_touch.saturating_add(1);
+        }
         self.fires_ns.push_back(now_ns);
         if self.fires_ns.len() > HISTORY_CAP {
             self.fires_ns.pop_front();
@@ -1592,7 +1630,50 @@ mod tests {
         pacer.post_commit(200 * MS, Some(200 * MS));
         assert!(pacer.touch_window_active(200 * MS));
         assert!(pacer.touch_window_active(200 * MS + 999 * MS));
-        assert!(!pacer.touch_window_active(200 * MS + 1_000 * MS));
+        // Past one second the window stays active until
+        // the guaranteed post-touch presents have begun.
+        assert!(pacer.touch_window_active(200 * MS + 1_000 * MS));
+        for k in 0..TOUCH_WINDOW_MIN_PRESENTS {
+            pacer.begin_present(200 * MS + (1_000 + k) * MS, 200 * MS + (1_000 + k) * MS);
+        }
+        assert!(!pacer.touch_window_active(200 * MS + 2_000 * MS));
+    }
+
+    #[test]
+    fn slow_renders_still_get_post_touch_presents() {
+        // v0.244.0 regression: each render took hundreds
+        // of wall milliseconds, the one-second touch
+        // window yielded only two post-touch presents,
+        // and the SwiftUI Increment label removed at the
+        // first post-tap layout was never reinserted.
+        // Polls 400 ms apart (one slow render each) must
+        // keep firing link-only until the guaranteed
+        // present count is reached, then go Idle.
+        for mode in [PacerMode::CommitVsync, PacerMode::LegacyGrid] {
+            let mut pacer = FramePacer::new(mode, 0);
+            pacer.post_commit(0, Some(0));
+            // Consume the touch commit itself at the
+            // first grid tick; the render then takes
+            // 400 ms of wall time.
+            assert_eq!(pacer.decide(PERIOD, true), Decision::FireNow, "mode {mode:?}");
+            pacer.begin_present(PERIOD, PERIOD + 400 * MS);
+            let mut presents = 1u64;
+            let mut now = PERIOD + 400 * MS;
+            while pacer.touch_window_active(now) {
+                assert_eq!(
+                    pacer.decide(now, true),
+                    Decision::FireNow,
+                    "mode {mode:?} present {presents} at {now} ns"
+                );
+                pacer.begin_present(now, now + 400 * MS);
+                presents += 1;
+                now += 400 * MS;
+                assert!(presents <= TOUCH_WINDOW_MIN_PRESENTS + 1);
+            }
+            assert_eq!(presents, TOUCH_WINDOW_MIN_PRESENTS, "mode {mode:?}");
+            assert!(now > 1_000 * MS, "window outlasted the wall bound");
+            assert_eq!(pacer.decide(now, false), Decision::Idle, "mode {mode:?}");
+        }
     }
 
     #[test]

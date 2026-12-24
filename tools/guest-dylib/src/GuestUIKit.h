@@ -408,7 +408,6 @@ enum {
 @class UIEvent;
 @class UITouch;
 @class UIPress;
-typedef double NSTimeInterval;
 @class NSLayoutConstraint;
 @class NSLayoutAnchor;
 @class NSAttributedString;
@@ -3828,12 +3827,6 @@ typedef enum {
 // classes; only the selectors the picker surface needs are
 // declared here. NSDate objects cross as host objects, the
 // picker state itself is the interval in guest ivars.
-@interface NSDate : NSObject
-+ (NSDate *)date;
-+ (NSDate *)dateWithTimeIntervalSince1970:(NSTimeInterval)interval;
-- (NSTimeInterval)timeIntervalSince1970;
-@end
-
 @interface NSCalendar : NSObject
 + (NSCalendar *)currentCalendar;
 @end

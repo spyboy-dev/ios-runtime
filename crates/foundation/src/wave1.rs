@@ -14,7 +14,9 @@ use crate::values::{NSDecimalNumber, NSDecimalNumberHandler};
 use crate::{
     class_entry, format_double, foundation_superclass, json, method,
     numbers_equal, number_string, plist, AttrRun, FoundationError, FoundationObject,
-    FoundationRuntime, FoundationValue, NumberValue, ObjectId, ParagraphFields, ValuePayload,
+    FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
+    ParagraphFields, UrlHandleState, UserNotificationActionState,
+    UserNotificationCenterState, UserNotificationState, ValuePayload,
 };
 use objc_runtime::ObjCClass;
 use std::path::{Path, PathBuf};
@@ -1856,6 +1858,374 @@ pub fn date_description(seconds: f64) -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02} +0000",
         c.year, c.month, c.day, c.hour, c.minute, c.second
     )
+}
+
+
+/// NSCalendarDate's default calendar
+/// format (gate widening 161).
+pub const CALENDAR_DATE_DEFAULT_FORMAT: &str =
+    "%Y-%m-%d %H:%M:%S %z";
+
+/// Broken-down wall time of a
+/// reference-date seconds value in a
+/// named zone (GMT when the zone is a
+/// guest object held opaque).
+pub fn calendar_date_civil(
+    seconds: f64,
+    tz_name: Option<&str>,
+) -> crate::formatter::CivilDate {
+    let offset = match tz_name {
+        Some(name) => zone_offset_seconds(name, seconds),
+        None => 0,
+    };
+    crate::formatter::civil_from_seconds(
+        seconds + REFERENCE_DATE_EPOCH + offset as f64,
+    )
+}
+
+/// Render NSCalendarDate text with
+/// the classic strftime-style tokens
+/// NSCalendarDate uses: %Y %y %m %d
+/// %e %H %I %M %S %p %j %w %a %A %b
+/// %B %h %z %Z %%. An unknown token
+/// stays literal. A missing format
+/// (guest format held opaque) uses
+/// the default format.
+pub fn calendar_date_description(
+    seconds: f64,
+    format: Option<&str>,
+    tz_name: Option<&str>,
+) -> String {
+    let format =
+        format.unwrap_or(CALENDAR_DATE_DEFAULT_FORMAT);
+    let offset = match tz_name {
+        Some(name) => zone_offset_seconds(name, seconds),
+        None => 0,
+    };
+    let c = calendar_date_civil(seconds, tz_name);
+    let jan1 = crate::formatter::CivilDate {
+        year: c.year,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        weekday: 0,
+    };
+    let day_of_year = ((crate::formatter::seconds_from_civil(
+        &crate::formatter::CivilDate {
+            hour: 0,
+            minute: 0,
+            second: 0,
+            ..c
+        },
+    ) - crate::formatter::seconds_from_civil(&jan1))
+        / 86_400.0) as i64
+        + 1;
+    const WEEKDAYS: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let hour12 = match c.hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    let mut out = String::new();
+    let mut chars = format.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('Y') => {
+                out.push_str(&format!("{:04}", c.year))
+            }
+            Some('y') => out.push_str(&format!(
+                "{:02}",
+                c.year.rem_euclid(100)
+            )),
+            Some('m') => {
+                out.push_str(&format!("{:02}", c.month))
+            }
+            Some('d') => {
+                out.push_str(&format!("{:02}", c.day))
+            }
+            Some('e') => {
+                out.push_str(&format!("{:2}", c.day))
+            }
+            Some('H') => {
+                out.push_str(&format!("{:02}", c.hour))
+            }
+            Some('I') => {
+                out.push_str(&format!("{hour12:02}"))
+            }
+            Some('M') => {
+                out.push_str(&format!("{:02}", c.minute))
+            }
+            Some('S') => {
+                out.push_str(&format!("{:02}", c.second))
+            }
+            Some('p') => out.push_str(if c.hour < 12 {
+                "AM"
+            } else {
+                "PM"
+            }),
+            Some('j') => {
+                out.push_str(&format!("{day_of_year:03}"))
+            }
+            Some('w') => {
+                out.push_str(&format!("{}", c.weekday))
+            }
+            Some('a') => out.push_str(
+                &WEEKDAYS[c.weekday as usize][..3],
+            ),
+            Some('A') => {
+                out.push_str(WEEKDAYS[c.weekday as usize])
+            }
+            Some('b') | Some('h') => out.push_str(
+                &MONTHS[(c.month - 1) as usize][..3],
+            ),
+            Some('B') => {
+                out.push_str(MONTHS[(c.month - 1) as usize])
+            }
+            Some('z') => {
+                let sign = if offset < 0 { '-' } else { '+' };
+                let abs = offset.abs();
+                out.push_str(&format!(
+                    "{sign}{:02}{:02}",
+                    abs / 3600,
+                    (abs % 3600) / 60
+                ));
+            }
+            Some('Z') => match tz_name {
+                Some(name) => out.push_str(
+                    &zone_abbreviation(name, seconds),
+                ),
+                None => out.push_str("GMT"),
+            },
+            Some('%') => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// Parse NSCalendarDate text against
+/// a calendar format. Numeric tokens
+/// %Y %y %m %d %e %H %I %M %S %j and
+/// %z, %p, %% and literals are
+/// supported; unspecified fields
+/// default to 2001-01-01 00:00:00.
+/// Returns the wall time and the
+/// parsed zone offset when %z was
+/// present. None when the text does
+/// not match.
+pub fn calendar_date_parse(
+    text: &str,
+    format: &str,
+) -> Option<(crate::formatter::CivilDate, Option<i64>)> {
+    let mut year: i64 = 2001;
+    let mut month: u32 = 1;
+    let mut day: u32 = 1;
+    let mut hour: u32 = 0;
+    let mut minute: u32 = 0;
+    let mut second: u32 = 0;
+    let mut pm: Option<bool> = None;
+    let mut zone_offset: Option<i64> = None;
+    let bytes = text.as_bytes();
+    let mut pos = 0usize;
+    let mut chars = format.chars().peekable();
+    let number = |pos: &mut usize,
+                  max_digits: usize|
+     -> Option<i64> {
+        let start = *pos;
+        let mut value: i64 = 0;
+        while *pos < bytes.len()
+            && bytes[*pos].is_ascii_digit()
+            && *pos - start < max_digits
+        {
+            value =
+                value * 10 + (bytes[*pos] - b'0') as i64;
+            *pos += 1;
+        }
+        if *pos == start {
+            None
+        } else {
+            Some(value)
+        }
+    };
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            if ch.is_whitespace() {
+                while pos < bytes.len()
+                    && (bytes[pos] as char).is_whitespace()
+                {
+                    pos += 1;
+                }
+            } else {
+                if pos >= bytes.len()
+                    || bytes[pos] as char != ch
+                {
+                    return None;
+                }
+                pos += 1;
+            }
+            continue;
+        }
+        match chars.next()? {
+            'Y' => year = number(&mut pos, 4)?,
+            'y' => {
+                let value = number(&mut pos, 2)?;
+                year = if value >= 69 {
+                    1900 + value
+                } else {
+                    2000 + value
+                };
+            }
+            'm' => month = number(&mut pos, 2)? as u32,
+            'd' | 'e' => {
+                while pos < bytes.len() && bytes[pos] == b' '
+                {
+                    pos += 1;
+                }
+                day = number(&mut pos, 2)? as u32;
+            }
+            'H' => hour = number(&mut pos, 2)? as u32,
+            'I' => hour = number(&mut pos, 2)? as u32,
+            'M' => minute = number(&mut pos, 2)? as u32,
+            'S' => second = number(&mut pos, 2)? as u32,
+            'j' => {
+                let ordinal = number(&mut pos, 3)?;
+                if !(1..=366).contains(&ordinal) {
+                    return None;
+                }
+                let jan1 = crate::formatter::CivilDate {
+                    year,
+                    month: 1,
+                    day: 1,
+                    hour: 0,
+                    minute: 0,
+                    second: 0,
+                    weekday: 0,
+                };
+                let date =
+                    crate::formatter::civil_from_seconds(
+                        crate::formatter::seconds_from_civil(
+                            &jan1,
+                        ) + (ordinal - 1) as f64
+                            * 86_400.0,
+                    );
+                month = date.month;
+                day = date.day;
+            }
+            'p' => {
+                let rest = &text[pos..];
+                if rest.starts_with("AM")
+                    || rest.starts_with("am")
+                {
+                    pm = Some(false);
+                } else if rest.starts_with("PM")
+                    || rest.starts_with("pm")
+                {
+                    pm = Some(true);
+                } else {
+                    return None;
+                }
+                pos += 2;
+            }
+            'z' => {
+                if pos >= bytes.len()
+                    || (bytes[pos] != b'+'
+                        && bytes[pos] != b'-')
+                {
+                    return None;
+                }
+                let sign = if bytes[pos] == b'-' {
+                    -1
+                } else {
+                    1
+                };
+                pos += 1;
+                let hours = number(&mut pos, 2)?;
+                if pos < bytes.len() && bytes[pos] == b':' {
+                    pos += 1;
+                }
+                let minutes = number(&mut pos, 2)?;
+                zone_offset = Some(
+                    sign * (hours * 3600 + minutes * 60),
+                );
+            }
+            'Z' => {
+                // Zone abbreviation text is
+                // skipped; the offset comes
+                // from the default zone.
+                while pos < bytes.len()
+                    && (bytes[pos] as char)
+                        .is_ascii_alphabetic()
+                {
+                    pos += 1;
+                }
+            }
+            '%' => {
+                if pos >= bytes.len() || bytes[pos] != b'%'
+                {
+                    return None;
+                }
+                pos += 1;
+            }
+            _ => return None,
+        }
+    }
+    if let Some(is_pm) = pm {
+        hour = match (hour % 12, is_pm) {
+            (h, true) => h + 12,
+            (h, false) => h,
+        };
+    }
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    Some((
+        crate::formatter::CivilDate {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second: second.min(59),
+            weekday: 0,
+        },
+        zone_offset,
+    ))
 }
 
 fn ms(class: &str, list: &[(&str, &str)]) -> Vec<objc_runtime::ObjCMethod> {
@@ -4968,6 +5338,430 @@ fn service_classes() -> Vec<ObjCClass> {
             ("objectsByEvaluatingSpecifier", "@@:"),
             ("objectsByEvaluatingWithContainers:", "@@:@"),
             ("indicesOfObjectsByEvaluatingWithContainer:count:", "@@:@^Q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSAppleEventDescriptor", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAEDescNoCopy:", "@@:^v"),
+            ("initWithAeDescNoCopy:", "@@:^v"),
+            ("initWithApplicationURL:", "@@:@"),
+            ("initWithBoolean:", "@@:c"),
+            ("initWithBundleIdentifier:", "@@:@"),
+            ("initWithDate:", "@@:@"),
+            ("initWithDescriptorType:bytes:length:", "@@:I^vQ"),
+            ("initWithDescriptorType:data:", "@@:I@"),
+            ("initWithDouble:", "@@:d"),
+            ("initWithEnumCode:", "@@:I"),
+            ("initWithEventClass:eventID:targetDescriptor:returnID:transactionID:", "@@:II@qq"),
+            ("initWithFileURL:", "@@:@"),
+            ("initWithInt32:", "@@:i"),
+            ("initWithListDescriptor:", "@@:@"),
+            ("initWithProcessIdentifier:", "@@:i"),
+            ("initWithRecordDescriptor:", "@@:@"),
+            ("initWithString:", "@@:@"),
+            ("initWithTypeCode:", "@@:I"),
+            ("aeDesc", "^v@:"),
+            ("atIndex:", "@@:q"),
+            ("attributeDescriptorForKeyword:", "@@:I"),
+            ("booleanValue", "c@:"),
+            ("coerceToDescriptorType:", "@@:I"),
+            ("data", "@@:"),
+            ("dateValue", "@@:"),
+            ("descriptorType", "I@:"),
+            ("doubleValue", "d@:"),
+            ("enumCodeValue", "I@:"),
+            ("eventClass", "I@:"),
+            ("eventID", "I@:"),
+            ("fileURLValue", "@@:"),
+            ("forKeyword:", "@@:I"),
+            ("insert:at:", "v@:@q"),
+            ("int32Value", "i@:"),
+            ("isRecordDescriptor", "c@:"),
+            ("keywordForDescriptorAt:", "I@:q"),
+            ("numberOfItems", "q@:"),
+            ("paramDescriptorForKeyword:", "@@:I"),
+            ("removeAt:", "v@:q"),
+            ("removeParamDescriptorWithKeyword:", "v@:I"),
+            ("removeWithKeyword:", "v@:I"),
+            ("returnID", "q@:"),
+            ("sendEventOptions:timeout:", "@@:Qd"),
+            ("setAttribute:forKeyword:", "v@:@I"),
+            ("setDescriptor:forKeyword:", "v@:@I"),
+            ("setParam:forKeyword:", "v@:@I"),
+            ("stringValue", "@@:"),
+            ("transactionID", "q@:"),
+            ("typeCodeValue", "I@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("null", "@@:"),
+            ("list", "@@:"),
+            ("record", "@@:"),
+            ("currentProcess", "@@:"),
+            ("descriptorWithDescriptorType:bytes:length:", "@@:I^vQ"),
+            ("descriptorWithDescriptorType:data:", "@@:I@"),
+            ("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:", "@@:II@qq"),
+        ]),
+        cls("NSAppleEventManager", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("currentAppleEvent", "@@:"),
+            ("currentReplyAppleEvent", "@@:"),
+            ("setEventHandler:andSelector:forEventClass:andEventID:", "v@:@:II"),
+            ("removeEventHandlerForEventClass:andEventID:", "v@:II"),
+            ("dispatchRawAppleEvent:withRawReply:handlerRefCon:", "c@:^^v^vq"),
+            ("suspendCurrentAppleEvent", "q@:"),
+            ("resumeWithSuspensionID:", "v@:q"),
+            ("appleEventForSuspensionID:", "@@:q"),
+            ("replyAppleEventForSuspensionID:", "@@:q"),
+            ("setCurrentAppleEventAndReplyEventWithSuspensionID:", "v@:q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("shared", "@@:"),
+            ("sharedAppleEventManager", "@@:"),
+        ]),
+        cls("NSAppleScript", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSource:", "@@:@"),
+            ("initWithContentsOfURL:error:", "@@:@^@"),
+            ("initWithContentsOf:error:", "@@:@^@"),
+            ("source", "@@:"),
+            ("richTextSource", "@@:"),
+            ("isCompiled", "c@:"),
+            ("compileAndReturnError:", "c@:^^@"),
+            ("executeAndReturnError:", "@@:^^@"),
+            ("executeAppleEvent:error:", "@@:@^^@"),
+            ("errorAppName", "@@:"),
+            ("errorBriefMessage", "@@:"),
+            ("errorMessage", "@@:"),
+            ("errorNumber", "q@:"),
+            ("errorRange", "{NSRange=QQ}@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSCalendarDate", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithString:", "@@:@"),
+            ("initWithString:calendarFormat:", "@@:@@"),
+            ("initWithString:calendarFormat:locale:", "@@:@@@"),
+            ("initWithYear:month:day:hour:minute:second:timeZone:", "@@:qqqqqq@"),
+            ("initWithTimeIntervalSinceReferenceDate:", "@@:d"),
+            ("initWithTimeIntervalSince1970:", "@@:d"),
+            ("initWithTimeIntervalSinceNow:", "@@:d"),
+            ("initWithTimeInterval:sinceDate:", "@@:d@"),
+            ("calendarDate", "@@:"),
+            ("date", "@@:"),
+            ("dateWithString:calendarFormat:", "@@:@@"),
+            ("dateWithString:calendarFormat:locale:", "@@:@@@"),
+            ("dateWithYear:month:day:hour:minute:second:timeZone:", "@@:qqqqqq@"),
+            ("dateWithTimeIntervalSinceReferenceDate:", "@@:d"),
+            ("dateWithTimeIntervalSince1970:", "@@:d"),
+            ("dateWithTimeIntervalSinceNow:", "@@:d"),
+            ("dateWithTimeInterval:sinceDate:", "@@:d@"),
+            ("distantPast", "@@:"),
+            ("distantFuture", "@@:"),
+            ("timeIntervalSinceReferenceDate", "d@:"),
+            ("timeIntervalSince1970", "d@:"),
+            ("timeIntervalSinceNow", "d@:"),
+            ("timeIntervalSinceDate:", "d@:@"),
+            ("dateByAddingTimeInterval:", "@@:d"),
+            ("earlierDate:", "@@:@"),
+            ("laterDate:", "@@:@"),
+            ("compare:", "q@:@"),
+            ("isEqualToDate:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("descriptionWithLocale:", "@@:@"),
+            ("descriptionWithCalendarFormat:", "@@:@"),
+            ("descriptionWithCalendarFormat:locale:", "@@:@@"),
+            ("calendarFormat", "@@:"),
+            ("setCalendarFormat:", "v@:@"),
+            ("timeZone", "@@:"),
+            ("setTimeZone:", "v@:@"),
+            ("yearOfCommonEra", "q@:"),
+            ("monthOfYear", "q@:"),
+            ("dayOfMonth", "q@:"),
+            ("dayOfWeek", "q@:"),
+            ("dayOfYear", "q@:"),
+            ("dayOfCommonEra", "q@:"),
+            ("hourOfDay", "q@:"),
+            ("minuteOfHour", "q@:"),
+            ("secondOfMinute", "q@:"),
+            ("dateByAddingYears:months:days:hours:minutes:seconds:", "@@:qqqqqq"),
+            ("years:months:days:hours:minutes:seconds:sinceDate:", "v@:^^^^^^@"),
+            ("refCount", "Q@:"),
+        ]),
+        cls("NSExtensionContext", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInputItems:", "@@:@"),
+            ("inputItems", "@@:"),
+            ("completeRequestReturningItems:completionHandler:", "v@:@@?"),
+            ("cancelRequestWithError:", "v@:@"),
+            ("openURL:completionHandler:", "v@:@@?"),
+            ("open:completionHandler:", "v@:@@?"),
+            ("completeRequestWithBroadcast:setupInfo:", "v@:@@"),
+            ("completeRequestWithBroadcast:broadcastConfiguration:setupInfo:", "v@:@@@"),
+            ("completeRequestWithBroadcastURL:setupInfo:", "v@:@@"),
+            ("completeRequestWithBroadcastURL:broadcastConfiguration:setupInfo:", "v@:@@@"),
+            ("loadBroadcastingApplicationInfoCompletion:", "v@:@?"),
+            ("loadBroadcastingApplicationInfoWithCompletion:", "v@:@?"),
+            ("intent", "@@:"),
+            ("interfaceParametersDescription", "@@:"),
+            ("hostedViewMinimumAllowedSize", "{CGSize=dd}@:"),
+            ("hostedViewMaximumAllowedSize", "{CGSize=dd}@:"),
+            ("widgetActiveDisplayMode", "q@:"),
+            ("widgetLargestAvailableDisplayMode", "q@:"),
+            ("setWidgetLargestAvailableDisplayMode:", "v@:q"),
+            ("widgetMaximumSizeForDisplayMode:", "{CGSize=dd}@:q"),
+            ("widgetMaximumSizeFor:", "{CGSize=dd}@:q"),
+            ("notificationActions", "@@:"),
+            ("setNotificationActions:", "v@:@"),
+            ("performNotificationDefaultAction", "v@:"),
+            ("dismissNotificationContentExtension", "v@:"),
+            ("mediaPlayingStarted", "v@:"),
+            ("mediaPlayingPaused", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSGarbageCollector", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("defaultCollector", "@@:"),
+            ("isEnabled", "c@:"),
+            ("enable", "v@:"),
+            ("disable", "v@:"),
+            ("isCollecting", "c@:"),
+            ("collectIfNeeded", "v@:"),
+            ("collectExhaustively", "v@:"),
+            ("disableCollectorForPointer:", "v@:^^v"),
+            ("enableCollectorForPointer:", "v@:^^v"),
+            ("zone", "^^v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMorphology", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("userMorphology", "@@:"),
+            ("grammaticalGender", "q@:"),
+            ("setGrammaticalGender:", "v@:q"),
+            ("number", "q@:"),
+            ("setNumber:", "v@:q"),
+            ("partOfSpeech", "q@:"),
+            ("setPartOfSpeech:", "v@:q"),
+            ("definiteness", "q@:"),
+            ("determination", "q@:"),
+            ("grammaticalCase", "q@:"),
+            ("grammaticalPerson", "q@:"),
+            ("pronounType", "q@:"),
+            ("isUnspecified", "c@:"),
+            ("unspecified", "c@:"),
+            ("customPronounForLanguage:", "@@:@"),
+            ("setCustomPronoun:forLanguage:error:", "c@:@@^@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMorphologyCustomPronoun", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isSupportedForLanguage:", "c@:@"),
+            ("requiredKeysForLanguage:", "@@:@"),
+            ("subjectForm", "@@:"),
+            ("setSubjectForm:", "v@:@"),
+            ("objectForm", "@@:"),
+            ("setObjectForm:", "v@:@"),
+            ("possessiveForm", "@@:"),
+            ("setPossessiveForm:", "v@:@"),
+            ("possessiveAdjectiveForm", "@@:"),
+            ("setPossessiveAdjectiveForm:", "v@:@"),
+            ("reflexiveForm", "@@:"),
+            ("setReflexiveForm:", "v@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSMorphologyPronoun", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPronoun:morphology:dependentMorphology:", "@@:@@@"),
+            ("pronoun", "@@:"),
+            ("morphology", "@@:"),
+            ("dependentMorphology", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPresentationIntent", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("paragraphIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("headerIntentWithIdentity:level:nestedInsideIntent:", "@@:qq@"),
+            ("orderedListIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("unorderedListIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("listItemIntentWithIdentity:ordinal:nestedInsideIntent:", "@@:qq@"),
+            ("codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:", "@@:q@@"),
+            ("blockQuoteIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:", "@@:qq@@"),
+            ("tableHeaderRowIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("tableRowIntentWithIdentity:row:nestedInsideIntent:", "@@:qq@"),
+            ("tableCellIntentWithIdentity:column:nestedInsideIntent:", "@@:qq@"),
+            ("thematicBreakIntentWithIdentity:nestedInsideIntent:", "@@:q@"),
+            ("identity", "q@:"),
+            ("intentKind", "q@:"),
+            ("parentIntent", "@@:"),
+            ("indentationLevel", "q@:"),
+            ("headerLevel", "q@:"),
+            ("ordinal", "q@:"),
+            ("languageHint", "@@:"),
+            ("columnCount", "q@:"),
+            ("columnAlignments", "@@:"),
+            ("row", "q@:"),
+            ("column", "q@:"),
+            ("isEquivalentToPresentationIntent:", "c@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSProxy", &[
+            ("alloc", "@@:"),
+            ("allocWithZone:", "@@:^^v"),
+            ("new", "@@:"),
+            ("init", "@@:"),
+            ("dealloc", "v@:"),
+            ("finalize", "v@:"),
+            ("forwardInvocation:", "v@:@"),
+            ("methodSignatureForSelector:", "@@::"),
+            ("respondsToSelector:", "c@::"),
+            ("allowsWeakReference", "c@:"),
+            ("retainWeakReference", "c@:"),
+            ("isProxy", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("debugDescription", "@@:"),
+        ]),
+        cls("NSURLHandle", &[
+            ("init", "@@:"),
+            ("initWithURL:cached:", "@@:@c"),
+            ("canInitWithURL:", "c@:@"),
+            ("cachedHandleForURL:", "@@:@"),
+            ("registerURLHandleClass:", "v@:#"),
+            ("status", "q@:"),
+            ("failureReason", "@@:"),
+            ("resourceData", "@@:"),
+            ("availableResourceData", "@@:"),
+            ("expectedResourceDataSize", "q@:"),
+            ("loadInForeground", "c@:"),
+            ("loadInBackground", "v@:"),
+            ("beginLoadInBackground", "v@:"),
+            ("cancelLoadInBackground", "v@:"),
+            ("endLoadInBackground", "v@:"),
+            ("flushCachedData", "v@:"),
+            ("didLoadBytes:loadComplete:", "v@:@c"),
+            ("backgroundLoadDidFailWithReason:", "v@:@"),
+            ("addClient:", "v@:@"),
+            ("removeClient:", "v@:@"),
+            ("propertyForKey:", "@@:@"),
+            ("propertyForKeyIfAvailable:", "@@:@"),
+            ("writeProperty:forKey:", "c@:@@"),
+            ("writeData:", "c@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotification", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("identifier", "@@:"),
+            ("setIdentifier:", "v@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("subtitle", "@@:"),
+            ("setSubtitle:", "v@:@"),
+            ("informativeText", "@@:"),
+            ("setInformativeText:", "v@:@"),
+            ("contentImage", "@@:"),
+            ("setContentImage:", "v@:@"),
+            ("soundName", "@@:"),
+            ("setSoundName:", "v@:@"),
+            ("deliveryDate", "@@:"),
+            ("setDeliveryDate:", "v@:@"),
+            ("deliveryRepeatInterval", "@@:"),
+            ("setDeliveryRepeatInterval:", "v@:@"),
+            ("deliveryTimeZone", "@@:"),
+            ("setDeliveryTimeZone:", "v@:@"),
+            ("actualDeliveryDate", "@@:"),
+            ("isPresented", "c@:"),
+            ("isRemote", "c@:"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("actionButtonTitle", "@@:"),
+            ("setActionButtonTitle:", "v@:@"),
+            ("otherButtonTitle", "@@:"),
+            ("setOtherButtonTitle:", "v@:@"),
+            ("hasActionButton", "c@:"),
+            ("setHasActionButton:", "v@:c"),
+            ("hasReplyButton", "c@:"),
+            ("setHasReplyButton:", "v@:c"),
+            ("responsePlaceholder", "@@:"),
+            ("setResponsePlaceholder:", "v@:@"),
+            ("response", "@@:"),
+            ("activationType", "q@:"),
+            ("additionalActions", "@@:"),
+            ("setAdditionalActions:", "v@:@"),
+            ("additionalActivationAction", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotificationAction", &[
+            ("init", "@@:"),
+            ("initWithIdentifier:title:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("identifier", "@@:"),
+            ("title", "@@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserNotificationCenter", &[
+            ("defaultUserNotificationCenter", "@@:"),
+            ("default", "@@:"),
+            ("init", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("deliverNotification:", "v@:@"),
+            ("deliver:", "v@:@"),
+            ("scheduleNotification:", "v@:@"),
+            ("scheduledNotifications", "@@:"),
+            ("deliveredNotifications", "@@:"),
+            ("removeScheduledNotification:", "v@:@"),
+            ("removeDeliveredNotification:", "v@:@"),
+            ("removeAllDeliveredNotifications", "v@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -19237,6 +20031,9 @@ impl FoundationRuntime {
     pub fn date_value(&self, id: ObjectId) -> Result<f64, FoundationError> {
         match self.objects.get(&id) {
             Some(FoundationObject::Date(seconds)) => Ok(*seconds),
+            Some(FoundationObject::CalendarDate {
+                seconds, ..
+            }) => Ok(*seconds),
             Some(_) => Err(FoundationError::TypeMismatch {
                 expected: "NSDate",
                 value: format!("object {id:?}"),
@@ -24075,6 +24872,58 @@ impl FoundationRuntime {
                     end_subelement_index: 0,
                 }
             }
+            "NSAppleEventDescriptor" => {
+                FoundationObject::AppleEventDescriptor {
+                    descriptor_type: 0x6e75_6c6c,
+                    data: Vec::new(),
+                    items: Vec::new(),
+                    attributes: Vec::new(),
+                    event_class: 0,
+                    event_id: 0,
+                    return_id: 0,
+                    transaction_id: 0,
+                    target: None,
+                    target_addr: 0,
+                }
+            }
+            "NSAppleEventManager" => {
+                Self::apple_event_manager_state()
+            }
+            "NSAppleScript" => {
+                Self::apple_script_state(None, 0, None)
+            }
+            "NSCalendarDate" => {
+                self.calendar_date_state(0.0)
+            }
+            "NSExtensionContext" => {
+                Self::extension_context_state()
+            }
+            "NSGarbageCollector" => {
+                Self::garbage_collector_state()
+            }
+            "NSMorphology" => {
+                Self::morphology_state()
+            }
+            "NSMorphologyCustomPronoun" => {
+                Self::morphology_custom_pronoun_state()
+            }
+            "NSMorphologyPronoun" => {
+                Self::morphology_pronoun_state()
+            }
+            "NSPresentationIntent" => {
+                Self::presentation_intent_state()
+            }
+            "NSProxy" => Self::proxy_state(),
+            "NSURLHandle" => Self::url_handle_state(),
+            "NSUserNotification" => {
+                Self::user_notification_state()
+            }
+            "NSUserNotificationAction" => {
+                Self::user_notification_action_state()
+            }
+            "NSUserNotificationCenter" => {
+                Self::user_notification_center_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24488,6 +25337,64 @@ impl FoundationRuntime {
             }
             "NSPositionalSpecifier" => {
                 self.positional_specifier_send(
+                    selector, receiver, args)
+            }
+            "NSAppleEventDescriptor" => {
+                self.apple_event_descriptor_send(
+                    selector, receiver, args)
+            }
+            "NSAppleEventManager" => {
+                self.apple_event_manager_send(
+                    selector, receiver, args)
+            }
+            "NSAppleScript" => {
+                self.apple_script_send(
+                    selector, receiver, args)
+            }
+            "NSCalendarDate" => {
+                self.calendar_date_send(
+                    selector, receiver, args)
+            }
+            "NSExtensionContext" => {
+                self.extension_context_send(
+                    selector, receiver, args)
+            }
+            "NSGarbageCollector" => {
+                self.garbage_collector_send(
+                    selector, receiver, args)
+            }
+            "NSMorphology" => {
+                self.morphology_send(
+                    selector, receiver, args)
+            }
+            "NSMorphologyCustomPronoun" => {
+                self.morphology_custom_pronoun_send(
+                    selector, receiver, args)
+            }
+            "NSMorphologyPronoun" => {
+                self.morphology_pronoun_send(
+                    selector, receiver, args)
+            }
+            "NSPresentationIntent" => {
+                self.presentation_intent_send(
+                    selector, receiver, args)
+            }
+            "NSProxy" => {
+                self.proxy_send(selector, receiver, args)
+            }
+            "NSURLHandle" => {
+                self.url_handle_send(selector, receiver, args)
+            }
+            "NSUserNotification" => {
+                self.user_notification_send(
+                    selector, receiver, args)
+            }
+            "NSUserNotificationAction" => {
+                self.user_notification_action_send(
+                    selector, receiver, args)
+            }
+            "NSUserNotificationCenter" => {
+                self.user_notification_center_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -24986,6 +25893,21 @@ impl FoundationRuntime {
                             protocol: Some(protocol),
                         },
                     )))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSAppleEventDescriptor" => {
+                self.apple_event_descriptor_class(
+                    selector, args)
+            }
+            "NSAppleEventManager" => match selector {
+                "shared" | "sharedAppleEventManager" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "appleEventManager",
+                            Self::apple_event_manager_state(),
+                        ),
+                    ))
                 }
                 _ => Err(no_method(class, selector)),
             },
@@ -25536,6 +26458,55 @@ impl FoundationRuntime {
             },
             "NSCalendar" => self.calendar_class(selector, args),
             "NSTimeZone" => self.time_zone_class(selector, args),
+            "NSCalendarDate" => {
+                self.calendar_date_class(selector, args)
+            }
+            "NSMorphology" => match selector {
+                // No user profile here:
+                // a fresh unspecified
+                // instance every call.
+                "userMorphology" => Ok(FoundationValue::Object(
+                    self.alloc(Self::morphology_state()),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSMorphologyCustomPronoun" => {
+                self.morphology_custom_pronoun_class(selector, args)
+            }
+            "NSPresentationIntent" => {
+                self.presentation_intent_class(selector, args)
+            }
+            "NSProxy" => match selector {
+                "alloc" | "allocWithZone:" | "new" => Ok(
+                    FoundationValue::Object(
+                        self.alloc(Self::proxy_state()),
+                    ),
+                ),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSURLHandle" => {
+                self.url_handle_class(selector, args)
+            }
+            "NSUserNotificationCenter" => match selector {
+                "defaultUserNotificationCenter" | "default" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "userNotificationCenter",
+                            Self::user_notification_center_state(),
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSGarbageCollector" => match selector {
+                "defaultCollector" => Ok(FoundationValue::Object(
+                    self.get_or_make_singleton(
+                        "garbageCollector",
+                        Self::garbage_collector_state(),
+                    ),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
             "NSLocale" => self.locale_class(selector, args),
             "NSDateInterval" => match selector {
                 _ => Err(no_method(class, selector)),
@@ -55996,6 +56967,6754 @@ impl FoundationRuntime {
             )),
             _ => Err(no_method(
                 class_name, selector)),
+        }
+    }
+
+    fn apple_event_descriptor_state(
+        descriptor_type: u32,
+        data: Vec<u8>,
+    ) -> FoundationObject {
+        FoundationObject::AppleEventDescriptor {
+            descriptor_type,
+            data,
+            items: Vec::new(),
+            attributes: Vec::new(),
+            event_class: 0,
+            event_id: 0,
+            return_id: 0,
+            transaction_id: 0,
+            target: None,
+            target_addr: 0,
+        }
+    }
+
+    fn apple_event_descriptor_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 158 class side.
+        // Factories hold the same real
+        // values the inits hold; no
+        // AEDesc is built and no Apple
+        // Event is sent.
+        let state = match selector {
+            "null" => Self::apple_event_descriptor_state(
+                0x6e75_6c6c, Vec::new()),
+            "list" => Self::apple_event_descriptor_state(
+                0x6c69_7374, Vec::new()),
+            "record" => Self::apple_event_descriptor_state(
+                0x7265_636f, Vec::new()),
+            "currentProcess" => {
+                let pid = std::process::id();
+                let mut data = 0u32.to_be_bytes().to_vec();
+                data.extend(pid.to_be_bytes());
+                Self::apple_event_descriptor_state(
+                    0x7073_6e20, data)
+            }
+            "descriptorWithDescriptorType:bytes:length:"
+            | "descriptorWithDescriptorType:data:" => {
+                let (ty, data) = self
+                    .apple_event_descriptor_typed_data(
+                        selector, args)?;
+                Self::apple_event_descriptor_state(ty, data)
+            }
+            "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:" => {
+                return self.apple_event_descriptor_event(
+                    args, None);
+            }
+            _ => {
+                return Err(no_method(
+                    "NSAppleEventDescriptor", selector))
+            }
+        };
+        Ok(FoundationValue::Object(self.alloc(state)))
+    }
+
+    fn apple_event_descriptor_typed_data(
+        &self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> Result<(u32, Vec<u8>), FoundationError> {
+        let ty = match args.first() {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                *n as u32
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSAppleEventDescriptor descriptor type must be a nonzero FourCC",
+                ))
+            }
+        };
+        let data = if selector.ends_with("bytes:length:") {
+            let len = match args.get(2) {
+                Some(FoundationValue::Int(n)) if *n >= 0 => {
+                    *n as usize
+                }
+                _ => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor length must be a non-negative integer",
+                    ))
+                }
+            };
+            match args.get(1) {
+                Some(FoundationValue::Bytes(b)) => {
+                    if b.len() < len {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor bytes shorter than length",
+                        ));
+                    }
+                    b[..len].to_vec()
+                }
+                _ if len == 0 => Vec::new(),
+                _ => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor bytes must be readable guest memory",
+                    ))
+                }
+            }
+        } else {
+            match a_opt_obj(args, 1)
+                .and_then(|id| self.nsdata_bytes(id))
+            {
+                Some(b) => b,
+                None => {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor data must be an NSData",
+                    ))
+                }
+            }
+        };
+        Ok((ty, data))
+    }
+
+    fn apple_event_descriptor_event(
+        &mut self,
+        args: &[FoundationValue],
+        receiver: Option<ObjectId>,
+    ) -> FResult {
+        let code = |i: usize, what: &str| {
+            match args.get(i) {
+                Some(FoundationValue::Int(n)) if *n != 0 => {
+                    Ok(*n as u32)
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let event_class = code(0,
+            "NSAppleEventDescriptor event class must be a nonzero FourCC")?;
+        let event_id = code(1,
+            "NSAppleEventDescriptor event ID must be a nonzero FourCC")?;
+        let (target, target_addr) = match args.get(2) {
+            Some(FoundationValue::Null) | None => (None, 0),
+            Some(FoundationValue::Object(id)) if id.0 == 0 => {
+                (None, 0)
+            }
+            Some(FoundationValue::Object(id)) => {
+                if !matches!(
+                    self.objects.get(id),
+                    Some(
+                        FoundationObject::AppleEventDescriptor { .. }
+                    )
+                ) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor target must be an NSAppleEventDescriptor",
+                    ));
+                }
+                (Some(*id), 0)
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                (None, *a)
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSAppleEventDescriptor target must be an NSAppleEventDescriptor",
+                ))
+            }
+        };
+        let int_arg = |i: usize, what: &str| match args.get(i) {
+            Some(FoundationValue::Int(n)) => Ok(*n),
+            _ => Err(provider_invalid(what)),
+        };
+        let return_id = int_arg(3,
+            "NSAppleEventDescriptor return ID must be an integer")?;
+        let transaction_id = int_arg(4,
+            "NSAppleEventDescriptor transaction ID must be an integer")?;
+        let state = FoundationObject::AppleEventDescriptor {
+            descriptor_type: 0x6165_7674,
+            data: Vec::new(),
+            items: Vec::new(),
+            attributes: Vec::new(),
+            event_class,
+            event_id,
+            return_id,
+            transaction_id,
+            target,
+            target_addr,
+        };
+        Ok(FoundationValue::Object(match receiver {
+            Some(id) => {
+                if let Some(slot) = self.objects.get_mut(&id) {
+                    *slot = state;
+                }
+                id
+            }
+            None => self.alloc(state),
+        }))
+    }
+
+    fn apple_event_descriptor_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 158.
+        // NSAppleEventDescriptor holds a
+        // real descriptor type (FourCC),
+        // real data bytes, real
+        // list/record/event items and
+        // event attributes, and real
+        // event class/id, return and
+        // transaction IDs and target, all
+        // in-process. A guest descriptor
+        // is held opaque by address,
+        // never claimed as a host object.
+        // String data is UTF-16BE
+        // (typeUnicodeText), numbers and
+        // codes are big-endian, dates are
+        // seconds since 1904
+        // (typeLongDateTime). Plain init
+        // is the null descriptor. Item
+        // indexes are 1-based as on
+        // Apple; insert at 0 appends.
+        // aeDesc answers NULL and
+        // sendEventOptions:timeout:
+        // answers nil: no AEDesc is
+        // built, no Apple Event is sent
+        // to any process, and container
+        // data is empty rather than a
+        // faked serialization. Nil or
+        // wrong-type string, date, URL,
+        // data, bundle identifier, coder,
+        // descriptor or target, a zero
+        // type/event code or keyword, a
+        // non-positive process
+        // identifier, a negative length,
+        // a container mutation on a
+        // non-container, or an
+        // out-of-range remove/insert
+        // index raise
+        // NSInvalidArgumentException with
+        // old values staying. Re-init
+        // clears held values. Other
+        // objects' selectors do not leak
+        // onto it. Identity equality and
+        // hash, no copy.
+        type Item = (u32, Option<ObjectId>, u64);
+        let (ty, data, mut items, mut attributes,
+            event_class, event_id, return_id,
+            transaction_id, target, target_addr) =
+            match self.objects.get(&receiver) {
+                Some(
+                    FoundationObject::AppleEventDescriptor {
+                        descriptor_type,
+                        data,
+                        items,
+                        attributes,
+                        event_class,
+                        event_id,
+                        return_id,
+                        transaction_id,
+                        target,
+                        target_addr,
+                    },
+                ) => (
+                    *descriptor_type,
+                    data.clone(),
+                    items.clone(),
+                    attributes.clone(),
+                    *event_class,
+                    *event_id,
+                    *return_id,
+                    *transaction_id,
+                    *target,
+                    *target_addr,
+                ),
+                _ => {
+                    return Err(missing(
+                        "NSAppleEventDescriptor",
+                    ))
+                }
+            };
+        const NULL: u32 = 0x6e75_6c6c;
+        const LIST: u32 = 0x6c69_7374;
+        const RECO: u32 = 0x7265_636f;
+        const AEVT: u32 = 0x6165_7674;
+        let is_container =
+            matches!(ty, LIST | RECO | AEVT);
+        let held = |item: &Item| match item {
+            (_, Some(id), _) => FoundationValue::Object(*id),
+            (_, None, addr) if *addr != 0 => {
+                FoundationValue::GuestAddr(*addr)
+            }
+            _ => FoundationValue::Null,
+        };
+        let be_u32 = |b: &[u8]| -> Option<u32> {
+            b.get(..4).map(|s| {
+                u32::from_be_bytes(s.try_into().unwrap())
+            })
+        };
+        let be_i32 = |b: &[u8]| -> Option<i32> {
+            be_u32(b).map(|v| v as i32)
+        };
+        let text_value = |ty: u32, data: &[u8]| -> Option<String> {
+            match ty {
+                0x7574_7874 => {
+                    let units: Vec<u16> = data
+                        .chunks_exact(2)
+                        .map(|c| {
+                            u16::from_be_bytes(
+                                c.try_into().unwrap())
+                        })
+                        .collect();
+                    String::from_utf16(&units).ok()
+                }
+                0x6675_726c | 0x6275_6e64 | 0x6170_706c => {
+                    String::from_utf8(data.to_vec()).ok()
+                }
+                _ => None,
+            }
+        };
+        let mut store = |this: &mut Self,
+                         ty: u32,
+                         data: Vec<u8>,
+                         items: Vec<Item>,
+                         attributes: Vec<Item>| {
+            if let Some(slot) =
+                this.objects.get_mut(&receiver)
+            {
+                *slot =
+                    FoundationObject::AppleEventDescriptor {
+                        descriptor_type: ty,
+                        data,
+                        items,
+                        attributes,
+                        event_class: 0,
+                        event_id: 0,
+                        return_id: 0,
+                        transaction_id: 0,
+                        target: None,
+                        target_addr: 0,
+                    };
+            }
+        };
+        // Descriptor argument: host validated,
+        // guest opaque, nil only where allowed.
+        let descriptor_arg = |this: &Self,
+                              i: usize,
+                              allow_nil: bool|
+         -> Result<Option<Item>, FoundationError> {
+            match args.get(i) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    if matches!(
+                        this.objects.get(id),
+                        Some(
+                            FoundationObject::AppleEventDescriptor { .. }
+                        )
+                    ) {
+                        Ok(Some((0, Some(*id), 0)))
+                    } else {
+                        Err(provider_invalid(
+                            "NSAppleEventDescriptor argument must be an NSAppleEventDescriptor",
+                        ))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(Some((0, None, *a)))
+                }
+                _ if allow_nil => Ok(None),
+                _ => Err(provider_invalid(
+                    "NSAppleEventDescriptor argument must be an NSAppleEventDescriptor",
+                )),
+            }
+        };
+        let keyword_arg = |i: usize| match args.get(i) {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                Ok(*n as u32)
+            }
+            _ => Err(provider_invalid(
+                "NSAppleEventDescriptor keyword must be a nonzero FourCC",
+            )),
+        };
+        let int_arg = |i: usize, what: &str| {
+            match args.get(i) {
+                Some(FoundationValue::Int(n)) => Ok(*n),
+                Some(FoundationValue::Bool(b)) => {
+                    Ok(*b as i64)
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        match selector {
+            "init" => {
+                store(self, NULL, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor coder must be an object",
+                        ))
+                    }
+                }
+                store(self, NULL, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithAEDescNoCopy:"
+            | "initWithAeDescNoCopy:" => {
+                // The guest AEDesc is not read;
+                // the descriptor holds no type
+                // or data rather than faking
+                // either. NULL raises.
+                if a_addr(args, 0) == 0 {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor AEDesc must not be NULL",
+                    ));
+                }
+                store(self, 0, Vec::new(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithBoolean:" => {
+                let v = match args.first() {
+                    Some(FoundationValue::Bool(b)) => *b,
+                    Some(FoundationValue::Int(n)) => *n != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor boolean must be a BOOL",
+                        ))
+                    }
+                };
+                store(self, 0x626f_6f6c,
+                    vec![v as u8], Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInt32:" => {
+                let v = int_arg(0,
+                    "NSAppleEventDescriptor int32 must be an integer")?;
+                store(self, 0x6c6f_6e67,
+                    (v as i32).to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDouble:" => {
+                let v = match args.first() {
+                    Some(FoundationValue::Double(d)) => *d,
+                    Some(FoundationValue::Int(n)) => {
+                        *n as f64
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor double must be a number",
+                        ))
+                    }
+                };
+                store(self, 0x646f_7562,
+                    v.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithEnumCode:" | "initWithTypeCode:" => {
+                let code = keyword_arg(0)?;
+                let ty = if selector.contains("Enum") {
+                    0x656e_756d
+                } else {
+                    0x7479_7065
+                };
+                store(self, ty,
+                    code.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithString:" | "initWithBundleIdentifier:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor string must be an NSString",
+                    )
+                })?;
+                let text = self.string_of(id, selector)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor string must be an NSString",
+                    ))?;
+                if selector.contains("Bundle")
+                    && text.is_empty()
+                {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor bundle identifier must not be empty",
+                    ));
+                }
+                if selector.contains("Bundle") {
+                    store(self, 0x6275_6e64,
+                        text.into_bytes(),
+                        Vec::new(), Vec::new());
+                } else {
+                    let data: Vec<u8> = text
+                        .encode_utf16()
+                        .flat_map(|u| u.to_be_bytes())
+                        .collect();
+                    store(self, 0x7574_7874, data,
+                        Vec::new(), Vec::new());
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDate:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor date must be an NSDate",
+                    )
+                })?;
+                let unix = self.nsdate_interval(id)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor date must be an NSDate",
+                    ))?;
+                let secs = (unix + 2_082_844_800.0) as i64;
+                store(self, 0x6c64_7420,
+                    secs.to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithFileURL:" | "initWithApplicationURL:" => {
+                let id = a_opt_obj(args, 0).ok_or_else(|| {
+                    provider_invalid(
+                        "NSAppleEventDescriptor URL must be an NSURL",
+                    )
+                })?;
+                let text = self.nsurl_absolute_string(id)
+                    .map_err(|_| provider_invalid(
+                        "NSAppleEventDescriptor URL must be an NSURL",
+                    ))?;
+                if text.is_empty() {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor URL must not be empty",
+                    ));
+                }
+                let ty = if selector.contains("File") {
+                    0x6675_726c
+                } else {
+                    0x6170_706c
+                };
+                store(self, ty, text.into_bytes(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithProcessIdentifier:" => {
+                let pid = int_arg(0,
+                    "NSAppleEventDescriptor process identifier must be an integer")?;
+                if pid <= 0 {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor process identifier must be positive",
+                    ));
+                }
+                store(self, 0x6b70_6964,
+                    (pid as i32).to_be_bytes().to_vec(),
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithDescriptorType:bytes:length:"
+            | "initWithDescriptorType:data:" => {
+                let (ty, data) = self
+                    .apple_event_descriptor_typed_data(
+                        selector, args)?;
+                store(self, ty, data,
+                    Vec::new(), Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithListDescriptor:"
+            | "initWithRecordDescriptor:" => {
+                // A host descriptor argument
+                // contributes its items; any
+                // other argument starts empty.
+                let mut held_items = Vec::new();
+                if let Some(id) = a_opt_obj(args, 0) {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            items: src, ..
+                        },
+                    ) = self.objects.get(&id)
+                    {
+                        held_items = src.clone();
+                    }
+                }
+                let ty = if selector.contains("List") {
+                    LIST
+                } else {
+                    RECO
+                };
+                store(self, ty, Vec::new(),
+                    held_items, Vec::new());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithEventClass:eventID:targetDescriptor:returnID:transactionID:" => {
+                self.apple_event_descriptor_event(
+                    args, Some(receiver))
+            }
+            "descriptorType" => {
+                Ok(FoundationValue::Int(ty as i64))
+            }
+            "data" => Ok(FoundationValue::Object(
+                self.nsdata(&data))),
+            "aeDesc" => Ok(FoundationValue::Int(0)),
+            "booleanValue" => Ok(FoundationValue::Bool(
+                match ty {
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0) != 0
+                    }
+                    0x6c6f_6e67 | 0x656e_756d
+                    | 0x7479_7065 => {
+                        be_u32(&data).unwrap_or(0) != 0
+                    }
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap()) != 0.0
+                        })
+                        .unwrap_or(false),
+                    _ => false,
+                },
+            )),
+            "int32Value" => Ok(FoundationValue::Int(
+                match ty {
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0)
+                            as i64
+                    }
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                                as i64
+                        })
+                        .unwrap_or(0),
+                    _ => be_i32(&data).unwrap_or(0) as i64,
+                },
+            )),
+            "doubleValue" => Ok(FoundationValue::Double(
+                match ty {
+                    0x646f_7562 => data
+                        .get(..8)
+                        .map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                        })
+                        .unwrap_or(0.0),
+                    0x626f_6f6c => {
+                        data.first().copied().unwrap_or(0)
+                            as f64
+                    }
+                    _ => be_i32(&data).unwrap_or(0) as f64,
+                },
+            )),
+            "enumCodeValue" | "typeCodeValue" => {
+                Ok(FoundationValue::Int(
+                    be_u32(&data).unwrap_or(0) as i64,
+                ))
+            }
+            "stringValue" => {
+                let text = text_value(ty, &data).or_else(|| {
+                    match ty {
+                        0x6c6f_6e67 => Some(
+                            be_i32(&data).unwrap_or(0)
+                                .to_string()),
+                        0x626f_6f6c => Some(
+                            if data.first().copied()
+                                .unwrap_or(0) != 0
+                            {
+                                "true".to_string()
+                            } else {
+                                "false".to_string()
+                            }),
+                        0x646f_7562 => data.get(..8).map(|s| {
+                            f64::from_be_bytes(
+                                s.try_into().unwrap())
+                            .to_string()
+                        }),
+                        _ => None,
+                    }
+                });
+                Ok(match text {
+                    Some(t) => FoundationValue::Object(
+                        self.nsstring(&t)),
+                    None => FoundationValue::Null,
+                })
+            }
+            "dateValue" => {
+                if ty != 0x6c64_7420 || data.len() < 8 {
+                    return Ok(FoundationValue::Null);
+                }
+                let secs = i64::from_be_bytes(
+                    data[..8].try_into().unwrap());
+                Ok(FoundationValue::Object(self.nsdate(
+                    secs as f64 - 2_082_844_800.0,
+                )))
+            }
+            "fileURLValue" => {
+                match text_value(ty, &data) {
+                    Some(t)
+                        if matches!(
+                            ty, 0x6675_726c | 0x6170_706c
+                        ) =>
+                    {
+                        Ok(FoundationValue::Object(
+                            self.nsurl(&t)))
+                    }
+                    _ => Ok(FoundationValue::Null),
+                }
+            }
+            "isRecordDescriptor" => {
+                Ok(FoundationValue::Bool(ty == RECO))
+            }
+            "numberOfItems" => Ok(FoundationValue::Int(
+                if is_container {
+                    items.len() as i64
+                } else {
+                    0
+                },
+            )),
+            "eventClass" => Ok(FoundationValue::Int(
+                event_class as i64)),
+            "eventID" => Ok(FoundationValue::Int(
+                event_id as i64)),
+            "returnID" => {
+                Ok(FoundationValue::Int(return_id))
+            }
+            "transactionID" => {
+                Ok(FoundationValue::Int(transaction_id))
+            }
+            "atIndex:" => {
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if !is_container || index < 1 {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(items
+                    .get((index - 1) as usize)
+                    .map(|item| held(item))
+                    .unwrap_or(FoundationValue::Null))
+            }
+            "keywordForDescriptorAt:" => {
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if !is_container || index < 1 {
+                    return Ok(FoundationValue::Int(0));
+                }
+                Ok(FoundationValue::Int(
+                    items
+                        .get((index - 1) as usize)
+                        .map(|item| item.0 as i64)
+                        .unwrap_or(0),
+                ))
+            }
+            "forKeyword:" | "paramDescriptorForKeyword:"
+            | "attributeDescriptorForKeyword:" => {
+                let keyword = keyword_arg(0)?;
+                let source = if selector
+                    .starts_with("attribute")
+                {
+                    &attributes
+                } else {
+                    &items
+                };
+                Ok(source
+                    .iter()
+                    .find(|item| item.0 == keyword)
+                    .map(|item| held(item))
+                    .unwrap_or(FoundationValue::Null))
+            }
+            "insert:at:" => {
+                if !is_container {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor insert requires a list, record or event descriptor",
+                    ));
+                }
+                let item = descriptor_arg(self, 0, false)?
+                    .unwrap();
+                let index = int_arg(1,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if index == 0 {
+                    items.push(item);
+                } else if index >= 1
+                    && (index as usize) <= items.len() + 1
+                {
+                    items.insert((index - 1) as usize, item);
+                } else {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor insert index out of range",
+                    ));
+                }
+                store(self, ty, data, items, attributes);
+                // store clears event fields;
+                // restore them for events.
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "removeAt:" => {
+                if !is_container {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor remove requires a list, record or event descriptor",
+                    ));
+                }
+                let index = int_arg(0,
+                    "NSAppleEventDescriptor index must be an integer")?;
+                if index < 1
+                    || (index as usize) > items.len()
+                {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor remove index out of range",
+                    ));
+                }
+                items.remove((index - 1) as usize);
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "setDescriptor:forKeyword:"
+            | "setParam:forKeyword:"
+            | "setAttribute:forKeyword:" => {
+                let want = if selector.starts_with("setParam") {
+                    AEVT
+                } else if selector
+                    .starts_with("setAttribute")
+                {
+                    AEVT
+                } else {
+                    RECO
+                };
+                if ty != want && !(want == RECO && ty == AEVT) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor keyword set requires a record or event descriptor",
+                    ));
+                }
+                let keyword = keyword_arg(1)?;
+                let value = descriptor_arg(self, 0, true)?;
+                let dest = if selector
+                    .starts_with("setAttribute")
+                {
+                    &mut attributes
+                } else {
+                    &mut items
+                };
+                dest.retain(|item| item.0 != keyword);
+                if let Some(mut item) = value {
+                    item.0 = keyword;
+                    dest.push(item);
+                }
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "removeWithKeyword:"
+            | "removeParamDescriptorWithKeyword:" => {
+                if !matches!(ty, RECO | AEVT) {
+                    return Err(provider_invalid(
+                        "NSAppleEventDescriptor keyword remove requires a record or event descriptor",
+                    ));
+                }
+                let keyword = keyword_arg(0)?;
+                items.retain(|item| item.0 != keyword);
+                let keep = (ty, data.clone(),
+                    items.clone(), attributes.clone());
+                store(self, keep.0, keep.1, keep.2, keep.3);
+                if ty == AEVT {
+                    if let Some(
+                        FoundationObject::AppleEventDescriptor {
+                            event_class: ec,
+                            event_id: ei,
+                            return_id: ri,
+                            transaction_id: ti,
+                            target: tg,
+                            target_addr: ta,
+                            ..
+                        },
+                    ) = self.objects.get_mut(&receiver)
+                    {
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                }
+                Ok(FoundationValue::Null)
+            }
+            "coerceToDescriptorType:" => {
+                let want = keyword_arg(0)?;
+                if want == ty {
+                    let mut state =
+                        Self::apple_event_descriptor_state(
+                            ty, data.clone());
+                    if let FoundationObject::AppleEventDescriptor {
+                        items: si,
+                        attributes: sa,
+                        event_class: ec,
+                        event_id: ei,
+                        return_id: ri,
+                        transaction_id: ti,
+                        target: tg,
+                        target_addr: ta,
+                        ..
+                    } = &mut state
+                    {
+                        *si = items.clone();
+                        *sa = attributes.clone();
+                        *ec = event_class;
+                        *ei = event_id;
+                        *ri = return_id;
+                        *ti = transaction_id;
+                        *tg = target;
+                        *ta = target_addr;
+                    }
+                    return Ok(FoundationValue::Object(
+                        self.alloc(state)));
+                }
+                let coerced: Option<Vec<u8>> = (|| match want {
+                    0x6c6f_6e67 => Some(
+                        (match ty {
+                            0x626f_6f6c => data
+                                .first().copied()
+                                .unwrap_or(0) as i32,
+                            0x646f_7562 => data
+                                .get(..8)
+                                .map(|s| {
+                                    f64::from_be_bytes(
+                                        s.try_into()
+                                            .unwrap())
+                                        as i32
+                                })
+                                .unwrap_or(0),
+                            0x7574_7874 => text_value(ty, &data)
+                                .and_then(|t| {
+                                    t.parse::<i32>().ok()
+                                })?,
+                            _ => be_i32(&data)?,
+                        })
+                        .to_be_bytes()
+                        .to_vec(),
+                    ),
+                    0x646f_7562 => Some(
+                        (match ty {
+                            0x646f_7562 => data
+                                .get(..8)
+                                .map(|s| {
+                                    f64::from_be_bytes(
+                                        s.try_into()
+                                            .unwrap())
+                                })
+                                .unwrap_or(0.0),
+                            0x7574_7874 => text_value(ty, &data)
+                                .and_then(|t| {
+                                    t.parse::<f64>().ok()
+                                })?,
+                            _ => be_i32(&data)? as f64,
+                        })
+                        .to_be_bytes()
+                        .to_vec(),
+                    ),
+                    0x626f_6f6c => Some(vec![
+                        if data.iter().any(|b| *b != 0) {
+                            1
+                        } else {
+                            0
+                        },
+                    ]),
+                    0x7574_7874 => {
+                        let text = text_value(ty, &data)
+                            .or_else(|| match ty {
+                                0x6c6f_6e67 => Some(
+                                    be_i32(&data)
+                                        .unwrap_or(0)
+                                        .to_string()),
+                                0x646f_7562 => {
+                                    data.get(..8).map(|s| {
+                                        f64::from_be_bytes(
+                                            s.try_into()
+                                                .unwrap())
+                                        .to_string()
+                                    })
+                                }
+                                _ => None,
+                            })?;
+                        Some(
+                            text.encode_utf16()
+                                .flat_map(|u| {
+                                    u.to_be_bytes()
+                                })
+                                .collect(),
+                        )
+                    }
+                    0x656e_756d | 0x7479_7065 => {
+                        be_u32(&data)
+                            .map(|v| v.to_be_bytes().to_vec())
+                    }
+                    _ => None,
+                })();
+                Ok(match coerced {
+                    Some(bytes) => FoundationValue::Object(
+                        self.alloc(
+                            Self::apple_event_descriptor_state(
+                                want, bytes))),
+                    None => FoundationValue::Null,
+                })
+            }
+            "sendEventOptions:timeout:" => {
+                int_arg(0,
+                    "NSAppleEventDescriptor send options must be an integer")?;
+                match args.get(1) {
+                    Some(FoundationValue::Double(_))
+                    | Some(FoundationValue::Int(_)) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventDescriptor timeout must be a number",
+                        ))
+                    }
+                }
+                // Nothing is sent: there is
+                // no target process here.
+                Ok(FoundationValue::Null)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let fourcc = |code: u32| {
+                    String::from_utf8_lossy(
+                        &code.to_be_bytes())
+                    .to_string()
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleEventDescriptor: {:#x}> {{ type: {}, dataLength: {}, items: {}, attributes: {}, eventClass: {}, eventID: {}, returnID: {}, transactionID: {}, target: {} }}",
+                        receiver.0,
+                        fourcc(ty),
+                        data.len(),
+                        items.len(),
+                        attributes.len(),
+                        fourcc(event_class),
+                        fourcc(event_id),
+                        return_id,
+                        transaction_id,
+                        if target.is_some()
+                            || target_addr != 0
+                        {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleEventDescriptor", selector)),
+        }
+    }
+
+
+    fn apple_event_manager_state() -> FoundationObject {
+        FoundationObject::AppleEventManager {
+            handlers: Vec::new(),
+            current: None,
+            current_addr: 0,
+            reply: None,
+            reply_addr: 0,
+            suspended: Vec::new(),
+            next_suspension: 1,
+        }
+    }
+
+    fn apple_event_manager_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 159.
+        // NSAppleEventManager holds real
+        // event handlers by event
+        // class/id FourCC (a guest
+        // handler is held opaque by
+        // address, its selector held as
+        // text), the held current and
+        // reply Apple Events (guest
+        // descriptors opaque by
+        // address), and held suspended
+        // events by suspension ID, all
+        // in-process. Plain init holds
+        // no handlers, no current or
+        // reply event and no suspended
+        // events; shared and
+        // sharedAppleEventManager vend
+        // one singleton. Registering a
+        // handler for an event class/id
+        // replaces the held handler for
+        // that pair; removing one drops
+        // it. Suspending holds the
+        // current and reply events under
+        // a fresh positive suspension ID
+        // and clears current; resuming
+        // restores them as current and
+        // drops the suspension;
+        // setCurrentAppleEventAndReply
+        // EventWithSuspensionID: makes
+        // the suspended pair current
+        // without dropping it.
+        // dispatchRawAppleEvent: answers
+        // NO: a raw AEDesc is not
+        // readable here, so no handler
+        // is invoked and current stays
+        // as held; no Apple Event is
+        // received from or sent to any
+        // process. A nil or non-object
+        // handler, a nil, empty or
+        // non-selector handler selector,
+        // a zero event class or ID, a
+        // nil coder, a NULL raw event, a
+        // non-integer or non-positive
+        // suspension ID, or an unknown
+        // suspension ID raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let code = |i: usize, what: &str| match args.get(i) {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                Ok(*n as u32)
+            }
+            _ => Err(provider_invalid(what)),
+        };
+        let suspension_id =
+            |args: &[FoundationValue]| match args.first() {
+                Some(FoundationValue::Int(n)) if *n > 0 => {
+                    Ok(*n)
+                }
+                _ => Err(provider_invalid(
+                    "NSAppleEventManager suspension ID must be a positive integer",
+                )),
+            };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match id {
+                Some(id) => FoundationValue::Object(id),
+                None if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Self::apple_event_manager_state();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager coder must be an object",
+                        ))
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Self::apple_event_manager_state();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "currentAppleEvent"
+            | "currentReplyAppleEvent" => {
+                match self.objects.get(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            ..
+                        },
+                    ) => Ok(if selector
+                        == "currentAppleEvent"
+                    {
+                        held(*current, *current_addr)
+                    } else {
+                        held(*reply, *reply_addr)
+                    }),
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "setEventHandler:andSelector:forEventClass:andEventID:" => {
+                let (handler, handler_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager event handler must be an object",
+                            ))
+                        }
+                    };
+                let handler_selector = match args.get(1) {
+                    Some(FoundationValue::String(s))
+                        if !s.is_empty()
+                            && !s.contains(char::is_whitespace) =>
+                    {
+                        s.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager handler selector must be a non-empty selector",
+                        ))
+                    }
+                };
+                let event_class = code(2,
+                    "NSAppleEventManager event class must be a nonzero FourCC")?;
+                let event_id = code(3,
+                    "NSAppleEventManager event ID must be a nonzero FourCC")?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            handlers,
+                            ..
+                        },
+                    ) => {
+                        handlers.retain(|(c, i, ..)| {
+                            *c != event_class
+                                || *i != event_id
+                        });
+                        handlers.push((
+                            event_class,
+                            event_id,
+                            handler,
+                            handler_addr,
+                            handler_selector,
+                        ));
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "removeEventHandlerForEventClass:andEventID:" => {
+                let event_class = code(0,
+                    "NSAppleEventManager event class must be a nonzero FourCC")?;
+                let event_id = code(1,
+                    "NSAppleEventManager event ID must be a nonzero FourCC")?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            handlers,
+                            ..
+                        },
+                    ) => {
+                        handlers.retain(|(c, i, ..)| {
+                            *c != event_class
+                                || *i != event_id
+                        });
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "dispatchRawAppleEvent:withRawReply:handlerRefCon:" => {
+                let raw = |i: usize| match args.get(i) {
+                    Some(FoundationValue::GuestAddr(a)) => {
+                        Some(*a)
+                    }
+                    Some(FoundationValue::Int(n)) => {
+                        Some(*n as u64)
+                    }
+                    Some(FoundationValue::Null) => Some(0),
+                    _ => None,
+                };
+                match raw(0) {
+                    Some(0) | None => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager raw Apple Event must not be NULL",
+                        ))
+                    }
+                    Some(_) => {}
+                }
+                if raw(1).is_none() || raw(2).is_none() {
+                    return Err(provider_invalid(
+                        "NSAppleEventManager raw reply and handlerRefCon must be pointers or integers",
+                    ));
+                }
+                // A raw AEDesc is not readable
+                // here: no handler is invoked,
+                // current stays as held, and
+                // the event is not handled.
+                Ok(FoundationValue::Bool(false))
+            }
+            "suspendCurrentAppleEvent" => {
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            suspended,
+                            next_suspension,
+                            ..
+                        },
+                    ) => {
+                        let id = *next_suspension;
+                        *next_suspension += 1;
+                        suspended.push((
+                            id,
+                            current.take(),
+                            std::mem::take(current_addr),
+                            reply.take(),
+                            std::mem::take(reply_addr),
+                        ));
+                        Ok(FoundationValue::Int(id))
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "resumeWithSuspensionID:"
+            | "setCurrentAppleEventAndReplyEventWithSuspensionID:" => {
+                let id = suspension_id(args)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            suspended,
+                            ..
+                        },
+                    ) => {
+                        let pos = suspended
+                            .iter()
+                            .position(|(s, ..)| *s == id);
+                        let Some(pos) = pos else {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager suspension ID is unknown",
+                            ));
+                        };
+                        let entry =
+                            if selector
+                                == "resumeWithSuspensionID:"
+                            {
+                                suspended.remove(pos)
+                            } else {
+                                suspended[pos].clone()
+                            };
+                        *current = entry.1;
+                        *current_addr = entry.2;
+                        *reply = entry.3;
+                        *reply_addr = entry.4;
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "appleEventForSuspensionID:"
+            | "replyAppleEventForSuspensionID:" => {
+                let id = suspension_id(args)?;
+                match self.objects.get(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            suspended,
+                            ..
+                        },
+                    ) => {
+                        let Some(entry) = suspended
+                            .iter()
+                            .find(|(s, ..)| *s == id)
+                        else {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager suspension ID is unknown",
+                            ));
+                        };
+                        Ok(if selector
+                            == "appleEventForSuspensionID:"
+                        {
+                            held(entry.1, entry.2)
+                        } else {
+                            held(entry.3, entry.4)
+                        })
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let (handlers, suspended, has_current) =
+                    match self.objects.get(&receiver) {
+                        Some(
+                            FoundationObject::AppleEventManager {
+                                handlers,
+                                suspended,
+                                current,
+                                current_addr,
+                                ..
+                            },
+                        ) => (
+                            handlers.len(),
+                            suspended.len(),
+                            current.is_some()
+                                || *current_addr != 0,
+                        ),
+                        _ => {
+                            return Err(missing(
+                                "NSAppleEventManager",
+                            ))
+                        }
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleEventManager: {:#x}> {{ handlers: {}, suspended: {}, current: {} }}",
+                        receiver.0,
+                        handlers,
+                        suspended,
+                        if has_current {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleEventManager", selector)),
+        }
+    }
+
+
+    fn calendar_date_state(
+        &self,
+        seconds: f64,
+    ) -> FoundationObject {
+        FoundationObject::CalendarDate {
+            seconds,
+            format: Some(
+                CALENDAR_DATE_DEFAULT_FORMAT
+                    .to_string(),
+            ),
+            format_addr: 0,
+            tz_name: Some(self.default_zone_name()),
+            tz_addr: 0,
+        }
+    }
+
+    fn calendar_date_parts(
+        &self,
+        receiver: ObjectId,
+    ) -> Result<
+        (f64, Option<String>, u64, Option<String>, u64),
+        FoundationError,
+    > {
+        match self.objects.get(&receiver) {
+            Some(FoundationObject::CalendarDate {
+                seconds,
+                format,
+                format_addr,
+                tz_name,
+                tz_addr,
+            }) => Ok((
+                *seconds,
+                format.clone(),
+                *format_addr,
+                tz_name.clone(),
+                *tz_addr,
+            )),
+            _ => Err(missing("NSCalendarDate")),
+        }
+    }
+
+    /// A time zone argument: nil is
+    /// the default zone, a host
+    /// NSTimeZone holds its name, a
+    /// guest zone is held opaque by
+    /// address (its offset is not
+    /// readable here, so components
+    /// are computed at GMT), and any
+    /// other host object raises.
+    fn calendar_date_tz_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(Option<String>, u64), FoundationError>
+    {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => {
+                Ok((Some(self.default_zone_name()), 0))
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::TimeZone {
+                        name,
+                    }) => Ok((Some(name.clone()), 0)),
+                    _ => Err(provider_invalid(
+                        "NSCalendarDate time zone must be an NSTimeZone",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate time zone must be an NSTimeZone",
+            )),
+        }
+    }
+
+    /// A format argument: host text
+    /// held for real, a guest string
+    /// held opaque by address (the
+    /// default format is used to
+    /// render), nil or wrong type
+    /// raises.
+    fn calendar_date_format_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(Option<String>, u64), FoundationError>
+    {
+        match args.get(index) {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => Ok((Some(text), 0)),
+                    None => Err(provider_invalid(
+                        "NSCalendarDate calendar format must be an NSString",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate calendar format must be an NSString",
+            )),
+        }
+    }
+
+    fn calendar_date_locale_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+    ) -> Result<(), FoundationError> {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) => Ok(()),
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Locale {
+                        ..
+                    }) => Ok(()),
+                    _ => Err(provider_invalid(
+                        "NSCalendarDate locale must be an NSLocale",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(())
+            }
+            _ => Err(provider_invalid(
+                "NSCalendarDate locale must be an NSLocale",
+            )),
+        }
+    }
+
+    fn calendar_date_from_components(
+        &self,
+        args: &[FoundationValue],
+        base: usize,
+    ) -> Result<FoundationObject, FoundationError> {
+        let year = a_int(args, base, "NSCalendarDate")?;
+        let month = a_int(args, base + 1, "NSCalendarDate")?;
+        let day = a_int(args, base + 2, "NSCalendarDate")?;
+        let hour = a_int(args, base + 3, "NSCalendarDate")?;
+        let minute =
+            a_int(args, base + 4, "NSCalendarDate")?;
+        let second =
+            a_int(args, base + 5, "NSCalendarDate")?;
+        let (tz_name, tz_addr) =
+            self.calendar_date_tz_arg(args, base + 6)?;
+        if !(1..=12).contains(&month)
+            || !(1..=31).contains(&day)
+            || !(0..=23).contains(&hour)
+            || !(0..=59).contains(&minute)
+            || !(0..=60).contains(&second)
+        {
+            return Err(provider_invalid(
+                "NSCalendarDate date components out of range",
+            ));
+        }
+        // Components are wall time in
+        // the held zone; a guest zone
+        // offset is unreadable, GMT.
+        let offset = match &tz_name {
+            Some(name) => {
+                zone_offset_seconds(name, 0.0)
+            }
+            None => 0,
+        };
+        let civil = crate::formatter::CivilDate {
+            year,
+            month: month as u32,
+            day: day as u32,
+            hour: hour as u32,
+            minute: minute as u32,
+            second: second.min(59) as u32,
+            weekday: 0,
+        };
+        let unix =
+            crate::formatter::seconds_from_civil(&civil)
+                - offset as f64;
+        Ok(FoundationObject::CalendarDate {
+            seconds: unix - REFERENCE_DATE_EPOCH,
+            format: Some(
+                CALENDAR_DATE_DEFAULT_FORMAT
+                    .to_string(),
+            ),
+            format_addr: 0,
+            tz_name,
+            tz_addr,
+        })
+    }
+
+    fn calendar_date_from_string(
+        &self,
+        args: &[FoundationValue],
+        with_format: bool,
+        with_locale: bool,
+    ) -> Result<Option<FoundationObject>, FoundationError>
+    {
+        let text = match args.first() {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => text,
+                    None => {
+                        return Err(provider_invalid(
+                            "NSCalendarDate string must be an NSString",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                // Guest text is not
+                // readable here: the
+                // parse fails, nil.
+                return Ok(None);
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSCalendarDate string must be an NSString",
+                ))
+            }
+        };
+        let (format, format_addr) = if with_format {
+            self.calendar_date_format_arg(args, 1)?
+        } else {
+            (
+                Some(
+                    CALENDAR_DATE_DEFAULT_FORMAT
+                        .to_string(),
+                ),
+                0,
+            )
+        };
+        if with_locale {
+            self.calendar_date_locale_arg(args, 2)?;
+        }
+        let Some(format_text) = format.clone() else {
+            // A guest format is not
+            // readable here: nil.
+            return Ok(None);
+        };
+        let Some((civil, zone_offset)) =
+            calendar_date_parse(&text, &format_text)
+        else {
+            return Ok(None);
+        };
+        let tz_name = Some(self.default_zone_name());
+        let offset = match zone_offset {
+            Some(offset) => offset,
+            None => zone_offset_seconds(
+                tz_name.as_deref().unwrap_or("UTC"),
+                0.0,
+            ),
+        };
+        let unix =
+            crate::formatter::seconds_from_civil(&civil)
+                - offset as f64;
+        Ok(Some(FoundationObject::CalendarDate {
+            seconds: unix - REFERENCE_DATE_EPOCH,
+            format,
+            format_addr,
+            tz_name,
+            tz_addr: 0,
+        }))
+    }
+
+    /// Component difference for
+    /// years:months:days:hours:
+    /// minutes:seconds:sinceDate:,
+    /// computed in the receiver's
+    /// held zone. The bridge writes
+    /// the six values through the
+    /// guest out pointers; the
+    /// foundation layer has no guest
+    /// memory to write.
+    pub fn calendar_date_diff(
+        &self,
+        receiver: ObjectId,
+        since: ObjectId,
+    ) -> Option<[i64; 6]> {
+        let (seconds, _, _, tz_name, _) =
+            self.calendar_date_parts(receiver).ok()?;
+        let since_seconds =
+            self.date_value(since).ok()?;
+        let offset = match &tz_name {
+            Some(name) => {
+                zone_offset_seconds(name, seconds)
+            }
+            None => 0,
+        };
+        let end = crate::formatter::civil_from_seconds(
+            seconds + REFERENCE_DATE_EPOCH
+                + offset as f64,
+        );
+        let start =
+            crate::formatter::civil_from_seconds(
+                since_seconds + REFERENCE_DATE_EPOCH
+                    + offset as f64,
+            );
+        let (lo, hi, sign) = if seconds >= since_seconds {
+            (start, end, 1i64)
+        } else {
+            (end, start, -1i64)
+        };
+        let mut years = hi.year - lo.year;
+        let mut months =
+            hi.month as i64 - lo.month as i64;
+        let mut days = hi.day as i64 - lo.day as i64;
+        let mut hours =
+            hi.hour as i64 - lo.hour as i64;
+        let mut minutes =
+            hi.minute as i64 - lo.minute as i64;
+        let mut secs =
+            hi.second as i64 - lo.second as i64;
+        if secs < 0 {
+            secs += 60;
+            minutes -= 1;
+        }
+        if minutes < 0 {
+            minutes += 60;
+            hours -= 1;
+        }
+        if hours < 0 {
+            hours += 24;
+            days -= 1;
+        }
+        if days < 0 {
+            // Borrow the length of the
+            // month before hi's month.
+            let (by, bm) = if hi.month == 1 {
+                (hi.year - 1, 12)
+            } else {
+                (hi.year, hi.month - 1)
+            };
+            let first = crate::formatter::CivilDate {
+                year: by,
+                month: bm,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                weekday: 0,
+            };
+            let next = crate::formatter::CivilDate {
+                year: hi.year,
+                month: hi.month,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                weekday: 0,
+            };
+            days += ((crate::formatter::seconds_from_civil(
+                &next,
+            ) - crate::formatter::seconds_from_civil(
+                &first,
+            )) / 86_400.0) as i64;
+            months -= 1;
+        }
+        if months < 0 {
+            months += 12;
+            years -= 1;
+        }
+        Some([
+            sign * years,
+            sign * months,
+            sign * days,
+            sign * hours,
+            sign * minutes,
+            sign * secs,
+        ])
+    }
+
+    fn calendar_date_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "calendarDate" | "date" => {
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            "dateWithYear:month:day:hour:minute:second:timeZone:" => {
+                let state = self
+                    .calendar_date_from_components(args, 0)?;
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            "dateWithString:calendarFormat:"
+            | "dateWithString:calendarFormat:locale:" => {
+                let with_locale = selector
+                    .ends_with("locale:");
+                match self.calendar_date_from_string(
+                    args, true, with_locale,
+                )? {
+                    Some(state) => Ok(
+                        FoundationValue::Object(
+                            self.alloc(state),
+                        ),
+                    ),
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "dateWithTimeIntervalSinceReferenceDate:"
+            | "dateWithTimeIntervalSince1970:"
+            | "dateWithTimeIntervalSinceNow:"
+            | "dateWithTimeInterval:sinceDate:"
+            | "distantPast" | "distantFuture" => {
+                let seconds = match selector {
+                    "dateWithTimeIntervalSinceReferenceDate:" => {
+                        a_dbl(args, 0, selector)?
+                    }
+                    "dateWithTimeIntervalSince1970:" => {
+                        a_dbl(args, 0, selector)?
+                            - REFERENCE_DATE_EPOCH
+                    }
+                    "dateWithTimeIntervalSinceNow:" => {
+                        self.now()
+                            - REFERENCE_DATE_EPOCH
+                            + a_dbl(args, 0, selector)?
+                    }
+                    "dateWithTimeInterval:sinceDate:" => {
+                        a_dbl(args, 0, selector)?
+                            + self.date_value(a_obj(
+                                args, 1, selector,
+                            )?)?
+                    }
+                    "distantPast" => -63113904000.0,
+                    _ => 63113904000.0,
+                };
+                let state =
+                    self.calendar_date_state(seconds);
+                Ok(FoundationValue::Object(
+                    self.alloc(state),
+                ))
+            }
+            _ => Err(no_method(
+                "NSCalendarDate", selector)),
+        }
+    }
+
+    fn calendar_date_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 161.
+        // NSCalendarDate is an NSDate
+        // subclass holding seconds
+        // since the reference date,
+        // calendar format text and a
+        // time zone name as real
+        // values in-process; a guest
+        // format or time zone is held
+        // opaque by address and its
+        // text or offset is not
+        // readable here, so rendering
+        // uses the default format and
+        // components are computed at
+        // GMT for a guest zone.
+        // Components, adding, parsing
+        // and formatting with the
+        // classic %Y %m %d %H %M %S
+        // %z style tokens are computed
+        // for real in the held zone.
+        // A string that does not parse
+        // answers nil with old values
+        // staying. Nil or wrong-type
+        // string, format, time zone,
+        // locale or coder, and
+        // out-of-range components,
+        // raise NSInvalidArgument
+        // Exception with old values
+        // staying. Re-init clears held
+        // values. NSDate selectors
+        // answer from the held
+        // seconds; equality and hash
+        // are by seconds like NSDate.
+        // Other objects' selectors do
+        // not leak onto it.
+        let (seconds, format, format_addr, tz_name,
+            tz_addr) =
+            self.calendar_date_parts(receiver)?;
+        let replace = |rt: &mut Self, state| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+            FoundationValue::Object(receiver)
+        };
+        let civil = calendar_date_civil(
+            seconds,
+            tz_name.as_deref(),
+        );
+        match selector {
+            "init" => {
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(replace(self, state))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSCalendarDate coder must be an object",
+                        ))
+                    }
+                }
+                let now = self.now()
+                    - REFERENCE_DATE_EPOCH;
+                let state = self.calendar_date_state(now);
+                Ok(replace(self, state))
+            }
+            "initWithYear:month:day:hour:minute:second:timeZone:" => {
+                let state = self
+                    .calendar_date_from_components(args, 0)?;
+                Ok(replace(self, state))
+            }
+            "initWithString:"
+            | "initWithString:calendarFormat:"
+            | "initWithString:calendarFormat:locale:" => {
+                let with_format =
+                    selector.contains("calendarFormat:");
+                let with_locale =
+                    selector.ends_with("locale:");
+                match self.calendar_date_from_string(
+                    args, with_format, with_locale,
+                )? {
+                    Some(state) => {
+                        Ok(replace(self, state))
+                    }
+                    // Unparseable string:
+                    // failing init answers
+                    // nil, old values stay.
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "initWithTimeIntervalSinceReferenceDate:"
+            | "initWithTimeIntervalSince1970:"
+            | "initWithTimeIntervalSinceNow:"
+            | "initWithTimeInterval:sinceDate:" => {
+                let value = match selector {
+                    "initWithTimeIntervalSinceReferenceDate:" => {
+                        a_dbl(args, 0, selector)?
+                    }
+                    "initWithTimeIntervalSince1970:" => {
+                        a_dbl(args, 0, selector)?
+                            - REFERENCE_DATE_EPOCH
+                    }
+                    "initWithTimeIntervalSinceNow:" => {
+                        self.now()
+                            - REFERENCE_DATE_EPOCH
+                            + a_dbl(args, 0, selector)?
+                    }
+                    _ => {
+                        a_dbl(args, 0, selector)?
+                            + self.date_value(a_obj(
+                                args, 1, selector,
+                            )?)?
+                    }
+                };
+                Ok(replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds: value,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                ))
+            }
+            "calendarFormat" => Ok(match format {
+                Some(text) => FoundationValue::Object(
+                    self.nsstring(&text),
+                ),
+                None if format_addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        format_addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "setCalendarFormat:" => {
+                let (new_format, new_addr) = self
+                    .calendar_date_format_arg(args, 0)?;
+                replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds,
+                        format: new_format,
+                        format_addr: new_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "timeZone" => Ok(match tz_name {
+                Some(name) => FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::TimeZone {
+                            name,
+                        },
+                    ),
+                ),
+                None if tz_addr != 0 => {
+                    FoundationValue::GuestAddr(tz_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "setTimeZone:" => {
+                // Unlike creation, a nil
+                // zone here raises.
+                if matches!(
+                    args.first(),
+                    None | Some(FoundationValue::Null)
+                ) {
+                    return Err(provider_invalid(
+                        "NSCalendarDate time zone must be an NSTimeZone",
+                    ));
+                }
+                let (new_name, new_addr) =
+                    self.calendar_date_tz_arg(args, 0)?;
+                replace(
+                    self,
+                    FoundationObject::CalendarDate {
+                        seconds,
+                        format,
+                        format_addr,
+                        tz_name: new_name,
+                        tz_addr: new_addr,
+                    },
+                );
+                Ok(FoundationValue::Void)
+            }
+            "yearOfCommonEra" => {
+                Ok(FoundationValue::Int(civil.year))
+            }
+            "monthOfYear" => Ok(FoundationValue::Int(
+                civil.month as i64,
+            )),
+            "dayOfMonth" => Ok(FoundationValue::Int(
+                civil.day as i64,
+            )),
+            "dayOfWeek" => Ok(FoundationValue::Int(
+                civil.weekday as i64,
+            )),
+            "dayOfYear" => {
+                let jan1 =
+                    crate::formatter::CivilDate {
+                        year: civil.year,
+                        month: 1,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let days = ((crate::formatter::seconds_from_civil(
+                    &crate::formatter::CivilDate {
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        ..civil
+                    },
+                ) - crate::formatter::seconds_from_civil(
+                    &jan1,
+                )) / 86_400.0) as i64;
+                Ok(FoundationValue::Int(days + 1))
+            }
+            "dayOfCommonEra" => {
+                let offset = match &tz_name {
+                    Some(name) => {
+                        zone_offset_seconds(name, seconds)
+                    }
+                    None => 0,
+                };
+                let unix_days = ((seconds
+                    + REFERENCE_DATE_EPOCH
+                    + offset as f64)
+                    / 86_400.0)
+                    .floor() as i64;
+                // 0001-01-01 is day 1 of
+                // the common era and unix
+                // day -719162.
+                Ok(FoundationValue::Int(
+                    unix_days + 719_163,
+                ))
+            }
+            "hourOfDay" => Ok(FoundationValue::Int(
+                civil.hour as i64,
+            )),
+            "minuteOfHour" => Ok(FoundationValue::Int(
+                civil.minute as i64,
+            )),
+            "secondOfMinute" => Ok(FoundationValue::Int(
+                civil.second as i64,
+            )),
+            "dateByAddingYears:months:days:hours:minutes:seconds:" => {
+                let years = a_int(args, 0, selector)?;
+                let months = a_int(args, 1, selector)?;
+                let days = a_int(args, 2, selector)?;
+                let hours = a_int(args, 3, selector)?;
+                let minutes = a_int(args, 4, selector)?;
+                let secs = a_int(args, 5, selector)?;
+                let total_months = (civil.year * 12
+                    + civil.month as i64 - 1)
+                    + years * 12
+                    + months;
+                let new_year =
+                    total_months.div_euclid(12);
+                let new_month =
+                    total_months.rem_euclid(12) as u32
+                        + 1;
+                // Clamp the day to the
+                // target month's length.
+                let month_first =
+                    crate::formatter::CivilDate {
+                        year: new_year,
+                        month: new_month,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let (next_year, next_month) =
+                    if new_month == 12 {
+                        (new_year + 1, 1)
+                    } else {
+                        (new_year, new_month + 1)
+                    };
+                let next_first =
+                    crate::formatter::CivilDate {
+                        year: next_year,
+                        month: next_month,
+                        day: 1,
+                        hour: 0,
+                        minute: 0,
+                        second: 0,
+                        weekday: 0,
+                    };
+                let month_len =
+                    ((crate::formatter::seconds_from_civil(
+                        &next_first,
+                    ) - crate::formatter::seconds_from_civil(
+                        &month_first,
+                    )) / 86_400.0) as u32;
+                let new_civil =
+                    crate::formatter::CivilDate {
+                        year: new_year,
+                        month: new_month,
+                        day: civil.day.min(month_len),
+                        hour: civil.hour,
+                        minute: civil.minute,
+                        second: civil.second,
+                        weekday: 0,
+                    };
+                let offset = match &tz_name {
+                    Some(name) => {
+                        zone_offset_seconds(name, seconds)
+                    }
+                    None => 0,
+                };
+                let unix =
+                    crate::formatter::seconds_from_civil(
+                        &new_civil,
+                    ) - offset as f64
+                        + (days * 86_400
+                            + hours * 3_600
+                            + minutes * 60
+                            + secs) as f64;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::CalendarDate {
+                        seconds: unix
+                            - REFERENCE_DATE_EPOCH,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                )))
+            }
+            "years:months:days:hours:minutes:seconds:sinceDate:" => {
+                // Validate the since date;
+                // the bridge writes the
+                // component difference
+                // through the guest out
+                // pointers (see
+                // calendar_date_diff).
+                let since = a_obj(args, 6, selector)?;
+                let _ = self.date_value(since)?;
+                Ok(FoundationValue::Void)
+            }
+            "description" => {
+                let text = calendar_date_description(
+                    seconds,
+                    format.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "descriptionWithCalendarFormat:"
+            | "descriptionWithCalendarFormat:locale:" => {
+                let (given, _) = self
+                    .calendar_date_format_arg(args, 0)?;
+                if selector.ends_with("locale:") {
+                    self.calendar_date_locale_arg(
+                        args, 1,
+                    )?;
+                }
+                let text = calendar_date_description(
+                    seconds,
+                    given.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "descriptionWithLocale:" => {
+                self.calendar_date_locale_arg(args, 0)?;
+                let text = calendar_date_description(
+                    seconds,
+                    format.as_deref(),
+                    tz_name.as_deref(),
+                );
+                Ok(FoundationValue::Object(
+                    self.nsstring(&text),
+                ))
+            }
+            "dateByAddingTimeInterval:" => {
+                let interval = a_dbl(args, 0, selector)?;
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::CalendarDate {
+                        seconds: seconds + interval,
+                        format,
+                        format_addr,
+                        tz_name,
+                        tz_addr,
+                    },
+                )))
+            }
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(other) => self
+                        .date_value(other)
+                        .map(|value| value == seconds)
+                        .unwrap_or(false),
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                seconds.to_bits() as i64,
+            )),
+            "refCount" => Ok(FoundationValue::Int(1)),
+            // NSDate selectors answer
+            // from the held seconds.
+            "timeIntervalSinceReferenceDate"
+            | "timeIntervalSince1970"
+            | "timeIntervalSinceNow"
+            | "timeIntervalSinceDate:"
+            | "earlierDate:" | "laterDate:"
+            | "compare:" | "isEqualToDate:" => {
+                self.nsdate_send(selector, receiver, args)
+            }
+            _ => Err(no_method(
+                "NSCalendarDate", selector)),
+        }
+    }
+
+    fn extension_context_state() -> FoundationObject {
+        FoundationObject::ExtensionContext {
+            input_items: None,
+            input_addr: 0,
+            completed_items: None,
+            completed_addr: 0,
+            completed: false,
+            cancelled_error: None,
+            cancelled_addr: 0,
+            open_url: None,
+            open_addr: 0,
+            widget_largest: 0,
+            notification_actions: None,
+            notification_actions_addr: 0,
+            flags: 0,
+        }
+    }
+
+    fn extension_context_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 162.
+        // NSExtensionContext holds
+        // input items, completed
+        // items, the cancel error, the
+        // last open URL, the largest
+        // widget display mode and
+        // notification actions as real
+        // values in-process; guest
+        // items, errors, URLs, actions
+        // and completion handlers are
+        // held opaque by address.
+        // There is no extension host
+        // here: nothing is presented,
+        // dismissed, opened or
+        // broadcast, no completion
+        // handler is called, and no
+        // notification action runs.
+        // Hosted view and widget sizes
+        // answer zero, the active
+        // widget mode compact, intent
+        // and interface parameters nil.
+        // Nil or wrong-type items,
+        // error, URL, broadcast value
+        // or coder, and a widget mode
+        // outside 0-1, raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::ExtensionContext {
+                input_items,
+                input_addr,
+                completed_items,
+                completed_addr,
+                completed,
+                cancelled_error,
+                cancelled_addr,
+                open_url,
+                open_addr,
+                widget_largest,
+                notification_actions,
+                notification_actions_addr,
+                flags,
+            }) => (
+                *input_items,
+                *input_addr,
+                *completed_items,
+                *completed_addr,
+                *completed,
+                *cancelled_error,
+                *cancelled_addr,
+                open_url.clone(),
+                *open_addr,
+                *widget_largest,
+                *notification_actions,
+                *notification_actions_addr,
+                *flags,
+            ),
+            _ => return Err(missing("NSExtensionContext")),
+        };
+        let (input_items, input_addr, completed_items,
+            completed_addr, completed, cancelled_error,
+            cancelled_addr, open_url, open_addr,
+            widget_largest, notification_actions,
+            notification_actions_addr, flags) = state;
+        let mut next = FoundationObject::ExtensionContext {
+            input_items,
+            input_addr,
+            completed_items,
+            completed_addr,
+            completed,
+            cancelled_error,
+            cancelled_addr,
+            open_url: open_url.clone(),
+            open_addr,
+            widget_largest,
+            notification_actions,
+            notification_actions_addr,
+            flags,
+        };
+        // An items argument: nil or a
+        // host array held for real, a
+        // guest array held opaque,
+        // anything else raises.
+        let items_arg = |rt: &Self,
+                         index: usize,
+                         what: &str|
+         -> Result<
+            (Option<ObjectId>, u64),
+            FoundationError,
+        > {
+            match args.get(index) {
+                None | Some(FoundationValue::Null) => {
+                    Ok((None, 0))
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.objects.get(id) {
+                        Some(
+                            FoundationObject::Array(_),
+                        )
+                        | Some(
+                            FoundationObject::MutableArray(
+                                _,
+                            ),
+                        ) => Ok((Some(*id), 0)),
+                        _ => Err(provider_invalid(what)),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok((None, *a))
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        // A completion handler: nil or
+        // a guest block, held opaque
+        // and never called (no host).
+        let handler_arg = |index: usize,
+                           what: &str|
+         -> Result<(), FoundationError> {
+            match args.get(index) {
+                None | Some(FoundationValue::Null) => {
+                    Ok(())
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(())
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    Ok(())
+                }
+                _ => Err(provider_invalid(what)),
+            }
+        };
+        let save = |rt: &mut Self,
+                    state: FoundationObject| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::extension_context_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::extension_context_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithInputItems:" => {
+                let (items, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext input items must be an NSArray",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    input_items,
+                    input_addr,
+                    ..
+                } = &mut next
+                {
+                    *input_items = items;
+                    *input_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "inputItems" => Ok(match input_items {
+                Some(id) => FoundationValue::Object(id),
+                None if input_addr != 0 => {
+                    FoundationValue::GuestAddr(input_addr)
+                }
+                None => FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(
+                        Vec::new(),
+                    )),
+                ),
+            }),
+            "completeRequestReturningItems:completionHandler:" => {
+                let (items, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext completed items must be an NSArray",
+                )?;
+                handler_arg(
+                    1,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    completed_items,
+                    completed_addr,
+                    completed,
+                    ..
+                } = &mut next
+                {
+                    *completed_items = items;
+                    *completed_addr = addr;
+                    *completed = true;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "cancelRequestWithError:" => {
+                let (error, addr) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::Error {
+                                    ..
+                                },
+                            ) => (Some(*id), 0),
+                            _ => {
+                                return Err(
+                                    provider_invalid(
+                                    "NSExtensionContext cancel error must be an NSError",
+                                ),
+                                )
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext cancel error must be an NSError",
+                        ))
+                    }
+                };
+                if let FoundationObject::ExtensionContext {
+                    cancelled_error,
+                    cancelled_addr,
+                    ..
+                } = &mut next
+                {
+                    *cancelled_error = error;
+                    *cancelled_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "openURL:completionHandler:"
+            | "open:completionHandler:" => {
+                let (url, addr) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.nsurl_absolute_string(
+                            *id,
+                        ) {
+                            Ok(text)
+                                if !text.is_empty() =>
+                            {
+                                (Some(text), 0)
+                            }
+                            _ => {
+                                return Err(
+                                    provider_invalid(
+                                    "NSExtensionContext open URL must be an NSURL",
+                                ),
+                                )
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSExtensionContext open URL must be an NSURL",
+                        ))
+                    }
+                };
+                handler_arg(
+                    1,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    open_url,
+                    open_addr,
+                    ..
+                } = &mut next
+                {
+                    *open_url = url;
+                    *open_addr = addr;
+                }
+                save(self, next);
+                // No host app opens the
+                // URL and the handler is
+                // not called.
+                Ok(FoundationValue::Void)
+            }
+            "completeRequestWithBroadcast:setupInfo:"
+            | "completeRequestWithBroadcast:broadcastConfiguration:setupInfo:"
+            | "completeRequestWithBroadcastURL:setupInfo:"
+            | "completeRequestWithBroadcastURL:broadcastConfiguration:setupInfo:" => {
+                // The broadcast URL or
+                // configuration and the
+                // setup info must be
+                // objects or nil; nothing
+                // is broadcast (no host).
+                for index in 0..args.len() {
+                    match args.get(index) {
+                        None
+                        | Some(FoundationValue::Null) => {}
+                        Some(FoundationValue::Object(
+                            id,
+                        )) if id.0 != 0 => {}
+                        Some(FoundationValue::GuestAddr(
+                            a,
+                        )) if *a != 0 => {}
+                        _ => {
+                            return Err(
+                                provider_invalid(
+                                "NSExtensionContext broadcast values must be objects",
+                            ),
+                            )
+                        }
+                    }
+                }
+                if let FoundationObject::ExtensionContext {
+                    completed,
+                    flags,
+                    ..
+                } = &mut next
+                {
+                    *completed = true;
+                    *flags |= 1;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "loadBroadcastingApplicationInfoCompletion:"
+            | "loadBroadcastingApplicationInfoWithCompletion:" => {
+                handler_arg(
+                    0,
+                    "NSExtensionContext completion handler must be a block",
+                )?;
+                // No broadcasting host:
+                // the handler is not
+                // called with invented
+                // application info.
+                Ok(FoundationValue::Void)
+            }
+            "intent" | "interfaceParametersDescription" => {
+                Ok(FoundationValue::Null)
+            }
+            "hostedViewMinimumAllowedSize"
+            | "hostedViewMaximumAllowedSize" => {
+                Ok(FoundationValue::Size(0.0, 0.0))
+            }
+            "widgetActiveDisplayMode" => {
+                Ok(FoundationValue::Int(0))
+            }
+            "widgetLargestAvailableDisplayMode" => {
+                Ok(FoundationValue::Int(widget_largest))
+            }
+            "setWidgetLargestAvailableDisplayMode:" => {
+                let mode = a_int(args, 0, selector)?;
+                if !(0..=1).contains(&mode) {
+                    return Err(provider_invalid(
+                        "NSExtensionContext widget display mode must be 0 or 1",
+                    ));
+                }
+                if let FoundationObject::ExtensionContext {
+                    widget_largest,
+                    ..
+                } = &mut next
+                {
+                    *widget_largest = mode;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "widgetMaximumSizeForDisplayMode:"
+            | "widgetMaximumSizeFor:" => {
+                let mode = a_int(args, 0, selector)?;
+                if !(0..=1).contains(&mode) {
+                    return Err(provider_invalid(
+                        "NSExtensionContext widget display mode must be 0 or 1",
+                    ));
+                }
+                Ok(FoundationValue::Size(0.0, 0.0))
+            }
+            "notificationActions" => {
+                Ok(match notification_actions {
+                    Some(id) => {
+                        FoundationValue::Object(id)
+                    }
+                    None
+                        if notification_actions_addr
+                            != 0 =>
+                    {
+                        FoundationValue::GuestAddr(
+                            notification_actions_addr,
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setNotificationActions:" => {
+                let (actions, addr) = items_arg(
+                    self,
+                    0,
+                    "NSExtensionContext notification actions must be an NSArray",
+                )?;
+                if let FoundationObject::ExtensionContext {
+                    notification_actions,
+                    notification_actions_addr,
+                    ..
+                } = &mut next
+                {
+                    *notification_actions = actions;
+                    *notification_actions_addr = addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "performNotificationDefaultAction"
+            | "dismissNotificationContentExtension"
+            | "mediaPlayingStarted"
+            | "mediaPlayingPaused" => {
+                let bit = match selector {
+                    "performNotificationDefaultAction" => {
+                        2
+                    }
+                    "dismissNotificationContentExtension" => {
+                        4
+                    }
+                    "mediaPlayingStarted" => 8,
+                    _ => 16,
+                };
+                if let FoundationObject::ExtensionContext {
+                    flags,
+                    ..
+                } = &mut next
+                {
+                    *flags |= bit;
+                }
+                save(self, next);
+                // No notification host:
+                // nothing is performed,
+                // dismissed or played.
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let input_count = match input_items {
+                    Some(id) => match self
+                        .objects
+                        .get(&id)
+                    {
+                        Some(FoundationObject::Array(
+                            items,
+                        )) => items.len(),
+                        _ => 0,
+                    },
+                    None => 0,
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSExtensionContext: {:#x}> {{ inputItems: {}, completed: {}, cancelled: {}, openURL: {}, widgetLargest: {}, flags: {} }}",
+                        receiver.0,
+                        input_count,
+                        completed,
+                        cancelled_error.is_some()
+                            || cancelled_addr != 0,
+                        open_url
+                            .as_deref()
+                            .unwrap_or("none"),
+                        widget_largest,
+                        flags,
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSExtensionContext", selector)),
+        }
+    }
+
+
+    fn garbage_collector_state() -> FoundationObject {
+        FoundationObject::GarbageCollector {
+            enabled: false,
+            collect_if_needed: 0,
+            collect_exhaustively: 0,
+            disabled_pointers: Vec::new(),
+        }
+    }
+
+    fn garbage_collector_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 163.
+        // NSGarbageCollector holds the
+        // enabled flag, collect counts
+        // and the pointers with
+        // collection disabled as real
+        // values in-process. There is
+        // no garbage collector here
+        // (ARC and manual retain and
+        // release only): nothing is
+        // collected, isCollecting is
+        // always NO and the zone is
+        // nil. The default collector
+        // is one shared instance. A
+        // nil pointer or a nil or
+        // wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let (enabled, if_needed, exhaustively, disabled) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::GarbageCollector {
+                    enabled,
+                    collect_if_needed,
+                    collect_exhaustively,
+                    disabled_pointers,
+                }) => (
+                    *enabled,
+                    *collect_if_needed,
+                    *collect_exhaustively,
+                    disabled_pointers.clone(),
+                ),
+                _ => return Err(missing("NSGarbageCollector")),
+            };
+        let mut next = FoundationObject::GarbageCollector {
+            enabled,
+            collect_if_needed: if_needed,
+            collect_exhaustively: exhaustively,
+            disabled_pointers: disabled.clone(),
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A pointer argument: a guest
+        // address or a nonzero integer
+        // address; nil raises.
+        let pointer_arg = |index: usize| -> Result<u64, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => Ok(*a),
+                Some(FoundationValue::Int(v)) if *v != 0 => Ok(*v as u64),
+                Some(FoundationValue::Object(id)) if id.0 != 0 => Ok(id.0),
+                _ => Err(provider_invalid(
+                    "NSGarbageCollector pointer must not be nil",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::garbage_collector_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a)) if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSGarbageCollector coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::garbage_collector_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "defaultCollector" => Ok(FoundationValue::Object(
+                self.get_or_make_singleton(
+                    "garbageCollector",
+                    Self::garbage_collector_state(),
+                ),
+            )),
+            "isEnabled" => Ok(FoundationValue::Bool(enabled)),
+            "enable" | "disable" => {
+                if let FoundationObject::GarbageCollector {
+                    enabled, ..
+                } = &mut next
+                {
+                    *enabled = selector == "enable";
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // No collector thread runs
+            // here, so a collection is
+            // never in progress.
+            "isCollecting" => Ok(FoundationValue::Bool(false)),
+            "collectIfNeeded" | "collectExhaustively" => {
+                if let FoundationObject::GarbageCollector {
+                    collect_if_needed,
+                    collect_exhaustively,
+                    ..
+                } = &mut next
+                {
+                    if selector == "collectIfNeeded" {
+                        *collect_if_needed += 1;
+                    } else {
+                        *collect_exhaustively += 1;
+                    }
+                }
+                save(self, next);
+                // Recorded only: there is
+                // no garbage to collect.
+                Ok(FoundationValue::Void)
+            }
+            "disableCollectorForPointer:"
+            | "enableCollectorForPointer:" => {
+                let pointer = pointer_arg(0)?;
+                if let FoundationObject::GarbageCollector {
+                    disabled_pointers, ..
+                } = &mut next
+                {
+                    if selector == "disableCollectorForPointer:" {
+                        if !disabled_pointers.contains(&pointer) {
+                            disabled_pointers.push(pointer);
+                        }
+                    } else {
+                        disabled_pointers.retain(|p| *p != pointer);
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // No collector zone exists
+            // without a collector.
+            "zone" => Ok(FoundationValue::GuestAddr(0)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64).wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSGarbageCollector: {:#x}> {{ enabled: {}, collecting: false, collectIfNeeded: {}, collectExhaustively: {}, disabledPointers: {} }}",
+                    receiver.0,
+                    enabled,
+                    if_needed,
+                    exhaustively,
+                    disabled.len(),
+                ),
+            ))),
+            _ => Err(no_method("NSGarbageCollector", selector)),
+        }
+    }
+
+
+    fn morphology_state() -> FoundationObject {
+        FoundationObject::Morphology {
+            gender: 0,
+            number: 0,
+            part_of_speech: 0,
+            custom_pronoun: None,
+            custom_pronoun_addr: 0,
+            custom_language: None,
+            custom_language_addr: 0,
+        }
+    }
+
+    fn morphology_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 164.
+        // NSMorphology holds
+        // grammatical gender, number
+        // and part of speech as real
+        // enum values in-process, plus
+        // one custom pronoun held by
+        // language (guest pronoun and
+        // language opaque by address).
+        // Definiteness, determination,
+        // grammatical case,
+        // grammatical person and
+        // pronoun type answer notSet:
+        // no pronoun or user profile
+        // here derives them, and
+        // userMorphology is a fresh
+        // unspecified instance. Enum
+        // values outside the known
+        // cases, a nil or wrong-type
+        // language or pronoun, and a
+        // nil or wrong-type coder
+        // raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::Morphology {
+                gender,
+                number,
+                part_of_speech,
+                custom_pronoun,
+                custom_pronoun_addr,
+                custom_language,
+                custom_language_addr,
+            }) => (
+                *gender,
+                *number,
+                *part_of_speech,
+                *custom_pronoun,
+                *custom_pronoun_addr,
+                custom_language.clone(),
+                *custom_language_addr,
+            ),
+            _ => return Err(missing("NSMorphology")),
+        };
+        let (gender, number, part_of_speech, custom_pronoun,
+            custom_pronoun_addr, custom_language,
+            custom_language_addr) = state;
+        let mut next = FoundationObject::Morphology {
+            gender,
+            number,
+            part_of_speech,
+            custom_pronoun,
+            custom_pronoun_addr,
+            custom_language: custom_language.clone(),
+            custom_language_addr,
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A language argument: a host
+        // string held for real, a
+        // guest string held opaque,
+        // nil or anything else raises.
+        let language_arg = |rt: &Self,
+                            index: usize|
+         -> Result<(Option<String>, u64), FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    match rt.string_value(*id) {
+                        Some(text) if !text.is_empty() => {
+                            Ok((Some(text), 0))
+                        }
+                        _ => Err(provider_invalid(
+                            "NSMorphology language must be an NSString",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok((None, *a))
+                }
+                Some(FoundationValue::String(text))
+                    if !text.is_empty() =>
+                {
+                    Ok((Some(text.clone()), 0))
+                }
+                _ => Err(provider_invalid(
+                    "NSMorphology language must be an NSString",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::morphology_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id)) if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a)) if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::morphology_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "userMorphology" => Ok(FoundationValue::Object(
+                self.alloc(Self::morphology_state()),
+            )),
+            "grammaticalGender" => Ok(FoundationValue::Int(gender)),
+            "number" => Ok(FoundationValue::Int(number)),
+            "partOfSpeech" => {
+                Ok(FoundationValue::Int(part_of_speech))
+            }
+            "setGrammaticalGender:" | "setNumber:"
+            | "setPartOfSpeech:" => {
+                // Known cases: gender
+                // notSet/feminine/
+                // masculine/neuter,
+                // number notSet through
+                // zero, part of speech
+                // notSet through letter.
+                let limit = match selector {
+                    "setGrammaticalGender:" => 3,
+                    "setNumber:" => 6,
+                    _ => 14,
+                };
+                let value = a_int(args, 0, selector)?;
+                if !(0..=limit).contains(&value) {
+                    return Err(provider_invalid(
+                        "NSMorphology enum value out of range",
+                    ));
+                }
+                if let FoundationObject::Morphology {
+                    gender,
+                    number,
+                    part_of_speech,
+                    ..
+                } = &mut next
+                {
+                    match selector {
+                        "setGrammaticalGender:" => *gender = value,
+                        "setNumber:" => *number = value,
+                        _ => *part_of_speech = value,
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            // Read-only here: no pronoun
+            // or user profile derives
+            // these, so each answers
+            // notSet (0).
+            "definiteness" | "determination"
+            | "grammaticalCase" | "grammaticalPerson"
+            | "pronounType" => Ok(FoundationValue::Int(0)),
+            "isUnspecified" | "unspecified" => {
+                Ok(FoundationValue::Bool(
+                    gender == 0
+                        && number == 0
+                        && part_of_speech == 0
+                        && custom_pronoun.is_none()
+                        && custom_pronoun_addr == 0,
+                ))
+            }
+            "customPronounForLanguage:" => {
+                let (language, language_addr) =
+                    language_arg(self, 0)?;
+                let held = match (&language, language_addr) {
+                    (Some(text), _) => {
+                        custom_language.as_deref()
+                            == Some(text.as_str())
+                    }
+                    (None, addr) => {
+                        addr != 0 && addr == custom_language_addr
+                    }
+                };
+                if !held {
+                    return Ok(FoundationValue::Null);
+                }
+                Ok(match custom_pronoun {
+                    Some(id) => FoundationValue::Object(id),
+                    None if custom_pronoun_addr != 0 => {
+                        FoundationValue::GuestAddr(
+                            custom_pronoun_addr,
+                        )
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setCustomPronoun:forLanguage:error:" => {
+                // A nil pronoun clears the
+                // held one for the
+                // language; a host or guest
+                // pronoun is held opaque.
+                // The error out-pointer is
+                // never written on success.
+                let (pronoun, pronoun_addr) = match args.first() {
+                    None | Some(FoundationValue::Null) => (None, 0),
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        (Some(*id), 0)
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology custom pronoun must be an object",
+                        ))
+                    }
+                };
+                let (language, language_addr) =
+                    language_arg(self, 1)?;
+                match args.get(2) {
+                    None | Some(FoundationValue::Null) => {}
+                    Some(FoundationValue::GuestAddr(_)) => {}
+                    Some(FoundationValue::Int(_)) => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphology error must be a pointer",
+                        ))
+                    }
+                }
+                if let FoundationObject::Morphology {
+                    custom_pronoun,
+                    custom_pronoun_addr,
+                    custom_language,
+                    custom_language_addr,
+                    ..
+                } = &mut next
+                {
+                    *custom_pronoun = pronoun;
+                    *custom_pronoun_addr = pronoun_addr;
+                    *custom_language = language;
+                    *custom_language_addr = language_addr;
+                }
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(next),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Morphology {
+                            gender: other_gender,
+                            number: other_number,
+                            part_of_speech: other_pos,
+                            custom_pronoun: other_pronoun,
+                            custom_pronoun_addr: other_pronoun_addr,
+                            custom_language: other_language,
+                            custom_language_addr: other_language_addr,
+                        }) => {
+                            *other_gender == gender
+                                && *other_number == number
+                                && *other_pos == part_of_speech
+                                && *other_pronoun == custom_pronoun
+                                && *other_pronoun_addr
+                                    == custom_pronoun_addr
+                                && *other_language == custom_language
+                                && *other_language_addr
+                                    == custom_language_addr
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                gender
+                    .wrapping_mul(31)
+                    .wrapping_add(number)
+                    .wrapping_mul(31)
+                    .wrapping_add(part_of_speech)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(self.nsstring(
+                &format!(
+                    "<NSMorphology: {:#x}> {{ gender: {}, number: {}, partOfSpeech: {}, customPronounLanguage: {} }}",
+                    receiver.0,
+                    gender,
+                    number,
+                    part_of_speech,
+                    custom_language.as_deref().unwrap_or("none"),
+                ),
+            ))),
+            _ => Err(no_method("NSMorphology", selector)),
+        }
+    }
+
+    fn morphology_custom_pronoun_state() -> FoundationObject {
+        FoundationObject::MorphologyCustomPronoun {
+            subject: None,
+            subject_addr: 0,
+            object: None,
+            object_addr: 0,
+            possessive: None,
+            possessive_addr: 0,
+            possessive_adjective: None,
+            possessive_adjective_addr: 0,
+            reflexive: None,
+            reflexive_addr: 0,
+        }
+    }
+
+    // A language the agreement
+    // model here covers, by its
+    // primary subtag.
+    fn morphology_language_supported(text: &str) -> bool {
+        let primary = text
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        matches!(
+            primary.as_str(),
+            "en" | "es" | "fr" | "it" | "pt" | "de"
+        )
+    }
+
+    fn morphology_custom_pronoun_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 165 class
+        // side: supported-language
+        // check and required keys.
+        // A guest language is opaque,
+        // so it answers supported
+        // with the five keys; a host
+        // language is checked by
+        // primary subtag. Nil or a
+        // wrong type raises.
+        let supported = match args.first() {
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                match self.string_value(*id) {
+                    Some(text) if !text.is_empty() => {
+                        Self::morphology_language_supported(&text)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun language must be an NSString",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => true,
+            Some(FoundationValue::String(text))
+                if !text.is_empty() =>
+            {
+                Self::morphology_language_supported(text)
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSMorphologyCustomPronoun language must be an NSString",
+                ))
+            }
+        };
+        match selector {
+            "isSupportedForLanguage:" => {
+                Ok(FoundationValue::Bool(supported))
+            }
+            "requiredKeysForLanguage:" => {
+                let keys = if supported {
+                    [
+                        "subjectForm",
+                        "objectForm",
+                        "possessiveForm",
+                        "possessiveAdjectiveForm",
+                        "reflexiveForm",
+                    ]
+                    .iter()
+                    .map(|k| self.nsstring(k))
+                    .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Set(keys)),
+                ))
+            }
+            _ => Err(no_method(
+                "NSMorphologyCustomPronoun",
+                selector,
+            )),
+        }
+    }
+
+    fn morphology_custom_pronoun_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 165. The
+        // five forms held as real
+        // strings (guest forms opaque
+        // by address), nil unset, a
+        // nil setter clears. Empty or
+        // wrong-type forms and a nil
+        // or wrong-type coder raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears. Other
+        // objects' selectors do not
+        // leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        if matches!(
+            selector,
+            "isSupportedForLanguage:"
+                | "requiredKeysForLanguage:"
+        ) {
+            return self.morphology_custom_pronoun_class(
+                selector, args,
+            );
+        }
+        let forms = match self.objects.get(&receiver) {
+            Some(FoundationObject::MorphologyCustomPronoun {
+                subject,
+                subject_addr,
+                object,
+                object_addr,
+                possessive,
+                possessive_addr,
+                possessive_adjective,
+                possessive_adjective_addr,
+                reflexive,
+                reflexive_addr,
+            }) => [
+                (subject.clone(), *subject_addr),
+                (object.clone(), *object_addr),
+                (possessive.clone(), *possessive_addr),
+                (
+                    possessive_adjective.clone(),
+                    *possessive_adjective_addr,
+                ),
+                (reflexive.clone(), *reflexive_addr),
+            ],
+            _ => {
+                return Err(missing(
+                    "NSMorphologyCustomPronoun",
+                ))
+            }
+        };
+        let make = |f: &[(Option<String>, u64); 5]| {
+            FoundationObject::MorphologyCustomPronoun {
+                subject: f[0].0.clone(),
+                subject_addr: f[0].1,
+                object: f[1].0.clone(),
+                object_addr: f[1].1,
+                possessive: f[2].0.clone(),
+                possessive_addr: f[2].1,
+                possessive_adjective: f[3].0.clone(),
+                possessive_adjective_addr: f[3].1,
+                reflexive: f[4].0.clone(),
+                reflexive_addr: f[4].1,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        let index = match selector {
+            "subjectForm" | "setSubjectForm:" => Some(0),
+            "objectForm" | "setObjectForm:" => Some(1),
+            "possessiveForm" | "setPossessiveForm:" => Some(2),
+            "possessiveAdjectiveForm"
+            | "setPossessiveAdjectiveForm:" => Some(3),
+            "reflexiveForm" | "setReflexiveForm:" => Some(4),
+            _ => None,
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    Self::morphology_custom_pronoun_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    Self::morphology_custom_pronoun_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "subjectForm" | "objectForm" | "possessiveForm"
+            | "possessiveAdjectiveForm" | "reflexiveForm" => {
+                let (text, addr) = &forms[index.unwrap()];
+                Ok(match text {
+                    Some(text) => FoundationValue::Object(
+                        self.nsstring(text),
+                    ),
+                    None if *addr != 0 => {
+                        FoundationValue::GuestAddr(*addr)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "setSubjectForm:" | "setObjectForm:"
+            | "setPossessiveForm:"
+            | "setPossessiveAdjectiveForm:"
+            | "setReflexiveForm:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        (None, 0)
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => {
+                                (Some(text), 0)
+                            }
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSMorphologyCustomPronoun form must be an NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (None, *a)
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        (Some(text.clone()), 0)
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyCustomPronoun form must be an NSString",
+                        ))
+                    }
+                };
+                let mut next = forms.clone();
+                next[index.unwrap()] = value;
+                save(self, make(&next));
+                Ok(FoundationValue::Void)
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(make(&forms)),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::MorphologyCustomPronoun {
+                                subject,
+                                subject_addr,
+                                object,
+                                object_addr,
+                                possessive,
+                                possessive_addr,
+                                possessive_adjective,
+                                possessive_adjective_addr,
+                                reflexive,
+                                reflexive_addr,
+                            },
+                        ) => {
+                            let other = [
+                                (subject.clone(), *subject_addr),
+                                (object.clone(), *object_addr),
+                                (
+                                    possessive.clone(),
+                                    *possessive_addr,
+                                ),
+                                (
+                                    possessive_adjective.clone(),
+                                    *possessive_adjective_addr,
+                                ),
+                                (
+                                    reflexive.clone(),
+                                    *reflexive_addr,
+                                ),
+                            ];
+                            other == forms
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => {
+                let mut hash: i64 = 17;
+                for (text, addr) in &forms {
+                    let part = text
+                        .as_deref()
+                        .map(|t| {
+                            t.bytes().fold(0i64, |acc, b| {
+                                acc.wrapping_mul(31)
+                                    .wrapping_add(b as i64)
+                            })
+                        })
+                        .unwrap_or(*addr as i64);
+                    hash = hash
+                        .wrapping_mul(31)
+                        .wrapping_add(part);
+                }
+                Ok(FoundationValue::Int(
+                    hash.wrapping_mul(1099511628211),
+                ))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSMorphologyCustomPronoun: {:#x}> {{ subject: {}, object: {}, possessive: {}, possessiveAdjective: {}, reflexive: {} }}",
+                    receiver.0,
+                    forms[0].0.as_deref().unwrap_or("none"),
+                    forms[1].0.as_deref().unwrap_or("none"),
+                    forms[2].0.as_deref().unwrap_or("none"),
+                    forms[3].0.as_deref().unwrap_or("none"),
+                    forms[4].0.as_deref().unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSMorphologyCustomPronoun",
+                selector,
+            )),
+        }
+    }
+
+    fn morphology_pronoun_state() -> FoundationObject {
+        FoundationObject::MorphologyPronoun {
+            pronoun: None,
+            pronoun_addr: 0,
+            morphology: None,
+            morphology_addr: 0,
+            dependent: None,
+            dependent_addr: 0,
+        }
+    }
+
+    fn morphology_pronoun_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 166. Pronoun
+        // string plus morphology and
+        // dependent morphology held
+        // as real values (guest
+        // values opaque by address).
+        // Plain init and coder init
+        // hold nils. The designated
+        // init needs a non-empty
+        // pronoun string and a
+        // morphology (a host one must
+        // be NSMorphology); the
+        // dependent may be nil. Bad
+        // values raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Other objects' selectors do
+        // not leak onto it. Value
+        // equality and hash, copy
+        // makes an equal instance.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::MorphologyPronoun {
+                pronoun,
+                pronoun_addr,
+                morphology,
+                morphology_addr,
+                dependent,
+                dependent_addr,
+            }) => (
+                pronoun.clone(),
+                *pronoun_addr,
+                *morphology,
+                *morphology_addr,
+                *dependent,
+                *dependent_addr,
+            ),
+            _ => return Err(missing("NSMorphologyPronoun")),
+        };
+        let (pronoun, pronoun_addr, morphology,
+            morphology_addr, dependent, dependent_addr) =
+            state;
+        let make = |state: &(
+            Option<String>,
+            u64,
+            Option<ObjectId>,
+            u64,
+            Option<ObjectId>,
+            u64,
+        )| {
+            FoundationObject::MorphologyPronoun {
+                pronoun: state.0.clone(),
+                pronoun_addr: state.1,
+                morphology: state.2,
+                morphology_addr: state.3,
+                dependent: state.4,
+                dependent_addr: state.5,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        // A morphology argument: host
+        // NSMorphology or guest
+        // opaque; nil only where
+        // allowed.
+        let morphology_arg = |rt: &Self,
+                              index: usize,
+                              allow_nil: bool|
+         -> Result<(Option<ObjectId>, u64), FoundationError> {
+            match args.get(index) {
+                None | Some(FoundationValue::Null)
+                    if allow_nil =>
+                {
+                    Ok((None, 0))
+                }
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.objects.get(id) {
+                        Some(FoundationObject::Morphology {
+                            ..
+                        }) => Ok((Some(*id), 0)),
+                        _ => Err(provider_invalid(
+                            "NSMorphologyPronoun morphology must be an NSMorphology",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok((None, *a))
+                }
+                _ => Err(provider_invalid(
+                    "NSMorphologyPronoun morphology must be an NSMorphology",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, Self::morphology_pronoun_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSMorphologyPronoun coder must be an object",
+                        ))
+                    }
+                }
+                save(self, Self::morphology_pronoun_state());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithPronoun:morphology:dependentMorphology:" => {
+                let (pronoun, pronoun_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            match self.string_value(*id) {
+                                Some(text)
+                                    if !text.is_empty() =>
+                                {
+                                    (Some(text), 0)
+                                }
+                                _ => {
+                                    return Err(provider_invalid(
+                                        "NSMorphologyPronoun pronoun must be an NSString",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        Some(FoundationValue::String(text))
+                            if !text.is_empty() =>
+                        {
+                            (Some(text.clone()), 0)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSMorphologyPronoun pronoun must be an NSString",
+                            ))
+                        }
+                    };
+                let (morphology, morphology_addr) =
+                    morphology_arg(self, 1, false)?;
+                let (dependent, dependent_addr) =
+                    morphology_arg(self, 2, true)?;
+                save(
+                    self,
+                    make(&(
+                        pronoun,
+                        pronoun_addr,
+                        morphology,
+                        morphology_addr,
+                        dependent,
+                        dependent_addr,
+                    )),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "pronoun" => Ok(match &pronoun {
+                Some(text) => {
+                    FoundationValue::Object(self.nsstring(text))
+                }
+                None if pronoun_addr != 0 => {
+                    FoundationValue::GuestAddr(pronoun_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "morphology" => Ok(match morphology {
+                Some(id) => FoundationValue::Object(id),
+                None if morphology_addr != 0 => {
+                    FoundationValue::GuestAddr(morphology_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "dependentMorphology" => Ok(match dependent {
+                Some(id) => FoundationValue::Object(id),
+                None if dependent_addr != 0 => {
+                    FoundationValue::GuestAddr(dependent_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(make(&(
+                    pronoun.clone(),
+                    pronoun_addr,
+                    morphology,
+                    morphology_addr,
+                    dependent,
+                    dependent_addr,
+                ))),
+            )),
+            "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::MorphologyPronoun {
+                                pronoun: other_pronoun,
+                                pronoun_addr: other_pronoun_addr,
+                                morphology: other_morphology,
+                                morphology_addr:
+                                    other_morphology_addr,
+                                dependent: other_dependent,
+                                dependent_addr:
+                                    other_dependent_addr,
+                            },
+                        ) => {
+                            *other_pronoun == pronoun
+                                && *other_pronoun_addr
+                                    == pronoun_addr
+                                && *other_morphology
+                                    == morphology
+                                && *other_morphology_addr
+                                    == morphology_addr
+                                && *other_dependent
+                                    == dependent
+                                && *other_dependent_addr
+                                    == dependent_addr
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                pronoun
+                    .as_deref()
+                    .map(|t| {
+                        t.bytes().fold(0i64, |acc, b| {
+                            acc.wrapping_mul(31)
+                                .wrapping_add(b as i64)
+                        })
+                    })
+                    .unwrap_or(pronoun_addr as i64)
+                    .wrapping_mul(31)
+                    .wrapping_add(
+                        morphology.map(|id| id.0 as i64)
+                            .unwrap_or(morphology_addr as i64),
+                    )
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSMorphologyPronoun: {:#x}> {{ pronoun: {}, morphology: {}, dependentMorphology: {} }}",
+                    receiver.0,
+                    pronoun.as_deref().unwrap_or("none"),
+                    if morphology.is_some()
+                        || morphology_addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if dependent.is_some()
+                        || dependent_addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSMorphologyPronoun",
+                selector,
+            )),
+        }
+    }
+
+    fn presentation_intent_state() -> FoundationObject {
+        FoundationObject::PresentationIntent {
+            kind: 0,
+            identity: 0,
+            parent: None,
+            parent_addr: 0,
+            header_level: 0,
+            ordinal: 0,
+            language_hint: None,
+            language_hint_addr: 0,
+            column_count: 0,
+            alignments: Vec::new(),
+            alignments_addr: 0,
+            row: 0,
+            column: 0,
+        }
+    }
+
+    fn presentation_intent_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 167 class
+        // side: the twelve intent
+        // factories. Identity is any
+        // integer; the nested parent
+        // may be nil, a host intent or
+        // a guest intent opaque by
+        // address. Header level is
+        // 1-6, list ordinal at least
+        // 1, table column count at
+        // least 1 with alignments nil
+        // (all left) or one alignment
+        // 0-2 per column, row and
+        // column at least 0, language
+        // hint nil or a non-empty
+        // string. Bad values raise
+        // NSInvalidArgumentException.
+        let kind: i64 = match selector {
+            "paragraphIntentWithIdentity:nestedInsideIntent:" => 0,
+            "headerIntentWithIdentity:level:nestedInsideIntent:" => 1,
+            "orderedListIntentWithIdentity:nestedInsideIntent:" => 2,
+            "unorderedListIntentWithIdentity:nestedInsideIntent:" => 3,
+            "listItemIntentWithIdentity:ordinal:nestedInsideIntent:" => 4,
+            "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:" => 5,
+            "blockQuoteIntentWithIdentity:nestedInsideIntent:" => 6,
+            "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:" => 7,
+            "tableHeaderRowIntentWithIdentity:nestedInsideIntent:" => 8,
+            "tableRowIntentWithIdentity:row:nestedInsideIntent:" => 9,
+            "tableCellIntentWithIdentity:column:nestedInsideIntent:" => 10,
+            "thematicBreakIntentWithIdentity:nestedInsideIntent:" => 11,
+            _ => {
+                return Err(no_method(
+                    "NSPresentationIntent",
+                    selector,
+                ))
+            }
+        };
+        let identity = a_int(args, 0, selector).map_err(|_| {
+            provider_invalid(
+                "NSPresentationIntent identity must be an integer",
+            )
+        })?;
+        let parent_index = match kind {
+            1 | 4 | 5 | 9 | 10 => 2,
+            7 => 3,
+            _ => 1,
+        };
+        let (parent, parent_addr) =
+            match args.get(parent_index) {
+                None | Some(FoundationValue::Null) => (None, 0),
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match self.objects.get(id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                ..
+                            },
+                        ) => (Some(*id), 0),
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSPresentationIntent parent must be an NSPresentationIntent",
+                            ))
+                        }
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    (None, *a)
+                }
+                _ => {
+                    return Err(provider_invalid(
+                        "NSPresentationIntent parent must be an NSPresentationIntent",
+                    ))
+                }
+            };
+        let mut state = Self::presentation_intent_state();
+        let bad = |what: &str| {
+            provider_invalid(match what {
+                "level" => {
+                    "NSPresentationIntent header level must be 1-6"
+                }
+                "ordinal" => {
+                    "NSPresentationIntent ordinal must be at least 1"
+                }
+                "hint" => {
+                    "NSPresentationIntent language hint must be an NSString"
+                }
+                "columns" => {
+                    "NSPresentationIntent column count and alignments must match"
+                }
+                _ => {
+                    "NSPresentationIntent row and column must be at least 0"
+                }
+            })
+        };
+        if let FoundationObject::PresentationIntent {
+            kind: k,
+            identity: i,
+            parent: p,
+            parent_addr: pa,
+            header_level,
+            ordinal,
+            language_hint,
+            language_hint_addr,
+            column_count,
+            alignments,
+            alignments_addr,
+            row,
+            column,
+        } = &mut state
+        {
+            *k = kind;
+            *i = identity;
+            *p = parent;
+            *pa = parent_addr;
+            match kind {
+                1 => {
+                    let level =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if !(1..=6).contains(&level) {
+                        return Err(bad("level"));
+                    }
+                    *header_level = level;
+                }
+                4 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if value < 1 {
+                        return Err(bad("ordinal"));
+                    }
+                    *ordinal = value;
+                }
+                5 => match args.get(1) {
+                    None | Some(FoundationValue::Null) => {}
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => {
+                                *language_hint = Some(text);
+                            }
+                            _ => return Err(bad("hint")),
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        *language_hint_addr = *a;
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        *language_hint = Some(text.clone());
+                    }
+                    _ => return Err(bad("hint")),
+                },
+                7 => {
+                    let count =
+                        a_int(args, 1, selector).unwrap_or(0);
+                    if count < 1 {
+                        return Err(bad("columns"));
+                    }
+                    *column_count = count;
+                    match args.get(2) {
+                        None | Some(FoundationValue::Null) => {
+                            *alignments =
+                                vec![0; count as usize];
+                        }
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            let items = self
+                                .array_items(*id)
+                                .map_err(|_| bad("columns"))?;
+                            if items.len() != count as usize {
+                                return Err(bad("columns"));
+                            }
+                            let mut values = Vec::new();
+                            for item in items {
+                                let value = self
+                                    .number_value(item)
+                                    .map_err(|_| bad("columns"))?
+                                    .as_i64();
+                                if !(0..=2).contains(&value) {
+                                    return Err(bad("columns"));
+                                }
+                                values.push(value);
+                            }
+                            *alignments = values;
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            *alignments_addr = *a;
+                        }
+                        _ => return Err(bad("columns")),
+                    }
+                }
+                9 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(-1);
+                    if value < 0 {
+                        return Err(bad("row"));
+                    }
+                    *row = value;
+                }
+                10 => {
+                    let value =
+                        a_int(args, 1, selector).unwrap_or(-1);
+                    if value < 0 {
+                        return Err(bad("row"));
+                    }
+                    *column = value;
+                }
+                _ => {}
+            }
+        }
+        Ok(FoundationValue::Object(self.alloc(state)))
+    }
+
+    fn presentation_intent_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 167. Plain
+        // init is a paragraph with
+        // identity 0 and no parent;
+        // coder init resets the same
+        // way. Indentation level is
+        // the parent chain depth.
+        // Equivalence compares kind
+        // and kind parameters only,
+        // not identity or parent;
+        // equality also compares
+        // identity and parent. Copy
+        // makes an equal instance.
+        // Other objects' selectors do
+        // not leak onto it.
+        if selector.contains("IntentWithIdentity:") {
+            return self
+                .presentation_intent_class(selector, args);
+        }
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::PresentationIntent {
+                kind,
+                identity,
+                parent,
+                parent_addr,
+                header_level,
+                ordinal,
+                language_hint,
+                language_hint_addr,
+                column_count,
+                alignments,
+                alignments_addr,
+                row,
+                column,
+            }) => (
+                *kind,
+                *identity,
+                *parent,
+                *parent_addr,
+                *header_level,
+                *ordinal,
+                language_hint.clone(),
+                *language_hint_addr,
+                *column_count,
+                alignments.clone(),
+                *alignments_addr,
+                *row,
+                *column,
+            ),
+            _ => {
+                return Err(missing("NSPresentationIntent"))
+            }
+        };
+        let (kind, identity, parent, parent_addr,
+            header_level, ordinal, language_hint,
+            language_hint_addr, column_count, alignments,
+            alignments_addr, row, column) = state;
+        let make = |s: &(
+            i64,
+            i64,
+            Option<ObjectId>,
+            u64,
+            i64,
+            i64,
+            Option<String>,
+            u64,
+            i64,
+            Vec<i64>,
+            u64,
+            i64,
+            i64,
+        )| {
+            FoundationObject::PresentationIntent {
+                kind: s.0,
+                identity: s.1,
+                parent: s.2,
+                parent_addr: s.3,
+                header_level: s.4,
+                ordinal: s.5,
+                language_hint: s.6.clone(),
+                language_hint_addr: s.7,
+                column_count: s.8,
+                alignments: s.9.clone(),
+                alignments_addr: s.10,
+                row: s.11,
+                column: s.12,
+            }
+        };
+        let save = |rt: &mut Self, state: FoundationObject| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = state;
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    Self::presentation_intent_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSPresentationIntent coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    Self::presentation_intent_state(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identity" => Ok(FoundationValue::Int(identity)),
+            "intentKind" => Ok(FoundationValue::Int(kind)),
+            "parentIntent" => Ok(match parent {
+                Some(id) => FoundationValue::Object(id),
+                None if parent_addr != 0 => {
+                    FoundationValue::GuestAddr(parent_addr)
+                }
+                None => FoundationValue::Null,
+            }),
+            "indentationLevel" => {
+                let mut level: i64 = 0;
+                let mut current = parent;
+                if parent_addr != 0 {
+                    level = 1;
+                }
+                for _ in 0..32 {
+                    let Some(id) = current else { break };
+                    level += 1;
+                    current = match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                parent,
+                                parent_addr,
+                                ..
+                            },
+                        ) => {
+                            if *parent_addr != 0 {
+                                level += 1;
+                            }
+                            *parent
+                        }
+                        _ => None,
+                    };
+                }
+                Ok(FoundationValue::Int(level))
+            }
+            "headerLevel" => {
+                Ok(FoundationValue::Int(header_level))
+            }
+            "ordinal" => Ok(FoundationValue::Int(ordinal)),
+            "languageHint" => Ok(match &language_hint {
+                Some(text) => {
+                    FoundationValue::Object(self.nsstring(text))
+                }
+                None if language_hint_addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        language_hint_addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "columnCount" => {
+                Ok(FoundationValue::Int(column_count))
+            }
+            "columnAlignments" => {
+                if alignments_addr != 0 {
+                    return Ok(FoundationValue::GuestAddr(
+                        alignments_addr,
+                    ));
+                }
+                let ids = alignments
+                    .iter()
+                    .map(|v| {
+                        self.alloc(FoundationObject::Number(
+                            NumberValue::Int(*v),
+                        ))
+                    })
+                    .collect();
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(ids)),
+                ))
+            }
+            "row" => Ok(FoundationValue::Int(row)),
+            "column" => Ok(FoundationValue::Int(column)),
+            "isEquivalentToPresentationIntent:"
+            | "isEqual:" => {
+                let equal = match a_opt_obj(args, 0) {
+                    Some(id) if id == receiver => true,
+                    Some(id) => match self.objects.get(&id) {
+                        Some(
+                            FoundationObject::PresentationIntent {
+                                kind: ok,
+                                identity: oi,
+                                parent: op,
+                                parent_addr: opa,
+                                header_level: ohl,
+                                ordinal: oo,
+                                language_hint: olh,
+                                language_hint_addr: olha,
+                                column_count: occ,
+                                alignments: oa,
+                                alignments_addr: oaa,
+                                row: orow,
+                                column: ocol,
+                            },
+                        ) => {
+                            let equivalent = *ok == kind
+                                && *ohl == header_level
+                                && *oo == ordinal
+                                && *olh == language_hint
+                                && *olha == language_hint_addr
+                                && *occ == column_count
+                                && *oa == alignments
+                                && *oaa == alignments_addr
+                                && *orow == row
+                                && *ocol == column;
+                            if selector == "isEqual:" {
+                                equivalent
+                                    && *oi == identity
+                                    && *op == parent
+                                    && *opa == parent_addr
+                            } else {
+                                equivalent
+                            }
+                        }
+                        _ => false,
+                    },
+                    None => false,
+                };
+                Ok(FoundationValue::Bool(equal))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(self.alloc(make(&(
+                    kind,
+                    identity,
+                    parent,
+                    parent_addr,
+                    header_level,
+                    ordinal,
+                    language_hint.clone(),
+                    language_hint_addr,
+                    column_count,
+                    alignments.clone(),
+                    alignments_addr,
+                    row,
+                    column,
+                )))))
+            }
+            "hash" => Ok(FoundationValue::Int(
+                kind.wrapping_mul(31)
+                    .wrapping_add(identity)
+                    .wrapping_mul(31)
+                    .wrapping_add(header_level)
+                    .wrapping_mul(31)
+                    .wrapping_add(ordinal)
+                    .wrapping_mul(31)
+                    .wrapping_add(column_count)
+                    .wrapping_mul(31)
+                    .wrapping_add(row)
+                    .wrapping_mul(31)
+                    .wrapping_add(column)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPresentationIntent: {:#x}> {{ kind: {}, identity: {}, parent: {}, headerLevel: {}, ordinal: {}, languageHint: {}, columnCount: {}, row: {}, column: {} }}",
+                    receiver.0,
+                    kind,
+                    identity,
+                    if parent.is_some() || parent_addr != 0 {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    header_level,
+                    ordinal,
+                    language_hint.as_deref().unwrap_or("none"),
+                    column_count,
+                    row,
+                    column,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSPresentationIntent",
+                selector,
+            )),
+        }
+    }
+
+    fn proxy_state() -> FoundationObject {
+        FoundationObject::Proxy {
+            forwards: 0,
+            signature_queries: 0,
+        }
+    }
+
+    fn proxy_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 168. NSProxy
+        // is a root class: no NSObject
+        // superclass, identity
+        // equality and hash, no copy.
+        // The base proxy forwards
+        // nothing: forwardInvocation
+        // counts the attempt and
+        // raises, and
+        // methodSignatureForSelector
+        // counts the query and answers
+        // nil instead of inventing a
+        // signature. Weak references
+        // are allowed. Other objects'
+        // selectors do not leak onto
+        // it.
+        let (forwards, signature_queries) =
+            match self.objects.get(&receiver) {
+                Some(FoundationObject::Proxy {
+                    forwards,
+                    signature_queries,
+                }) => (*forwards, *signature_queries),
+                _ => return Err(missing("NSProxy")),
+            };
+        let save = |rt: &mut Self, f: i64, s: i64| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::Proxy {
+                    forwards: f,
+                    signature_queries: s,
+                };
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, 0, 0);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "dealloc" | "finalize" => {
+                Ok(FoundationValue::Void)
+            }
+            "forwardInvocation:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy invocation must be an object",
+                        ))
+                    }
+                }
+                save(self, forwards + 1, signature_queries);
+                Err(provider_invalid(
+                    "NSProxy does not forward invocations",
+                ))
+            }
+            "methodSignatureForSelector:" => {
+                match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() => {}
+                    Some(FoundationValue::Int(v)) if *v != 0 => {}
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy selector must not be nil",
+                        ))
+                    }
+                }
+                save(self, forwards, signature_queries + 1);
+                Ok(FoundationValue::Null)
+            }
+            "respondsToSelector:" | "respondsTo:" => {
+                let known = match args.first() {
+                    Some(FoundationValue::String(text)) => {
+                        matches!(
+                            text.as_str(),
+                            "init"
+                                | "dealloc"
+                                | "finalize"
+                                | "forwardInvocation:"
+                                | "methodSignatureForSelector:"
+                                | "respondsToSelector:"
+                                | "allowsWeakReference"
+                                | "retainWeakReference"
+                                | "isProxy"
+                                | "isEqual:"
+                                | "hash"
+                                | "description"
+                                | "debugDescription"
+                                | "class"
+                                | "superclass"
+                                | "self"
+                                | "retain"
+                                | "release"
+                                | "autorelease"
+                                | "retainCount"
+                                | "isKindOfClass:"
+                                | "isMemberOfClass:"
+                                | "conformsToProtocol:"
+                        )
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        false
+                    }
+                    Some(FoundationValue::Int(v)) if *v != 0 => {
+                        false
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSProxy selector must not be nil",
+                        ))
+                    }
+                };
+                Ok(FoundationValue::Bool(known))
+            }
+            "allowsWeakReference"
+            | "retainWeakReference"
+            | "isProxy" => Ok(FoundationValue::Bool(true)),
+            "retain" | "autorelease" => {
+                Ok(FoundationValue::Object(receiver))
+            }
+            "release" => Ok(FoundationValue::Void),
+            "retainCount" => Ok(FoundationValue::Int(1)),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" | "debugDescription" => {
+                Ok(FoundationValue::Object(self.nsstring(
+                    &format!(
+                        "<NSProxy: {:#x}> {{ forwards: {}, signatureQueries: {} }}",
+                        receiver.0, forwards, signature_queries,
+                    ),
+                )))
+            }
+            _ => Err(no_method("NSProxy", selector)),
+        }
+    }
+
+    fn url_handle_state() -> FoundationObject {
+        FoundationObject::UrlHandle(UrlHandleState::default())
+    }
+
+    /// An NSURL argument as (url string, guest address).
+    /// A host argument must be an NSURL; nil is an error
+    /// unless `allow_nil`, a guest URL stays opaque.
+    fn url_handle_url_arg(
+        &self,
+        args: &[FoundationValue],
+        index: usize,
+        allow_nil: bool,
+    ) -> Result<(Option<String>, u64), FoundationError> {
+        match args.get(index) {
+            None | Some(FoundationValue::Null) if allow_nil => {
+                Ok((None, 0))
+            }
+            Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Url(parts)) => {
+                        Ok((Some(parts.string.clone()), 0))
+                    }
+                    _ => Err(provider_invalid(
+                        "NSURLHandle URL must be an NSURL",
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                Ok((None, *a))
+            }
+            _ => Err(provider_invalid(
+                "NSURLHandle URL must be an NSURL",
+            )),
+        }
+    }
+
+    /// Whether this runtime can really load `url`: file and
+    /// data URLs only. No network load is faked.
+    fn url_handle_can_load(url: &str) -> bool {
+        let scheme = url
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        scheme == "file" || scheme == "data"
+    }
+
+    /// The bytes a data URL carries, or None when the URL
+    /// is not a well-formed data URL.
+    fn url_handle_data_bytes(url: &str) -> Option<Vec<u8>> {
+        let rest = url.get(5..)?;
+        if !url[..5].eq_ignore_ascii_case("data:") {
+            return None;
+        }
+        let (meta, payload) = rest.split_once(',')?;
+        if meta
+            .rsplit(';')
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("base64"))
+        {
+            let mut out = Vec::new();
+            let mut acc: u32 = 0;
+            let mut bits = 0u32;
+            for byte in payload.bytes() {
+                let value = match byte {
+                    b'A'..=b'Z' => byte - b'A',
+                    b'a'..=b'z' => byte - b'a' + 26,
+                    b'0'..=b'9' => byte - b'0' + 52,
+                    b'+' => 62,
+                    b'/' => 63,
+                    b'=' => break,
+                    b'\n' | b'\r' | b' ' | b'\t' => continue,
+                    _ => return None,
+                } as u32;
+                acc = (acc << 6) | value;
+                bits += 6;
+                if bits >= 8 {
+                    bits -= 8;
+                    out.push((acc >> bits) as u8);
+                }
+            }
+            Some(out)
+        } else {
+            Some(percent_decode_bytes(payload))
+        }
+    }
+
+    /// Really load the handle's URL in-process. File URLs
+    /// read the real file under the sandbox, data URLs
+    /// decode their payload; anything else fails with a
+    /// reason instead of a faked success.
+    fn url_handle_load(&mut self, receiver: ObjectId) -> bool {
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlHandle(state)) => {
+                state.clone()
+            }
+            _ => return false,
+        };
+        if state.status == 1 {
+            return true;
+        }
+        let result: Result<Vec<u8>, String> = match &state.url {
+            None if state.url_addr != 0 => Err(
+                "guest URL is opaque to this runtime".to_string(),
+            ),
+            None => Err("handle has no URL".to_string()),
+            Some(url) => {
+                let scheme = url
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                match scheme.as_str() {
+                    "data" => Self::url_handle_data_bytes(url)
+                        .ok_or_else(|| {
+                            "malformed data URL".to_string()
+                        }),
+                    "file" => {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| {
+                                    match rest.find('/') {
+                                        Some(i) => &rest[i..],
+                                        None => rest,
+                                    }
+                                })
+                                .unwrap_or(""),
+                        );
+                        match self.resolve_path(&path) {
+                            Ok(resolved) => {
+                                std::fs::read(&resolved).map_err(
+                                    |error| {
+                                        format!(
+                                            "cannot read {path}: {error}"
+                                        )
+                                    },
+                                )
+                            }
+                            Err(_) => Err(format!(
+                                "cannot resolve {path} in the sandbox"
+                            )),
+                        }
+                    }
+                    _ => Err(format!(
+                        "no loader for scheme {scheme} in this runtime"
+                    )),
+                }
+            }
+        };
+        let mut next = state;
+        next.loads += 1;
+        next.background = false;
+        let loaded = match result {
+            Ok(bytes) => {
+                next.expected_size = bytes.len() as i64;
+                next.data = bytes;
+                next.status = 1;
+                next.failure_reason = None;
+                true
+            }
+            Err(reason) => {
+                next.status = 3;
+                next.failure_reason = Some(reason);
+                false
+            }
+        };
+        if let Some(slot) = self.objects.get_mut(&receiver) {
+            *slot = FoundationObject::UrlHandle(next);
+        }
+        loaded
+    }
+
+    fn url_handle_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 169. URL, cache flag, status,
+        // loaded bytes, properties and clients are real
+        // values (guest URL, property values and clients
+        // opaque by address). Loading is real for file
+        // and data URLs in the sandbox; other schemes
+        // fail honestly. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UrlHandle(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSURLHandle")),
+        };
+        let save = |rt: &mut Self, next: UrlHandleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UrlHandle(next);
+            }
+        };
+        let data_arg = |rt: &Self,
+                        index: usize|
+         -> Result<Vec<u8>, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    rt.data_value(*id).ok_or_else(|| {
+                        provider_invalid(
+                            "NSURLHandle data must be an NSData",
+                        )
+                    })
+                }
+                Some(FoundationValue::Bytes(bytes)) => {
+                    Ok(bytes.clone())
+                }
+                _ => Err(provider_invalid(
+                    "NSURLHandle data must be an NSData",
+                )),
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UrlHandleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:cached:" => {
+                let (url, url_addr) =
+                    self.url_handle_url_arg(args, 0, false)?;
+                let cached = a_bool(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSURLHandle cached must be a BOOL",
+                        )
+                    })?;
+                let mut next = UrlHandleState::default();
+                next.url = url;
+                next.url_addr = url_addr;
+                next.cached = cached;
+                save(self, next);
+                Ok(FoundationValue::Object(receiver))
+            }
+            "status" => Ok(FoundationValue::Int(state.status)),
+            "failureReason" => Ok(match &state.failure_reason {
+                Some(reason) => {
+                    FoundationValue::Object(self.nsstring(reason))
+                }
+                None => FoundationValue::Null,
+            }),
+            "expectedResourceDataSize" => {
+                if state.expected_size >= 0 {
+                    return Ok(FoundationValue::Int(
+                        state.expected_size,
+                    ));
+                }
+                let size = match &state.url {
+                    Some(url)
+                        if url
+                            .get(..5)
+                            .is_some_and(|head| {
+                                head.eq_ignore_ascii_case("data:")
+                            }) =>
+                    {
+                        Self::url_handle_data_bytes(url)
+                            .map(|bytes| bytes.len() as i64)
+                    }
+                    Some(url)
+                        if url
+                            .get(..5)
+                            .is_some_and(|head| {
+                                head.eq_ignore_ascii_case("file:")
+                            }) =>
+                    {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| match rest.find('/') {
+                                    Some(i) => &rest[i..],
+                                    None => rest,
+                                })
+                                .unwrap_or(""),
+                        );
+                        self.resolve_path(&path)
+                            .ok()
+                            .and_then(|resolved| {
+                                std::fs::metadata(resolved).ok()
+                            })
+                            .map(|meta| meta.len() as i64)
+                    }
+                    _ => None,
+                };
+                Ok(FoundationValue::Int(size.unwrap_or(-1)))
+            }
+            "availableResourceData" => {
+                if state.data.is_empty() && state.status != 1 {
+                    Ok(FoundationValue::Null)
+                } else {
+                    Ok(FoundationValue::Object(self.alloc(
+                        FoundationObject::Data(state.data.clone()),
+                    )))
+                }
+            }
+            "resourceData" => {
+                if state.status != 1
+                    && !self.url_handle_load(receiver)
+                {
+                    return Ok(FoundationValue::Null);
+                }
+                let data = match self.objects.get(&receiver) {
+                    Some(FoundationObject::UrlHandle(next)) => {
+                        next.data.clone()
+                    }
+                    _ => Vec::new(),
+                };
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Data(data)),
+                ))
+            }
+            "loadInForeground" => Ok(FoundationValue::Bool(
+                self.url_handle_load(receiver),
+            )),
+            "beginLoadInBackground" => {
+                if state.status != 1 && state.status != 2 {
+                    let mut next = state;
+                    next.status = 2;
+                    next.background = true;
+                    next.failure_reason = None;
+                    save(self, next);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "loadInBackground" => {
+                if state.status != 1 {
+                    let mut next = state;
+                    next.status = 2;
+                    next.background = true;
+                    save(self, next);
+                    self.url_handle_load(receiver);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "cancelLoadInBackground"
+            | "endLoadInBackground" => {
+                let mut next = state;
+                if next.status == 2 {
+                    next.status = 0;
+                }
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "flushCachedData" => {
+                let mut next = state;
+                next.data = Vec::new();
+                next.status = 0;
+                next.failure_reason = None;
+                next.expected_size = -1;
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "didLoadBytes:loadComplete:" => {
+                let bytes = data_arg(self, 0)?;
+                let complete = a_bool(args, 1, selector)
+                    .map_err(|_| {
+                        provider_invalid(
+                            "NSURLHandle loadComplete must be a BOOL",
+                        )
+                    })?;
+                let mut next = state;
+                next.data.extend_from_slice(&bytes);
+                next.status = if complete { 1 } else { 2 };
+                if complete {
+                    next.expected_size = next.data.len() as i64;
+                    next.failure_reason = None;
+                    next.background = false;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "backgroundLoadDidFailWithReason:" => {
+                let reason = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        "background load failed".to_string()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle failure reason must be an NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle failure reason must be an NSString",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.status = 3;
+                next.failure_reason = Some(reason);
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "addClient:" | "removeClient:" => {
+                let client = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle client must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                if selector == "addClient:" {
+                    if !next.clients.contains(&client) {
+                        next.clients.push(client);
+                    }
+                } else {
+                    next.clients.retain(|held| held != &client);
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "propertyForKey:" | "propertyForKeyIfAvailable:" => {
+                // propertyForKey: is documented at index 0;
+                // read the key from the first argument.
+                let key = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle property key must be a non-empty NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property key must be a non-empty NSString",
+                        ))
+                    }
+                };
+                let held = state
+                    .properties
+                    .iter()
+                    .find(|(held_key, _)| held_key == &key)
+                    .map(|(_, value)| value.clone());
+                if held.is_none()
+                    && selector == "propertyForKey:"
+                    && state.status == 0
+                {
+                    self.url_handle_load(receiver);
+                    let reloaded = match self.objects.get(&receiver)
+                    {
+                        Some(FoundationObject::UrlHandle(next)) => {
+                            next.properties
+                                .iter()
+                                .find(|(held_key, _)| {
+                                    held_key == &key
+                                })
+                                .map(|(_, value)| value.clone())
+                        }
+                        _ => None,
+                    };
+                    return Ok(match reloaded {
+                        Some(value) => match value.id {
+                            Some(id) => FoundationValue::Object(id),
+                            None if value.addr != 0 => {
+                                FoundationValue::GuestAddr(value.addr)
+                            }
+                            None => FoundationValue::Null,
+                        },
+                        None => FoundationValue::Null,
+                    });
+                }
+                Ok(match held {
+                    Some(value) => match value.id {
+                        Some(id) => FoundationValue::Object(id),
+                        None if value.addr != 0 => {
+                            FoundationValue::GuestAddr(value.addr)
+                        }
+                        None => FoundationValue::Null,
+                    },
+                    None => FoundationValue::Null,
+                })
+            }
+            "writeProperty:forKey:" => {
+                let key = match args.get(1) {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.string_value(*id) {
+                            Some(text) if !text.is_empty() => text,
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSURLHandle property key must be a non-empty NSString",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::String(text))
+                        if !text.is_empty() =>
+                    {
+                        text.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property key must be a non-empty NSString",
+                        ))
+                    }
+                };
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => None,
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        Some(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        Some(OptObj {
+                            id: None,
+                            addr: *a,
+                        })
+                    }
+                    Some(FoundationValue::String(text)) => {
+                        let id = self.nsstring(text);
+                        Some(OptObj {
+                            id: Some(id),
+                            addr: 0,
+                        })
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSURLHandle property value must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.properties
+                    .retain(|(held_key, _)| held_key != &key);
+                if let Some(value) = value {
+                    next.properties.push((key, value));
+                }
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "writeData:" => {
+                let bytes = data_arg(self, 0)?;
+                // A file URL is really written in the
+                // sandbox; other URLs hold the bytes as
+                // the resource data. Nothing is sent to a
+                // network that does not exist here.
+                if let Some(url) = &state.url {
+                    if url.get(..5).is_some_and(|head| {
+                        head.eq_ignore_ascii_case("file:")
+                    }) {
+                        let path = percent_decode(
+                            url.split("://")
+                                .nth(1)
+                                .map(|rest| match rest.find('/') {
+                                    Some(i) => &rest[i..],
+                                    None => rest,
+                                })
+                                .unwrap_or(""),
+                        );
+                        let resolved = self
+                            .resolve_path_intermediates(&path)
+                            .map_err(|_| {
+                                provider_invalid(
+                                    "NSURLHandle cannot resolve the file URL in the sandbox",
+                                )
+                            })?;
+                        if let Some(parent) = resolved.parent() {
+                            let _ =
+                                std::fs::create_dir_all(parent);
+                        }
+                        std::fs::write(&resolved, &bytes)
+                            .map_err(|error| {
+                                provider_invalid(&format!(
+                                    "NSURLHandle cannot write {path}: {error}"
+                                ))
+                            })?;
+                    }
+                } else if state.url_addr != 0 {
+                    return Err(provider_invalid(
+                        "NSURLHandle guest URL is opaque to this runtime",
+                    ));
+                }
+                let mut next = state;
+                next.expected_size = bytes.len() as i64;
+                next.data = bytes;
+                next.status = 1;
+                next.failure_reason = None;
+                next.background = false;
+                save(self, next);
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSURLHandle: {:#x}> {{ url: {}, cached: {}, status: {}, dataLength: {}, clients: {}, loads: {} }}",
+                    receiver.0,
+                    state.url.as_deref().unwrap_or("none"),
+                    state.cached,
+                    state.status,
+                    state.data.len(),
+                    state.clients.len(),
+                    state.loads,
+                )),
+            )),
+            _ => Err(no_method("NSURLHandle", selector)),
+        }
+    }
+
+    fn url_handle_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        match selector {
+            "canInitWithURL:" => {
+                let (url, _) =
+                    self.url_handle_url_arg(args, 0, true)?;
+                Ok(FoundationValue::Bool(
+                    url.as_deref()
+                        .is_some_and(Self::url_handle_can_load),
+                ))
+            }
+            "cachedHandleForURL:" => {
+                let (url, _) =
+                    self.url_handle_url_arg(args, 0, true)?;
+                let Some(url) = url else {
+                    return Ok(FoundationValue::Null);
+                };
+                let found = self
+                    .objects
+                    .iter()
+                    .filter_map(|(id, object)| match object {
+                        FoundationObject::UrlHandle(state)
+                            if state.cached
+                                && state.url.as_deref()
+                                    == Some(url.as_str()) =>
+                        {
+                            Some(*id)
+                        }
+                        _ => None,
+                    })
+                    .min_by_key(|id| id.0);
+                Ok(match found {
+                    Some(id) => FoundationValue::Object(id),
+                    None => FoundationValue::Null,
+                })
+            }
+            "registerURLHandleClass:" => {
+                let addr = a_addr(args, 0);
+                if addr == 0 {
+                    return Err(provider_invalid(
+                        "NSURLHandle registered class must not be nil",
+                    ));
+                }
+                if !self
+                    .registered_url_handle_classes
+                    .contains(&addr)
+                {
+                    self.registered_url_handle_classes.push(addr);
+                }
+                Ok(FoundationValue::Void)
+            }
+            _ => Err(no_method("NSURLHandle", selector)),
+        }
+    }
+
+    fn user_notification_state() -> FoundationObject {
+        FoundationObject::UserNotification(
+            UserNotificationState::default(),
+        )
+    }
+
+    fn user_notification_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 170. The writable fields are real
+        // values (guest strings and objects opaque by
+        // address); nil clears a field, a wrong-type host
+        // value raises NSInvalidArgumentException with the
+        // old value staying. Delivery facts are read-only
+        // and stay undelivered: no notification daemon
+        // exists here and none is faked. Identity equality
+        // and hash; copy makes an equal-fields instance.
+        // Other objects' selectors do not leak onto it.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotification(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSUserNotification")),
+        };
+        let save = |rt: &mut Self, next: UserNotificationState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserNotification(next);
+            }
+        };
+        let text_arg = |rt: &Self,
+                        field: &str|
+         -> Result<OptText, FoundationError> {
+            match args.first() {
+                None | Some(FoundationValue::Null) => {
+                    Ok(OptText::default())
+                }
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(&format!(
+                            "NSUserNotification {field} must be an NSString"
+                        ))),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => Ok(OptText {
+                    text: Some(text.clone()),
+                    addr: 0,
+                }),
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotification {field} must be an NSString"
+                ))),
+            }
+        };
+        // kind: 0 date, 1 date components, 2 time zone,
+        // 3 dictionary, 4 action array, 5 image.
+        let obj_arg = |rt: &Self,
+                       field: &str,
+                       kind: i64|
+         -> Result<OptObj, FoundationError> {
+            match args.first() {
+                None | Some(FoundationValue::Null) => {
+                    Ok(OptObj::default())
+                }
+                Some(FoundationValue::Object(id)) if id.0 != 0 => {
+                    let ok = match (kind, rt.objects.get(id)) {
+                        (
+                            0,
+                            Some(FoundationObject::Date(_)),
+                        )
+                        | (
+                            0,
+                            Some(
+                                FoundationObject::CalendarDate {
+                                    ..
+                                },
+                            ),
+                        )
+                        | (
+                            1,
+                            Some(
+                                FoundationObject::DateComponents(_),
+                            ),
+                        )
+                        | (
+                            2,
+                            Some(FoundationObject::TimeZone {
+                                ..
+                            }),
+                        )
+                        | (
+                            3,
+                            Some(FoundationObject::Dictionary {
+                                ..
+                            }),
+                        )
+                        | (
+                            4,
+                            Some(FoundationObject::Array(_)),
+                        )
+                        | (
+                            4,
+                            Some(
+                                FoundationObject::MutableArray(_),
+                            ),
+                        ) => true,
+                        (5, Some(object)) => !matches!(
+                            object,
+                            FoundationObject::String(_)
+                                | FoundationObject::MutableString(_)
+                                | FoundationObject::Number(_)
+                                | FoundationObject::Data(_)
+                                | FoundationObject::MutableData(_)
+                                | FoundationObject::Date(_)
+                                | FoundationObject::Array(_)
+                                | FoundationObject::MutableArray(_)
+                                | FoundationObject::Dictionary { .. }
+                        ),
+                        _ => false,
+                    };
+                    // An action array may not hold plain
+                    // strings or numbers.
+                    let ok = ok
+                        && !(kind == 4
+                            && rt
+                                .array_items(*id)
+                                .map(|items| {
+                                    items.iter().any(|item| {
+                                        matches!(
+                                            rt.objects.get(item),
+                                            Some(
+                                                FoundationObject::String(_)
+                                            ) | Some(
+                                                FoundationObject::Number(_)
+                                            )
+                                        )
+                                    })
+                                })
+                                .unwrap_or(true));
+                    if ok {
+                        Ok(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    } else {
+                        Err(provider_invalid(&format!(
+                            "NSUserNotification {field} has the wrong type"
+                        )))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a)) if *a != 0 => {
+                    Ok(OptObj {
+                        id: None,
+                        addr: *a,
+                    })
+                }
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotification {field} has the wrong type"
+                ))),
+            }
+        };
+        let bool_arg = |field: &str| -> Result<bool, FoundationError> {
+            a_bool(args, 0, selector).map_err(|_| {
+                provider_invalid(&format!(
+                    "NSUserNotification {field} must be a BOOL"
+                ))
+            })
+        };
+        let text_value = |rt: &mut Self, held: &OptText| {
+            match &held.text {
+                Some(text) => {
+                    FoundationValue::Object(rt.nsstring(text))
+                }
+                None if held.addr != 0 => {
+                    FoundationValue::GuestAddr(held.addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        let obj_value = |held: &OptObj| match held.id {
+            Some(id) => FoundationValue::Object(id),
+            None if held.addr != 0 => {
+                FoundationValue::GuestAddr(held.addr)
+            }
+            None => FoundationValue::Null,
+        };
+        match selector {
+            "init" => {
+                save(self, UserNotificationState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotification coder must be an object",
+                        ))
+                    }
+                }
+                save(self, UserNotificationState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => {
+                Ok(text_value(self, &state.identifier.clone()))
+            }
+            "setIdentifier:" => {
+                let value = text_arg(self, "identifier")?;
+                let mut next = state;
+                next.identifier = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "title" => Ok(text_value(self, &state.title.clone())),
+            "setTitle:" => {
+                let value = text_arg(self, "title")?;
+                let mut next = state;
+                next.title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "subtitle" => {
+                Ok(text_value(self, &state.subtitle.clone()))
+            }
+            "setSubtitle:" => {
+                let value = text_arg(self, "subtitle")?;
+                let mut next = state;
+                next.subtitle = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "informativeText" => Ok(text_value(
+                self,
+                &state.informative_text.clone(),
+            )),
+            "setInformativeText:" => {
+                let value = text_arg(self, "informativeText")?;
+                let mut next = state;
+                next.informative_text = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "contentImage" => {
+                Ok(obj_value(&state.content_image))
+            }
+            "setContentImage:" => {
+                let value = obj_arg(self, "contentImage", 5)?;
+                let mut next = state;
+                next.content_image = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "soundName" => {
+                Ok(text_value(self, &state.sound_name.clone()))
+            }
+            "setSoundName:" => {
+                let value = text_arg(self, "soundName")?;
+                let mut next = state;
+                next.sound_name = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryDate" => {
+                Ok(obj_value(&state.delivery_date))
+            }
+            "setDeliveryDate:" => {
+                let value = obj_arg(self, "deliveryDate", 0)?;
+                let mut next = state;
+                next.delivery_date = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryRepeatInterval" => {
+                Ok(obj_value(&state.delivery_repeat_interval))
+            }
+            "setDeliveryRepeatInterval:" => {
+                let value =
+                    obj_arg(self, "deliveryRepeatInterval", 1)?;
+                let mut next = state;
+                next.delivery_repeat_interval = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliveryTimeZone" => {
+                Ok(obj_value(&state.delivery_time_zone))
+            }
+            "setDeliveryTimeZone:" => {
+                let value = obj_arg(self, "deliveryTimeZone", 2)?;
+                let mut next = state;
+                next.delivery_time_zone = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "actualDeliveryDate" => {
+                Ok(obj_value(&state.actual_delivery_date))
+            }
+            "isPresented" => {
+                Ok(FoundationValue::Bool(state.presented))
+            }
+            "isRemote" => {
+                Ok(FoundationValue::Bool(state.remote))
+            }
+            "userInfo" => Ok(obj_value(&state.user_info)),
+            "setUserInfo:" => {
+                let value = obj_arg(self, "userInfo", 3)?;
+                let mut next = state;
+                next.user_info = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "actionButtonTitle" => Ok(text_value(
+                self,
+                &state.action_button_title.clone(),
+            )),
+            "setActionButtonTitle:" => {
+                let value = text_arg(self, "actionButtonTitle")?;
+                let mut next = state;
+                next.action_button_title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "otherButtonTitle" => Ok(text_value(
+                self,
+                &state.other_button_title.clone(),
+            )),
+            "setOtherButtonTitle:" => {
+                let value = text_arg(self, "otherButtonTitle")?;
+                let mut next = state;
+                next.other_button_title = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "hasActionButton" => {
+                Ok(FoundationValue::Bool(state.has_action_button))
+            }
+            "setHasActionButton:" => {
+                let value = bool_arg("hasActionButton")?;
+                let mut next = state;
+                next.has_action_button = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "hasReplyButton" => {
+                Ok(FoundationValue::Bool(state.has_reply_button))
+            }
+            "setHasReplyButton:" => {
+                let value = bool_arg("hasReplyButton")?;
+                let mut next = state;
+                next.has_reply_button = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "responsePlaceholder" => Ok(text_value(
+                self,
+                &state.response_placeholder.clone(),
+            )),
+            "setResponsePlaceholder:" => {
+                let value = text_arg(self, "responsePlaceholder")?;
+                let mut next = state;
+                next.response_placeholder = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "response" => Ok(obj_value(&state.response)),
+            "activationType" => {
+                Ok(FoundationValue::Int(state.activation_type))
+            }
+            "additionalActions" => {
+                Ok(obj_value(&state.additional_actions))
+            }
+            "setAdditionalActions:" => {
+                let value = obj_arg(self, "additionalActions", 4)?;
+                let mut next = state;
+                next.additional_actions = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "additionalActivationAction" => {
+                Ok(obj_value(&state.additional_activation_action))
+            }
+            "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::UserNotification(state)),
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotification: {:#x}> {{ identifier: {}, title: {}, subtitle: {}, informativeText: {}, hasActionButton: {}, hasReplyButton: {}, isPresented: {}, activationType: {} }}",
+                    receiver.0,
+                    state.identifier.text.as_deref().unwrap_or("none"),
+                    state.title.text.as_deref().unwrap_or("none"),
+                    state.subtitle.text.as_deref().unwrap_or("none"),
+                    state
+                        .informative_text
+                        .text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.has_action_button,
+                    state.has_reply_button,
+                    state.presented,
+                    state.activation_type,
+                )),
+            )),
+            _ => Err(no_method("NSUserNotification", selector)),
+        }
+    }
+
+    fn user_notification_action_state() -> FoundationObject {
+        FoundationObject::UserNotificationAction(
+            UserNotificationActionState::default(),
+        )
+    }
+
+    fn user_notification_action_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 171. Identifier and title are
+        // read-only after init, held as real values (guest
+        // strings opaque by address). Plain and coder init
+        // leave both nil; the designated init requires two
+        // strings, a nil or wrong-type value raises
+        // NSInvalidArgumentException with old values
+        // staying. Identity equality and hash; copy makes
+        // an equal-fields instance. Other objects'
+        // selectors do not leak onto it.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotificationAction(
+                state,
+            )) => state.clone(),
+            _ => {
+                return Err(missing(
+                    "NSUserNotificationAction",
+                ))
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: UserNotificationActionState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserNotificationAction(next);
+            }
+        };
+        let text_arg = |rt: &Self,
+                        index: usize,
+                        field: &str|
+         -> Result<OptText, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(&format!(
+                            "NSUserNotificationAction {field} must be an NSString"
+                        ))),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => {
+                    Ok(OptText {
+                        text: Some(text.clone()),
+                        addr: 0,
+                    })
+                }
+                _ => Err(provider_invalid(&format!(
+                    "NSUserNotificationAction {field} must be an NSString"
+                ))),
+            }
+        };
+        let text_value = |rt: &mut Self, held: &OptText| {
+            match &held.text {
+                Some(text) => {
+                    FoundationValue::Object(rt.nsstring(text))
+                }
+                None if held.addr != 0 => {
+                    FoundationValue::GuestAddr(held.addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserNotificationActionState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithIdentifier:title:" => {
+                let identifier =
+                    text_arg(self, 0, "identifier")?;
+                let title = text_arg(self, 1, "title")?;
+                save(
+                    self,
+                    UserNotificationActionState {
+                        identifier,
+                        title,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotificationAction coder must be an object",
+                        ))
+                    }
+                }
+                save(
+                    self,
+                    UserNotificationActionState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "identifier" => {
+                Ok(text_value(self, &state.identifier.clone()))
+            }
+            "title" => {
+                Ok(text_value(self, &state.title.clone()))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::UserNotificationAction(
+                        state,
+                    ),
+                )))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotificationAction: {:#x}> {{ identifier: {}, title: {} }}",
+                    receiver.0,
+                    state
+                        .identifier
+                        .text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.title.text.as_deref().unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserNotificationAction",
+                selector,
+            )),
+        }
+    }
+
+    fn user_notification_center_state() -> FoundationObject {
+        FoundationObject::UserNotificationCenter(
+            UserNotificationCenterState::default(),
+        )
+    }
+
+    fn user_notification_center_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 172. Scheduled and delivered
+        // notifications and the delegate are real values
+        // in this process (guest objects opaque by
+        // address); the default center is one shared
+        // instance. There is no notification daemon here:
+        // scheduling records the notification and does not
+        // fire it at its delivery date, delivering moves
+        // it to the delivered list and marks it presented
+        // in-process, and no delegate callback is faked.
+        // A nil or wrong-type notification or delegate
+        // raises NSInvalidArgumentException with old
+        // values staying. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserNotificationCenter(
+                state,
+            )) => state.clone(),
+            _ => {
+                return Err(missing(
+                    "NSUserNotificationCenter",
+                ))
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: UserNotificationCenterState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserNotificationCenter(next);
+            }
+        };
+        // A notification argument: a host
+        // NSUserNotification, or a guest object opaque by
+        // address (held with a placeholder host instance
+        // so list arrays can carry it). Anything else,
+        // including nil, raises.
+        let note_arg = |rt: &mut Self|
+         -> Result<OptObj, FoundationError> {
+            match args.first() {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    if matches!(
+                        rt.objects.get(id),
+                        Some(
+                            FoundationObject::UserNotification(_)
+                        )
+                    ) {
+                        Ok(OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        })
+                    } else {
+                        Err(provider_invalid(
+                            "NSUserNotificationCenter notification must be an NSUserNotification",
+                        ))
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    let placeholder = rt.alloc(
+                        Self::user_notification_state(),
+                    );
+                    Ok(OptObj {
+                        id: Some(placeholder),
+                        addr: *a,
+                    })
+                }
+                _ => Err(provider_invalid(
+                    "NSUserNotificationCenter notification must be an NSUserNotification",
+                )),
+            }
+        };
+        let same = |a: &OptObj, b: &OptObj| {
+            (a.addr != 0 && a.addr == b.addr)
+                || (a.addr == 0
+                    && b.addr == 0
+                    && a.id.is_some()
+                    && a.id == b.id)
+        };
+        let list_value = |rt: &mut Self, list: &[OptObj]| {
+            let ids: Vec<ObjectId> =
+                list.iter().filter_map(|held| held.id).collect();
+            FoundationValue::Object(
+                rt.alloc(FoundationObject::Array(ids)),
+            )
+        };
+        // Mark a host notification presented or not, with
+        // its actual delivery date.
+        let mark = |rt: &mut Self,
+                    held: &OptObj,
+                    presented: bool| {
+            if let Some(id) = held.id {
+                let date = if presented {
+                    let now = rt.now_reference();
+                    Some(OptObj {
+                        id: Some(rt.alloc(
+                            FoundationObject::Date(now),
+                        )),
+                        addr: 0,
+                    })
+                } else {
+                    None
+                };
+                if let Some(FoundationObject::UserNotification(
+                    note,
+                )) = rt.objects.get_mut(&id)
+                {
+                    note.presented = presented;
+                    if let Some(date) = date {
+                        note.actual_delivery_date = date;
+                    } else if !presented {
+                        note.actual_delivery_date =
+                            OptObj::default();
+                    }
+                }
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserNotificationCenterState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(match state.delegate.id {
+                Some(id) => FoundationValue::Object(id),
+                None if state.delegate.addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        state.delegate.addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "setDelegate:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserNotificationCenter delegate must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.delegate = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "scheduleNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                if !next
+                    .scheduled
+                    .iter()
+                    .any(|held| same(held, &note))
+                {
+                    next.scheduled.push(note);
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "deliverNotification:" | "deliver:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                next.scheduled
+                    .retain(|held| !same(held, &note));
+                if !next
+                    .delivered
+                    .iter()
+                    .any(|held| same(held, &note))
+                {
+                    next.delivered.push(note.clone());
+                }
+                save(self, next);
+                mark(self, &note, true);
+                Ok(FoundationValue::Void)
+            }
+            "scheduledNotifications" => {
+                Ok(list_value(self, &state.scheduled.clone()))
+            }
+            "deliveredNotifications" => {
+                Ok(list_value(self, &state.delivered.clone()))
+            }
+            "removeScheduledNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                next.scheduled
+                    .retain(|held| !same(held, &note));
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "removeDeliveredNotification:" => {
+                let note = note_arg(self)?;
+                let mut next = state;
+                let was = next
+                    .delivered
+                    .iter()
+                    .any(|held| same(held, &note));
+                next.delivered
+                    .retain(|held| !same(held, &note));
+                save(self, next);
+                if was {
+                    mark(self, &note, false);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "removeAllDeliveredNotifications" => {
+                let removed = state.delivered.clone();
+                let mut next = state;
+                next.delivered.clear();
+                save(self, next);
+                for held in &removed {
+                    mark(self, held, false);
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserNotificationCenter: {:#x}> {{ scheduled: {}, delivered: {}, delegate: {} }}",
+                    receiver.0,
+                    state.scheduled.len(),
+                    state.delivered.len(),
+                    if state.delegate.id.is_some()
+                        || state.delegate.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserNotificationCenter",
+                selector,
+            )),
+        }
+    }
+
+    fn apple_script_state(
+        source: Option<String>,
+        source_addr: u64,
+        url: Option<String>,
+    ) -> FoundationObject {
+        FoundationObject::AppleScript {
+            source,
+            source_addr,
+            url,
+            compiled: false,
+        }
+    }
+
+    fn apple_script_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 160.
+        // NSAppleScript holds real
+        // source text (a guest source
+        // string is held opaque by
+        // address, never claimed as a
+        // host object) and the held
+        // contents URL text in-process.
+        // Plain init holds no source.
+        // initWithContentsOfURL:error:
+        // and initWithContentsOf:error:
+        // read a readable file URL's
+        // contents as the held source
+        // for real; an unreadable,
+        // non-file or guest URL answers
+        // nil with old values staying,
+        // as Apple's failing init does,
+        // and no error dictionary is
+        // written through the out
+        // pointer. richTextSource is an
+        // NSAttributedString of the held
+        // host source text. There is no
+        // OSA/AppleScript component
+        // here: isCompiled stays NO,
+        // compileAndReturnError: answers
+        // NO, executeAndReturnError: and
+        // executeAppleEvent:error:
+        // answer nil, and no script is
+        // compiled or executed and no
+        // Apple Event is built or sent.
+        // The error-info selectors hold
+        // no error: nil messages, number
+        // 0, range {0, 0}. A nil or
+        // wrong-type source, URL or
+        // coder, or a nil or wrong-type
+        // Apple Event descriptor raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let replace = |rt: &mut Self, state| {
+            if let Some(slot) =
+                rt.objects.get_mut(&receiver)
+            {
+                *slot = state;
+            }
+            FoundationValue::Object(receiver)
+        };
+        match selector {
+            "init" => Ok(replace(
+                self,
+                Self::apple_script_state(None, 0, None),
+            )),
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript coder must be an object",
+                        ))
+                    }
+                }
+                Ok(replace(
+                    self,
+                    Self::apple_script_state(
+                        None, 0, None),
+                ))
+            }
+            "initWithSource:" => {
+                let (source, source_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            match self.string_value(*id) {
+                                Some(text) => {
+                                    (Some(text), 0)
+                                }
+                                None => {
+                                    return Err(
+                                        provider_invalid(
+                                        "NSAppleScript source must be an NSString",
+                                    ))
+                                }
+                            }
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSAppleScript source must be an NSString",
+                            ))
+                        }
+                    };
+                Ok(replace(
+                    self,
+                    Self::apple_script_state(
+                        source, source_addr, None),
+                ))
+            }
+            "initWithContentsOfURL:error:"
+            | "initWithContentsOf:error:" => {
+                let id = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        *id
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        // A guest URL's contents
+                        // are not readable here:
+                        // failing init, old stays.
+                        return Ok(FoundationValue::Null);
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript contents URL must be an NSURL",
+                        ))
+                    }
+                };
+                let url = match self
+                    .nsurl_absolute_string(id)
+                {
+                    Ok(text) if !text.is_empty() => text,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript contents URL must be an NSURL",
+                        ))
+                    }
+                };
+                let contents = match (
+                    self.nsurl_scheme(id)
+                        .ok()
+                        .flatten()
+                        .as_deref(),
+                    self.nsurl_path(id).ok(),
+                ) {
+                    (Some("file"), Some(path))
+                        if !path.is_empty() =>
+                    {
+                        std::fs::read_to_string(&path).ok()
+                    }
+                    _ => None,
+                };
+                match contents {
+                    Some(text) => Ok(replace(
+                        self,
+                        Self::apple_script_state(
+                            Some(text),
+                            0,
+                            Some(url),
+                        ),
+                    )),
+                    // Unreadable or non-file
+                    // URL: failing init answers
+                    // nil, old values staying,
+                    // no error dictionary
+                    // written.
+                    None => Ok(FoundationValue::Null),
+                }
+            }
+            "source" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        source,
+                        source_addr,
+                        ..
+                    }) => {
+                        let (source, addr) =
+                            (source.clone(), *source_addr);
+                        Ok(match source {
+                            Some(text) => {
+                                FoundationValue::Object(
+                                    self.nsstring(&text),
+                                )
+                            }
+                            None if addr != 0 => {
+                                FoundationValue::GuestAddr(
+                                    addr,
+                                )
+                            }
+                            None => FoundationValue::Null,
+                        })
+                    }
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "richTextSource" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        source: Some(text),
+                        ..
+                    }) => {
+                        let text = text.clone();
+                        Ok(FoundationValue::Object(
+                            self.alloc(
+                                FoundationObject::AttributedString {
+                                    text,
+                                    runs: Vec::new(),
+                                    mutable: false,
+                                },
+                            ),
+                        ))
+                    }
+                    Some(FoundationObject::AppleScript {
+                        ..
+                    }) => Ok(FoundationValue::Null),
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "isCompiled" => {
+                match self.objects.get(&receiver) {
+                    Some(FoundationObject::AppleScript {
+                        compiled,
+                        ..
+                    }) => Ok(FoundationValue::Bool(
+                        *compiled,
+                    )),
+                    _ => Err(missing("NSAppleScript")),
+                }
+            }
+            "compileAndReturnError:" => {
+                // No OSA component: nothing
+                // is compiled, no error
+                // dictionary is written.
+                Ok(FoundationValue::Bool(false))
+            }
+            "executeAndReturnError:" => {
+                // No OSA component: nothing
+                // is executed.
+                Ok(FoundationValue::Null)
+            }
+            "executeAppleEvent:error:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        if !matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::AppleEventDescriptor { .. }
+                            )
+                        ) {
+                            return Err(provider_invalid(
+                                "NSAppleScript Apple Event must be an NSAppleEventDescriptor",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleScript Apple Event must be an NSAppleEventDescriptor",
+                        ))
+                    }
+                }
+                // No OSA component: the
+                // event is not executed and
+                // no Apple Event is sent.
+                Ok(FoundationValue::Null)
+            }
+            "errorAppName" | "errorBriefMessage"
+            | "errorMessage" => {
+                Ok(FoundationValue::Null)
+            }
+            "errorNumber" => {
+                Ok(FoundationValue::Int(0))
+            }
+            "errorRange" => Ok(FoundationValue::Range {
+                location: 0,
+                length: 0,
+            }),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let (source_len, has_url, compiled) =
+                    match self.objects.get(&receiver) {
+                        Some(
+                            FoundationObject::AppleScript {
+                                source,
+                                source_addr,
+                                url,
+                                compiled,
+                            },
+                        ) => (
+                            source
+                                .as_ref()
+                                .map(|s| s.len())
+                                .unwrap_or(0),
+                            url.is_some()
+                                || *source_addr != 0,
+                            *compiled,
+                        ),
+                        _ => {
+                            return Err(missing(
+                                "NSAppleScript",
+                            ))
+                        }
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleScript: {:#x}> {{ sourceLength: {}, url: {}, compiled: {} }}",
+                        receiver.0,
+                        source_len,
+                        if has_url {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                        compiled,
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleScript", selector)),
         }
     }
 

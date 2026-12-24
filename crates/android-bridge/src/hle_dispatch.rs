@@ -816,7 +816,7 @@ impl HleState {
     }
 
     fn superclass_of_uncached(&self, name: &str) -> Option<String> {
-        if name == "NSObject" {
+        if name == "NSObject" || name == "NSProxy" {
             return None;
         }
         for registry in [&self.uikit.objc, &self.foundation.objc] {
@@ -3683,7 +3683,12 @@ fn basics(
             }
             "conformsToProtocol:" => Ok(MsgSendResult::Value(0)),
             "self" => Ok(MsgSendResult::Value(call.object_addr)),
-            "isProxy" => Ok(MsgSendResult::Value(0)),
+            "isProxy" => Ok(MsgSendResult::Value(u64::from(
+                matches!(
+                    call.class.as_str(),
+                    "NSProxy" | "NSDistantObject" | "NSProtocolChecker"
+                ),
+            ))),
             "zone" => Ok(MsgSendResult::Value(0)),
             "performSelector:" | "performSelector:withObject:"
             | "performSelector:withObject:withObject:" => {
@@ -3915,6 +3920,19 @@ fn try_class(
     // would shadow `class`, `init`, and the rest. Foundation
     // NSObject methods (KVC, KVO, delayed performs) route to
     // Foundation dispatch.
+    // NSProxy is the other root class: its chain never
+    // reaches NSObject, so the identity basics run at the
+    // NSProxy step. Its own registry selectors (hash,
+    // description, forwarding) still route to Foundation
+    // below.
+    if class == "NSProxy"
+        && matches!(
+            call.selector.as_str(),
+            "class" | "superclass" | "isKindOfClass:" | "isMemberOfClass:"
+        )
+    {
+        return basics(cell, core, call);
+    }
     if class == "NSObject" {
         if BASICS.contains(&call.selector.as_str()) {
             return basics(cell, core, call);
@@ -7220,6 +7238,17 @@ fn foundation_interception(
                 FoundationValue::Bytes(core.read_bytes(ints[2], len).unwrap_or_default()),
             ])
         }
+        "descriptorWithDescriptorType:bytes:length:"
+        | "initWithDescriptorType:bytes:length:" => {
+            let len = ints[2].min(1 << 28) as usize;
+            Some(vec![
+                FoundationValue::Int(ints[0] as i64),
+                FoundationValue::Bytes(
+                    core.read_bytes(ints[1], len).unwrap_or_default(),
+                ),
+                FoundationValue::Int(len as i64),
+            ])
+        }
         "initWithUUIDBytes:" => Some(vec![FoundationValue::Bytes(
             core.read_bytes(ints[0], 16).unwrap_or_default(),
         )]),
@@ -7287,6 +7316,39 @@ fn foundation_interception(
             state.encodings_addr = core.data_slot(&bytes);
         }
         return Some(Ok(MsgSendResult::Value(state.encodings_addr)));
+    }
+
+    // NSCalendarDate component
+    // difference out pointers: the
+    // foundation layer computes the
+    // six values, the bridge writes
+    // each non-null guest pointer.
+    if class == "NSCalendarDate"
+        && selector
+            == "years:months:days:hours:minutes:seconds:sinceDate:"
+        && !call.is_class_method
+    {
+        if let (Some(receiver_id), Some(since_id)) = (
+            state.foundation_id_of(core, call.object_addr),
+            state.foundation_id_of(core, call.args.stack(0)),
+        ) {
+            if let Some(diff) = state
+                .foundation
+                .calendar_date_diff(receiver_id, since_id)
+            {
+                for (index, value) in
+                    diff.iter().enumerate()
+                {
+                    if ints[index] != 0 {
+                        let _ = core.write_bytes(
+                            ints[index],
+                            &value.to_le_bytes(),
+                        );
+                    }
+                }
+            }
+        }
+        return Some(Ok(MsgSendResult::Void));
     }
 
     // NSData bytes accessors.
@@ -30577,6 +30639,26 @@ impl RealAppSession {
         let _guard = self.bridge.activate();
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         crate::guest_media::tick_players(&self.state, &mut self.bridge.core);
+        // Guest virtual time must pass between presented
+        // frames while a touch animation runs. The
+        // launcher never calls tick(), so after launch
+        // warmup the Foundation clock stayed frozen
+        // (tester tapdiag: foundation_now identical at
+        // every tap, clock_ms advancing only 16 ms per
+        // touch) and timers the guest schedules for the
+        // SwiftUI Button press animation never came due:
+        // the Increment label view removed at the first
+        // post-tap layout was never reinserted. Advance
+        // one 32 ms guest-time step per touch-window
+        // frame, firing due gesture/Foundation timers,
+        // so the animation completes across the pacer's
+        // guaranteed post-touch presents regardless of
+        // wall render time.
+        if self.state.borrow().pacer.touch_window_active(fire_ns) {
+            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, 32) {
+                self.guest_presses += presses as u64;
+            }
+        }
         // One run loop turn per presented frame. The
         // launcher's frame loop and touch handler only
         // render; nothing on Android called tick(), so
