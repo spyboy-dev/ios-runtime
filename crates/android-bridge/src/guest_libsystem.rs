@@ -51335,4 +51335,519 @@ mod tests {
         call(&mut core, libsys_fn::RMDIR, [sub, 0, 0, 0, 0, 0, 0, 0, 0]);
         call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
+    #[test]
+    fn getattrlist_family_guest_round_trip() {
+        // getattrlist was ENOSYS_FAIL;
+        // fgetattrlist/getattrlistat/
+        // getattrlistbulk had no alias.
+        for (symbol, index) in [
+            ("_getattrlist", libsys_fn::GETATTRLIST),
+            ("_fgetattrlist", libsys_fn::FGETATTRLIST),
+            ("_getattrlistat", libsys_fn::GETATTRLISTAT),
+            ("_getattrlistbulk", libsys_fn::GETATTRLISTBULK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let alist = |core: &mut BridgeCore,
+                     cmn: u32,
+                     vol: u32,
+                     dir: u32,
+                     file: u32,
+                     fork: u32|
+         -> u64 {
+            let addr = core.data_alloc(24, 8);
+            let mut b = vec![0u8; 24];
+            b[0..2].copy_from_slice(&5u16.to_le_bytes());
+            for (i, mask) in [cmn, vol, dir, file, fork].iter().enumerate() {
+                b[4 + i * 4..8 + i * 4]
+                    .copy_from_slice(&mask.to_le_bytes());
+            }
+            core.write_bytes(addr, &b).unwrap();
+            addr
+        };
+        let rd32 = |core: &mut BridgeCore, addr: u64| -> u32 {
+            let b = core.read_bytes(addr, 4).unwrap();
+            u32::from_le_bytes(b.try_into().unwrap())
+        };
+        let rd64 = |core: &mut BridgeCore, addr: u64| -> u64 {
+            let b = core.read_bytes(addr, 8).unwrap();
+            u64::from_le_bytes(b.try_into().unwrap())
+        };
+        // attrreference at `at`: payload text.
+        let ref_text = |core: &mut BridgeCore, at: u64| -> String {
+            let off = rd32(core, at) as i32 as i64;
+            let len = rd32(core, at + 4) as usize;
+            let bytes = core
+                .read_bytes((at as i64 + off) as u64, len)
+                .unwrap();
+            String::from_utf8_lossy(&bytes)
+                .trim_end_matches('\0')
+                .to_string()
+        };
+
+        // Tree: /tmp/getattr-test/{a.txt (5 bytes),
+        // link -> a.txt}
+        let base = put(&mut core, "/tmp/getattr-test");
+        let file = put(&mut core, "/tmp/getattr-test/a.txt");
+        let link = put(&mut core, "/tmp/getattr-test/link");
+        for addr in [link, file] {
+            call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::MKDIR, [base, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let fd = call(&mut core, libsys_fn::CREAT, [file, 0o644, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "creat fd {fd}");
+        let hello = put(&mut core, "hello");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WRITE,
+                [fd as u64, hello, 5, 0, 0, 0, 0, 0, 0]
+            ),
+            5
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [file, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Ownership/flags through the override store
+        // must read back through getattrlist.
+        assert_eq!(
+            call(&mut core, libsys_fn::CHOWN, [file, 1234, 5678, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::CHFLAGS, [file, 0x8002, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // getattrlist: RETURNED|NAME|OBJTYPE|
+        // MODTIME|OWNERID|GRPID|ACCESSMASK|FLAGS|
+        // FILEID|FULLPATH + file LINKCOUNT|
+        // TOTALSIZE|DATALENGTH, in bit order.
+        let cmn = 0x8000_0000u32
+            | 0x0000_0001
+            | 0x0000_0008
+            | 0x0000_0400
+            | 0x0000_8000
+            | 0x0001_0000
+            | 0x0002_0000
+            | 0x0004_0000
+            | 0x0200_0000
+            | 0x0800_0000;
+        let al = alist(&mut core, cmn, 0, 0, 0x1 | 0x2 | 0x200, 0);
+        let buf = core.data_alloc(4096, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let total = rd32(&mut core, buf) as u64;
+        assert!(total > 100 && total <= 4096, "record len {total}");
+        // Returned set claims exactly the request.
+        assert_eq!(rd32(&mut core, buf + 4), cmn);
+        assert_eq!(rd32(&mut core, buf + 8), 0);
+        assert_eq!(rd32(&mut core, buf + 16), 0x1 | 0x2 | 0x200);
+        let mut at = buf + 24;
+        assert_eq!(ref_text(&mut core, at), "a.txt"); // NAME
+        at += 8;
+        assert_eq!(rd32(&mut core, at), 1); // OBJTYPE VREG
+        at += 4;
+        assert!(rd64(&mut core, at) > 0); // MODTIME sec
+        at += 16;
+        assert_eq!(rd32(&mut core, at), 1234); // OWNERID
+        assert_eq!(rd32(&mut core, at + 4), 5678); // GRPID
+        assert_eq!(rd32(&mut core, at + 8) & 0o7777, 0o644); // ACCESSMASK
+        assert_eq!(rd32(&mut core, at + 12), 0x8002); // FLAGS
+        at += 16;
+        let fileid = rd64(&mut core, at);
+        assert!(fileid > 0); // FILEID
+        at += 8;
+        assert_eq!(ref_text(&mut core, at), "/tmp/getattr-test/a.txt");
+        at += 8;
+        assert_eq!(rd32(&mut core, at), 1); // file LINKCOUNT
+        at += 4;
+        assert_eq!(rd64(&mut core, at), 5); // TOTALSIZE
+        assert_eq!(rd64(&mut core, at + 8), 5); // DATALENGTH
+
+        // fgetattrlist: NAME honestly unsupported
+        // on a file descriptor, OBJTYPE present.
+        let al = alist(&mut core, 0x8000_0001 | 0x8, 0, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FGETATTRLIST,
+                [fd as u64, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 4), 0x8000_0008);
+        assert_eq!(rd32(&mut core, buf + 24), 1);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FGETATTRLIST,
+                [9999, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+
+        // getattrlistat: AT_FDCWD relative and
+        // dirfd relative both land on a.txt.
+        let al = alist(&mut core, 0x8000_0001 | 0x0200_0000, 0, 0, 0, 0);
+        let rel = put(&mut core, "tmp/getattr-test/a.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTAT,
+                [(-2i64) as u64, rel, al, buf, 4096, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(ref_text(&mut core, buf + 24), "a.txt");
+        assert_eq!(rd64(&mut core, buf + 32), fileid);
+        let dirfd = call(&mut core, libsys_fn::OPEN, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(dirfd >= 3, "open dir fd {dirfd}");
+        let name_only = put(&mut core, "a.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTAT,
+                [dirfd as u64, name_only, al, buf, 4096, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd64(&mut core, buf + 32), fileid);
+
+        // Symlink: followed is VREG with the
+        // target id, FSOPT_NOFOLLOW is VLNK with
+        // the link's own id.
+        let al = alist(&mut core, 0x8 | 0x0200_0000, 0, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [link, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 4), 1);
+        assert_eq!(rd64(&mut core, buf + 8), fileid);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [link, al, buf, 4096, 1, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 4), 5); // VLNK
+        assert_ne!(rd64(&mut core, buf + 8), fileid);
+
+        // Directory attributes: ENTRYCOUNT counts
+        // a.txt + link, file attrs on a directory
+        // are skipped, not faked.
+        let al = alist(&mut core, 0x8000_0000, 0, 0x1 | 0x2, 0x2, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [base, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 12), 0x1 | 0x2); // returned dir
+        assert_eq!(rd32(&mut core, buf + 16), 0); // returned file
+        assert!(rd32(&mut core, buf + 24) >= 2); // LINKCOUNT
+        assert_eq!(rd32(&mut core, buf + 28), 2); // ENTRYCOUNT
+
+        // Volume attributes with ATTR_VOL_INFO.
+        let vol = 0x8000_0000u32 | 0x4 | 0x8 | 0x10 | 0x0010_0000 | 0x4000_0000;
+        let al = alist(&mut core, 0x8000_0000, vol, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [base, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 8), vol); // returned vol
+        let size = rd64(&mut core, buf + 24);
+        let free = rd64(&mut core, buf + 32);
+        let avail = rd64(&mut core, buf + 40);
+        assert!(size >= free && free >= avail && avail > 0);
+        assert_eq!(ref_text(&mut core, buf + 48), "apfs"); // FSTYPENAME
+        // ATTRIBUTES: valid cmn mask includes NAME.
+        assert_ne!(rd32(&mut core, buf + 56) & 0x1, 0);
+
+        // Unsupported UUID: skipped by default,
+        // zero-packed under FSOPT_PACK_INVAL_ATTRS,
+        // never in the returned set either way.
+        let al = alist(&mut core, 0x8000_0000 | 0x0080_0000 | 0x8, 0, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 4), 0x8000_0008);
+        assert_eq!(rd32(&mut core, buf), 28); // len+returned+objtype
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0x8, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf + 4), 0x8000_0008);
+        assert_eq!(rd32(&mut core, buf), 44); // + 16 zero UUID
+        assert_eq!(rd64(&mut core, buf + 28), 0);
+        assert_eq!(rd64(&mut core, buf + 36), 0);
+
+        // Truncation: length reports copied bytes,
+        // or the full size with REPORT_FULLSIZE.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 8, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf), 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 8, 0x4, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(rd32(&mut core, buf), 28);
+
+        // getattrlistbulk: ERANGE when one record
+        // cannot fit, then both entries, then 0,
+        // then lseek rewinds the cursor.
+        let al = alist(
+            &mut core,
+            0x8000_0000 | 0x2000_0000 | 0x1 | 0x8 | 0x0200_0000,
+            0,
+            0,
+            0x2,
+            0,
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTBULK,
+                [dirfd as u64, al, buf, 16, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ERANGE);
+        let count = call(
+            &mut core,
+            libsys_fn::GETATTRLISTBULK,
+            [dirfd as u64, al, buf, 4096, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(count, 2);
+        let mut names: Vec<String> = Vec::new();
+        let mut types: Vec<u32> = Vec::new();
+        let mut at = buf;
+        for _ in 0..count {
+            let len = rd32(&mut core, at) as u64;
+            assert!(len > 0 && len % 4 == 0);
+            // returned, error, name, objtype, fileid
+            assert_eq!(rd32(&mut core, at + 24), 0); // ERROR
+            names.push(ref_text(&mut core, at + 28));
+            types.push(rd32(&mut core, at + 36));
+            at += (len + 7) & !7;
+        }
+        names.sort();
+        types.sort();
+        assert_eq!(names, ["a.txt".to_string(), "link".to_string()]);
+        assert_eq!(types, [1, 5]); // VREG + VLNK
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTBULK,
+                [dirfd as u64, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        call(
+            &mut core,
+            libsys_fn::LSEEK,
+            [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTBULK,
+                [dirfd as u64, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            2
+        );
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // Validation and honest errors.
+        let al = alist(&mut core, 0x8, 0, 0, 0, 0);
+        let missing = put(&mut core, "/tmp/getattr-test/missing");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [missing, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [0, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, 0, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        // bitmapcount != 5
+        let bad_al = core.data_alloc(24, 8);
+        core.write_bytes(bad_al, &[4u8, 0]).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, bad_al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // Volume attributes without ATTR_VOL_INFO.
+        let al = alist(&mut core, 0, 0x4, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // Unknown option bit, PACK_INVAL without
+        // RETURNED, oversize single buffer.
+        let al = alist(&mut core, 0x8, 0, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0x4000, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 4096, 0x8, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLIST,
+                [file, al, buf, 8193, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOMEM);
+        // Bulk without the required bits, and on a
+        // non-directory descriptor.
+        let dirfd = call(&mut core, libsys_fn::OPEN, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTBULK,
+                [dirfd as u64, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let al = alist(&mut core, 0x8000_0001, 0, 0, 0, 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETATTRLISTBULK,
+                [9999, al, buf, 4096, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        for addr in [link, file] {
+            assert_eq!(
+                call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+    }
+
 }
