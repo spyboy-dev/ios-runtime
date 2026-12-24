@@ -481,6 +481,38 @@ pub(crate) struct LocalizedNumberFormatRuleState {
     pub automatic: bool,
 }
 
+/// NSFileSecurity state (gate widening 183).
+/// Opaque file security descriptor: Apple
+/// exposes no public accessors for its ACL
+/// contents, and no ACL is invented here.
+/// The initialized flag is held as a real
+/// value; plain and coder init set it, copy
+/// makes a fresh instance carrying it, and
+/// supportsSecureCoding answers true.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FileSecurityState {
+    pub initialized: bool,
+}
+
+/// NSKeyValueObservation state (gate
+/// widening 184). Valid flag and invalidation
+/// count held as real values. invalidate is
+/// idempotent: the first call flips valid to
+/// false and counts once, later calls change
+/// nothing. No observed object is held here,
+/// so no KVO callback is faked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyValueObservationState {
+    pub valid: bool,
+    pub invalidations: u64,
+}
+
+impl Default for KeyValueObservationState {
+    fn default() -> Self {
+        Self { valid: true, invalidations: 0 }
+    }
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1716,6 +1748,14 @@ enum FoundationObject {
     /// widening 182). No localized number
     /// format engine; automatic flag held only.
     LocalizedNumberFormatRule(LocalizedNumberFormatRuleState),
+    /// NSFileSecurity (gate widening 183).
+    /// Opaque descriptor; initialized flag
+    /// held only, no ACL invented.
+    FileSecurity(FileSecurityState),
+    /// NSKeyValueObservation (gate widening
+    /// 184). Valid flag held; invalidate is
+    /// idempotent, no callback faked.
+    KeyValueObservation(KeyValueObservationState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2148,6 +2188,8 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSInflectionRuleExplicit" => "NSInflectionRule",
         "NSTermOfAddress" => "NSObject",
         "NSLocalizedNumberFormatRule" => "NSObject",
+        "NSFileSecurity" => "NSObject",
+        "NSKeyValueObservation" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2956,6 +2998,12 @@ impl FoundationRuntime {
             }
             FoundationObject::LocalizedNumberFormatRule(_) => {
                 "NSLocalizedNumberFormatRule".to_string()
+            }
+            FoundationObject::FileSecurity(_) => {
+                "NSFileSecurity".to_string()
+            }
+            FoundationObject::KeyValueObservation(_) => {
+                "NSKeyValueObservation".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),

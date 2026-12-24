@@ -19,6 +19,7 @@ use crate::{
     UserNotificationCenterState, UserNotificationState,
     InflectionRuleExplicitState, InflectionRuleState,
     LocalizedNumberFormatRuleState, TermOfAddressState,
+    FileSecurityState, KeyValueObservationState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5912,6 +5913,23 @@ fn service_classes() -> Vec<ObjCClass> {
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
             ("automatic", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileSecurity", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("supportsSecureCoding", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSKeyValueObservation", &[
+            ("init", "@@:"),
+            ("invalidate", "v@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -25002,6 +25020,12 @@ impl FoundationRuntime {
             "NSLocalizedNumberFormatRule" => {
                 Self::localized_number_format_rule_state()
             }
+            "NSFileSecurity" => {
+                Self::file_security_state()
+            }
+            "NSKeyValueObservation" => {
+                Self::key_value_observation_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25514,6 +25538,14 @@ impl FoundationRuntime {
                 self.localized_number_format_rule_send(
                     selector, receiver, args)
             }
+            "NSFileSecurity" => {
+                self.file_security_send(
+                    selector, receiver, args)
+            }
+            "NSKeyValueObservation" => {
+                self.key_value_observation_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25613,6 +25645,15 @@ impl FoundationRuntime {
                         ),
                     ),
                 )),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSFileSecurity" => match selector {
+                // NSSecureCoding class
+                // fact; no ACL contents
+                // are exposed or invented.
+                "supportsSecureCoding" => {
+                    Ok(FoundationValue::Bool(true))
+                }
                 _ => Err(no_method(class, selector)),
             },
             "NSNotificationCenter" => match selector {
@@ -65499,6 +65540,191 @@ impl FoundationRuntime {
                 self.nsstring(&format!(
                     "<NSLocalizedNumberFormatRule: {:#x}> {{ automatic: {} }}",
                     receiver.0, state.automatic,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+
+    fn file_security_state() -> FoundationObject {
+        FoundationObject::FileSecurity(
+            FileSecurityState::default(),
+        )
+    }
+
+    fn file_security_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 183. Opaque
+        // file security descriptor:
+        // Apple exposes no public
+        // accessors for its ACL
+        // contents and none is
+        // invented here. The
+        // initialized flag is held
+        // as a real value: plain
+        // and coder init set it,
+        // copy and copyWithZone:
+        // make a fresh instance
+        // carrying it, and
+        // supportsSecureCoding
+        // answers true. A nil or
+        // wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and
+        // hash. Other objects'
+        // selectors do not leak.
+        let class = "NSFileSecurity";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileSecurity(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: FileSecurityState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::FileSecurity(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    FileSecurityState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    FileSecurityState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::FileSecurity(
+                            state.clone(),
+                        ),
+                    ),
+                ))
+            }
+            "supportsSecureCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSFileSecurity: {:#x}> {{ initialized: {} }}",
+                    receiver.0, state.initialized,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn key_value_observation_state(
+    ) -> FoundationObject {
+        FoundationObject::KeyValueObservation(
+            KeyValueObservationState::default(),
+        )
+    }
+
+    fn key_value_observation_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 184. Valid
+        // flag and invalidation
+        // count held as real
+        // values. Plain init resets
+        // to valid with no
+        // invalidations. invalidate
+        // is idempotent: the first
+        // call flips valid to false
+        // and counts once, later
+        // calls change nothing. No
+        // observed object is held
+        // here, so no KVO callback
+        // is faked. Identity
+        // equality and hash, no
+        // copy. Other objects'
+        // selectors do not leak.
+        let class = "NSKeyValueObservation";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::KeyValueObservation(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: KeyValueObservationState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::KeyValueObservation(
+                        next,
+                    );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    KeyValueObservationState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "invalidate" => {
+                if state.valid {
+                    save(
+                        self,
+                        KeyValueObservationState {
+                            valid: false,
+                            invalidations: state
+                                .invalidations
+                                .saturating_add(1),
+                        },
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSKeyValueObservation: {:#x}> {{ valid: {}, invalidations: {} }}",
+                    receiver.0,
+                    state.valid,
+                    state.invalidations,
                 )),
             )),
             _ => Err(no_method(class, selector)),
