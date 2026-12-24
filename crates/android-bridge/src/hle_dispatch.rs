@@ -3683,7 +3683,12 @@ fn basics(
             }
             "conformsToProtocol:" => Ok(MsgSendResult::Value(0)),
             "self" => Ok(MsgSendResult::Value(call.object_addr)),
-            "isProxy" => Ok(MsgSendResult::Value(0)),
+            "isProxy" => Ok(MsgSendResult::Value(u64::from(
+                matches!(
+                    call.class.as_str(),
+                    "NSProxy" | "NSDistantObject" | "NSProtocolChecker"
+                ),
+            ))),
             "zone" => Ok(MsgSendResult::Value(0)),
             "performSelector:" | "performSelector:withObject:"
             | "performSelector:withObject:withObject:" => {
@@ -7220,6 +7225,17 @@ fn foundation_interception(
                 FoundationValue::Bytes(core.read_bytes(ints[2], len).unwrap_or_default()),
             ])
         }
+        "descriptorWithDescriptorType:bytes:length:"
+        | "initWithDescriptorType:bytes:length:" => {
+            let len = ints[2].min(1 << 28) as usize;
+            Some(vec![
+                FoundationValue::Int(ints[0] as i64),
+                FoundationValue::Bytes(
+                    core.read_bytes(ints[1], len).unwrap_or_default(),
+                ),
+                FoundationValue::Int(len as i64),
+            ])
+        }
         "initWithUUIDBytes:" => Some(vec![FoundationValue::Bytes(
             core.read_bytes(ints[0], 16).unwrap_or_default(),
         )]),
@@ -7287,6 +7303,39 @@ fn foundation_interception(
             state.encodings_addr = core.data_slot(&bytes);
         }
         return Some(Ok(MsgSendResult::Value(state.encodings_addr)));
+    }
+
+    // NSCalendarDate component
+    // difference out pointers: the
+    // foundation layer computes the
+    // six values, the bridge writes
+    // each non-null guest pointer.
+    if class == "NSCalendarDate"
+        && selector
+            == "years:months:days:hours:minutes:seconds:sinceDate:"
+        && !call.is_class_method
+    {
+        if let (Some(receiver_id), Some(since_id)) = (
+            state.foundation_id_of(core, call.object_addr),
+            state.foundation_id_of(core, call.args.stack(0)),
+        ) {
+            if let Some(diff) = state
+                .foundation
+                .calendar_date_diff(receiver_id, since_id)
+            {
+                for (index, value) in
+                    diff.iter().enumerate()
+                {
+                    if ints[index] != 0 {
+                        let _ = core.write_bytes(
+                            ints[index],
+                            &value.to_le_bytes(),
+                        );
+                    }
+                }
+            }
+        }
+        return Some(Ok(MsgSendResult::Void));
     }
 
     // NSData bytes accessors.

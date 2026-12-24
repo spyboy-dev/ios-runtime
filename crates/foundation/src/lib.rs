@@ -183,6 +183,139 @@ pub struct UrlParts {
     pub path: String,
 }
 
+/// An optional text value: host string contents, or a guest
+/// string held opaque by address.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct OptText {
+    pub text: Option<String>,
+    pub addr: u64,
+}
+
+/// An optional object value: a host object, or a guest object
+/// held opaque by address.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct OptObj {
+    pub id: Option<ObjectId>,
+    pub addr: u64,
+}
+
+/// NSURLHandle state (gate widening 169). Status values are
+/// NSURLHandleStatus: notLoaded 0, loadSucceeded 1,
+/// loadInProgress 2, loadFailed 3.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UrlHandleState {
+    pub url: Option<String>,
+    pub url_addr: u64,
+    pub cached: bool,
+    pub status: i64,
+    pub failure_reason: Option<String>,
+    pub data: Vec<u8>,
+    pub expected_size: i64,
+    pub properties: Vec<(String, OptObj)>,
+    pub clients: Vec<OptObj>,
+    pub background: bool,
+    pub loads: i64,
+}
+
+impl Default for UrlHandleState {
+    fn default() -> Self {
+        Self {
+            url: None,
+            url_addr: 0,
+            cached: false,
+            status: 0,
+            failure_reason: None,
+            data: Vec::new(),
+            expected_size: -1,
+            properties: Vec::new(),
+            clients: Vec::new(),
+            background: false,
+            loads: 0,
+        }
+    }
+}
+
+/// NSUserNotification state (gate widening 170). Read-only
+/// delivery facts stay at their undelivered defaults: there
+/// is no notification center daemon here and none is faked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UserNotificationState {
+    pub identifier: OptText,
+    pub title: OptText,
+    pub subtitle: OptText,
+    pub informative_text: OptText,
+    pub content_image: OptObj,
+    pub sound_name: OptText,
+    pub delivery_date: OptObj,
+    pub delivery_repeat_interval: OptObj,
+    pub delivery_time_zone: OptObj,
+    pub user_info: OptObj,
+    pub action_button_title: OptText,
+    pub other_button_title: OptText,
+    pub has_action_button: bool,
+    pub has_reply_button: bool,
+    pub response_placeholder: OptText,
+    pub additional_actions: OptObj,
+    pub actual_delivery_date: OptObj,
+    pub presented: bool,
+    pub remote: bool,
+    pub response: OptObj,
+    pub activation_type: i64,
+    pub additional_activation_action: OptObj,
+}
+
+impl Default for UserNotificationState {
+    fn default() -> Self {
+        Self {
+            identifier: OptText::default(),
+            title: OptText::default(),
+            subtitle: OptText::default(),
+            informative_text: OptText::default(),
+            content_image: OptObj::default(),
+            sound_name: OptText::default(),
+            delivery_date: OptObj::default(),
+            delivery_repeat_interval: OptObj::default(),
+            delivery_time_zone: OptObj::default(),
+            user_info: OptObj::default(),
+            action_button_title: OptText::default(),
+            other_button_title: OptText::default(),
+            has_action_button: true,
+            has_reply_button: false,
+            response_placeholder: OptText::default(),
+            additional_actions: OptObj::default(),
+            actual_delivery_date: OptObj::default(),
+            presented: false,
+            remote: false,
+            response: OptObj::default(),
+            activation_type: 0,
+            additional_activation_action: OptObj::default(),
+        }
+    }
+}
+
+/// NSUserNotificationAction state (gate widening 171).
+/// Identifier and title are read-only after init (guest
+/// strings opaque by address).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserNotificationActionState {
+    pub identifier: OptText,
+    pub title: OptText,
+}
+
+/// NSUserNotificationCenter state (gate widening 172).
+/// Scheduled and delivered notifications and the delegate
+/// held as real values in this process only (guest objects
+/// opaque by address). There is no notification daemon
+/// here: scheduling records the notification, it does not
+/// fire at its delivery date, and no delegate callback is
+/// faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct UserNotificationCenterState {
+    pub delegate: OptObj,
+    pub scheduled: Vec<OptObj>,
+    pub delivered: Vec<OptObj>,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1119,6 +1252,267 @@ enum FoundationObject {
         insertion_class_description: Option<ObjectId>,
         insertion_class_description_addr: u64,
     },
+    /// NSAppleEventDescriptor (gate
+    /// widening 158). Held descriptor
+    /// type (FourCC), held data bytes,
+    /// held list/record/event items
+    /// and attributes (keyword 0 for
+    /// list items; guest descriptors
+    /// held opaque by address), and
+    /// held event class/id, return and
+    /// transaction IDs and target.
+    /// Values are real in-process; no
+    /// AEDesc is built, no Apple Event
+    /// is sent to any process.
+    AppleEventDescriptor {
+        descriptor_type: u32,
+        data: Vec<u8>,
+        items: Vec<(u32, Option<ObjectId>, u64)>,
+        attributes: Vec<(u32, Option<ObjectId>, u64)>,
+        event_class: u32,
+        event_id: u32,
+        return_id: i64,
+        transaction_id: i64,
+        target: Option<ObjectId>,
+        target_addr: u64,
+    },
+    /// NSAppleEventManager (gate
+    /// widening 159). Held event
+    /// handlers by event class/id
+    /// FourCC (guest handler opaque by
+    /// address, handler selector held
+    /// as text), held current and
+    /// reply Apple Events (guest
+    /// descriptors opaque by address),
+    /// and held suspended events by
+    /// suspension ID. Values are real
+    /// in-process; no Apple Event is
+    /// received from or sent to any
+    /// process and no handler is
+    /// invoked on a raw AEDesc.
+    AppleEventManager {
+        handlers: Vec<(u32, u32, Option<ObjectId>, u64, String)>,
+        current: Option<ObjectId>,
+        current_addr: u64,
+        reply: Option<ObjectId>,
+        reply_addr: u64,
+        suspended: Vec<(
+            i64,
+            Option<ObjectId>,
+            u64,
+            Option<ObjectId>,
+            u64,
+        )>,
+        next_suspension: i64,
+    },
+    /// NSAppleScript (gate widening
+    /// 160). Held source text (guest
+    /// source opaque by address) and
+    /// held contents URL text as real
+    /// values in-process. There is no
+    /// OSA/AppleScript component
+    /// here: nothing is compiled or
+    /// executed and no Apple Event is
+    /// built or sent.
+    AppleScript {
+        source: Option<String>,
+        source_addr: u64,
+        url: Option<String>,
+        compiled: bool,
+    },
+    /// NSCalendarDate (gate widening
+    /// 161), an NSDate subclass.
+    /// Seconds since the reference
+    /// date like NSDate, plus held
+    /// calendar format text and held
+    /// time zone name as real values
+    /// in-process; a guest format or
+    /// time zone is held opaque by
+    /// address. Components, adding
+    /// and formatting are computed
+    /// for real in the held zone.
+    CalendarDate {
+        seconds: f64,
+        format: Option<String>,
+        format_addr: u64,
+        tz_name: Option<String>,
+        tz_addr: u64,
+    },
+    /// NSExtensionContext (gate
+    /// widening 162). Held input
+    /// items, completed items, cancel
+    /// error, last open URL, largest
+    /// widget display mode and
+    /// notification actions as real
+    /// values in-process; guest
+    /// values held opaque by
+    /// address. There is no
+    /// extension host here: nothing
+    /// is presented, dismissed,
+    /// opened or broadcast and no
+    /// completion handler is called.
+    ExtensionContext {
+        input_items: Option<ObjectId>,
+        input_addr: u64,
+        completed_items: Option<ObjectId>,
+        completed_addr: u64,
+        completed: bool,
+        cancelled_error: Option<ObjectId>,
+        cancelled_addr: u64,
+        open_url: Option<String>,
+        open_addr: u64,
+        widget_largest: i64,
+        notification_actions: Option<ObjectId>,
+        notification_actions_addr: u64,
+        flags: i64,
+    },
+    /// NSGarbageCollector (gate
+    /// widening 163). Enabled flag,
+    /// collect counts and the set of
+    /// pointers with collection
+    /// disabled held as real values
+    /// in-process. There is no
+    /// garbage collector here (ARC
+    /// and manual retain/release
+    /// only): nothing is collected,
+    /// isCollecting is always NO and
+    /// the zone is nil.
+    GarbageCollector {
+        enabled: bool,
+        collect_if_needed: i64,
+        collect_exhaustively: i64,
+        disabled_pointers: Vec<u64>,
+    },
+    /// NSMorphology (gate widening
+    /// 164). Grammatical gender,
+    /// number and part of speech
+    /// held as real enum values
+    /// in-process, plus one custom
+    /// pronoun held by language
+    /// (guest pronoun and language
+    /// opaque by address). The
+    /// read-only definiteness,
+    /// determination, grammatical
+    /// case, grammatical person and
+    /// pronoun type answer notSet:
+    /// no pronoun or user profile
+    /// here derives them, and
+    /// userMorphology is a fresh
+    /// unspecified instance.
+    Morphology {
+        gender: i64,
+        number: i64,
+        part_of_speech: i64,
+        custom_pronoun: Option<ObjectId>,
+        custom_pronoun_addr: u64,
+        custom_language: Option<String>,
+        custom_language_addr: u64,
+    },
+    /// NSMorphologyCustomPronoun
+    /// (gate widening 165). The
+    /// five pronoun forms held as
+    /// real strings in-process
+    /// (guest forms opaque by
+    /// address), nil when unset.
+    /// Supported languages are the
+    /// grammatical-agreement ones
+    /// modelled here (en, es, fr,
+    /// it, pt, de); required keys
+    /// are the five form names for
+    /// a supported language, an
+    /// empty set otherwise.
+    MorphologyCustomPronoun {
+        subject: Option<String>,
+        subject_addr: u64,
+        object: Option<String>,
+        object_addr: u64,
+        possessive: Option<String>,
+        possessive_addr: u64,
+        possessive_adjective: Option<String>,
+        possessive_adjective_addr: u64,
+        reflexive: Option<String>,
+        reflexive_addr: u64,
+    },
+    /// NSMorphologyPronoun (gate
+    /// widening 166). Pronoun
+    /// string plus morphology and
+    /// dependent morphology held
+    /// as real values in-process
+    /// (guest values opaque by
+    /// address). Plain init holds
+    /// nils; the designated init
+    /// holds what it was given.
+    MorphologyPronoun {
+        pronoun: Option<String>,
+        pronoun_addr: u64,
+        morphology: Option<ObjectId>,
+        morphology_addr: u64,
+        dependent: Option<ObjectId>,
+        dependent_addr: u64,
+    },
+    /// NSPresentationIntent (gate
+    /// widening 167). Kind, identity
+    /// and the kind parameters held
+    /// as real values in-process
+    /// (guest parent, language hint
+    /// and alignments opaque by
+    /// address). Kinds: paragraph 0,
+    /// header 1, orderedList 2,
+    /// unorderedList 3, listItem 4,
+    /// codeBlock 5, blockQuote 6,
+    /// table 7, tableHeaderRow 8,
+    /// tableRow 9, tableCell 10,
+    /// thematicBreak 11.
+    PresentationIntent {
+        kind: i64,
+        identity: i64,
+        parent: Option<ObjectId>,
+        parent_addr: u64,
+        header_level: i64,
+        ordinal: i64,
+        language_hint: Option<String>,
+        language_hint_addr: u64,
+        column_count: i64,
+        alignments: Vec<i64>,
+        alignments_addr: u64,
+        row: i64,
+        column: i64,
+    },
+    /// NSProxy (gate widening 168).
+    /// A root class, not an NSObject
+    /// subclass. The base proxy
+    /// forwards nothing: a forward
+    /// attempt is counted and then
+    /// raises, and no method
+    /// signature is invented for a
+    /// selector it does not
+    /// implement. Subclasses that
+    /// forward override both.
+    Proxy {
+        forwards: i64,
+        signature_queries: i64,
+    },
+    /// NSURLHandle (gate widening 169). URL, cache flag,
+    /// load status, loaded bytes, properties and clients
+    /// held as real values in-process (guest URL, property
+    /// values and clients opaque by address). Loading is
+    /// real for file and data URLs inside the sandbox;
+    /// other schemes fail honestly, no network load is
+    /// faked.
+    UrlHandle(UrlHandleState),
+    /// NSUserNotification (gate widening 170). The writable
+    /// notification fields held as real values in-process
+    /// (guest strings and objects opaque by address).
+    /// Delivery facts are read-only and stay undelivered:
+    /// no notification daemon exists here.
+    UserNotification(UserNotificationState),
+    /// NSUserNotificationAction (gate widening 171).
+    UserNotificationAction(UserNotificationActionState),
+    /// NSUserNotificationCenter (gate widening 172).
+    /// In-process scheduled/delivered lists and delegate;
+    /// no notification daemon, no faked firing or delegate
+    /// callbacks.
+    UserNotificationCenter(UserNotificationCenterState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1457,7 +1851,7 @@ fn is_mutable_counterpart(receiver_class: &str, defining_class: &str) -> bool {
 
 pub fn foundation_superclass(name: &str) -> Option<&'static str> {
     Some(match name {
-        "NSObject" => return None,
+        "NSObject" | "NSProxy" => return None,
         "NSMutableString" => "NSString",
         "NSDecimalNumber" => "NSNumber",
         "NSNumber" => "NSValue",
@@ -1527,6 +1921,20 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSMiddleSpecifier" => "NSScriptObjectSpecifier",
         "NSRandomSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
+        "NSAppleEventDescriptor" => "NSObject",
+        "NSAppleEventManager" => "NSObject",
+        "NSAppleScript" => "NSObject",
+        "NSCalendarDate" => "NSDate",
+        "NSExtensionContext" => "NSObject",
+        "NSGarbageCollector" => "NSObject",
+        "NSMorphology" => "NSObject",
+        "NSMorphologyCustomPronoun" => "NSObject",
+        "NSMorphologyPronoun" => "NSObject",
+        "NSPresentationIntent" => "NSObject",
+        "NSURLHandle" => "NSObject",
+        "NSUserNotification" => "NSObject",
+        "NSUserNotificationAction" => "NSObject",
+        "NSUserNotificationCenter" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -1729,6 +2137,8 @@ pub struct FoundationRuntime {
     pub(crate) next_activity_id: u64,
     /// Guest NSURLProtocol subclasses registered by address.
     pub(crate) registered_protocol_classes: Vec<u64>,
+    /// Guest NSURLHandle subclasses registered by address.
+    pub(crate) registered_url_handle_classes: Vec<u64>,
     /// NSURLProtocol properties by request, key and value.
     pub(crate) protocol_properties: Vec<(ObjectId, String, ObjectId)>,
     /// The default time zone name (setDefaultTimeZone:).
@@ -1839,6 +2249,7 @@ impl FoundationRuntime {
             mutation_counters: HashMap::new(),
             next_activity_id: 1,
             registered_protocol_classes: Vec::new(),
+            registered_url_handle_classes: Vec::new(),
             protocol_properties: Vec::new(),
             default_time_zone: None,
             shared_url_cache: None,
@@ -2264,6 +2675,51 @@ impl FoundationRuntime {
             FoundationObject::PositionalSpecifier {
                 ..
             } => "NSPositionalSpecifier".to_string(),
+            FoundationObject::AppleEventDescriptor {
+                ..
+            } => "NSAppleEventDescriptor".to_string(),
+            FoundationObject::AppleEventManager {
+                ..
+            } => "NSAppleEventManager".to_string(),
+            FoundationObject::AppleScript {
+                ..
+            } => "NSAppleScript".to_string(),
+            FoundationObject::CalendarDate {
+                ..
+            } => "NSCalendarDate".to_string(),
+            FoundationObject::ExtensionContext {
+                ..
+            } => "NSExtensionContext".to_string(),
+            FoundationObject::GarbageCollector {
+                ..
+            } => "NSGarbageCollector".to_string(),
+            FoundationObject::Morphology {
+                ..
+            } => "NSMorphology".to_string(),
+            FoundationObject::MorphologyCustomPronoun {
+                ..
+            } => "NSMorphologyCustomPronoun".to_string(),
+            FoundationObject::MorphologyPronoun {
+                ..
+            } => "NSMorphologyPronoun".to_string(),
+            FoundationObject::PresentationIntent {
+                ..
+            } => "NSPresentationIntent".to_string(),
+            FoundationObject::Proxy { .. } => {
+                "NSProxy".to_string()
+            }
+            FoundationObject::UrlHandle(_) => {
+                "NSURLHandle".to_string()
+            }
+            FoundationObject::UserNotification(_) => {
+                "NSUserNotification".to_string()
+            }
+            FoundationObject::UserNotificationAction(_) => {
+                "NSUserNotificationAction".to_string()
+            }
+            FoundationObject::UserNotificationCenter(_) => {
+                "NSUserNotificationCenter".to_string()
+            }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
@@ -3963,6 +4419,16 @@ impl FoundationRuntime {
                 format!("{{({})}}", items.join(", "))
             }
             O::Date(t) => crate::wave1::date_description(*t),
+            O::CalendarDate {
+                seconds,
+                format,
+                tz_name,
+                ..
+            } => crate::wave1::calendar_date_description(
+                *seconds,
+                format.as_deref(),
+                tz_name.as_deref(),
+            ),
             O::DateInterval { start, duration } => {
                 let duration_text = if *duration == duration.trunc() && duration.abs() < 1e15 {
                     format!("{}", *duration as i64)
@@ -21926,6 +22392,3801 @@ mod tests {
             &[]).unwrap(),
             rt.send_message(cls, "hash", other, &[])
                 .unwrap());
+    }
+    #[test]
+    #[test]
+    fn apple_event_descriptor_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleEventDescriptor";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let fourcc = |s: &str| {
+            let b = s.as_bytes();
+            iv(((b[0] as i64) << 24)
+                | ((b[1] as i64) << 16)
+                | ((b[2] as i64) << 8)
+                | b[3] as i64)
+        };
+        let d = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("null"));
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            d, &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "isRecordDescriptor",
+            d, &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "aeDesc", d, &[])
+            .unwrap(), iv(0));
+        let text = rt.nsstring("hello");
+        rt.send_message(cls, "initWithString:", d,
+            &[ov(text)]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("utxt"));
+        let back = rt.send_message(cls, "stringValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "hello");
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap().len(), 10);
+        rt.send_message(cls, "initWithInt32:", d, &[iv(-7)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(-7));
+        assert_eq!(rt.send_message(cls, "booleanValue", d,
+            &[]).unwrap(), FoundationValue::Bool(true));
+        let coerced = rt.send_message(cls,
+            "coerceToDescriptorType:", d, &[fourcc("utxt")])
+            .unwrap().as_object().unwrap();
+        let back = rt.send_message(cls, "stringValue",
+            coerced, &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "-7");
+        assert_eq!(rt.send_message(cls,
+            "coerceToDescriptorType:", d, &[fourcc("list")])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "initWithDouble:", d,
+            &[FoundationValue::Double(2.5)]).unwrap();
+        assert_eq!(rt.send_message(cls, "doubleValue", d,
+            &[]).unwrap(), FoundationValue::Double(2.5));
+        rt.send_message(cls, "initWithBoolean:", d,
+            &[FoundationValue::Bool(true)]).unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(1));
+        rt.send_message(cls, "initWithEnumCode:", d,
+            &[fourcc("yes ")]).unwrap();
+        assert_eq!(rt.send_message(cls, "enumCodeValue", d,
+            &[]).unwrap(), fourcc("yes "));
+        rt.send_message(cls, "initWithTypeCode:", d,
+            &[fourcc("docu")]).unwrap();
+        assert_eq!(rt.send_message(cls, "typeCodeValue", d,
+            &[]).unwrap(), fourcc("docu"));
+        let date = rt.nsdate(1_700_000_000.0);
+        rt.send_message(cls, "initWithDate:", d, &[ov(date)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("ldt "));
+        let back = rt.send_message(cls, "dateValue", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdate_interval(back).unwrap(),
+            1_700_000_000.0);
+        let url = rt.nsurl("file:///tmp/a.txt");
+        rt.send_message(cls, "initWithFileURL:", d,
+            &[ov(url)]).unwrap();
+        let back = rt.send_message(cls, "fileURLValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.nsurl_absolute_string(back).unwrap(),
+            "file:///tmp/a.txt");
+        let bundle = rt.nsstring("com.example.app");
+        rt.send_message(cls, "initWithBundleIdentifier:", d,
+            &[ov(bundle)]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("bund"));
+        rt.send_message(cls, "initWithProcessIdentifier:",
+            d, &[iv(4242)]).unwrap();
+        assert_eq!(rt.send_message(cls, "int32Value", d,
+            &[]).unwrap(), iv(4242));
+        let raw = rt.nsdata(&[1, 2, 3]);
+        rt.send_message(cls,
+            "initWithDescriptorType:data:", d,
+            &[fourcc("blob"), ov(raw)]).unwrap();
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap(),
+            vec![1, 2, 3]);
+        rt.send_message(cls,
+            "initWithDescriptorType:bytes:length:", d,
+            &[fourcc("blob"),
+              FoundationValue::Bytes(vec![9, 8, 7, 6]),
+              iv(3)]).unwrap();
+        let data = rt.send_message(cls, "data", d, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.nsdata_bytes(data).unwrap(),
+            vec![9, 8, 7]);
+        // List, record and event containers.
+        let list = rt.send_class_message(cls, "list", &[])
+            .unwrap().as_object().unwrap();
+        let item = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "initWithString:", item,
+            &[ov(text)]).unwrap();
+        rt.send_message(cls, "insert:at:", list,
+            &[ov(item), iv(0)]).unwrap();
+        rt.send_message(cls, "insert:at:", list,
+            &[FoundationValue::GuestAddr(0x1234), iv(1)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            list, &[]).unwrap(), iv(2));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(1)]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(2)]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls, "atIndex:", list,
+            &[iv(3)]).unwrap(), FoundationValue::Null);
+        rt.send_message(cls, "removeAt:", list, &[iv(1)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            list, &[]).unwrap(), iv(1));
+        let record = rt.send_class_message(cls, "record", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "isRecordDescriptor",
+            record, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setDescriptor:forKeyword:",
+            record, &[ov(item), fourcc("name")]).unwrap();
+        assert_eq!(rt.send_message(cls, "forKeyword:",
+            record, &[fourcc("name")]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls,
+            "keywordForDescriptorAt:", record, &[iv(1)])
+            .unwrap(), fourcc("name"));
+        rt.send_message(cls, "removeWithKeyword:", record,
+            &[fourcc("name")]).unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            record, &[]).unwrap(), iv(0));
+        let target = rt.send_class_message(cls,
+            "currentProcess", &[]).unwrap()
+            .as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            target, &[]).unwrap(), fourcc("psn "));
+        let event = rt.send_class_message(cls,
+            "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:",
+            &[fourcc("core"), fourcc("getd"), ov(target),
+              iv(-1), iv(0)]).unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "eventClass", event,
+            &[]).unwrap(), fourcc("core"));
+        assert_eq!(rt.send_message(cls, "eventID", event,
+            &[]).unwrap(), fourcc("getd"));
+        assert_eq!(rt.send_message(cls, "returnID", event,
+            &[]).unwrap(), iv(-1));
+        rt.send_message(cls, "setParam:forKeyword:", event,
+            &[ov(item), fourcc("----")]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "paramDescriptorForKeyword:", event,
+            &[fourcc("----")]).unwrap(), ov(item));
+        rt.send_message(cls, "setAttribute:forKeyword:",
+            event, &[ov(item), fourcc("subj")]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "attributeDescriptorForKeyword:", event,
+            &[fourcc("subj")]).unwrap(), ov(item));
+        assert_eq!(rt.send_message(cls,
+            "sendEventOptions:timeout:", event,
+            &[iv(1), FoundationValue::Double(5.0)])
+            .unwrap(), FoundationValue::Null);
+        rt.send_message(cls,
+            "removeParamDescriptorWithKeyword:", event,
+            &[fourcc("----")]).unwrap();
+        assert_eq!(rt.send_message(cls, "numberOfItems",
+            event, &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "eventClass", event,
+            &[]).unwrap(), fourcc("core"));
+        let null_d = rt.send_class_message(cls, "null", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            null_d, &[]).unwrap(), fourcc("null"));
+        let desc = rt.send_message(cls, "description",
+            event, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSAppleEventDescriptor"));
+        assert!(desc.contains("type: aevt"));
+        // Invalid values raise, old values stay.
+        rt.send_message(cls, "initWithString:", d,
+            &[ov(text)]).unwrap();
+        let five = rt.nsnumber_int(5);
+        for (sel, args) in [
+            ("initWithString:", vec![FoundationValue::Null]),
+            ("initWithString:", vec![ov(five)]),
+            ("initWithDate:", vec![ov(text)]),
+            ("initWithFileURL:", vec![ov(text)]),
+            ("initWithBundleIdentifier:",
+             vec![ov(rt.nsstring(""))]),
+            ("initWithProcessIdentifier:", vec![iv(0)]),
+            ("initWithEnumCode:", vec![iv(0)]),
+            ("initWithDescriptorType:data:",
+             vec![iv(0), ov(raw)]),
+            ("initWithDescriptorType:data:",
+             vec![fourcc("blob"), ov(text)]),
+            ("initWithDescriptorType:bytes:length:",
+             vec![fourcc("blob"),
+                  FoundationValue::Bytes(vec![1]), iv(-1)]),
+            ("initWithAEDescNoCopy:", vec![iv(0)]),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+            ("insert:at:", vec![ov(item), iv(0)]),
+            ("setParam:forKeyword:",
+             vec![ov(item), fourcc("----")]),
+            ("removeAt:", vec![iv(1)]),
+        ] {
+            assert!(rt.send_message(cls, sel, d, &args)
+                .is_err(), "{sel}");
+        }
+        assert!(rt.send_message(cls, "insert:at:", list,
+            &[ov(five), iv(0)]).is_err());
+        assert!(rt.send_message(cls, "insert:at:", list,
+            &[ov(item), iv(9)]).is_err());
+        assert!(rt.send_message(cls, "removeAt:", list,
+            &[iv(9)]).is_err());
+        assert!(rt.send_message(cls,
+            "setDescriptor:forKeyword:", record,
+            &[ov(item), iv(0)]).is_err());
+        let back = rt.send_message(cls, "stringValue", d,
+            &[]).unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "hello");
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "descriptorType",
+            d, &[]).unwrap(), fourcc("null"));
+        for sel in ["index", "key", "saveOptions",
+            "objectsByEvaluatingSpecifier", "intValue",
+            "copy"] {
+            assert!(rt.send_message(cls, sel, d, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", d,
+            &[ov(d)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", d,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", d, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn apple_event_manager_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleEventManager";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let fourcc = |s: &str| {
+            let b = s.as_bytes();
+            iv(((b[0] as i64) << 24)
+                | ((b[1] as i64) << 16)
+                | ((b[2] as i64) << 8)
+                | b[3] as i64)
+        };
+        let shared = rt.send_class_message(cls, "shared", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "sharedAppleEventManager", &[]).unwrap(),
+            ov(shared));
+        let m = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", m, &[]).unwrap();
+        assert_ne!(m, shared);
+        for sel in ["currentAppleEvent",
+            "currentReplyAppleEvent"] {
+            assert_eq!(rt.send_message(cls, sel, m, &[])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        let handler = rt.nsstring("handler");
+        let sel = FoundationValue::String(
+            "handleEvent:withReply:".to_string());
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[ov(handler), sel.clone(),
+                fourcc("core"), fourcc("getd")]).unwrap();
+        // Registering again replaces the pair;
+        // guest handler held opaque by address.
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[FoundationValue::GuestAddr(0x1234),
+                sel.clone(), fourcc("core"),
+                fourcc("getd")]).unwrap();
+        rt.send_message(cls,
+            "removeEventHandlerForEventClass:andEventID:",
+            m, &[fourcc("core"), fourcc("getd")]).unwrap();
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[ov(handler), sel.clone(),
+                fourcc("aevt"), fourcc("oapp")]).unwrap();
+        // Raw AEDesc unreadable: not handled,
+        // current stays nil.
+        assert_eq!(rt.send_message(cls,
+            "dispatchRawAppleEvent:withRawReply:handlerRefCon:",
+            m, &[FoundationValue::GuestAddr(0x2345),
+                FoundationValue::GuestAddr(0x3456),
+                iv(7)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "currentAppleEvent",
+            m, &[]).unwrap(), FoundationValue::Null);
+        let first = rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap();
+        assert_eq!(first, iv(1));
+        for sel in ["appleEventForSuspensionID:",
+            "replyAppleEventForSuspensionID:"] {
+            assert_eq!(rt.send_message(cls, sel, m, &[iv(1)])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        rt.send_message(cls,
+            "setCurrentAppleEventAndReplyEventWithSuspensionID:",
+            m, &[iv(1)]).unwrap();
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(1)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap(),
+            iv(2));
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(2)]).unwrap();
+        // Invalid values raise, old stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![FoundationValue::Null, sel.clone(),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler),
+                    FoundationValue::String(String::new()),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), iv(3),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), sel.clone(), iv(0),
+                    fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), sel.clone(),
+                    fourcc("core"), iv(0)]),
+            ("removeEventHandlerForEventClass:andEventID:",
+                vec![iv(0), fourcc("getd")]),
+            ("dispatchRawAppleEvent:withRawReply:handlerRefCon:",
+                vec![iv(0), iv(0), iv(0)]),
+            ("resumeWithSuspensionID:", vec![iv(0)]),
+            ("resumeWithSuspensionID:", vec![iv(-1)]),
+            ("resumeWithSuspensionID:", vec![iv(99)]),
+            ("appleEventForSuspensionID:", vec![iv(99)]),
+            ("replyAppleEventForSuspensionID:",
+                vec![FoundationValue::String("x".into())]),
+            ("setCurrentAppleEventAndReplyEventWithSuspensionID:",
+                vec![iv(99)]),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(rt.send_message(cls, sel, m, &args)
+                .is_err(), "{sel}");
+        }
+        // Held handler survived the bad calls:
+        // description still counts it.
+        let desc = rt.send_message(cls, "description", m,
+            &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("handlers: 1"));
+        rt.send_message(cls, "init", m, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap(),
+            iv(1));
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(1)]).unwrap();
+        for sel in ["descriptorType", "source", "index",
+            "saveOptions", "copy"] {
+            assert!(rt.send_message(cls, sel, m, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[ov(m)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", m, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn apple_script_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleScript";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let s = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", s, &[]).unwrap();
+        for sel in ["source", "richTextSource",
+            "errorAppName", "errorBriefMessage",
+            "errorMessage"] {
+            assert_eq!(rt.send_message(cls, sel, s, &[])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        assert_eq!(rt.send_message(cls, "isCompiled", s,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "errorNumber", s,
+            &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "errorRange", s,
+            &[]).unwrap(), FoundationValue::Range {
+                location: 0, length: 0 });
+        let source = rt.nsstring("return 42");
+        rt.send_message(cls, "initWithSource:", s,
+            &[ov(source)]).unwrap();
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 42");
+        let rich = rt.send_message(cls, "richTextSource",
+            s, &[]).unwrap().as_object().unwrap();
+        let rich_text = rt.send_message(
+            "NSAttributedString", "string", rich, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(rich_text).unwrap(),
+            "return 42");
+        // No OSA component: nothing compiles
+        // or executes.
+        assert_eq!(rt.send_message(cls,
+            "compileAndReturnError:", s, &[iv(0)])
+            .unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isCompiled", s,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "executeAndReturnError:", s, &[iv(0)])
+            .unwrap(), FoundationValue::Null);
+        let event = rt.alloc_default(
+            "NSAppleEventDescriptor").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "executeAppleEvent:error:", s,
+            &[ov(event), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "executeAppleEvent:error:", s,
+            &[FoundationValue::GuestAddr(0x1234), iv(0)])
+            .unwrap(), FoundationValue::Null);
+        // Guest source held opaque by address.
+        rt.send_message(cls, "initWithSource:", s,
+            &[FoundationValue::GuestAddr(0x2345)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "source", s, &[])
+            .unwrap(), FoundationValue::GuestAddr(0x2345));
+        assert_eq!(rt.send_message(cls, "richTextSource",
+            s, &[]).unwrap(), FoundationValue::Null);
+        // Readable file URL contents held.
+        let path = std::env::temp_dir().join(format!(
+            "gate-applescript-{}.applescript",
+            std::process::id()));
+        std::fs::write(&path, "return 7").unwrap();
+        let url = rt.nsurl(&format!("file://{}",
+            path.display()));
+        rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[ov(url), iv(0)]).unwrap();
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        let _ = std::fs::remove_file(&path);
+        // Unreadable and non-file URLs fail
+        // init with nil, old source staying.
+        let missing = rt.nsurl(
+            "file:///nonexistent/gate.applescript");
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[ov(missing), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        let web = rt.nsurl("https://example.com/a.scpt");
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOf:error:", s,
+            &[ov(web), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[FoundationValue::GuestAddr(0x3456), iv(0)])
+            .unwrap(), FoundationValue::Null);
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        // Invalid values raise, old stays.
+        let number = rt.nsstring("not a url");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("initWithSource:",
+                vec![FoundationValue::Null]),
+            ("initWithSource:", vec![ov(url)]),
+            ("initWithContentsOfURL:error:",
+                vec![FoundationValue::Null, iv(0)]),
+            ("initWithContentsOfURL:error:",
+                vec![ov(number), iv(0)]),
+            ("initWithContentsOf:error:",
+                vec![iv(3), iv(0)]),
+            ("executeAppleEvent:error:",
+                vec![FoundationValue::Null, iv(0)]),
+            ("executeAppleEvent:error:",
+                vec![ov(source), iv(0)]),
+            ("initWithCoder:",
+                vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(rt.send_message(cls, sel, s, &args)
+                .is_err(), "{sel}");
+        }
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        rt.send_message(cls, "init", s, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "source", s, &[])
+            .unwrap(), FoundationValue::Null);
+        for sel in ["descriptorType", "currentAppleEvent",
+            "index", "saveOptions", "copy"] {
+            assert!(rt.send_message(cls, sel, s, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[ov(s)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", s, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
+    fn calendar_date_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSCalendarDate";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let utc_name = rt.nsstring("UTC");
+        let utc = rt
+            .send_class_message(
+                "NSTimeZone",
+                "timeZoneWithName:",
+                &[ov(utc_name)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let d = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithYear:month:day:hour:minute:second:timeZone:",
+            d,
+            &[iv(2026), iv(12), iv(24), iv(10),
+              iv(30), iv(15), ov(utc)],
+        )
+        .unwrap();
+        for (sel, want) in [
+            ("yearOfCommonEra", 2026),
+            ("monthOfYear", 12),
+            ("dayOfMonth", 24),
+            ("dayOfWeek", 4),
+            ("dayOfYear", 358),
+            ("dayOfCommonEra", 739974),
+            ("hourOfDay", 10),
+            ("minuteOfHour", 30),
+            ("secondOfMinute", 15),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, d, &[])
+                    .unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        // 2026-12-24 10:30:15 UTC.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "timeIntervalSince1970",
+                d,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Double(1798108215.0)
+        );
+        let text = rt
+            .send_message(cls, "description", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(text).unwrap(),
+            "2026-12-24 10:30:15 +0000"
+        );
+        let format = rt.nsstring("%A %B %e %Y %I:%M %p %Z");
+        let text = rt
+            .send_message(
+                cls,
+                "descriptionWithCalendarFormat:",
+                d,
+                &[ov(format)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(text).unwrap(),
+            "Thursday December 24 2026 10:30 AM UTC"
+        );
+        // Held format and zone.
+        let slash_format = rt.nsstring("%Y/%m/%d");
+        rt.send_message(
+            cls,
+            "setCalendarFormat:",
+            d,
+            &[ov(slash_format)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "calendarFormat", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "%Y/%m/%d"
+        );
+        let zone = rt
+            .send_message(cls, "timeZone", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let name = rt
+            .send_message("NSTimeZone", "name", zone, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(name).unwrap(), "UTC");
+        // Adding: month-end clamp and
+        // plain calendar arithmetic.
+        let jan31 = rt
+            .send_class_message(
+                cls,
+                "dateWithYear:month:day:hour:minute:second:timeZone:",
+                &[iv(2027), iv(1), iv(31), iv(0),
+                  iv(0), iv(0), ov(utc)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let feb = rt
+            .send_message(
+                cls,
+                "dateByAddingYears:months:days:hours:minutes:seconds:",
+                jan31,
+                &[iv(0), iv(1), iv(0), iv(0),
+                  iv(0), iv(0)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "monthOfYear", feb, &[])
+                .unwrap(),
+            iv(2)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dayOfMonth", feb, &[])
+                .unwrap(),
+            iv(28)
+        );
+        let later = rt
+            .send_message(
+                cls,
+                "dateByAddingYears:months:days:hours:minutes:seconds:",
+                d,
+                &[iv(1), iv(2), iv(3), iv(4),
+                  iv(5), iv(6)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.calendar_date_diff(later, d),
+            Some([1, 2, 3, 4, 5, 6])
+        );
+        assert_eq!(
+            rt.calendar_date_diff(d, later),
+            Some([-1, -2, -3, -4, -5, -6])
+        );
+        // Parsing round trip and
+        // failing parse nil.
+        let parsed_text =
+            rt.nsstring("2026-12-24 10:30:15 +0000");
+        let parsed_format =
+            rt.nsstring("%Y-%m-%d %H:%M:%S %z");
+        let parsed = rt
+            .send_class_message(
+                cls,
+                "dateWithString:calendarFormat:",
+                &[ov(parsed_text), ov(parsed_format)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", d,
+                &[ov(parsed)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", d, &[])
+                .unwrap(),
+            rt.send_message(cls, "hash", parsed, &[])
+                .unwrap()
+        );
+        assert_eq!(
+            {
+                let junk = rt.nsstring("not a date");
+                let junk_format = rt.nsstring("%Y-%m-%d");
+                rt.send_class_message(
+                    cls,
+                    "dateWithString:calendarFormat:",
+                    &[ov(junk), ov(junk_format)],
+                )
+            }
+            .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            {
+                let junk = rt.nsstring("junk");
+                let junk_format = rt.nsstring("%Y");
+                rt.send_message(
+                    cls,
+                    "initWithString:calendarFormat:",
+                    d,
+                    &[ov(junk), ov(junk_format)],
+                )
+            }
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Old values stay after the
+        // failing init.
+        assert_eq!(
+            rt.send_message(cls, "yearOfCommonEra", d,
+                &[]).unwrap(),
+            iv(2026)
+        );
+        // Guest format and zone held
+        // opaque by address.
+        rt.send_message(
+            cls,
+            "setCalendarFormat:",
+            d,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "calendarFormat", d,
+                &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234)
+        );
+        rt.send_message(
+            cls,
+            "setTimeZone:",
+            d,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "timeZone", d, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> =
+            vec![
+                (
+                    "initWithYear:month:day:hour:minute:second:timeZone:",
+                    vec![iv(2026), iv(13), iv(1),
+                         iv(0), iv(0), iv(0), ov(utc)],
+                ),
+                (
+                    "initWithYear:month:day:hour:minute:second:timeZone:",
+                    vec![iv(2026), iv(1), iv(1),
+                         iv(0), iv(0), iv(0),
+                         ov(rt.nsstring("UTC"))],
+                ),
+                (
+                    "initWithString:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "setCalendarFormat:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "setTimeZone:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "descriptionWithCalendarFormat:",
+                    vec![iv(3)],
+                ),
+                (
+                    "initWithCoder:",
+                    vec![FoundationValue::Null],
+                ),
+            ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, d, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "yearOfCommonEra", d,
+                &[]).unwrap(),
+            iv(2026)
+        );
+        // Plain init is now; re-init
+        // clears the held format.
+        rt.send_message(cls, "init", d, &[]).unwrap();
+        let back = rt
+            .send_message(cls, "calendarFormat", d, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "%Y-%m-%d %H:%M:%S %z"
+        );
+        for sel in ["source", "inputItems",
+                    "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, d, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn presentation_intent_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPresentationIntent";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        for (sel, want) in [
+            ("intentKind", 0),
+            ("identity", 0),
+            ("indentationLevel", 0),
+            ("headerLevel", 0),
+            ("ordinal", 0),
+            ("columnCount", 0),
+            ("row", 0),
+            ("column", 0),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        for sel in ["parentIntent", "languageHint"] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Nested header inside a
+        // block quote: kind, level,
+        // identity, parent, depth.
+        let quote = rt
+            .send_class_message(
+                cls,
+                "blockQuoteIntentWithIdentity:nestedInsideIntent:",
+                &[iv(10), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let header = rt
+            .send_class_message(
+                cls,
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                &[iv(11), iv(2), ov(quote)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        for (sel, want) in [
+            ("intentKind", 1),
+            ("identity", 11),
+            ("headerLevel", 2),
+            ("indentationLevel", 1),
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, header, &[])
+                    .unwrap(),
+                iv(want),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "parentIntent", header, &[])
+                .unwrap(),
+            ov(quote)
+        );
+        // Equivalence ignores
+        // identity and parent;
+        // equality does not.
+        let other_header = rt
+            .send_class_message(
+                cls,
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                &[iv(99), iv(2), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEquivalentToPresentationIntent:",
+                header,
+                &[ov(other_header)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                header,
+                &[ov(other_header)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Copy equal, same hash.
+        let copy = rt
+            .send_message(cls, "copy", header, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, header);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", header, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", header, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        let text = rt
+            .send_message(cls, "description", header, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("kind: 1"), "{text}");
+        assert!(text.contains("headerLevel: 2"), "{text}");
+        // List item, code block with
+        // hint, table alignments.
+        let item = rt
+            .send_class_message(
+                cls,
+                "listItemIntentWithIdentity:ordinal:nestedInsideIntent:",
+                &[iv(12), iv(3), ov(quote)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "ordinal", item, &[])
+                .unwrap(),
+            iv(3)
+        );
+        let hint = rt.nsstring("swift");
+        let code = rt
+            .send_class_message(
+                cls,
+                "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:",
+                &[iv(13), ov(hint), FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let back = rt
+            .send_message(cls, "languageHint", code, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "swift");
+        let alignment_ids: Vec<ObjectId> = [0i64, 1, 2]
+            .iter()
+            .map(|v| {
+                rt.alloc(FoundationObject::Number(
+                    NumberValue::Int(*v),
+                ))
+            })
+            .collect();
+        let alignments =
+            rt.alloc(FoundationObject::Array(alignment_ids));
+        let table = rt
+            .send_class_message(
+                cls,
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                &[
+                    iv(14),
+                    iv(3),
+                    ov(alignments),
+                    FoundationValue::Null,
+                ],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "columnCount", table, &[])
+                .unwrap(),
+            iv(3)
+        );
+        let back = rt
+            .send_message(cls, "columnAlignments", table, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSArray", "count", back, &[])
+                .unwrap(),
+            iv(3)
+        );
+        // Nil alignments are all
+        // left; guest values opaque.
+        let bare_table = rt
+            .send_class_message(
+                cls,
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                &[
+                    iv(15),
+                    iv(2),
+                    FoundationValue::Null,
+                    FoundationValue::GuestAddr(0x3333),
+                ],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "parentIntent", bare_table, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3333)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "indentationLevel",
+                bare_table,
+                &[],
+            )
+            .unwrap(),
+            iv(1)
+        );
+        // Remaining factories and
+        // row/column.
+        for (sel, kind) in [
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                0,
+            ),
+            (
+                "orderedListIntentWithIdentity:nestedInsideIntent:",
+                2,
+            ),
+            (
+                "unorderedListIntentWithIdentity:nestedInsideIntent:",
+                3,
+            ),
+            (
+                "tableHeaderRowIntentWithIdentity:nestedInsideIntent:",
+                8,
+            ),
+            (
+                "thematicBreakIntentWithIdentity:nestedInsideIntent:",
+                11,
+            ),
+        ] {
+            let made = rt
+                .send_class_message(
+                    cls,
+                    sel,
+                    &[iv(20), FoundationValue::Null],
+                )
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(
+                rt.send_message(cls, "intentKind", made, &[])
+                    .unwrap(),
+                iv(kind),
+                "{sel}"
+            );
+        }
+        let row_intent = rt
+            .send_class_message(
+                cls,
+                "tableRowIntentWithIdentity:row:nestedInsideIntent:",
+                &[iv(21), iv(4), ov(table)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "row", row_intent, &[])
+                .unwrap(),
+            iv(4)
+        );
+        let cell = rt
+            .send_class_message(
+                cls,
+                "tableCellIntentWithIdentity:column:nestedInsideIntent:",
+                &[iv(22), iv(1), ov(row_intent)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "column", cell, &[]).unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(cls, "indentationLevel", cell, &[])
+                .unwrap(),
+            iv(2)
+        );
+        // Invalid values raise.
+        let empty = rt.nsstring("");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            (
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                vec![iv(1), iv(0), FoundationValue::Null],
+            ),
+            (
+                "headerIntentWithIdentity:level:nestedInsideIntent:",
+                vec![iv(1), iv(7), FoundationValue::Null],
+            ),
+            (
+                "listItemIntentWithIdentity:ordinal:nestedInsideIntent:",
+                vec![iv(1), iv(0), FoundationValue::Null],
+            ),
+            (
+                "codeBlockIntentWithIdentity:languageHint:nestedInsideIntent:",
+                vec![iv(1), ov(empty), FoundationValue::Null],
+            ),
+            (
+                "tableIntentWithIdentity:columnCount:alignments:nestedInsideIntent:",
+                vec![
+                    iv(1),
+                    iv(2),
+                    ov(alignments),
+                    FoundationValue::Null,
+                ],
+            ),
+            (
+                "tableRowIntentWithIdentity:row:nestedInsideIntent:",
+                vec![iv(1), iv(-1), FoundationValue::Null],
+            ),
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                vec![iv(1), ov(hint)],
+            ),
+            (
+                "paragraphIntentWithIdentity:nestedInsideIntent:",
+                vec![ov(hint), FoundationValue::Null],
+            ),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_class_message(cls, sel, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                plain,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEquivalentToPresentationIntent:",
+                header,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["pronoun", "subjectForm", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, plain, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn proxy_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSProxy";
+        let ov = FoundationValue::Object;
+        // Root class: no superclass.
+        assert_eq!(foundation_superclass(cls), None);
+        let proxy = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        for sel in [
+            "isProxy",
+            "allowsWeakReference",
+            "retainWeakReference",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, proxy, &[]).unwrap(),
+                FoundationValue::Bool(true),
+                "{sel}"
+            );
+        }
+        // Identity equality and hash,
+        // no copy.
+        let other = rt
+            .send_class_message(cls, "alloc", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(other, proxy);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", proxy, &[ov(proxy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", proxy, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert!(rt
+            .send_message(cls, "copy", proxy, &[])
+            .is_err());
+        // Responds only to its own
+        // selectors.
+        for (name, want) in [
+            ("forwardInvocation:", true),
+            ("methodSignatureForSelector:", true),
+            ("description", true),
+            ("pronoun", false),
+            ("subjectForm", false),
+            ("count", false),
+        ] {
+            assert_eq!(
+                rt.send_message(
+                    cls,
+                    "respondsToSelector:",
+                    proxy,
+                    &[FoundationValue::String(
+                        name.to_string(),
+                    )],
+                )
+                .unwrap(),
+                FoundationValue::Bool(want),
+                "{name}"
+            );
+        }
+        // No signature invented; the
+        // query is counted.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "methodSignatureForSelector:",
+                proxy,
+                &[FoundationValue::String(
+                    "count".to_string(),
+                )],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Forwarding raises; the
+        // attempt is counted.
+        let invocation =
+            rt.alloc_default("NSInvocation").unwrap_or(proxy);
+        assert!(rt
+            .send_message(
+                cls,
+                "forwardInvocation:",
+                proxy,
+                &[ov(invocation)],
+            )
+            .is_err());
+        let text = rt
+            .send_message(cls, "description", proxy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("forwards: 1"), "{text}");
+        assert!(
+            text.contains("signatureQueries: 1"),
+            "{text}"
+        );
+        // Nil invocation or selector
+        // raises, counts stay.
+        assert!(rt
+            .send_message(
+                cls,
+                "forwardInvocation:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "methodSignatureForSelector:",
+                proxy,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        // Re-init clears counts;
+        // finalize and dealloc are
+        // no-ops.
+        rt.send_message(cls, "init", proxy, &[]).unwrap();
+        rt.send_message(cls, "finalize", proxy, &[])
+            .unwrap();
+        rt.send_message(cls, "dealloc", proxy, &[]).unwrap();
+        let text = rt
+            .send_message(cls, "debugDescription", proxy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("forwards: 0"), "{text}");
+        for sel in ["pronoun", "intentKind", "count"] {
+            assert!(
+                rt.send_message(cls, sel, proxy, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn url_handle_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let root = std::env::temp_dir().join(format!(
+            "url-handle-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("hello.txt"), b"hello handle")
+            .unwrap();
+        rt.set_sandbox_root(root.clone());
+        let cls = "NSURLHandle";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let plain = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", plain, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", plain, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        for sel in ["failureReason", "availableResourceData"] {
+            assert_eq!(
+                rt.send_message(cls, sel, plain, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                plain,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(-1)
+        );
+        // Plain handle has no URL:
+        // loading fails honestly.
+        assert_eq!(
+            rt.send_message(cls, "loadInForeground", plain, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "status", plain, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        // canInit: file and data yes,
+        // http no, nil no.
+        let file_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("file:///hello.txt"),
+        ));
+        let data_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("data:text/plain,hi%20there"),
+        ));
+        let http_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("https://example.com/a.txt"),
+        ));
+        for (url, want) in [
+            (file_url, true),
+            (data_url, true),
+            (http_url, false),
+        ] {
+            assert_eq!(
+                rt.send_class_message(
+                    cls,
+                    "canInitWithURL:",
+                    &[ov(url)],
+                )
+                .unwrap(),
+                FoundationValue::Bool(want)
+            );
+        }
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "canInitWithURL:",
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Cached file handle really
+        // loads the sandbox file.
+        let handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            handle,
+            &[ov(file_url), FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(12)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "cachedHandleForURL:",
+                &[ov(file_url)],
+            )
+            .unwrap(),
+            ov(handle)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "cachedHandleForURL:",
+                &[ov(http_url)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        let data = rt
+            .send_message(cls, "resourceData", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"hello handle".to_vec()
+        );
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(1)
+        );
+        // Properties round-trip; nil
+        // clears; missing answers nil.
+        let key = rt.nsstring("NSHTTPPropertyStatusCodeKey");
+        let code = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(200),
+        ));
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeProperty:forKey:",
+                handle,
+                &[ov(code), ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "propertyForKeyIfAvailable:",
+                handle,
+                &[ov(key)],
+            )
+            .unwrap(),
+            ov(code)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeProperty:forKey:",
+                handle,
+                &[FoundationValue::Null, ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "propertyForKey:",
+                handle,
+                &[ov(key)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Clients deduplicate.
+        let client = rt.nsstring("client");
+        for sel in ["addClient:", "addClient:"] {
+            rt.send_message(cls, sel, handle, &[ov(client)])
+                .unwrap();
+        }
+        let text = rt
+            .send_message(cls, "description", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("clients: 1"), "{text}");
+        assert!(text.contains("status: 1"), "{text}");
+        rt.send_message(
+            cls,
+            "removeClient:",
+            handle,
+            &[ov(client)],
+        )
+        .unwrap();
+        // Flush, background load,
+        // cancel, subclass hooks.
+        rt.send_message(cls, "flushCachedData", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        rt.send_message(cls, "beginLoadInBackground", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(2)
+        );
+        rt.send_message(
+            cls,
+            "cancelLoadInBackground",
+            handle,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(0)
+        );
+        rt.send_message(cls, "loadInBackground", handle, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(1)
+        );
+        rt.send_message(cls, "flushCachedData", handle, &[])
+            .unwrap();
+        let part = rt.make_data(b"part".to_vec());
+        rt.send_message(
+            cls,
+            "didLoadBytes:loadComplete:",
+            handle,
+            &[ov(part), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(2)
+        );
+        let rest = rt.make_data(b"ial".to_vec());
+        rt.send_message(
+            cls,
+            "didLoadBytes:loadComplete:",
+            handle,
+            &[ov(rest), FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        let data = rt
+            .send_message(cls, "availableResourceData", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"partial".to_vec()
+        );
+        let reason = rt.nsstring("boom");
+        rt.send_message(
+            cls,
+            "backgroundLoadDidFailWithReason:",
+            handle,
+            &[ov(reason)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "status", handle, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        let back = rt
+            .send_message(cls, "failureReason", handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "boom");
+        rt.send_message(cls, "endLoadInBackground", handle, &[])
+            .unwrap();
+        // Data URL decodes; http
+        // fails with a reason.
+        let data_handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            data_handle,
+            &[ov(data_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "expectedResourceDataSize",
+                data_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Int(8)
+        );
+        let data = rt
+            .send_message(cls, "resourceData", data_handle, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.data_value(data).unwrap(),
+            b"hi there".to_vec()
+        );
+        let http_handle = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            http_handle,
+            &[ov(http_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "loadInForeground",
+                http_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "resourceData",
+                http_handle,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // writeData really writes a
+        // file URL in the sandbox.
+        let out_url = rt.alloc(FoundationObject::Url(
+            crate::parse_url("file:///out/written.txt"),
+        ));
+        let writer = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            writer,
+            &[ov(out_url), FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        let payload = rt.make_data(b"written".to_vec());
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "writeData:",
+                writer,
+                &[ov(payload)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            std::fs::read(root.join("out/written.txt")).unwrap(),
+            b"written".to_vec()
+        );
+        // Identity equality and hash.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                handle,
+                &[ov(handle)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                handle,
+                &[ov(writer)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Registering a class records
+        // it; nil raises.
+        rt.send_class_message(
+            cls,
+            "registerURLHandleClass:",
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert!(rt
+            .send_class_message(
+                cls,
+                "registerURLHandleClass:",
+                &[FoundationValue::GuestAddr(0)],
+            )
+            .is_err());
+        // Guest URL opaque.
+        let guest = rt.alloc_default(cls).unwrap();
+        rt.send_message(
+            cls,
+            "initWithURL:cached:",
+            guest,
+            &[
+                FoundationValue::GuestAddr(0x5555),
+                FoundationValue::Bool(false),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "loadInForeground", guest, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Invalid values raise.
+        let empty = rt.nsstring("");
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithURL:cached:",
+                guest,
+                &[ov(empty), FoundationValue::Bool(true)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithURL:cached:",
+                guest,
+                &[FoundationValue::Null, FoundationValue::Bool(true)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "propertyForKey:",
+                handle,
+                &[ov(empty)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "writeData:",
+                handle,
+                &[ov(empty)],
+            )
+            .is_err());
+        assert!(rt
+            .send_message(
+                cls,
+                "addClient:",
+                handle,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert!(rt
+            .send_class_message(
+                cls,
+                "canInitWithURL:",
+                &[ov(empty)],
+            )
+            .is_err());
+        for sel in ["title", "pronoun", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, handle, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn user_notification_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotification";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let note = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", note, &[]).unwrap();
+        for sel in [
+            "identifier",
+            "title",
+            "subtitle",
+            "informativeText",
+            "contentImage",
+            "soundName",
+            "deliveryDate",
+            "deliveryRepeatInterval",
+            "deliveryTimeZone",
+            "actualDeliveryDate",
+            "userInfo",
+            "actionButtonTitle",
+            "otherButtonTitle",
+            "responsePlaceholder",
+            "response",
+            "additionalActions",
+            "additionalActivationAction",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, note, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasReplyButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["isPresented", "isRemote"] {
+            assert_eq!(
+                rt.send_message(cls, sel, note, &[]).unwrap(),
+                FoundationValue::Bool(false),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "activationType", note, &[])
+                .unwrap(),
+            FoundationValue::Int(0)
+        );
+        // Writable fields round-trip.
+        for (setter, getter, value) in [
+            ("setIdentifier:", "identifier", "note-1"),
+            ("setTitle:", "title", "Hello"),
+            ("setSubtitle:", "subtitle", "Sub"),
+            (
+                "setInformativeText:",
+                "informativeText",
+                "Body text",
+            ),
+            ("setSoundName:", "soundName", "Glass"),
+            (
+                "setActionButtonTitle:",
+                "actionButtonTitle",
+                "Open",
+            ),
+            (
+                "setOtherButtonTitle:",
+                "otherButtonTitle",
+                "Later",
+            ),
+            (
+                "setResponsePlaceholder:",
+                "responsePlaceholder",
+                "Reply here",
+            ),
+        ] {
+            let text = rt.nsstring(value);
+            rt.send_message(cls, setter, note, &[ov(text)])
+                .unwrap();
+            let back = rt
+                .send_message(cls, getter, note, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(
+                rt.string_value(back).unwrap(),
+                value,
+                "{getter}"
+            );
+        }
+        let date = rt.alloc(FoundationObject::Date(1000.0));
+        rt.send_message(
+            cls,
+            "setDeliveryDate:",
+            note,
+            &[ov(date)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "deliveryDate", note, &[])
+                .unwrap(),
+            ov(date)
+        );
+        let repeat =
+            rt.alloc_default("NSDateComponents").unwrap();
+        rt.send_message(
+            cls,
+            "setDeliveryRepeatInterval:",
+            note,
+            &[ov(repeat)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "deliveryRepeatInterval",
+                note,
+                &[],
+            )
+            .unwrap(),
+            ov(repeat)
+        );
+        let zone = rt.alloc_default("NSTimeZone").unwrap();
+        rt.send_message(
+            cls,
+            "setDeliveryTimeZone:",
+            note,
+            &[ov(zone)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "deliveryTimeZone", note, &[])
+                .unwrap(),
+            ov(zone)
+        );
+        let info = rt.alloc(FoundationObject::Dictionary {
+            entries: Vec::new(),
+            mutable: false,
+        });
+        rt.send_message(cls, "setUserInfo:", note, &[ov(info)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "userInfo", note, &[]).unwrap(),
+            ov(info)
+        );
+        let action = rt.alloc_default("NSObject").unwrap();
+        let actions =
+            rt.alloc(FoundationObject::Array(vec![action]));
+        rt.send_message(
+            cls,
+            "setAdditionalActions:",
+            note,
+            &[ov(actions)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "additionalActions", note, &[])
+                .unwrap(),
+            ov(actions)
+        );
+        rt.send_message(
+            cls,
+            "setContentImage:",
+            note,
+            &[FoundationValue::GuestAddr(0x6666)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "contentImage", note, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x6666)
+        );
+        rt.send_message(
+            cls,
+            "setHasActionButton:",
+            note,
+            &[FoundationValue::Bool(false)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "setHasReplyButton:",
+            note,
+            &[FoundationValue::Bool(true)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasReplyButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = rt
+            .send_message(cls, "description", note, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("title: Hello"), "{text}");
+        assert!(text.contains("identifier: note-1"), "{text}");
+        // Copy holds the same fields;
+        // identity equality.
+        let copy = rt
+            .send_message(cls, "copy", note, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, note);
+        let back = rt
+            .send_message(cls, "title", copy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Hello");
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", note, &[ov(note)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", note, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Nil clears, guest opaque.
+        rt.send_message(
+            cls,
+            "setTitle:",
+            note,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        rt.send_message(
+            cls,
+            "setTitle:",
+            note,
+            &[FoundationValue::GuestAddr(0x7777)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x7777)
+        );
+        // Wrong types raise, old stays.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (setter, arg) in [
+            ("setTitle:", ov(number)),
+            ("setDeliveryDate:", ov(number)),
+            ("setDeliveryRepeatInterval:", ov(date)),
+            ("setDeliveryTimeZone:", ov(date)),
+            ("setUserInfo:", ov(actions)),
+            ("setAdditionalActions:", ov(info)),
+            ("setContentImage:", ov(number)),
+            ("setHasReplyButton:", ov(number)),
+        ] {
+            assert!(
+                rt.send_message(cls, setter, note, &[arg])
+                    .is_err(),
+                "{setter}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x7777)
+        );
+        assert_eq!(
+            rt.send_message(cls, "deliveryDate", note, &[])
+                .unwrap(),
+            ov(date)
+        );
+        // An action array of strings
+        // raises.
+        let bad_action = rt.nsstring("not an action");
+        let bad_actions =
+            rt.alloc(FoundationObject::Array(vec![bad_action]));
+        assert!(rt
+            .send_message(
+                cls,
+                "setAdditionalActions:",
+                note,
+                &[ov(bad_actions)],
+            )
+            .is_err());
+        // Coder init resets; nil coder
+        // raises.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                note,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap_or(note);
+        rt.send_message(cls, "initWithCoder:", note, &[ov(coder)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "title", note, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "hasActionButton", note, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        for sel in [
+            "setActualDeliveryDate:",
+            "setIsPresented:",
+            "setResponse:",
+            "setActivationType:",
+            "status",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, note, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn user_notification_action_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotificationAction";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let action = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", action, &[]).unwrap();
+        for sel in ["identifier", "title"] {
+            assert_eq!(
+                rt.send_message(cls, sel, action, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Designated init holds both.
+        let ident = rt.nsstring("open-action");
+        let title = rt.nsstring("Open");
+        rt.send_message(
+            cls,
+            "initWithIdentifier:title:",
+            action,
+            &[ov(ident), ov(title)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "identifier", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.string_value(back).unwrap(),
+            "open-action"
+        );
+        let back = rt
+            .send_message(cls, "title", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Open");
+        let text = rt
+            .send_message(cls, "description", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("identifier: open-action"),
+            "{text}"
+        );
+        assert!(text.contains("title: Open"), "{text}");
+        // Copy holds the same fields;
+        // identity equality.
+        let copy = rt
+            .send_message(cls, "copy", action, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, action);
+        let back = rt
+            .send_message(cls, "title", copy, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "Open");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                action,
+                &[ov(action)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", action, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Guest strings opaque.
+        rt.send_message(
+            cls,
+            "initWithIdentifier:title:",
+            action,
+            &[
+                FoundationValue::GuestAddr(0x1111),
+                FoundationValue::GuestAddr(0x2222),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        assert_eq!(
+            rt.send_message(cls, "title", action, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x2222)
+        );
+        // Nil or wrong types raise,
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null, ov(title)],
+            vec![ov(ident), FoundationValue::Null],
+            vec![ov(number), ov(title)],
+            vec![ov(ident), ov(number)],
+            vec![ov(ident)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithIdentifier:title:",
+                    action,
+                    &args,
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        // Coder init resets; nil coder
+        // raises.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                action,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap_or(action);
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            action,
+            &[ov(coder)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "identifier", action, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Read-only: no setters, other
+        // selectors do not leak.
+        for sel in [
+            "setIdentifier:",
+            "setTitle:",
+            "deliverNotification:",
+            "scheduledNotifications",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, action, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn user_notification_center_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSUserNotificationCenter";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        // Default center is one shared
+        // instance under both names.
+        let center = rt
+            .send_class_message(
+                cls,
+                "defaultUserNotificationCenter",
+                &[],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let again = rt
+            .send_class_message(cls, "default", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(center, again);
+        rt.send_message(cls, "init", center, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        let count = |rt: &mut FoundationRuntime,
+                     sel: &str,
+                     who: ObjectId|
+         -> i64 {
+            let list = rt
+                .send_message(cls, sel, who, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            match rt
+                .send_message("NSArray", "count", list, &[])
+                .unwrap()
+            {
+                FoundationValue::Int(n) => n,
+                other => panic!("count {other:?}"),
+            }
+        };
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        // Delegate round-trips, nil
+        // clears, guest opaque.
+        let delegate = rt.alloc_default("NSObject").unwrap();
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[ov(delegate)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            ov(delegate)
+        );
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[FoundationValue::GuestAddr(0x3333)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3333)
+        );
+        rt.send_message(
+            cls,
+            "setDelegate:",
+            center,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Schedule records, dedupes,
+        // does not deliver.
+        let note = rt.alloc_default("NSUserNotification").unwrap();
+        let other = rt.alloc_default("NSUserNotification").unwrap();
+        for _ in 0..2 {
+            rt.send_message(
+                cls,
+                "scheduleNotification:",
+                center,
+                &[ov(note)],
+            )
+            .unwrap();
+        }
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[ov(other)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 2);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        let list = rt
+            .send_message(cls, "scheduledNotifications", center, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                "NSArray",
+                "objectAtIndex:",
+                list,
+                &[FoundationValue::Int(0)],
+            )
+            .unwrap(),
+            ov(note)
+        );
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Deliver moves scheduled to
+        // delivered and marks it
+        // presented with a date.
+        rt.send_message(
+            cls,
+            "deliverNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 1);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_ne!(
+            rt.send_message(
+                "NSUserNotification",
+                "actualDeliveryDate",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Re-deliver dedupes; the
+        // deliver: alias works.
+        rt.send_message(cls, "deliver:", center, &[ov(note)])
+            .unwrap();
+        rt.send_message(cls, "deliver:", center, &[ov(other)])
+            .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 2);
+        let text = rt
+            .send_message(cls, "description", center, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("delivered: 2"), "{text}");
+        // Remove one delivered clears
+        // its presented mark; remove
+        // all clears the rest.
+        rt.send_message(
+            cls,
+            "removeDeliveredNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 1);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "actualDeliveryDate",
+                note,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        rt.send_message(
+            cls,
+            "removeAllDeliveredNotifications",
+            center,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        assert_eq!(
+            rt.send_message(
+                "NSUserNotification",
+                "isPresented",
+                other,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Remove scheduled; removing
+        // an absent one is a no-op.
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[ov(other)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[ov(note)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        // Guest notification opaque by
+        // address, removable by the
+        // same address.
+        rt.send_message(
+            cls,
+            "scheduleNotification:",
+            center,
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 1);
+        rt.send_message(
+            cls,
+            "removeScheduledNotification:",
+            center,
+            &[FoundationValue::GuestAddr(0x4444)],
+        )
+        .unwrap();
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        // Nil or wrong types raise,
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, arg) in [
+            ("scheduleNotification:", FoundationValue::Null),
+            ("scheduleNotification:", ov(number)),
+            ("deliverNotification:", ov(delegate)),
+            ("removeScheduledNotification:", ov(number)),
+            ("removeDeliveredNotification:", FoundationValue::Null),
+            // Delegate is any object;
+            // only a non-object raises.
+            ("setDelegate:", FoundationValue::Int(3)),
+        ] {
+            assert!(
+                rt.send_message(cls, sel, center, &[arg])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(count(&mut rt, "scheduledNotifications", center), 0);
+        assert_eq!(count(&mut rt, "deliveredNotifications", center), 0);
+        assert_eq!(
+            rt.send_message(cls, "delegate", center, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Identity equality, no copy,
+        // other selectors do not leak.
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", center, &[ov(center)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_ne!(fresh, center);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", center, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "identifier",
+            "title",
+            "setScheduledNotifications:",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, center, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn morphology_custom_pronoun_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphologyCustomPronoun";
+        let ov = FoundationValue::Object;
+        let cp = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cp, &[]).unwrap();
+        for sel in [
+            "subjectForm",
+            "objectForm",
+            "possessiveForm",
+            "possessiveAdjectiveForm",
+            "reflexiveForm",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, cp, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Supported languages and
+        // required keys.
+        let english = rt.nsstring("en-US");
+        let japanese = rt.nsstring("ja");
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[ov(english)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[ov(japanese)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let keys = rt
+            .send_class_message(
+                cls,
+                "requiredKeysForLanguage:",
+                &[ov(english)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSSet", "count", keys, &[])
+                .unwrap(),
+            FoundationValue::Int(5)
+        );
+        let no_keys = rt
+            .send_class_message(
+                cls,
+                "requiredKeysForLanguage:",
+                &[ov(japanese)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSSet", "count", no_keys, &[])
+                .unwrap(),
+            FoundationValue::Int(0)
+        );
+        // Held forms.
+        for (set, get, text) in [
+            ("setSubjectForm:", "subjectForm", "xe"),
+            ("setObjectForm:", "objectForm", "xem"),
+            ("setPossessiveForm:", "possessiveForm", "xyrs"),
+            (
+                "setPossessiveAdjectiveForm:",
+                "possessiveAdjectiveForm",
+                "xyr",
+            ),
+            ("setReflexiveForm:", "reflexiveForm", "xemself"),
+        ] {
+            let value = rt.nsstring(text);
+            rt.send_message(cls, set, cp, &[ov(value)])
+                .unwrap();
+            let back = rt
+                .send_message(cls, get, cp, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(rt.string_value(back).unwrap(), text);
+        }
+        let text = rt
+            .send_message(cls, "description", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("subject: xe"), "{text}");
+        assert!(text.contains("reflexive: xemself"), "{text}");
+        // Copy equal, value equality.
+        let copy = rt
+            .send_message(cls, "copy", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, cp);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", cp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", cp, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Guest form opaque; nil
+        // setter clears.
+        rt.send_message(
+            cls,
+            "setSubjectForm:",
+            cp,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "subjectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        rt.send_message(
+            cls,
+            "setSubjectForm:",
+            cp,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "subjectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Invalid values raise, old
+        // stays.
+        let empty = rt.nsstring("");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setObjectForm:", vec![ov(empty)]),
+            (
+                "setObjectForm:",
+                vec![FoundationValue::Int(3)],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, cp, &args).is_err(),
+                "{sel}"
+            );
+        }
+        assert!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[FoundationValue::Null],
+            )
+            .is_err()
+        );
+        let back = rt
+            .send_message(cls, "objectForm", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "xem");
+        // Re-init clears.
+        rt.send_message(cls, "init", cp, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "objectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", cp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                cp,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["pronoun", "grammaticalGender", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, cp, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn morphology_pronoun_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphologyPronoun";
+        let ov = FoundationValue::Object;
+        let mp = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", mp, &[]).unwrap();
+        for sel in ["pronoun", "morphology", "dependentMorphology"] {
+            assert_eq!(
+                rt.send_message(cls, sel, mp, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Designated init holds
+        // pronoun and morphologies.
+        let pronoun = rt.nsstring("xe");
+        let morphology =
+            rt.alloc_default("NSMorphology").unwrap();
+        rt.send_message(
+            "NSMorphology",
+            "init",
+            morphology,
+            &[],
+        )
+        .unwrap();
+        let dependent =
+            rt.alloc_default("NSMorphology").unwrap();
+        rt.send_message(
+            "NSMorphology",
+            "init",
+            dependent,
+            &[],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "initWithPronoun:morphology:dependentMorphology:",
+            mp,
+            &[ov(pronoun), ov(morphology), ov(dependent)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "pronoun", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "xe");
+        assert_eq!(
+            rt.send_message(cls, "morphology", mp, &[])
+                .unwrap(),
+            ov(morphology)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dependentMorphology", mp, &[])
+                .unwrap(),
+            ov(dependent)
+        );
+        let text = rt
+            .send_message(cls, "description", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("pronoun: xe"), "{text}");
+        // Copy equal, value equality.
+        let copy = rt
+            .send_message(cls, "copy", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, mp);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", mp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", mp, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Nil dependent and guest
+        // values opaque.
+        rt.send_message(
+            cls,
+            "initWithPronoun:morphology:dependentMorphology:",
+            mp,
+            &[
+                FoundationValue::GuestAddr(0x1111),
+                FoundationValue::GuestAddr(0x2222),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        assert_eq!(
+            rt.send_message(cls, "morphology", mp, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2222)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dependentMorphology", mp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Invalid values raise, old
+        // stays.
+        let empty = rt.nsstring("");
+        let bad: Vec<Vec<FoundationValue>> = vec![
+            vec![
+                ov(empty),
+                ov(morphology),
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                FoundationValue::Null,
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                ov(pronoun),
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                ov(morphology),
+                ov(pronoun),
+            ],
+        ];
+        for args in bad {
+            assert!(rt
+                .send_message(
+                    cls,
+                    "initWithPronoun:morphology:dependentMorphology:",
+                    mp,
+                    &args,
+                )
+                .is_err());
+        }
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                mp,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        // Re-init clears.
+        rt.send_message(cls, "init", mp, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", mp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                mp,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["subjectForm", "grammaticalGender", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, mp, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn morphology_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphology";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let morph = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", morph, &[]).unwrap();
+        for sel in [
+            "grammaticalGender",
+            "number",
+            "partOfSpeech",
+            "definiteness",
+            "determination",
+            "grammaticalCase",
+            "grammaticalPerson",
+            "pronounType",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, morph, &[]).unwrap(),
+                iv(0),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // userMorphology is a fresh
+        // unspecified instance.
+        let user = rt
+            .send_class_message(cls, "userMorphology", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(user, morph);
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", user, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Held enum values.
+        rt.send_message(cls, "setGrammaticalGender:", morph, &[iv(1)])
+            .unwrap();
+        rt.send_message(cls, "setNumber:", morph, &[iv(2)]).unwrap();
+        rt.send_message(cls, "setPartOfSpeech:", morph, &[iv(5)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "grammaticalGender", morph, &[])
+                .unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(cls, "number", morph, &[]).unwrap(),
+            iv(2)
+        );
+        assert_eq!(
+            rt.send_message(cls, "partOfSpeech", morph, &[])
+                .unwrap(),
+            iv(5)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Custom pronoun held by
+        // language; another language
+        // answers nil.
+        let pronoun = rt.nsstring("pronoun");
+        let english = rt.nsstring("en");
+        let french = rt.nsstring("fr");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "setCustomPronoun:forLanguage:error:",
+                morph,
+                &[
+                    ov(pronoun),
+                    ov(english),
+                    FoundationValue::GuestAddr(0x1234),
+                ],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(english)],
+            )
+            .unwrap(),
+            ov(pronoun)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(french)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        let text = rt
+            .send_message(cls, "description", morph, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("gender: 1"), "{text}");
+        assert!(text.contains("number: 2"), "{text}");
+        assert!(text.contains("partOfSpeech: 5"), "{text}");
+        assert!(
+            text.contains("customPronounLanguage: en"),
+            "{text}"
+        );
+        // Copy is an equal instance;
+        // value equality and hash.
+        let copy = rt
+            .send_message(cls, "copy", morph, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, morph);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", morph, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Guest pronoun and language
+        // held opaque.
+        rt.send_message(
+            cls,
+            "setCustomPronoun:forLanguage:error:",
+            morph,
+            &[
+                FoundationValue::GuestAddr(0x2345),
+                FoundationValue::GuestAddr(0x3456),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[FoundationValue::GuestAddr(0x3456)],
+            )
+            .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setGrammaticalGender:", vec![iv(4)]),
+            ("setGrammaticalGender:", vec![iv(-1)]),
+            ("setNumber:", vec![iv(7)]),
+            ("setPartOfSpeech:", vec![iv(15)]),
+            (
+                "customPronounForLanguage:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "setCustomPronoun:forLanguage:error:",
+                vec![iv(3), ov(english), FoundationValue::Null],
+            ),
+            (
+                "setCustomPronoun:forLanguage:error:",
+                vec![
+                    ov(pronoun),
+                    FoundationValue::Null,
+                    FoundationValue::Null,
+                ],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, morph, &args).is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "grammaticalGender", morph, &[])
+                .unwrap(),
+            iv(1)
+        );
+        // Re-init clears held values.
+        rt.send_message(cls, "init", morph, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(english)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        for sel in ["isEnabled", "inputItems", "source", "descriptorType"] {
+            assert!(
+                rt.send_message(cls, sel, morph, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        rt.send_message(cls, "setNumber:", other, &[iv(1)]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[FoundationValue::Null])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+    }
+    #[test]
+    fn garbage_collector_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSGarbageCollector";
+        let ov = FoundationValue::Object;
+        let gc = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isCollecting", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "zone", gc, &[]).unwrap(),
+            FoundationValue::GuestAddr(0)
+        );
+        // The default collector is one
+        // shared instance.
+        let first = rt
+            .send_class_message(cls, "defaultCollector", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let second = rt
+            .send_class_message(cls, "defaultCollector", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(first, second);
+        // Enable and disable toggle the
+        // held flag; collects record
+        // counts only, nothing is
+        // collected and isCollecting
+        // stays NO.
+        rt.send_message(cls, "enable", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        rt.send_message(cls, "collectIfNeeded", gc, &[]).unwrap();
+        rt.send_message(cls, "collectIfNeeded", gc, &[]).unwrap();
+        rt.send_message(cls, "collectExhaustively", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isCollecting", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Disabled pointers held by
+        // address, duplicates once,
+        // enable clears one.
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "disableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "enableCollectorForPointer:",
+            gc,
+            &[FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("enabled: true"), "{text}");
+        assert!(text.contains("collectIfNeeded: 2"), "{text}");
+        assert!(text.contains("collectExhaustively: 1"), "{text}");
+        assert!(text.contains("disabledPointers: 1"), "{text}");
+        rt.send_message(cls, "disable", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            (
+                "disableCollectorForPointer:",
+                vec![FoundationValue::GuestAddr(0)],
+            ),
+            (
+                "enableCollectorForPointer:",
+                vec![FoundationValue::Null],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+            (
+                "initWithCoder:",
+                vec![FoundationValue::Int(3)],
+            ),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, gc, &args).is_err(),
+                "{sel}"
+            );
+        }
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("disabledPointers: 1"), "{text}");
+        // Re-init clears held values.
+        rt.send_message(cls, "enable", gc, &[]).unwrap();
+        rt.send_message(cls, "init", gc, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEnabled", gc, &[]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let text = rt
+            .send_message(cls, "description", gc, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("collectIfNeeded: 0"), "{text}");
+        assert!(text.contains("disabledPointers: 0"), "{text}");
+        for sel in ["inputItems", "source", "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, gc, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", gc, &[ov(gc)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", gc, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_ne!(
+            rt.send_message(cls, "hash", gc, &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[]).unwrap()
+        );
+    }
+    #[test]
+    fn extension_context_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSExtensionContext";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let ctx = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        let items = rt
+            .send_message(cls, "inputItems", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                "NSArray",
+                "count",
+                items,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(cls, "intent", ctx, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetActiveDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "hostedViewMaximumAllowedSize",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Size(0.0, 0.0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Held input items.
+        let one = rt.nsstring("item");
+        let array = rt.alloc(FoundationObject::Array(
+            vec![one],
+        ));
+        rt.send_message(
+            cls,
+            "initWithInputItems:",
+            ctx,
+            &[ov(array)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "inputItems", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(back, array);
+        // Complete, cancel, open and
+        // widget mode held; no host
+        // acts on any of them.
+        rt.send_message(
+            cls,
+            "completeRequestReturningItems:completionHandler:",
+            ctx,
+            &[ov(array),
+              FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        let error = rt.alloc(FoundationObject::Error {
+            domain: "Gate".to_string(),
+            code: 7,
+            user_info: None,
+        });
+        rt.send_message(
+            cls,
+            "cancelRequestWithError:",
+            ctx,
+            &[ov(error)],
+        )
+        .unwrap();
+        let url = rt.nsurl("https://example.com/open");
+        rt.send_message(
+            cls,
+            "openURL:completionHandler:",
+            ctx,
+            &[ov(url),
+              FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "setWidgetLargestAvailableDisplayMode:",
+            ctx,
+            &[iv(1)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetMaximumSizeForDisplayMode:",
+                ctx,
+                &[iv(1)],
+            )
+            .unwrap(),
+            FoundationValue::Size(0.0, 0.0)
+        );
+        rt.send_message(
+            cls,
+            "setNotificationActions:",
+            ctx,
+            &[ov(array)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            ov(array)
+        );
+        for sel in [
+            "performNotificationDefaultAction",
+            "dismissNotificationContentExtension",
+            "mediaPlayingStarted",
+            "mediaPlayingPaused",
+        ] {
+            rt.send_message(cls, sel, ctx, &[])
+                .unwrap();
+        }
+        let text = rt
+            .send_message(cls, "description", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("completed: true"),
+            "{text}");
+        assert!(text.contains("cancelled: true"),
+            "{text}");
+        assert!(
+            text.contains("https://example.com/open"),
+            "{text}"
+        );
+        // Guest values held opaque.
+        rt.send_message(
+            cls,
+            "initWithInputItems:",
+            ctx,
+            &[FoundationValue::GuestAddr(0x3456)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "inputItems", ctx, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3456)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> =
+            vec![
+                (
+                    "initWithInputItems:",
+                    vec![ov(one)],
+                ),
+                (
+                    "completeRequestReturningItems:completionHandler:",
+                    vec![ov(one), iv(0)],
+                ),
+                (
+                    "cancelRequestWithError:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "cancelRequestWithError:",
+                    vec![ov(one)],
+                ),
+                (
+                    "openURL:completionHandler:",
+                    vec![ov(one), iv(0)],
+                ),
+                (
+                    "setWidgetLargestAvailableDisplayMode:",
+                    vec![iv(2)],
+                ),
+                (
+                    "widgetMaximumSizeForDisplayMode:",
+                    vec![iv(-1)],
+                ),
+                (
+                    "setNotificationActions:",
+                    vec![ov(one)],
+                ),
+                (
+                    "initWithCoder:",
+                    vec![FoundationValue::Null],
+                ),
+            ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, ctx, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "inputItems", ctx, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3456)
+        );
+        // Re-init clears held values.
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        for sel in ["source", "calendarFormat",
+                    "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, ctx, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", ctx,
+                &[ov(ctx)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", ctx,
+                &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_ne!(
+            rt.send_message(cls, "hash", ctx, &[])
+                .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap()
+        );
     }
     #[test]
     fn random_specifier_holds_real_values() {

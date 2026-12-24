@@ -227,6 +227,21 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSCreateCommand, _OBJC_METACLASS_$_NSCreateCommand, "
          "_OBJC_CLASS_$_NSQuitCommand, _OBJC_METACLASS_$_NSQuitCommand, "
          "_OBJC_CLASS_$_NSRandomSpecifier, _OBJC_METACLASS_$_NSRandomSpecifier, "
+         "_OBJC_CLASS_$_NSAppleEventDescriptor, _OBJC_METACLASS_$_NSAppleEventDescriptor, "
+         "_OBJC_CLASS_$_NSAppleEventManager, _OBJC_METACLASS_$_NSAppleEventManager, "
+         "_OBJC_CLASS_$_NSAppleScript, _OBJC_METACLASS_$_NSAppleScript, "
+         "_OBJC_CLASS_$_NSCalendarDate, _OBJC_METACLASS_$_NSCalendarDate, "
+         "_OBJC_CLASS_$_NSExtensionContext, _OBJC_METACLASS_$_NSExtensionContext, "
+         "_OBJC_CLASS_$_NSGarbageCollector, _OBJC_METACLASS_$_NSGarbageCollector, "
+         "_OBJC_CLASS_$_NSMorphology, _OBJC_METACLASS_$_NSMorphology, "
+         "_OBJC_CLASS_$_NSMorphologyCustomPronoun, _OBJC_METACLASS_$_NSMorphologyCustomPronoun, "
+         "_OBJC_CLASS_$_NSMorphologyPronoun, _OBJC_METACLASS_$_NSMorphologyPronoun, "
+         "_OBJC_CLASS_$_NSPresentationIntent, _OBJC_METACLASS_$_NSPresentationIntent, "
+         "_OBJC_CLASS_$_NSProxy, _OBJC_METACLASS_$_NSProxy, "
+         "_OBJC_CLASS_$_NSURLHandle, _OBJC_METACLASS_$_NSURLHandle, "
+         "_OBJC_CLASS_$_NSUserNotification, _OBJC_METACLASS_$_NSUserNotification, "
+         "_OBJC_CLASS_$_NSUserNotificationAction, _OBJC_METACLASS_$_NSUserNotificationAction, "
+         "_OBJC_CLASS_$_NSUserNotificationCenter, _OBJC_METACLASS_$_NSUserNotificationCenter, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -467,3 +482,18 @@ build_one closecommand GateCloseCommandApp com.example.gate.closecommand
 build_one createcommand GateCreateCommandApp com.example.gate.createcommand
 build_one quitcommand GateQuitCommandApp com.example.gate.quitcommand
 build_one randomspecifier GateRandomSpecifierApp com.example.gate.randomspecifier
+build_one appleeventdescriptor GateAppleEventDescriptorApp com.example.gate.appleeventdescriptor
+build_one appleeventmanager GateAppleEventManagerApp com.example.gate.appleeventmanager
+build_one applescript GateAppleScriptApp com.example.gate.applescript
+build_one calendardate GateCalendarDateApp com.example.gate.calendardate
+build_one extensioncontext GateExtensionContextApp com.example.gate.extensioncontext
+build_one garbagecollector GateGarbageCollectorApp com.example.gate.garbagecollector
+build_one morphology GateMorphologyApp com.example.gate.morphology
+build_one morphologycustompronoun GateMorphologyCustomPronounApp com.example.gate.morphologycustompronoun
+build_one morphologypronoun GateMorphologyPronounApp com.example.gate.morphologypronoun
+build_one presentationintent GatePresentationIntentApp com.example.gate.presentationintent
+build_one proxy GateProxyApp com.example.gate.proxy
+build_one urlhandle GateURLHandleApp com.example.gate.urlhandle
+build_one usernotification GateUserNotificationApp com.example.gate.usernotification
+build_one usernotificationaction GateUserNotificationActionApp com.example.gate.usernotificationaction
+build_one usernotificationcenter GateUserNotificationCenterApp com.example.gate.usernotificationcenter

@@ -3489,6 +3489,21 @@ pub(crate) fn wave1_real_class(class: &str) -> bool {
         | "NSUniqueIDSpecifier"
         | "NSLogicalTest"
         | "NSSpecifierTest"
+        | "NSAppleEventDescriptor"
+        | "NSAppleEventManager"
+        | "NSAppleScript"
+        | "NSCalendarDate"
+        | "NSExtensionContext"
+        | "NSGarbageCollector"
+        | "NSMorphology"
+        | "NSMorphologyCustomPronoun"
+        | "NSMorphologyPronoun"
+        | "NSPresentationIntent"
+        | "NSProxy"
+        | "NSURLHandle"
+        | "NSUserNotification"
+        | "NSUserNotificationAction"
+        | "NSUserNotificationCenter"
     )
 }
 
