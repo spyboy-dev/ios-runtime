@@ -4777,7 +4777,7 @@ fn service_classes() -> Vec<ObjCClass> {
             ("initWithContainerClassDescription:containerSpecifier:key:", "@@:@@@"),
             ("initWithContainerSpecifier:key:", "@@:@@"),
             ("initWithDescriptor:", "@@:@"),
-            ("initWithContainerClassDescription:containerSpecifier:key:name:", "@@:@@@"),
+            ("initWithContainerClassDescription:containerSpecifier:key:name:", "@@:@@@@"),
             ("name", "@@:"),
             ("containerClassDescription", "@@:"),
             ("container", "@@:"),
@@ -53516,7 +53516,7 @@ impl FoundationRuntime {
             {
                 Some(v)
                     if (0..=2).contains(&v.as_i64())
-                        && matches!(
+                        && (matches!(
                             v,
                             NumberValue::Int(_)
                                 | NumberValue::UInt(_)
@@ -53526,7 +53526,15 @@ impl FoundationRuntime {
                                 | NumberValue::UShort(_)
                                 | NumberValue::LongLong(_)
                                 | NumberValue::ULongLong(_)
-                        ) =>
+                        ) || matches!(
+                            v,
+                            NumberValue::Double(d)
+                                if d.fract() == 0.0
+                        ) || matches!(
+                            v,
+                            NumberValue::Float(f)
+                                if f.fract() == 0.0
+                        )) =>
                 {
                     v.as_i64()
                 }
@@ -53784,7 +53792,7 @@ impl FoundationRuntime {
                                     Some(n)
                                         if (0..=2).contains(
                                             &n.as_i64()
-                                        ) && matches!(
+                                        ) && (matches!(
                                             n,
                                             NumberValue::Int(_)
                                                 | NumberValue::UInt(_)
@@ -53794,7 +53802,15 @@ impl FoundationRuntime {
                                                 | NumberValue::UShort(_)
                                                 | NumberValue::LongLong(_)
                                                 | NumberValue::ULongLong(_)
-                                        )
+                                        ) || matches!(
+                                            n,
+                                            NumberValue::Double(d)
+                                                if d.fract() == 0.0
+                                        ) || matches!(
+                                            n,
+                                            NumberValue::Float(f)
+                                                if f.fract() == 0.0
+                                        ))
                                 );
                                 if !valid {
                                     return Err(provider_invalid(

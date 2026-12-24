@@ -12,6 +12,7 @@
 
 @class UIApplication;
 NSString *NSStringFromClass(Class aClass);
+SEL sel_registerName(const char *name);
 
 static NSInteger g_failures = 0;
 static NSInteger g_first_fail = 0;
@@ -146,7 +147,7 @@ static NSString *gateLabel(NSString *prefix) {
         isEqualToString:@"name"]);
     check([_desc supportsCommand:@"countKids"]);
     check([_desc selectorForCommand:@"countKids"]
-        == @selector(handleKids:));
+        == sel_registerName("handleKids:"));
     check([_desc isEqual:_desc]);
     check(![_desc isEqual:nil]);
 

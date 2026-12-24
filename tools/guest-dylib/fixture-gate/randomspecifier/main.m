@@ -105,7 +105,7 @@ static NSString *gateLabel(NSString *prefix) {
     [_spec initWithContainerClassDescription:_classDesc
         containerSpecifier:_parent
         key:@"paragraphs"];
-    check([[_spec key] isEqualToString:@"name"]);
+    check([[_spec key] isEqualToString:@"paragraphs"]);
     check([_spec container] == _parent);
     check([_spec containerClassDescription] == _classDesc);
     check([_parent child] == _spec);
@@ -130,7 +130,7 @@ static NSString *gateLabel(NSString *prefix) {
     [_spec initWithContainerClassDescription:_classDesc
         containerSpecifier:_parent
         key:@"words"];
-    check([[_spec key] isEqualToString:@"title"]);
+    check([[_spec key] isEqualToString:@"words"]);
     NSSpecifierTest *test =
         [[NSSpecifierTest alloc]
             initWithObjectSpecifier:_spec
