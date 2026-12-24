@@ -44219,10 +44219,14 @@ mod tests {
             call(&mut core, libsys_fn::LUTIMES, [link, tv, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
-        assert_eq!(
-            stamps(&mut core, libsys_fn::LSTAT, link),
-            ((900_000_000, 250_000_000), (950_000_000, 500_000_000))
-        );
+        // Link mtime lands exactly; link atime is
+        // only bounded below, because resolving the
+        // link for lstat readlinks it and the host
+        // relatime mount bumps an atime that old to
+        // now before the stat is read.
+        let link_stamps = stamps(&mut core, libsys_fn::LSTAT, link);
+        assert_eq!(link_stamps.1, (950_000_000, 500_000_000));
+        assert!(link_stamps.0.0 >= 900_000_000, "{link_stamps:?}");
         assert_eq!(stamps(&mut core, libsys_fn::STAT, path), target_before);
         let times = put_times(&mut core, (0, -2), (960_000_000, 0));
         assert_eq!(
@@ -44235,7 +44239,7 @@ mod tests {
         );
         assert_eq!(
             stamps(&mut core, libsys_fn::LSTAT, link),
-            ((900_000_000, 250_000_000), (960_000_000, 0))
+            (link_stamps.0, (960_000_000, 0))
         );
         assert_eq!(stamps(&mut core, libsys_fn::STAT, path), target_before);
         let times = put_times(&mut core, (0, -2), (1_300_000_000, 0));
