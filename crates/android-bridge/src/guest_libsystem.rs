@@ -3284,7 +3284,38 @@ pub mod libsys_fn {
     pub const TXT_RECORD_GET_VALUE_PTR: u32 = 1675;
     pub const TXT_RECORD_GET_COUNT: u32 = 1676;
     pub const TXT_RECORD_GET_ITEM_AT_INDEX: u32 = 1677;
-    pub const LAST: u32 = 1677;
+    // <search.h> family past TXTRecord so no
+    // existing index moves: all seven had no
+    // alias at all (registry symbols only).
+    // Real semantics (see hsearch_table and the
+    // dispatch arms): one hcreate table at a
+    // time (a second hcreate before hdestroy
+    // is 0/EINVAL, nel is a sizing hint and
+    // the table grows past it), hsearch keys
+    // compare by strcmp bytes, ENTER never
+    // replaces an existing entry, FIND on an
+    // absent key is NULL/ESRCH and any
+    // hsearch with no table is NULL/EINVAL.
+    // ENTRY arrives by value (key in x0, data
+    // in x1, ACTION in x2: FIND 0, ENTER 1)
+    // and the returned ENTRY is a guest cell
+    // holding the caller's own key/data
+    // pointers. lfind/lsearch run the guest
+    // compar per element (key first); lsearch
+    // appends a copy of the key element and
+    // bumps *nelp on a miss. insque/remque
+    // splice the next/prev pointers at +0/+8
+    // in guest memory, NULL pred initialises
+    // a linear head, circular lists work
+    // through the same splice.
+    pub const HCREATE: u32 = 1678;
+    pub const HDESTROY: u32 = 1679;
+    pub const HSEARCH: u32 = 1680;
+    pub const LFIND: u32 = 1681;
+    pub const LSEARCH: u32 = 1682;
+    pub const INSQUE: u32 = 1683;
+    pub const REMQUE: u32 = 1684;
+    pub const LAST: u32 = 1684;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4422,6 +4453,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_TXTRecordGetItemAtIndex" => {
             f::TXT_RECORD_GET_ITEM_AT_INDEX
         }
+        "_hcreate" => f::HCREATE,
+        "_hdestroy" => f::HDESTROY,
+        "_hsearch" => f::HSEARCH,
+        "_lfind" => f::LFIND,
+        "_lsearch" => f::LSEARCH,
+        "_insque" => f::INSQUE,
+        "_remque" => f::REMQUE,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
@@ -5180,6 +5218,11 @@ pub struct LibSysState {
     bsd_random_sep: usize,
     bsd_random_fptr: usize,
     bsd_random_rptr: usize,
+    /// hsearch(3) table: None until hcreate,
+    /// key bytes to the guest ENTRY cell
+    /// (the caller's key/data pointers);
+    /// hdestroy drops the whole table.
+    hsearch_table: Option<HashMap<Vec<u8>, u64>>,
     /// getopt globals and scan state: optind
     /// starts at 1, opterr at 1, getopt_next is
     /// the next cluster character inside the
