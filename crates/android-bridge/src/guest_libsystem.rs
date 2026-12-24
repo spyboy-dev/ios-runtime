@@ -3000,7 +3000,36 @@ pub mod libsys_fn {
     // succeed, nothing needs creating there).
     pub const MKPATH_NP: u32 = 1623;
     pub const MKPATHAT_NP: u32 = 1624;
-    pub const LAST: u32 = 1624;
+    // Clone family past mkpath so no existing
+    // index moves: clonefile, clonefileat and
+    // fclonefileat had no symbol alias and
+    // answered ENOSYS (registry symbols only).
+    // Real semantics over the guest sandbox with
+    // a copy fallback (the host filesystems here
+    // offer no reflink the bridge can rely on, so
+    // no copy-on-write sharing is claimed):
+    // content, permission bits and atime/mtime
+    // are preserved, directories clone
+    // recursively with inner symlinks kept as
+    // symlinks, and CLONE_NOFOLLOW (0x1) clones
+    // a final symlink itself instead of its
+    // target. CLONE_NOOWNERCOPY (0x2) is accepted
+    // as a no-op (the copy is created by the
+    // same owner either way); any other flag bit
+    // is EINVAL, never ignored. Extended
+    // attributes, ACLs, hard-link identity and
+    // sparseness are not preserved by the copy.
+    // The destination must not exist (EEXIST,
+    // dangling symlink included), a destination
+    // inside the source directory is EINVAL, a
+    // system-image destination is EROFS, and a
+    // failure part-way removes the partial
+    // destination instead of leaving half a
+    // clone. NULL path EFAULT, empty ENOENT.
+    pub const CLONEFILE: u32 = 1625;
+    pub const CLONEFILEAT: u32 = 1626;
+    pub const FCLONEFILEAT: u32 = 1627;
+    pub const LAST: u32 = 1627;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3648,6 +3677,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_lutimes" => f::LUTIMES,
         "_mkpath_np" => f::MKPATH_NP,
         "_mkpathat_np" => f::MKPATHAT_NP,
+        "_clonefile" => f::CLONEFILE,
+        "_clonefileat" => f::CLONEFILEAT,
+        "_fclonefileat" => f::FCLONEFILEAT,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -12117,6 +12149,343 @@ fn mkpath_guest(
     Ok(0)
 }
 
+/// Host errno from a failed clone copy step, mapped
+/// to Darwin numbering (the values that differ:
+/// host ENAMETOOLONG 36 and ELOOP 40).
+fn clone_errno(err: &std::io::Error) -> i32 {
+    match err.raw_os_error() {
+        Some(1) => EPERM,
+        Some(2) => ENOENT,
+        Some(9) => EBADF,
+        Some(13) => EACCES,
+        Some(17) => EEXIST,
+        Some(20) => ENOTDIR,
+        Some(21) => EISDIR,
+        Some(22) => EINVAL,
+        Some(28) => ENOSPC,
+        Some(30) => EROFS,
+        Some(36) => ENAMETOOLONG,
+        Some(40) => ELOOP,
+        _ => errno_of(err),
+    }
+}
+
+/// Stamp a cloned host path with the source's
+/// atime/mtime (best effort: the clone already
+/// holds the content and mode if this fails).
+fn clone_stamp(
+    host: &PathBuf,
+    meta: &std::fs::Metadata,
+    nofollow: bool,
+) {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let times = [
+        libc::timespec {
+            tv_sec: meta.atime() as libc::time_t,
+            tv_nsec: meta.atime_nsec() as libc::c_long,
+        },
+        libc::timespec {
+            tv_sec: meta.mtime() as libc::time_t,
+            tv_nsec: meta.mtime_nsec() as libc::c_long,
+        },
+    ];
+    if let Ok(cpath) =
+        std::ffi::CString::new(host.as_os_str().as_bytes())
+    {
+        let flags = if nofollow {
+            libc::AT_SYMLINK_NOFOLLOW
+        } else {
+            0
+        };
+        unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                cpath.as_ptr(),
+                times.as_ptr(),
+                flags,
+            );
+        }
+    }
+}
+
+/// Copy one regular file to a fresh destination
+/// (exclusive create at 0600, exact source mode
+/// applied after the bytes land so a read-only
+/// source still clones), then the source stamps.
+fn clone_copy_file(
+    src: &PathBuf,
+    dst: &PathBuf,
+    meta: &std::fs::Metadata,
+) -> Result<(), i32> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let mut input =
+        std::fs::File::open(src).map_err(|e| clone_errno(&e))?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dst)
+        .map_err(|e| clone_errno(&e))?;
+    std::io::copy(&mut input, &mut out)
+        .map_err(|e| clone_errno(&e))?;
+    out.set_permissions(std::fs::Permissions::from_mode(
+        meta.mode() & 0o7777,
+    ))
+    .map_err(|e| clone_errno(&e))?;
+    drop(out);
+    clone_stamp(dst, meta, false);
+    Ok(())
+}
+
+/// Recursively copy a directory tree: children
+/// first (the destination starts 0700 so a
+/// read-only source directory still fills), exact
+/// source mode and stamps last. Inner symlinks
+/// clone as symlinks with their target text
+/// unchanged; a special file (fifo, socket,
+/// device) is ENOTSUP, which the caller turns
+/// into removal of the partial tree.
+fn clone_copy_tree(
+    src: &PathBuf,
+    dst: &PathBuf,
+    meta: &std::fs::Metadata,
+) -> Result<(), i32> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder.create(dst).map_err(|e| clone_errno(&e))?;
+    let entries =
+        std::fs::read_dir(src).map_err(|e| clone_errno(&e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| clone_errno(&e))?;
+        let child_src = entry.path();
+        let child_dst = dst.join(entry.file_name());
+        let child_meta = std::fs::symlink_metadata(&child_src)
+            .map_err(|e| clone_errno(&e))?;
+        if child_meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&child_src)
+                .map_err(|e| clone_errno(&e))?;
+            std::os::unix::fs::symlink(&target, &child_dst)
+                .map_err(|e| clone_errno(&e))?;
+            clone_stamp(&child_dst, &child_meta, true);
+        } else if child_meta.is_dir() {
+            clone_copy_tree(&child_src, &child_dst, &child_meta)?;
+        } else if child_meta.is_file() {
+            clone_copy_file(&child_src, &child_dst, &child_meta)?;
+        } else {
+            return Err(ENOTSUP);
+        }
+    }
+    std::fs::set_permissions(
+        dst,
+        std::fs::Permissions::from_mode(meta.mode() & 0o7777),
+    )
+    .map_err(|e| clone_errno(&e))?;
+    clone_stamp(dst, meta, false);
+    Ok(())
+}
+
+/// Remove a partial clone after a failure:
+/// directories are made writable on the way down
+/// so a read-only cloned mode cannot strand it.
+fn clone_remove_partial(dst: &PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::symlink_metadata(dst) {
+        Ok(meta) if meta.is_dir() => {
+            let _ = std::fs::set_permissions(
+                dst,
+                std::fs::Permissions::from_mode(0o700),
+            );
+            if let Ok(entries) = std::fs::read_dir(dst) {
+                for entry in entries.flatten() {
+                    clone_remove_partial(&entry.path());
+                }
+            }
+            let _ = std::fs::remove_dir(dst);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(dst);
+        }
+        Err(_) => {}
+    }
+}
+
+/// clonefile(src, dst, flags),
+/// clonefileat(src_dirfd, src, dst_dirfd, dst,
+/// flags) and fclonefileat(srcfd, dst_dirfd, dst,
+/// flags): see the 1625-1627 index comment. Path
+/// forms resolve through the symlink-aware
+/// checked resolver (final link followed unless
+/// CLONE_NOFOLLOW) and the *at joins through
+/// at_guest_path (EBADF unknown dirfd, ENOTDIR
+/// not a directory, absolute path ignores the
+/// dirfd). fclonefileat reads the open File
+/// without moving its offset (read_at; a
+/// write-only descriptor is EBADF), clones a Dir
+/// descriptor's tree, and answers EINVAL for
+/// descriptor kinds with no host inode. A
+/// non-regular, non-directory, non-symlink
+/// source is ENOTSUP.
+fn clonefile_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    // (src_dirfd, src_addr, src_fd, dst_dirfd,
+    // dst_addr, flags); exactly one source shape
+    // is set per index.
+    let (src_dirfd, src_addr, src_fd, dst_dirfd, dst_addr, flags) =
+        match index {
+            f::CLONEFILEAT => (
+                Some(x[0] as i32),
+                x[1],
+                None,
+                Some(x[2] as i32),
+                x[3],
+                x[4] as i32,
+            ),
+            f::FCLONEFILEAT => {
+                (None, 0, Some(x[0] as i32), Some(x[1] as i32), x[2], x[3] as i32)
+            }
+            _ => (None, x[0], None, None, x[1], x[2] as i32),
+        };
+    if flags & !0x3 != 0 {
+        return Err(EINVAL);
+    }
+    let nofollow = flags & 0x1 != 0;
+    if dst_addr == 0 {
+        return Err(EFAULT);
+    }
+    let dst_path = read_cstr_lossy(core, dst_addr);
+    let dst_guest = match dst_dirfd {
+        Some(fd) => at_guest_path(state, fd, &dst_path)?,
+        None => {
+            if dst_path.is_empty() {
+                return Err(ENOENT);
+            }
+            dst_path
+        }
+    };
+    let (dst_host, dst_system) =
+        state.libsys.resolve_path_checked(&dst_guest, false)?;
+    if dst_system {
+        return Err(EROFS);
+    }
+    if std::fs::symlink_metadata(&dst_host).is_ok() {
+        return Err(EEXIST);
+    }
+    // From here a failure may have created the
+    // destination; the wrapper below removes any
+    // partial clone (it cannot pre-date this call,
+    // the EEXIST check above proved absence).
+    let run = |state: &mut HleState| -> Result<i64, i32> {
+        if let Some(fd) = src_fd {
+            return match state.libsys.fds.get(&fd) {
+                None => Err(EBADF),
+                Some(Fd::Dir(path)) => {
+                    let src_host = path.clone();
+                    if dst_host.starts_with(&src_host) {
+                        return Err(EINVAL);
+                    }
+                    let meta = std::fs::metadata(&src_host)
+                        .map_err(|e| clone_errno(&e))?;
+                    clone_copy_tree(&src_host, &dst_host, &meta)?;
+                    Ok(0)
+                }
+                Some(Fd::File(file)) => {
+                    let meta = file
+                        .metadata()
+                        .map_err(|e| clone_errno(&e))?;
+                    if !meta.is_file() {
+                        return Err(ENOTSUP);
+                    }
+                    let mut out = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&dst_host)
+                        .map_err(|e| clone_errno(&e))?;
+                    let mut offset = 0u64;
+                    let mut buf = [0u8; 65536];
+                    loop {
+                        let n = file
+                            .read_at(&mut buf, offset)
+                            .map_err(|e| clone_errno(&e))?;
+                        if n == 0 {
+                            break;
+                        }
+                        use std::io::Write;
+                        out.write_all(&buf[..n])
+                            .map_err(|e| clone_errno(&e))?;
+                        offset += n as u64;
+                    }
+                    out.set_permissions(
+                        std::fs::Permissions::from_mode(
+                            meta.mode() & 0o7777,
+                        ),
+                    )
+                    .map_err(|e| clone_errno(&e))?;
+                    drop(out);
+                    clone_stamp(&dst_host, &meta, false);
+                    Ok(0)
+                }
+                Some(_) => Err(EINVAL),
+            };
+        }
+        if src_addr == 0 {
+            return Err(EFAULT);
+        }
+        let src_path = read_cstr_lossy(core, src_addr);
+        let src_guest = match src_dirfd {
+            Some(fd) => at_guest_path(state, fd, &src_path)?,
+            None => {
+                if src_path.is_empty() {
+                    return Err(ENOENT);
+                }
+                src_path
+            }
+        };
+        let (src_host, _) =
+            state.libsys.resolve_path_checked(&src_guest, !nofollow)?;
+        let meta = std::fs::symlink_metadata(&src_host)
+            .map_err(|e| clone_errno(&e))?;
+        if meta.file_type().is_symlink() {
+            // Only reachable with CLONE_NOFOLLOW: a
+            // followed link resolves to its target,
+            // and a dangling followed link fails the
+            // metadata above with ENOENT.
+            let target = std::fs::read_link(&src_host)
+                .map_err(|e| clone_errno(&e))?;
+            std::os::unix::fs::symlink(&target, &dst_host)
+                .map_err(|e| clone_errno(&e))?;
+            clone_stamp(&dst_host, &meta, true);
+            Ok(0)
+        } else if meta.is_dir() {
+            if dst_host.starts_with(&src_host) {
+                return Err(EINVAL);
+            }
+            clone_copy_tree(&src_host, &dst_host, &meta)?;
+            Ok(0)
+        } else if meta.is_file() {
+            clone_copy_file(&src_host, &dst_host, &meta)?;
+            Ok(0)
+        } else {
+            Err(ENOTSUP)
+        }
+    };
+    match run(state) {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            clone_remove_partial(&dst_host);
+            Err(e)
+        }
+    }
+}
+
 /// mkstemp/mkdtemp/mkstemps/mktemp over the guest
 /// sandbox filesystem. The template must carry at
 /// least six trailing X characters (before the
@@ -15231,6 +15600,13 @@ pub fn call_libsys_fn(
         f::MKPATH_NP | f::MKPATHAT_NP => {
             let mut state = cell.borrow_mut();
             match mkpath_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::CLONEFILE | f::CLONEFILEAT | f::FCLONEFILEAT => {
+            let mut state = cell.borrow_mut();
+            match clonefile_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -41320,7 +41696,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41508,7 +41884,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41612,7 +41988,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41801,7 +42177,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41940,7 +42316,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42246,7 +42622,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42458,7 +42834,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42573,7 +42949,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42682,7 +43058,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -42839,7 +43215,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42926,7 +43302,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43039,7 +43415,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43202,7 +43578,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43326,7 +43702,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43439,7 +43815,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43642,7 +44018,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43920,7 +44296,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44137,7 +44513,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44438,7 +44814,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44750,4 +45126,490 @@ mod tests {
         }
     }
 
+    #[test]
+    fn clonefile_family_guest_round_trip() {
+        // All three had no alias and answered
+        // ENOSYS (registry symbols only).
+        for (symbol, index) in [
+            ("_clonefile", libsys_fn::CLONEFILE),
+            ("_clonefileat", libsys_fn::CLONEFILEAT),
+            ("_fclonefileat", libsys_fn::FCLONEFILEAT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FCLONEFILEAT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        // Whole guest file content (small fixtures).
+        let read_all = |core: &mut BridgeCore, path: u64| -> Vec<u8> {
+            let fd = call(core, libsys_fn::OPEN, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert!(fd >= 3, "read fd {fd}");
+            let buf = core.data_alloc(256, 8);
+            let n = call(
+                core,
+                libsys_fn::READ,
+                [fd as u64, buf, 256, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(n >= 0, "read n {n}");
+            call(core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            core.read_bytes(buf, n as usize).unwrap()
+        };
+        let write_file = |core: &mut BridgeCore, path: u64, text: &str, mode: u64| {
+            let fd = call(
+                core,
+                libsys_fn::OPEN,
+                [path, 0x200 | 2, mode, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(fd >= 3, "write fd {fd}");
+            let data = put(core, text);
+            assert_eq!(
+                call(
+                    core,
+                    libsys_fn::WRITE,
+                    [fd as u64, data, text.len() as u64, 0, 0, 0, 0, 0, 0]
+                ),
+                text.len() as i64
+            );
+            call(core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        };
+        // (mode bits, inode, atime, mtime) from a
+        // stat/lstat buffer (fill_stat offsets).
+        let stat_of = |core: &mut BridgeCore,
+                       index: u32,
+                       path: u64|
+         -> (u32, u64, (i64, i64), (i64, i64)) {
+            let buf = core.data_alloc(144, 8);
+            assert_eq!(
+                call(core, index, [path, buf, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            let b = core.read_bytes(buf, 144).unwrap();
+            let get = |off: usize| {
+                i64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+            };
+            (
+                u16::from_le_bytes(b[4..6].try_into().unwrap()) as u32,
+                get(8) as u64,
+                (get(32), get(40)),
+                (get(48), get(56)),
+            )
+        };
+        let absent = |core: &mut BridgeCore, path: u64| {
+            assert_eq!(
+                call(core, libsys_fn::ACCESS, [path, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+        };
+        // Clear any tree a previous run left behind.
+        for file in [
+            "/tmp/clone-test/src.txt",
+            "/tmp/clone-test/dst.txt",
+            "/tmp/clone-test/at.txt",
+            "/tmp/clone-test/f.txt",
+            "/tmp/clone-test/link",
+            "/tmp/clone-test/linkclone",
+            "/tmp/clone-test/linkclone2",
+            "/tmp/clone-test/dangle",
+            "/tmp/clone-test/dangle2",
+            "/tmp/clone-test/tree/inner.txt",
+            "/tmp/clone-test/tree/sub/deep.txt",
+            "/tmp/clone-test/tree/ilink",
+            "/tmp/clone-test/tree2/inner.txt",
+            "/tmp/clone-test/tree2/sub/deep.txt",
+            "/tmp/clone-test/tree2/ilink",
+            "/tmp/clone-test/tree3/inner.txt",
+            "/tmp/clone-test/tree3/sub/deep.txt",
+            "/tmp/clone-test/tree3/ilink",
+        ] {
+            let addr = put(&mut core, file);
+            call(&mut core, libsys_fn::UNLINK, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        for dir in [
+            "/tmp/clone-test/tree/sub",
+            "/tmp/clone-test/tree",
+            "/tmp/clone-test/tree2/sub",
+            "/tmp/clone-test/tree2",
+            "/tmp/clone-test/tree3/sub",
+            "/tmp/clone-test/tree3",
+            "/tmp/clone-test",
+        ] {
+            let addr = put(&mut core, dir);
+            call(&mut core, libsys_fn::RMDIR, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+
+        let base = put(&mut core, "/tmp/clone-test/tree/sub");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [base, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Source file: content, mode 0640, fixed
+        // stamps.
+        let src = put(&mut core, "/tmp/clone-test/src.txt");
+        write_file(&mut core, src, "clone-me", 0o640);
+        let times = core.data_alloc(32, 8);
+        let mut tb = [0u8; 32];
+        tb[0..8].copy_from_slice(&1_000_000_000i64.to_le_bytes());
+        tb[8..16].copy_from_slice(&123_000_000i64.to_le_bytes());
+        tb[16..24].copy_from_slice(&1_100_000_000i64.to_le_bytes());
+        tb[24..32].copy_from_slice(&456_000_000i64.to_le_bytes());
+        core.write_bytes(times, &tb).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [(-2i64) as u64, src, times, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+
+        // Plain clone: content, mode and stamps
+        // preserved, a new inode (copy fallback,
+        // not a hard link).
+        let dst = put(&mut core, "/tmp/clone-test/dst.txt");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, dst, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_all(&mut core, dst), b"clone-me");
+        let (src_mode, src_ino, src_atime, src_mtime) =
+            stat_of(&mut core, libsys_fn::STAT, src);
+        let (dst_mode, dst_ino, dst_atime, dst_mtime) =
+            stat_of(&mut core, libsys_fn::STAT, dst);
+        assert_eq!(src_mode & 0o7777, 0o640);
+        assert_eq!(dst_mode & 0o7777, 0o640);
+        assert_ne!(src_ino, dst_ino);
+        assert_eq!((dst_atime, dst_mtime), (src_atime, src_mtime));
+        assert_eq!(src_mtime, (1_100_000_000, 456_000_000));
+
+        // Destination must not exist; cloning onto
+        // the source itself is the same EEXIST.
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, dst, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, src, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+
+        // Missing source ENOENT with no destination
+        // left; bad flag EINVAL; NULL EFAULT; empty
+        // destination ENOENT; missing destination
+        // parent ENOENT; file parent ENOTDIR.
+        let missing = put(&mut core, "/tmp/clone-test/no-such.txt");
+        let orphan = put(&mut core, "/tmp/clone-test/orphan.txt");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [missing, orphan, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        absent(&mut core, orphan);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, orphan, 0x4, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        absent(&mut core, orphan);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [0, orphan, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let empty = put(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, empty, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let no_parent = put(&mut core, "/tmp/clone-test/no-dir/x.txt");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, no_parent, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let file_parent = put(&mut core, "/tmp/clone-test/src.txt/x.txt");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [src, file_parent, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTDIR);
+
+        // Symlink source: followed by default (the
+        // clone is the file), cloned as a link
+        // under CLONE_NOFOLLOW; a dangling link is
+        // ENOENT followed and clones nofollow.
+        let link = put(&mut core, "/tmp/clone-test/link");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [src, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let linkclone = put(&mut core, "/tmp/clone-test/linkclone");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [link, linkclone, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(read_all(&mut core, linkclone), b"clone-me");
+        assert_eq!(
+            stat_of(&mut core, libsys_fn::LSTAT, linkclone).0 & 0o170000,
+            0o100000
+        );
+        let linkclone2 = put(&mut core, "/tmp/clone-test/linkclone2");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [link, linkclone2, 0x1, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            stat_of(&mut core, libsys_fn::LSTAT, linkclone2).0 & 0o170000,
+            0o120000
+        );
+        let buf = core.data_alloc(256, 8);
+        let n = call(
+            &mut core,
+            libsys_fn::READLINK,
+            [linkclone2, buf, 256, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(
+            core.read_bytes(buf, n as usize).unwrap(),
+            b"/tmp/clone-test/src.txt"
+        );
+        let dangle = put(&mut core, "/tmp/clone-test/dangle");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [missing, dangle, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let dangle2 = put(&mut core, "/tmp/clone-test/dangle2");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [dangle, dangle2, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        absent(&mut core, dangle2);
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [dangle, dangle2, 0x1, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            stat_of(&mut core, libsys_fn::LSTAT, dangle2).0 & 0o170000,
+            0o120000
+        );
+
+        // Directory clone recurses, inner symlink
+        // stays a symlink; a destination inside
+        // the source tree is EINVAL and creates
+        // nothing.
+        let inner = put(&mut core, "/tmp/clone-test/tree/inner.txt");
+        write_file(&mut core, inner, "inner", 0o644);
+        let deep = put(&mut core, "/tmp/clone-test/tree/sub/deep.txt");
+        write_file(&mut core, deep, "deep", 0o644);
+        let ilink = put(&mut core, "/tmp/clone-test/tree/ilink");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [inner, ilink, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let tree = put(&mut core, "/tmp/clone-test/tree");
+        let tree2 = put(&mut core, "/tmp/clone-test/tree2");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [tree, tree2, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let tree2_inner = put(&mut core, "/tmp/clone-test/tree2/inner.txt");
+        assert_eq!(read_all(&mut core, tree2_inner), b"inner");
+        let tree2_deep = put(&mut core, "/tmp/clone-test/tree2/sub/deep.txt");
+        assert_eq!(read_all(&mut core, tree2_deep), b"deep");
+        let tree2_ilink = put(&mut core, "/tmp/clone-test/tree2/ilink");
+        assert_eq!(
+            stat_of(&mut core, libsys_fn::LSTAT, tree2_ilink).0 & 0o170000,
+            0o120000
+        );
+        let inside = put(&mut core, "/tmp/clone-test/tree/inside");
+        assert_eq!(
+            call(&mut core, libsys_fn::CLONEFILE, [tree, inside, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        absent(&mut core, inside);
+
+        // clonefileat against a dirfd for both
+        // sides; a bad dirfd with a relative path
+        // is EBADF, an absolute path ignores it.
+        let base_dir = put(&mut core, "/tmp/clone-test");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [base_dir, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 3, "dirfd {dirfd}");
+        let rel_src = put(&mut core, "src.txt");
+        let rel_dst = put(&mut core, "at.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLONEFILEAT,
+                [dirfd as u64, rel_src, dirfd as u64, rel_dst, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let at = put(&mut core, "/tmp/clone-test/at.txt");
+        assert_eq!(read_all(&mut core, at), b"clone-me");
+        let rel_dst2 = put(&mut core, "at2.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CLONEFILEAT,
+                [9999, rel_src, dirfd as u64, rel_dst2, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        let at2 = put(&mut core, "/tmp/clone-test/at2.txt");
+        absent(&mut core, at2);
+
+        // fclonefileat from an open file (offset
+        // unmoved: the source descriptor still
+        // reads from the start afterwards), from a
+        // directory descriptor, a bad descriptor
+        // EBADF, and a write-only descriptor EBADF
+        // with no partial destination.
+        let src_fd = call(&mut core, libsys_fn::OPEN, [src, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(src_fd >= 3, "src_fd {src_fd}");
+        let rel_f = put(&mut core, "f.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCLONEFILEAT,
+                [src_fd as u64, dirfd as u64, rel_f, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let f_dst = put(&mut core, "/tmp/clone-test/f.txt");
+        assert_eq!(read_all(&mut core, f_dst), b"clone-me");
+        let buf = core.data_alloc(256, 8);
+        let n = call(
+            &mut core,
+            libsys_fn::READ,
+            [src_fd as u64, buf, 256, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(core.read_bytes(buf, n as usize).unwrap(), b"clone-me");
+        call(&mut core, libsys_fn::CLOSE, [src_fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let rel_f2 = put(&mut core, "f2.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCLONEFILEAT,
+                [9999, dirfd as u64, rel_f2, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        let wo_fd = call(&mut core, libsys_fn::OPEN, [src, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(wo_fd >= 3, "wo_fd {wo_fd}");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCLONEFILEAT,
+                [wo_fd as u64, dirfd as u64, rel_f2, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        let f2 = put(&mut core, "/tmp/clone-test/f2.txt");
+        absent(&mut core, f2);
+        call(&mut core, libsys_fn::CLOSE, [wo_fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let tree_fd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [tree, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(tree_fd >= 3, "tree_fd {tree_fd}");
+        let rel_tree3 = put(&mut core, "tree3");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCLONEFILEAT,
+                [tree_fd as u64, dirfd as u64, rel_tree3, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let tree3_deep = put(&mut core, "/tmp/clone-test/tree3/sub/deep.txt");
+        assert_eq!(read_all(&mut core, tree3_deep), b"deep");
+        call(&mut core, libsys_fn::CLOSE, [tree_fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        for file in [
+            "/tmp/clone-test/src.txt",
+            "/tmp/clone-test/dst.txt",
+            "/tmp/clone-test/at.txt",
+            "/tmp/clone-test/f.txt",
+            "/tmp/clone-test/link",
+            "/tmp/clone-test/linkclone",
+            "/tmp/clone-test/linkclone2",
+            "/tmp/clone-test/dangle",
+            "/tmp/clone-test/dangle2",
+            "/tmp/clone-test/tree/inner.txt",
+            "/tmp/clone-test/tree/sub/deep.txt",
+            "/tmp/clone-test/tree/ilink",
+            "/tmp/clone-test/tree2/inner.txt",
+            "/tmp/clone-test/tree2/sub/deep.txt",
+            "/tmp/clone-test/tree2/ilink",
+            "/tmp/clone-test/tree3/inner.txt",
+            "/tmp/clone-test/tree3/sub/deep.txt",
+            "/tmp/clone-test/tree3/ilink",
+        ] {
+            let addr = put(&mut core, file);
+            assert_eq!(
+                call(&mut core, libsys_fn::UNLINK, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "unlink {file}"
+            );
+        }
+        for dir in [
+            "/tmp/clone-test/tree/sub",
+            "/tmp/clone-test/tree",
+            "/tmp/clone-test/tree2/sub",
+            "/tmp/clone-test/tree2",
+            "/tmp/clone-test/tree3/sub",
+            "/tmp/clone-test/tree3",
+            "/tmp/clone-test",
+        ] {
+            let addr = put(&mut core, dir);
+            assert_eq!(
+                call(&mut core, libsys_fn::RMDIR, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "rmdir {dir}"
+            );
+        }
+    }
 }
