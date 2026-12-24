@@ -3392,7 +3392,35 @@ pub mod libsys_fn {
     pub const MACH_PORT_SPACE_BASIC_INFO: u32 = 1695;
     pub const MACH_PORT_PEEK: u32 = 1696;
     pub const MACH_PORT_ASSERT_ATTRIBUTES: u32 = 1697;
-    pub const LAST: u32 = 1697;
+    // mach voucher family past the port info
+    // family so no existing index moves.
+    // voucher_adopt/voucher_copy were NOOP_ZERO
+    // (adopt dropped the voucher and answered
+    // null, copy always null); the task/thread
+    // get/set/swap spellings had no alias.
+    // One guest thread, so one current voucher
+    // name shared by every spelling: adopt and
+    // swap install the new name and answer the
+    // previous, copy/get answer the current,
+    // set installs. Names are stored as-is
+    // (no refcount traffic, bridge limit); a
+    // non-null name that is not allocated in
+    // this namespace is KERN_INVALID_NAME on
+    // set/swap and leaves adopt unchanged
+    // answering the current voucher, since
+    // adopt has no error channel. Null clears.
+    // Task spellings need the self task (null
+    // 4, other 16), thread spellings the self
+    // thread port likewise, null out 4.
+    pub const VOUCHER_ADOPT: u32 = 1698;
+    pub const VOUCHER_COPY: u32 = 1699;
+    pub const TASK_GET_MACH_VOUCHER: u32 = 1700;
+    pub const TASK_SET_MACH_VOUCHER: u32 = 1701;
+    pub const TASK_SWAP_MACH_VOUCHER: u32 = 1702;
+    pub const THREAD_GET_MACH_VOUCHER: u32 = 1703;
+    pub const THREAD_SET_MACH_VOUCHER: u32 = 1704;
+    pub const THREAD_SWAP_MACH_VOUCHER: u32 = 1705;
+    pub const LAST: u32 = 1705;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4552,7 +4580,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
-        "_voucher_adopt" | "_voucher_copy" => f::NOOP_ZERO,
+        "_voucher_adopt" => f::VOUCHER_ADOPT,
+        "_voucher_copy" => f::VOUCHER_COPY,
+        "_task_get_mach_voucher" => f::TASK_GET_MACH_VOUCHER,
+        "_task_set_mach_voucher" => f::TASK_SET_MACH_VOUCHER,
+        "_task_swap_mach_voucher" => f::TASK_SWAP_MACH_VOUCHER,
+        "_thread_get_mach_voucher" => f::THREAD_GET_MACH_VOUCHER,
+        "_thread_set_mach_voucher" => f::THREAD_SET_MACH_VOUCHER,
+        "_thread_swap_mach_voucher" => f::THREAD_SWAP_MACH_VOUCHER,
         "_vm_copy" | "_mach_vm_copy" => f::VM_COPY,
         "_malloc_create_zone" => f::MALLOC_CREATE_ZONE,
         "_malloc_set_zone_name" => f::NOOP_ZERO,
@@ -5427,6 +5462,10 @@ pub struct LibSysState {
     port_qlimits: HashMap<u32, u32>,
     /// mach_port_set_seqno value by name.
     port_seqnos: HashMap<u32, u32>,
+    /// Current mach voucher name (0 = none),
+    /// shared by the voucher/task/thread
+    /// spellings on the one guest thread.
+    current_voucher: u32,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -5770,6 +5809,7 @@ impl LibSysState {
             port_mscounts: HashMap::new(),
             port_qlimits: HashMap::new(),
             port_seqnos: HashMap::new(),
+            current_voucher: 0,
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
