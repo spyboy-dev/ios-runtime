@@ -30520,6 +30520,101 @@ fn call_libsys_fn_tail(
                 ret(gate, u64::from(kr));
             }
         }
+        f::MACH_PORT_ALLOCATE_QOS | f::MACH_PORT_ALLOCATE_FULL => {
+            // qos(task, right, &qos, &name);
+            // full(task, right, proto, &qos, &name).
+            let full = index == f::MACH_PORT_ALLOCATE_FULL;
+            let (proto, qos_at, out) = if full {
+                (x[2] as u32, x[3], x[4])
+            } else {
+                (0, x[2], x[3])
+            };
+            let right = x[1] as u32;
+            let qos = guest_bytes(core, qos_at, 8);
+            let kr: u32 = if x[0] as u32 == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if x[0] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if qos_at == 0 || out == 0 || qos.len() < 8 {
+                4
+            } else if right != 1 && right != 3 {
+                17 // KERN_INVALID_RIGHT
+            } else {
+                let flags = u32::from_le_bytes(
+                    qos[0..4].try_into().unwrap(),
+                );
+                let mut state = cell.borrow_mut();
+                let libsys = &mut state.libsys;
+                if proto != 0
+                    && !libsys.mach_ipc.rights().is_allocated(proto)
+                {
+                    15 // KERN_INVALID_NAME
+                } else if flags & 1 != 0 {
+                    // Requested name arrives in *name.
+                    let want = u32::from_le_bytes(
+                        guest_bytes(core, out, 4)
+                            .try_into()
+                            .unwrap_or([0; 4]),
+                    );
+                    if want == 0 || want == u32::MAX {
+                        4
+                    } else if libsys
+                        .mach_ipc
+                        .rights()
+                        .is_allocated(want)
+                    {
+                        13 // KERN_NAME_EXISTS
+                    } else {
+                        // Burn fresh names up to the
+                        // requested one, as
+                        // allocate_name does.
+                        let mut got = false;
+                        for _ in 0..8192 {
+                            match libsys.mach_ipc.allocate(right) {
+                                Ok(name) if name == want => {
+                                    got = true;
+                                    break;
+                                }
+                                Ok(name) => {
+                                    let _ =
+                                        libsys.mach_ipc.deallocate(name);
+                                    if name > want {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        if got {
+                            if let Some(&qlimit) =
+                                libsys.port_qlimits.get(&proto)
+                            {
+                                libsys.port_qlimits.insert(want, qlimit);
+                            }
+                            0
+                        } else {
+                            6 // KERN_RESOURCE_SHORTAGE
+                        }
+                    }
+                } else {
+                    match libsys.mach_ipc.allocate(right) {
+                        Ok(name) => {
+                            if let Some(&qlimit) =
+                                libsys.port_qlimits.get(&proto)
+                            {
+                                libsys.port_qlimits.insert(name, qlimit);
+                            }
+                            put_bytes(core, out, &name.to_le_bytes());
+                            0
+                        }
+                        Err(kr) => kr,
+                    }
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -54580,9 +54675,8 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(
-            libsys_fn::LAST,
-            libsys_fn::THREAD_SWAP_MACH_VOUCHER
+        assert!(
+            libsys_fn::THREAD_SWAP_MACH_VOUCHER <= libsys_fn::LAST
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -54664,4 +54758,91 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
                          [0; 9]), v1 as i64);
     }
+    #[test]
+    fn mach_port_allocate_qos_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_mach_port_allocate_qos",
+             libsys_fn::MACH_PORT_ALLOCATE_QOS),
+            ("_mach_port_allocate_full",
+             libsys_fn::MACH_PORT_ALLOCATE_FULL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::MACH_PORT_ALLOCATE_FULL
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(256, 8);
+        let qos = out + 64;
+        // Zeroed qos: namespace picks the name.
+        put_bytes(&mut core, qos, &[0u8; 8]);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_QOS,
+                         [1, 1, qos, out, 0, 0, 0, 0, 0]), 0);
+        let p1 = rd32(&core, out);
+        assert!(p1 != 0);
+        // The allocated name is a live receive right:
+        // insert send, then deallocate succeeds once.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                         [1, p1 as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // prealloc flag + len accepted, port set right.
+        put_bytes(&mut core, qos, &2u32.to_le_bytes());
+        put_bytes(&mut core, qos + 4, &4096u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_QOS,
+                         [1, 3, qos, out + 8, 0, 0, 0, 0, 0]), 0);
+        assert!(rd32(&core, out + 8) != 0);
+        // name flag: requested name in *name is honored.
+        let want = p1 + 40;
+        put_bytes(&mut core, qos, &1u32.to_le_bytes());
+        put_bytes(&mut core, out + 16, &want.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_QOS,
+                         [1, 1, qos, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16), want);
+        // Same requested name again: KERN_NAME_EXISTS.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_QOS,
+                         [1, 1, qos, out + 16, 0, 0, 0, 0, 0]), 13);
+        // full with a live proto allocates; unknown
+        // proto is KERN_INVALID_NAME, null proto fine.
+        put_bytes(&mut core, qos, &[0u8; 8]);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_FULL,
+                         [1, 1, p1 as u64, qos, out + 24, 0, 0, 0, 0]), 0);
+        assert!(rd32(&core, out + 24) != 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_FULL,
+                         [1, 1, 9999, qos, out + 24, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE_FULL,
+                         [1, 1, 0, qos, out + 24, 0, 0, 0, 0]), 0);
+        // Checks: null task 4, wrong task 16, null
+        // qos/out 4, send right 17.
+        for (index, x, want_kr) in [
+            (libsys_fn::MACH_PORT_ALLOCATE_QOS,
+             [0, 1, qos, out, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ALLOCATE_QOS,
+             [2, 1, qos, out, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::MACH_PORT_ALLOCATE_QOS,
+             [1, 1, 0, out, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ALLOCATE_QOS,
+             [1, 1, qos, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ALLOCATE_QOS,
+             [1, 0, qos, out, 0, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_ALLOCATE_FULL,
+             [1, 2, 0, qos, out, 0, 0, 0, 0], 17),
+        ] {
+            assert_eq!(call(&mut core, index, x), want_kr);
+        }
+    }
+
 }
