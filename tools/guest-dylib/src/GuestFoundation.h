@@ -5879,6 +5879,58 @@ typedef NSInteger NSGrammaticalPronounType;
 - (void)invalidate;
 @end
 
+// NSKeyValueSharedObserversSnapshot:
+// NSObject subclass, opaque snapshot
+// of shared KVO observers holding
+// the initialized flag and observer
+// count as real values. Apple
+// exposes no public accessors for
+// its contents and no observer is
+// invented here; plain init holds
+// an empty snapshot. Identity
+// equality and hash, no copy.
+@interface NSKeyValueSharedObserversSnapshot : NSObject
+@end
+
+// NSPurgeableData: NSMutableData
+// subclass in real Foundation
+// adopting NSDiscardableContent,
+// holding real bytes, access count
+// and discarded flag as real
+// values. The guest header declares
+// no NSMutableData interface, so
+// NSData is the nearest declared
+// ancestor here; the host
+// superclass is NSMutableData.
+// Fresh init starts accessed at
+// count one; beginContentAccess
+// counts up or answers NO once
+// discarded, endContentAccess
+// counts down to zero, and
+// discardContentIfPossible drops
+// the bytes only at zero access.
+// Byte access while not accessed
+// raises NSInvalidArgumentException
+// with old values staying.
+@interface NSPurgeableData : NSData
++ (NSPurgeableData *)data;
++ (NSPurgeableData *)dataWithLength:(NSUInteger)length;
++ (NSPurgeableData *)dataWithData:(NSData *)data;
+- (id)initWithLength:(NSUInteger)length;
+- (id)initWithCapacity:(NSUInteger)capacity;
+- (id)initWithData:(NSData *)data;
+- (void)appendData:(NSData *)data;
+- (void)setData:(NSData *)data;
+- (void)setLength:(NSUInteger)length;
+- (void)increaseLengthBy:(NSUInteger)extraLength;
+- (BOOL)isEqualToData:(NSData *)data;
+- (BOOL)beginContentAccess;
+- (void)endContentAccess;
+- (void)discardContentIfPossible;
+- (BOOL)isContentDiscarded;
+- (id)copyWithZone:(void *)zone;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
