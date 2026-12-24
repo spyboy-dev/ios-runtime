@@ -22723,6 +22723,307 @@ mod tests {
         }
     }
     #[test]
+    fn extension_context_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSExtensionContext";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let ctx = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        let items = rt
+            .send_message(cls, "inputItems", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                "NSArray",
+                "count",
+                items,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(cls, "intent", ctx, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetActiveDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "hostedViewMaximumAllowedSize",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Size(0.0, 0.0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        // Held input items.
+        let one = rt.nsstring("item");
+        let array = rt.alloc(FoundationObject::Array(
+            vec![one],
+        ));
+        rt.send_message(
+            cls,
+            "initWithInputItems:",
+            ctx,
+            &[ov(array)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "inputItems", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(back, array);
+        // Complete, cancel, open and
+        // widget mode held; no host
+        // acts on any of them.
+        rt.send_message(
+            cls,
+            "completeRequestReturningItems:completionHandler:",
+            ctx,
+            &[ov(array),
+              FoundationValue::GuestAddr(0x1234)],
+        )
+        .unwrap();
+        let error = rt.alloc(FoundationObject::Error {
+            domain: "Gate".to_string(),
+            code: 7,
+            user_info: None,
+        });
+        rt.send_message(
+            cls,
+            "cancelRequestWithError:",
+            ctx,
+            &[ov(error)],
+        )
+        .unwrap();
+        let url = rt.nsurl("https://example.com/open");
+        rt.send_message(
+            cls,
+            "openURL:completionHandler:",
+            ctx,
+            &[ov(url),
+              FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "setWidgetLargestAvailableDisplayMode:",
+            ctx,
+            &[iv(1)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetMaximumSizeForDisplayMode:",
+                ctx,
+                &[iv(1)],
+            )
+            .unwrap(),
+            FoundationValue::Size(0.0, 0.0)
+        );
+        rt.send_message(
+            cls,
+            "setNotificationActions:",
+            ctx,
+            &[ov(array)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            ov(array)
+        );
+        for sel in [
+            "performNotificationDefaultAction",
+            "dismissNotificationContentExtension",
+            "mediaPlayingStarted",
+            "mediaPlayingPaused",
+        ] {
+            rt.send_message(cls, sel, ctx, &[])
+                .unwrap();
+        }
+        let text = rt
+            .send_message(cls, "description", ctx, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("completed: true"),
+            "{text}");
+        assert!(text.contains("cancelled: true"),
+            "{text}");
+        assert!(
+            text.contains("https://example.com/open"),
+            "{text}"
+        );
+        // Guest values held opaque.
+        rt.send_message(
+            cls,
+            "initWithInputItems:",
+            ctx,
+            &[FoundationValue::GuestAddr(0x3456)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "inputItems", ctx, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3456)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> =
+            vec![
+                (
+                    "initWithInputItems:",
+                    vec![ov(one)],
+                ),
+                (
+                    "completeRequestReturningItems:completionHandler:",
+                    vec![ov(one), iv(0)],
+                ),
+                (
+                    "cancelRequestWithError:",
+                    vec![FoundationValue::Null],
+                ),
+                (
+                    "cancelRequestWithError:",
+                    vec![ov(one)],
+                ),
+                (
+                    "openURL:completionHandler:",
+                    vec![ov(one), iv(0)],
+                ),
+                (
+                    "setWidgetLargestAvailableDisplayMode:",
+                    vec![iv(2)],
+                ),
+                (
+                    "widgetMaximumSizeForDisplayMode:",
+                    vec![iv(-1)],
+                ),
+                (
+                    "setNotificationActions:",
+                    vec![ov(one)],
+                ),
+                (
+                    "initWithCoder:",
+                    vec![FoundationValue::Null],
+                ),
+            ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, ctx, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "inputItems", ctx, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x3456)
+        );
+        // Re-init clears held values.
+        rt.send_message(cls, "init", ctx, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "widgetLargestAvailableDisplayMode",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            iv(0)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "notificationActions",
+                ctx,
+                &[]
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        for sel in ["source", "calendarFormat",
+                    "descriptorType", "copy"] {
+            assert!(
+                rt.send_message(cls, sel, ctx, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", ctx,
+                &[ov(ctx)]).unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", ctx,
+                &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_ne!(
+            rt.send_message(cls, "hash", ctx, &[])
+                .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap()
+        );
+    }
+    #[test]
     fn random_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSRandomSpecifier";
