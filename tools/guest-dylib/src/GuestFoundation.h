@@ -5745,6 +5745,51 @@ typedef NSInteger NSGrammaticalPronounType;
 - (void)run;
 @end
 
+// NSInflectionRule: NSObject
+// subclass holding automatic
+// flag and the last can-inflect
+// check as real values (guest
+// language opaque by address).
+// No inflection engine exists
+// here: automaticRule is a
+// fresh automatic instance,
+// canInflectLanguage records
+// the check and answers NO, and
+// canInflectPreferredLocalization
+// answers NO; no inflection is
+// faked. A nil, empty or
+// wrong-type language raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSInflectionRule : NSObject
++ (NSInflectionRule *)automaticRule;
+- (BOOL)canInflectLanguage:(NSString *)language;
+- (BOOL)canInflectPreferredLocalization;
+@end
+
+// NSInflectionRuleExplicit:
+// NSInflectionRule subclass
+// holding morphology as a real
+// value (guest morphology
+// opaque by address). No
+// inflection engine exists
+// here: the morphology is held,
+// never applied, and
+// can-inflect checks record and
+// answer NO. A nil or
+// wrong-type morphology or
+// language raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSInflectionRuleExplicit : NSInflectionRule
+- (id)initWithMorphology:(NSMorphology *)morphology;
+- (NSMorphology *)morphology;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
