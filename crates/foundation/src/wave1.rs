@@ -27995,10 +27995,13 @@ impl FoundationRuntime {
     /// (seconds since 2001). Returns whether anything fired.
     /// `coalesce` is set when guest code runs the loop
     /// itself (runUntilDate:/runMode:beforeDate:/run) and
-    /// by the frame pump's advance: a repeating timer far
-    /// behind the limit fires once, as on iOS, instead of
-    /// bursting once per missed interval when guest time
-    /// catches up to wall time in one step.
+    /// by the touch-window present's wall-clock catch-up
+    /// advance: a repeating timer far behind the limit
+    /// fires once, as on iOS, instead of bursting once
+    /// per missed interval in a single present. The
+    /// simulated-time advance passes false: it simulates
+    /// time passing, so tick-counting apps (the stopwatch
+    /// sample) see one firing per interval.
     pub(crate) fn run_due_work(&mut self, limit: f64, coalesce: bool) -> bool {
         let mut fired = false;
         loop {
@@ -78271,13 +78274,19 @@ impl FoundationRuntime {
     /// (seconds since the reference date). Returns whether any
     /// work ran.
     pub fn advance_run_loop(&mut self, limit: f64) -> bool {
-        // Coalesce repeating timers: the frame pump can
-        // advance guest time by seconds in one step (the
-        // post-touch catch-up to wall time), and iOS
-        // delivers one firing for the missed intervals,
-        // not one per interval. Bursting dozens of queued
-        // firings into the guest in a single present is
-        // the v0.246.0 post-tap crash shape.
+        self.run_due_work(limit, false)
+    }
+
+    /// Like `advance_run_loop`, but repeating timers far
+    /// behind the limit fire once for the missed
+    /// intervals, as on iOS. Only for the touch-window
+    /// present, which can advance guest time by seconds
+    /// in one step catching up to wall time; bursting
+    /// dozens of queued firings into the guest in a
+    /// single present is the v0.246.0 post-tap crash
+    /// shape. Simulated tick() time must not use this:
+    /// a 0.1 s stopwatch timer ticked 1 s owes 10 firings.
+    pub fn advance_run_loop_coalescing(&mut self, limit: f64) -> bool {
         self.run_due_work(limit, true)
     }
 
