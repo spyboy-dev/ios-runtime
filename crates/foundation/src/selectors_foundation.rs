@@ -3485,6 +3485,7 @@ impl FoundationRuntime {
             | "NSPositionalSpecifier"
             | "NSCountCommand"
             | "NSExistsCommand"
+            | "NSGetCommand"
         ) {
             return None;
         }
@@ -3620,6 +3621,7 @@ impl FoundationRuntime {
             | "NSPositionalSpecifier"
             | "NSCountCommand"
             | "NSExistsCommand"
+            | "NSGetCommand"
         ) {
             return None;
         }
