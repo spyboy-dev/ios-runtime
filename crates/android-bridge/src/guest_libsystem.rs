@@ -3153,7 +3153,36 @@ pub mod libsys_fn {
     pub const REMOVEFILE_STATE_FREE: u32 = 1646;
     pub const REMOVEFILE_STATE_GET: u32 = 1647;
     pub const REMOVEFILE_STATE_SET: u32 = 1648;
-    pub const LAST: u32 = 1648;
+    // Ownership/flags family past removefile so no
+    // existing index moves: chown, fchown and
+    // chflags were aliased to NOOP_ZERO (fake
+    // success on missing paths too) and fchflags,
+    // lchflags and lchmod had no alias at all
+    // (registry symbols only). Real semantics over
+    // the guest sandbox (see own_flags_guest):
+    // ownership and file flags live in the same
+    // attr_overrides store fchownat/lchown/
+    // setattrlist use, keyed on the inode chown/
+    // chflags resolve to (final link followed) or
+    // the link itself for lchflags; -1 leaves an
+    // id unchanged. chflags/fchflags/lchflags set
+    // the UF_* user flags; changing an SF_* bit is
+    // EPERM for guest uid 501, the kernel-managed
+    // UF_COMPRESSED/UF_TRACKED/UF_DATAVAULT bits
+    // and any unknown bit are EINVAL. lchmod is
+    // chmod on a non-link; a symlink's own mode
+    // has no host lchmod, so that shape is ENOTSUP
+    // (the fchmodat NOFOLLOW rule), never chmod of
+    // the target. NULL path EFAULT, empty ENOENT,
+    // system-image path EROFS, bad descriptor
+    // EBADF.
+    pub const CHOWN: u32 = 1649;
+    pub const FCHOWN: u32 = 1650;
+    pub const CHFLAGS: u32 = 1651;
+    pub const FCHFLAGS: u32 = 1652;
+    pub const LCHFLAGS: u32 = 1653;
+    pub const LCHMOD: u32 = 1654;
+    pub const LAST: u32 = 1654;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3226,6 +3255,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_removefile_state_free" => f::REMOVEFILE_STATE_FREE,
         "_removefile_state_get" => f::REMOVEFILE_STATE_GET,
         "_removefile_state_set" => f::REMOVEFILE_STATE_SET,
+        "_chown" => f::CHOWN,
+        "_fchown" => f::FCHOWN,
+        "_chflags" => f::CHFLAGS,
+        "_fchflags" => f::FCHFLAGS,
+        "_lchflags" => f::LCHFLAGS,
+        "_lchmod" => f::LCHMOD,
         "_stat64" => f::STAT,
         "_lstat64" => f::LSTAT,
         "_fstat64" => f::FSTAT,
@@ -4247,7 +4282,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getattrlist" => f::ENOSYS_FAIL,
         "_fts_open" => f::FTS_OPEN,
         "_fts_close" | "_fts_read" | "_fts_set" => f::NOOP_ZERO,
-        "_chflags" | "_chown" | "_fchown" | "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
+        "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
         "_getpwnam_r" => f::GETPWNAM_R,
         "_getpwuid_r" => f::GETPWUID_R,
         "_getgrnam_r" => f::GETGRNAM_R,
@@ -12596,6 +12631,128 @@ fn classic_file_guest(
     }
 }
 
+/// chown(path, uid, gid), fchown(fd, uid, gid),
+/// chflags(path, flags), fchflags(fd, flags),
+/// lchflags(path, flags) and lchmod(path, mode):
+/// see the 1649-1654 index comment.
+fn own_flags_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::MetadataExt;
+    // Darwin file flags (sys/stat.h): UF_* user
+    // bits guest uid 501 may set, SF_* superuser
+    // bits it may not change, and the
+    // kernel-managed UF bits chflags refuses.
+    const UF_KNOWN: u32 = 0x0000_00ff | 0x0000_8000;
+    const SF_KNOWN: u32 = 0x003f_0000 | 0x0080_0000 | 0x4000_0000;
+    const UF_KERNEL: u32 = 0x0020 | 0x0040 | 0x0080;
+    let set_owner = |state: &mut HleState,
+                     meta: &std::fs::Metadata,
+                     uid_arg: u64,
+                     gid_arg: u64| {
+        let key = (meta.dev(), meta.ino());
+        let (uid, gid, flags) = state
+            .libsys
+            .attr_overrides
+            .get(&key)
+            .copied()
+            .unwrap_or((501, 20, 0));
+        let uid = if uid_arg as i32 == -1 {
+            uid
+        } else {
+            uid_arg as u32
+        };
+        let gid = if gid_arg as i32 == -1 {
+            gid
+        } else {
+            gid_arg as u32
+        };
+        state.libsys.attr_overrides.insert(key, (uid, gid, flags));
+    };
+    let set_flags = |state: &mut HleState,
+                     meta: &std::fs::Metadata,
+                     want: u32|
+     -> Result<(), i32> {
+        if want & !(UF_KNOWN | SF_KNOWN) != 0 || want & UF_KERNEL != 0 {
+            return Err(EINVAL);
+        }
+        let key = (meta.dev(), meta.ino());
+        let (uid, gid, flags) = state
+            .libsys
+            .attr_overrides
+            .get(&key)
+            .copied()
+            .unwrap_or((501, 20, 0));
+        if (want ^ flags) & SF_KNOWN != 0 {
+            return Err(EPERM);
+        }
+        state.libsys.attr_overrides.insert(key, (uid, gid, want));
+        Ok(())
+    };
+    if index == f::FCHOWN || index == f::FCHFLAGS {
+        let meta = match state.libsys.fds.get(&(x[0] as i32)) {
+            Some(Fd::File(file)) => file.metadata().map_err(|e| errno_of(&e))?,
+            Some(Fd::Dir(host)) => {
+                std::fs::metadata(host).map_err(|e| errno_of(&e))?
+            }
+            _ => return Err(EBADF),
+        };
+        if index == f::FCHOWN {
+            set_owner(state, &meta, x[1], x[2]);
+        } else {
+            set_flags(state, &meta, x[1] as u32)?;
+        }
+        return Ok(0);
+    }
+    if x[0] == 0 {
+        return Err(EFAULT);
+    }
+    let path = read_cstr_lossy(core, x[0]);
+    if path.is_empty() {
+        return Err(ENOENT);
+    }
+    let follow = index == f::CHOWN || index == f::CHFLAGS;
+    let (host, under_system) =
+        state.libsys.resolve_path_checked(&path, follow)?;
+    if under_system {
+        return Err(EROFS);
+    }
+    let meta = if follow {
+        std::fs::metadata(&host)
+    } else {
+        std::fs::symlink_metadata(&host)
+    }
+    .map_err(|e| errno_of(&e))?;
+    match index {
+        f::CHOWN => {
+            set_owner(state, &meta, x[1], x[2]);
+            Ok(0)
+        }
+        f::CHFLAGS | f::LCHFLAGS => {
+            set_flags(state, &meta, x[1] as u32)?;
+            Ok(0)
+        }
+        _ => {
+            // LCHMOD: no host lchmod for a link's
+            // own mode.
+            if meta.file_type().is_symlink() {
+                return Err(ENOTSUP);
+            }
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                &host,
+                std::fs::Permissions::from_mode(x[1] as u32 & 0o7777),
+            )
+            .map(|()| 0)
+            .map_err(|e| errno_of(&e))
+        }
+    }
+}
+
 /// Host renameat2 with RENAME_NOREPLACE (1) or
 /// RENAME_EXCHANGE (2): the atomic operations
 /// behind RENAME_EXCL/RENAME_SWAP. A host without
@@ -17476,6 +17633,14 @@ pub fn call_libsys_fn(
         | f::REMOVEFILE_STATE_SET => {
             let mut state = cell.borrow_mut();
             match removefile_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::CHOWN | f::FCHOWN | f::CHFLAGS | f::FCHFLAGS
+        | f::LCHFLAGS | f::LCHMOD => {
+            let mut state = cell.borrow_mut();
+            match own_flags_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -43565,7 +43730,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43753,7 +43918,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43857,7 +44022,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44046,7 +44211,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44185,7 +44350,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44491,7 +44656,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44703,7 +44868,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44818,7 +44983,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44927,7 +45092,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -45084,7 +45249,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45171,7 +45336,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45284,7 +45449,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45447,7 +45612,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45571,7 +45736,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45684,7 +45849,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -45887,7 +46052,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46165,7 +46330,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46382,7 +46547,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46683,7 +46848,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47009,7 +47174,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47508,7 +47673,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47882,7 +48047,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48052,7 +48217,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48278,7 +48443,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48953,5 +49118,193 @@ mod tests {
             0
         );
         absent(&mut core, base);
+    }
+
+    #[test]
+    fn chown_chflags_family_guest_round_trip() {
+        // chown/fchown/chflags were NOOP_ZERO fake
+        // success; fchflags/lchflags/lchmod had no
+        // alias and answered ENOSYS.
+        for (symbol, index) in [
+            ("_chown", libsys_fn::CHOWN),
+            ("_fchown", libsys_fn::FCHOWN),
+            ("_chflags", libsys_fn::CHFLAGS),
+            ("_fchflags", libsys_fn::FCHFLAGS),
+            ("_lchflags", libsys_fn::LCHFLAGS),
+            ("_lchmod", libsys_fn::LCHMOD),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let stored = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                      want: (u32, u32, u32)|
+         -> bool {
+            cell.borrow()
+                .libsys
+                .attr_overrides
+                .values()
+                .any(|v| *v == want)
+        };
+        let file = put(&mut core, "/tmp/own-flags-test.txt");
+        let link = put(&mut core, "/tmp/own-flags-link");
+        for addr in [link, file] {
+            call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        let fd = call(&mut core, libsys_fn::CREAT, [file, 0o644, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "creat fd {fd}");
+        // chown stores ownership; -1 keeps an id.
+        assert_eq!(
+            call(&mut core, libsys_fn::CHOWN, [file, 1234, 5678, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (1234, 5678, 0)));
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CHOWN,
+                [file, u32::MAX as u64, 99, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert!(stored(&cell, (1234, 99, 0)));
+        // fchown on the open descriptor, same inode.
+        assert_eq!(
+            call(&mut core, libsys_fn::FCHOWN, [fd as u64, 42, 43, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (42, 43, 0)));
+        assert_eq!(
+            call(&mut core, libsys_fn::FCHOWN, [9999, 1, 1, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // chflags sets UF bits over the same store,
+        // keeping ownership; SF change is EPERM,
+        // kernel-managed and unknown bits EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::CHFLAGS, [file, 0x8002, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (42, 43, 0x8002)));
+        assert_eq!(
+            call(&mut core, libsys_fn::FCHFLAGS, [fd as u64, 0x1, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (42, 43, 0x1)));
+        assert_eq!(
+            call(&mut core, libsys_fn::CHFLAGS, [file, 0x2_0000, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        assert_eq!(
+            call(&mut core, libsys_fn::CHFLAGS, [file, 0x20, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::CHFLAGS,
+                [file, 0x8000_0000, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::FCHFLAGS, [9999, 0x1, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Through a link: chown/chflags land on the
+        // target, lchflags on the link itself,
+        // lchmod on the link is ENOTSUP and the
+        // target mode is untouched.
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [file, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::CHOWN, [link, 7, 8, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (7, 8, 0x1)));
+        assert_eq!(
+            call(&mut core, libsys_fn::LCHFLAGS, [link, 0x8000, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stored(&cell, (501, 20, 0x8000)));
+        assert_eq!(
+            call(&mut core, libsys_fn::LCHMOD, [link, 0o777, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTSUP);
+        // lchmod on a plain file is chmod.
+        assert_eq!(
+            call(&mut core, libsys_fn::LCHMOD, [file, 0o600, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let buf = core.data_alloc(256, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let b = core.read_bytes(buf + 4, 2).unwrap();
+        assert_eq!(u16::from_le_bytes([b[0], b[1]]) & 0o7777, 0o600);
+        // Validation: missing ENOENT (no fake
+        // success), NULL EFAULT, empty ENOENT.
+        let missing = put(&mut core, "/tmp/own-flags-missing");
+        for index in [libsys_fn::CHOWN, libsys_fn::CHFLAGS, libsys_fn::LCHMOD] {
+            assert_eq!(
+                call(&mut core, index, [missing, 1, 1, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), ENOENT);
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::CHOWN, [0, 1, 1, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let empty = put(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::CHFLAGS, [empty, 0x1, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        for addr in [link, file] {
+            assert_eq!(
+                call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
     }
 }
