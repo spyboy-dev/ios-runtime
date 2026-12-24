@@ -4180,6 +4180,42 @@ enum {
 - (NSDictionary *)resolvedKeyDictionary;
 @end
 
+// NSQuitCommand: subclass of
+// NSScriptCommand with its own
+// saveOptions. Held command
+// description, arguments, direct
+// parameter, receivers specifier,
+// Apple event, error and
+// suspension state as real values
+// in-process. saveOptions derives
+// for real from the held
+// arguments SaveOptions entry
+// (NSSaveOptionsYes 0, No 1, Ask
+// 2; Ask default when absent or
+// guest arguments held opaque).
+// Plain init holds none.
+// executeCommand, execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// quit: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-dictionary arguments,
+// non-integer or out-of-range
+// SaveOptions, non-object setters
+// or non-integer error number
+// raise NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// KeySpecifier, create and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSQuitCommand : NSScriptCommand
+- (NSUInteger)saveOptions;
+@end
+
 // NSScriptCommandDescription: suite
 // name, command name and suite
 // dictionary held as real values

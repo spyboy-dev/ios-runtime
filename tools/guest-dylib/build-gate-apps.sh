@@ -225,6 +225,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSSetCommand, _OBJC_METACLASS_$_NSSetCommand, "
          "_OBJC_CLASS_$_NSCloseCommand, _OBJC_METACLASS_$_NSCloseCommand, "
          "_OBJC_CLASS_$_NSCreateCommand, _OBJC_METACLASS_$_NSCreateCommand, "
+         "_OBJC_CLASS_$_NSQuitCommand, _OBJC_METACLASS_$_NSQuitCommand, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -463,3 +464,4 @@ build_one movecommand GateMoveCommandApp com.example.gate.movecommand
 build_one setcommand GateSetCommandApp com.example.gate.setcommand
 build_one closecommand GateCloseCommandApp com.example.gate.closecommand
 build_one createcommand GateCreateCommandApp com.example.gate.createcommand
+build_one quitcommand GateQuitCommandApp com.example.gate.quitcommand
