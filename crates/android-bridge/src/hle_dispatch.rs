@@ -816,7 +816,7 @@ impl HleState {
     }
 
     fn superclass_of_uncached(&self, name: &str) -> Option<String> {
-        if name == "NSObject" {
+        if name == "NSObject" || name == "NSProxy" {
             return None;
         }
         for registry in [&self.uikit.objc, &self.foundation.objc] {

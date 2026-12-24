@@ -32187,9 +32187,10 @@ mod tests {
         // Deliberately still ENOSYS: kevent_qos takes eight
         // arguments past the svc gate's six, getattrlistat's
         // attrlist surface is unmodelled on this bridge,
-        // and the fstatat64/stat64 legacy stat layout is
-        // unverified. None is guessed.
-        for name in ["kevent_qos", "getattrlistat", "fstatat64", "stat64"] {
+        // and the fstatat64 legacy stat layout is
+        // unverified. None is guessed. stat64 aliases
+        // stat (417) since the classic file family.
+        for name in ["kevent_qos", "getattrlistat", "fstatat64"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -32220,14 +32221,13 @@ mod tests {
         // kevent_qos takes eight arguments past the svc
         // gate's six, mach_vm_map eleven, getattrlistat's
         // attrlist surface is unmodelled on this bridge,
-        // and the fstatat64/stat64 legacy stat layout is
-        // unverified.
+        // and the fstatat64 legacy stat layout is
+        // unverified. stat64 aliases stat (417).
         for name in [
             "kevent_qos",
             "mach_vm_map",
             "getattrlistat",
             "fstatat64",
-            "stat64",
         ] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
