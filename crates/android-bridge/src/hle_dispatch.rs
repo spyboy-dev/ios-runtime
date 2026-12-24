@@ -3920,6 +3920,19 @@ fn try_class(
     // would shadow `class`, `init`, and the rest. Foundation
     // NSObject methods (KVC, KVO, delayed performs) route to
     // Foundation dispatch.
+    // NSProxy is the other root class: its chain never
+    // reaches NSObject, so the identity basics run at the
+    // NSProxy step. Its own registry selectors (hash,
+    // description, forwarding) still route to Foundation
+    // below.
+    if class == "NSProxy"
+        && matches!(
+            call.selector.as_str(),
+            "class" | "superclass" | "isKindOfClass:" | "isMemberOfClass:"
+        )
+    {
+        return basics(cell, core, call);
+    }
     if class == "NSObject" {
         if BASICS.contains(&call.selector.as_str()) {
             return basics(cell, core, call);
