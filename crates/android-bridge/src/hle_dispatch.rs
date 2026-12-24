@@ -28593,6 +28593,7 @@ pub fn launch_real_ipa_session_with_system(
         frame_dispatches: 0,
         present_canvas: crate::damage_present::PresentCanvas::default(),
         first_touch_barrier_done: false,
+        last_present_fire_ns: None,
     };
     // Qemu-equivalent warmup: four full guest turns
     // after the guest window/hosting attach, before the
@@ -30553,6 +30554,33 @@ pub struct RealAppSession {
     /// First-touch readiness barrier (phase 15) has run
     /// for this session.
     first_touch_barrier_done: bool,
+    /// Pacer-clock instant the previous `render_frame`
+    /// began; the touch-window guest-time step measures
+    /// real elapsed time from it (see
+    /// `touch_window_tick_step_ms`).
+    last_present_fire_ns: Option<u64>,
+}
+
+/// Guest-time step for one touch-window presented frame:
+/// the real elapsed time since the previous present,
+/// clamped to [32, 1000] ms. A fixed 32 ms step made
+/// guest time run far slower than wall time on slow
+/// renders (v0.245.0 tester: 7 presents and 256 ms of
+/// Foundation time across the 6.0 s between taps, media
+/// time 17.290 -> 23.290), so the 0.47 s SwiftUI Button
+/// press animation never completed before the next tap
+/// reset it and the Increment label view the guest
+/// removed at the first post-tap layout was never
+/// reinserted. Elapsed-based steps keep the guest clock
+/// tracking the wall clock the touch timestamps already
+/// use; the floor keeps fast frames advancing guest
+/// time, the cap bounds the jump after a long idle gap
+/// to one second, past the press animation.
+fn touch_window_tick_step_ms(last_present_fire_ns: Option<u64>, fire_ns: u64) -> u64 {
+    let elapsed_ms = last_present_fire_ns
+        .map(|last| fire_ns.saturating_sub(last) / 1_000_000)
+        .unwrap_or(32);
+    elapsed_ms.clamp(32, 1_000)
 }
 
 impl RealAppSession {
@@ -30649,13 +30677,17 @@ impl RealAppSession {
         // SwiftUI Button press animation never came due:
         // the Increment label view removed at the first
         // post-tap layout was never reinserted. Advance
-        // one 32 ms guest-time step per touch-window
-        // frame, firing due gesture/Foundation timers,
-        // so the animation completes across the pacer's
-        // guaranteed post-touch presents regardless of
-        // wall render time.
+        // guest time by the real elapsed time since the
+        // previous present (see
+        // `touch_window_tick_step_ms`), firing due
+        // gesture/Foundation timers, so the animation
+        // completes in guest time at the same wall
+        // instant it completes in media time, however
+        // slow each render is.
+        let tick_step_ms = touch_window_tick_step_ms(self.last_present_fire_ns, fire_ns);
+        self.last_present_fire_ns = Some(fire_ns);
         if self.state.borrow().pacer.touch_window_active(fire_ns) {
-            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, 32) {
+            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, tick_step_ms) {
                 self.guest_presses += presses as u64;
             }
         }
@@ -35522,5 +35554,27 @@ mod tests {
             "unknown"
         );
         assert_eq!(bridge.core.tls_dispatch_hits, tls_hits + 2);
+    }
+
+    #[test]
+    fn touch_window_tick_step_tracks_elapsed_wall_time() {
+        // v0.245.0 regression: a fixed 32 ms step per
+        // present advanced Foundation time only 256 ms
+        // across 6.0 s of wall time between taps (7 slow
+        // presents), so the 0.47 s Button press animation
+        // never completed and the Increment label stayed
+        // removed. The step must track real elapsed time:
+        // a slow ~850 ms render advances ~850 ms of guest
+        // time in one frame, past the animation.
+        let ms = 1_000_000u64;
+        assert_eq!(touch_window_tick_step_ms(None, 0), 32);
+        assert_eq!(touch_window_tick_step_ms(Some(0), 16 * ms), 32);
+        assert_eq!(touch_window_tick_step_ms(Some(0), 850 * ms), 850);
+        let first = touch_window_tick_step_ms(Some(0), 850 * ms);
+        let second = touch_window_tick_step_ms(Some(850 * ms), 1_700 * ms);
+        assert!(first + second > 470);
+        // A long idle gap before the touch frame is capped
+        // at one second, not the full gap.
+        assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 1_000);
     }
 }
