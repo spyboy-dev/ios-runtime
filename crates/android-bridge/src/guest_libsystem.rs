@@ -40832,4 +40832,162 @@ mod tests {
         assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
     }
 
+    #[test]
+    fn mkfifo_mknod_guest_round_trip() {
+        use std::os::unix::fs::FileTypeExt;
+        for (name, index) in [
+            ("_mkfifo", libsys_fn::MKFIFO),
+            ("_mkfifoat", libsys_fn::MKFIFOAT),
+            ("_mknod", libsys_fn::MKNOD),
+            ("_mknodat", libsys_fn::MKNODAT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKNODAT);
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-mkfifo-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        cell.borrow_mut().libsys.sandbox_dir = Some(root.clone());
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // mkfifo creates a real FIFO; again is EEXIST.
+        let fifo = write_cstr(&mut core, "/fifo1");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [fifo, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("fifo1"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [fifo, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 17);
+        // Missing parent ENOENT, NULL EFAULT, empty ENOENT.
+        let deep = write_cstr(&mut core, "/no/such/fifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [deep, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [0, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        let empty = write_cstr(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFO,
+                 [empty, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 2);
+        // mkfifoat AT_FDCWD (-2) relative; bad dirfd EBADF.
+        let rel = write_cstr(&mut core, "relfifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFOAT,
+                 [(-2i64) as u64, rel, 0o600, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("relfifo"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        assert_eq!(
+            call(&mut core, libsys_fn::MKFIFOAT,
+                 [999, rel, 0o600, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 9);
+        // mknod S_IFIFO is a FIFO, S_IFREG and bare
+        // mode regular files, each exclusive.
+        let nfifo = write_cstr(&mut core, "/nfifo");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKNOD,
+                 [nfifo, 0o010_644, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(std::fs::metadata(root.join("nfifo"))
+            .unwrap()
+            .file_type()
+            .is_fifo());
+        for (guest, host, mode) in [
+            ("/reg1", "reg1", 0o100_644u64),
+            ("/reg2", "reg2", 0o644),
+        ] {
+            let path = write_cstr(&mut core, guest);
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert!(std::fs::metadata(root.join(host))
+                .unwrap()
+                .file_type()
+                .is_file());
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 17);
+        }
+        // Device nodes EPERM, dir/link/socket and
+        // unknown type bits EINVAL; nothing created.
+        for (mode, want) in [
+            (0o020_644u64, 1u32),
+            (0o060_644, 1),
+            (0o040_755, 22),
+            (0o120_777, 22),
+            (0o140_755, 22),
+            (0o030_644, 22),
+        ] {
+            let path = write_cstr(&mut core, "/never");
+            assert_eq!(
+                call(&mut core, libsys_fn::MKNOD,
+                     [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX,
+                "mode {mode:o}"
+            );
+            assert_eq!(errno(&mut core, &mut call), want);
+            assert!(!root.join("never").exists());
+        }
+        // mknodat AT_FDCWD regular file.
+        let atreg = write_cstr(&mut core, "atreg");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKNODAT,
+                 [(-2i64) as u64, atreg, 0o100_600, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(root.join("atreg").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
