@@ -11432,6 +11432,288 @@ mod tests {
         );
     }
 
+    #[test]
+    fn lexicon_entry_and_drawing_context_hold_real_values() {
+        // Gate widening 194+195.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain entry: empty input
+        // and document text, nothing
+        // invented.
+        let empty = alloc(&mut rt, "UILexiconEntry");
+        send(&mut rt, "UILexiconEntry", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "userInput", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "documentText", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+
+        // Value init holds both
+        // strings exactly.
+        let entry = alloc(&mut rt, "UILexiconEntry");
+        send(
+            &mut rt,
+            "UILexiconEntry",
+            "initWithUserInput:documentText:",
+            entry,
+            &[
+                DispatchArg::Text("omw".to_string()),
+                DispatchArg::Text("On my way!".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "userInput", entry, &[]),
+            DispatchValue::Text("omw".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "documentText", entry, &[]),
+            DispatchValue::Text("On my way!".to_string())
+        );
+        // Read-only, identity, no copy.
+        assert!(rt
+            .dispatch_value(
+                "UILexiconEntry",
+                "setUserInput:",
+                entry,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UILexiconEntry", "copyWithZone:", entry, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UILexiconEntry",
+                "isEqual:",
+                entry,
+                &[DispatchArg::Object(entry)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "hash", entry, &[]),
+            DispatchValue::Int(entry)
+        );
+
+        // Nil either side raises and
+        // the old values stay.
+        for args in [
+            vec![
+                DispatchArg::Object(0),
+                DispatchArg::Text("y".to_string()),
+            ],
+            vec![
+                DispatchArg::Text("x".to_string()),
+                DispatchArg::Object(0),
+            ],
+        ] {
+            let err = rt
+                .dispatch_value(
+                    "UILexiconEntry",
+                    "initWithUserInput:documentText:",
+                    entry,
+                    &args,
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(&mut rt, "UILexiconEntry", "userInput", entry, &[]),
+                DispatchValue::Text("omw".to_string())
+            );
+        }
+
+        // Plain drawing context:
+        // untouched defaults, no text
+        // measured.
+        let context = alloc(&mut rt, "NSStringDrawingContext");
+        send(&mut rt, "NSStringDrawingContext", "init", context, &[]);
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "actualScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(1.0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "totalBounds",
+                context,
+                &[],
+            ),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0))
+        );
+
+        // Setters hold values as set;
+        // actuals stay untouched.
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumScaleFactor:",
+            context,
+            &[DispatchArg::Number(0.5)],
+        );
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumTrackingAdjustment:",
+            context,
+            &[DispatchArg::Number(-0.25)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumTrackingAdjustment",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(-0.25)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "actualTrackingAdjustment",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.0)
+        );
+
+        // Invalid scale factor raises
+        // and the old value stays.
+        for bad in [-0.5, 1.5, f64::NAN] {
+            let err = rt
+                .dispatch_value(
+                    "NSStringDrawingContext",
+                    "setMinimumScaleFactor:",
+                    context,
+                    &[DispatchArg::Number(bad)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(
+                    &mut rt,
+                    "NSStringDrawingContext",
+                    "minimumScaleFactor",
+                    context,
+                    &[],
+                ),
+                DispatchValue::Double(0.5)
+            );
+        }
+
+        // Copy clones held values and
+        // then moves independently;
+        // lexicon selectors do not
+        // leak onto a context.
+        let copy = match send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "copyWithZone:",
+            context,
+            &[],
+        ) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, context);
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                copy,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumScaleFactor:",
+            copy,
+            &[DispatchArg::Number(0.75)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        assert!(rt
+            .dispatch_value("NSStringDrawingContext", "userInput", context, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "isEqual:",
+                context,
+                &[DispatchArg::Object(context)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSStringDrawingContext", "hash", context, &[]),
+            DispatchValue::Int(context)
+        );
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
