@@ -2715,7 +2715,48 @@ pub mod libsys_fn {
     pub const GETUSERSHELL: u32 = 1584;
     pub const SETUSERSHELL: u32 = 1585;
     pub const ENDUSERSHELL: u32 = 1586;
-    pub const LAST: u32 = 1586;
+    // Non-reentrant passwd/group family past
+    // endusershell so no existing index moves:
+    // none had a symbol alias and all answered
+    // ENOSYS (registry symbols only; the _r
+    // forms are wired at 924-927). The modelled
+    // databases hold exactly the identity this
+    // guest publishes everywhere else: user
+    // mobile (uid 501, gid 20, the container
+    // home and /bin/sh the _r form reports)
+    // and group staff (gid 20, member mobile).
+    // No other user or group exists in the
+    // guest, so none is invented: an unknown
+    // name or id answers NULL with errno
+    // ENOENT, a NULL name NULL with EFAULT.
+    // Results live in one static passwd/group
+    // buffer each, overwritten by the next
+    // call like libSystem, and the getpwent/
+    // getgrent iterations share those buffers,
+    // returning the one entry once then NULL;
+    // setpwent/setpassent/setgrent rewind,
+    // endpwent/endgrent close (the next get
+    // reopens from the top, as for the netdb
+    // iterations). pw_passwd/gr_passwd are
+    // "*" (the Darwin shadow marker, no hash
+    // exists here) and pw_class is empty.
+    // Limit: supplementary gids 12/61 in the
+    // identity set have no group-database
+    // entry in this model, so getgrgid for
+    // them answers NULL/ENOENT even though
+    // getgroups lists them.
+    pub const GETPWNAM: u32 = 1587;
+    pub const GETPWUID: u32 = 1588;
+    pub const GETGRNAM: u32 = 1589;
+    pub const GETGRGID: u32 = 1590;
+    pub const GETPWENT: u32 = 1591;
+    pub const SETPWENT: u32 = 1592;
+    pub const ENDPWENT: u32 = 1593;
+    pub const GETGRENT: u32 = 1594;
+    pub const SETGRENT: u32 = 1595;
+    pub const ENDGRENT: u32 = 1596;
+    pub const SETPASSENT: u32 = 1597;
+    pub const LAST: u32 = 1597;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2926,6 +2967,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getusershell" => f::GETUSERSHELL,
         "_setusershell" => f::SETUSERSHELL,
         "_endusershell" => f::ENDUSERSHELL,
+        "_getpwnam" => f::GETPWNAM,
+        "_getpwuid" => f::GETPWUID,
+        "_getgrnam" => f::GETGRNAM,
+        "_getgrgid" => f::GETGRGID,
+        "_getpwent" => f::GETPWENT,
+        "_setpwent" => f::SETPWENT,
+        "_endpwent" => f::ENDPWENT,
+        "_getgrent" => f::GETGRENT,
+        "_setgrent" => f::SETGRENT,
+        "_endgrent" => f::ENDGRENT,
+        "_setpassent" => f::SETPASSENT,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4445,6 +4497,13 @@ pub struct LibSysState {
     /// first use.
     usershell_cursor: usize,
     usershell_addr: u64,
+    /// getpwent/getgrent iteration cursors and
+    /// the static passwd/group result buffers,
+    /// allocated once; 0 until first use.
+    pwent_cursor: usize,
+    grent_cursor: usize,
+    passwd_addr: u64,
+    group_addr: u64,
     h_errno_slot: u64,
     /// glob(3) allocations by guest glob_t address:
     /// (pathv vector, string blocks, gl_offs), so
@@ -4800,6 +4859,10 @@ impl LibSysState {
             netent_cursor: 0,
             usershell_cursor: 0,
             usershell_addr: 0,
+            pwent_cursor: 0,
+            grent_cursor: 0,
+            passwd_addr: 0,
+            group_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             regex_compiled: HashMap::new(),
@@ -20523,6 +20586,159 @@ fn call_libsys_fn_tail(
             // reopens from the top.
             let mut state = cell.borrow_mut();
             state.libsys.usershell_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETPWNAM | f::GETPWUID | f::GETPWENT => {
+            // One modelled passwd entry (mobile);
+            // see the GETPWNAM index comment.
+            // Layout matches the _r form: name,
+            // passwd, uid|gid<<32, change, class,
+            // gecos, dir, shell, expire, with the
+            // strings packed after the struct in
+            // the one static buffer.
+            let mut state = cell.borrow_mut();
+            let found = match index {
+                f::GETPWNAM => {
+                    if x[0] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        false
+                    } else if read_cstr_lossy(core, x[0])
+                        == state.libsys.login_name
+                    {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                f::GETPWUID => {
+                    if x[0] as u32 == 501 {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                _ => {
+                    let cursor = state.libsys.pwent_cursor;
+                    state.libsys.pwent_cursor = cursor + 1;
+                    cursor == 0
+                }
+            };
+            if !found {
+                ret(gate, 0);
+            } else {
+                if state.libsys.passwd_addr == 0 {
+                    state.libsys.passwd_addr =
+                        core.data_alloc(256, 8);
+                }
+                let buf = state.libsys.passwd_addr;
+                let name = buf + 72;
+                let passwd = buf + 80;
+                let class = buf + 88;
+                let gecos = buf + 96;
+                let dir = buf + 112;
+                let shell = buf + 192;
+                write_cstr(core, name, "mobile", 8);
+                write_cstr(core, passwd, "*", 8);
+                write_cstr(core, class, "", 8);
+                write_cstr(core, gecos, "Mobile User", 16);
+                write_cstr(
+                    core,
+                    dir,
+                    "/var/mobile/Containers/Data/Application/GuestApp",
+                    80,
+                );
+                write_cstr(core, shell, "/bin/sh", 16);
+                core.write_u64(buf, name);
+                core.write_u64(buf + 8, passwd);
+                core.write_u64(buf + 16, 501 | (20u64 << 32));
+                core.write_u64(buf + 24, 0);
+                core.write_u64(buf + 32, class);
+                core.write_u64(buf + 40, gecos);
+                core.write_u64(buf + 48, dir);
+                core.write_u64(buf + 56, shell);
+                core.write_u64(buf + 64, 0);
+                ret(gate, buf);
+            }
+        }
+        f::SETPWENT | f::SETPASSENT | f::ENDPWENT => {
+            // setpwent/setpassent rewind and
+            // endpwent closes the passwd
+            // iteration; no file is held and the
+            // next getpwent reopens from the top.
+            // setpassent's stayopen holds nothing.
+            let mut state = cell.borrow_mut();
+            state.libsys.pwent_cursor = 0;
+            ret(gate, 0);
+        }
+        f::GETGRNAM | f::GETGRGID | f::GETGRENT => {
+            // One modelled group entry (staff,
+            // member mobile); see the GETPWNAM
+            // index comment. Layout matches the
+            // _r form: name, passwd, gid, mem,
+            // with the member vector and strings
+            // packed after the struct in the one
+            // static buffer.
+            let mut state = cell.borrow_mut();
+            let found = match index {
+                f::GETGRNAM => {
+                    if x[0] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        false
+                    } else if read_cstr_lossy(core, x[0])
+                        == "staff"
+                    {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                f::GETGRGID => {
+                    if x[0] as u32 == 20 {
+                        true
+                    } else {
+                        state.libsys.set_errno(core, ENOENT);
+                        false
+                    }
+                }
+                _ => {
+                    let cursor = state.libsys.grent_cursor;
+                    state.libsys.grent_cursor = cursor + 1;
+                    cursor == 0
+                }
+            };
+            if !found {
+                ret(gate, 0);
+            } else {
+                if state.libsys.group_addr == 0 {
+                    state.libsys.group_addr =
+                        core.data_alloc(128, 8);
+                }
+                let buf = state.libsys.group_addr;
+                let mem = buf + 32;
+                let name = buf + 48;
+                let passwd = buf + 56;
+                let member = buf + 64;
+                write_cstr(core, name, "staff", 8);
+                write_cstr(core, passwd, "*", 8);
+                write_cstr(core, member, "mobile", 8);
+                core.write_u64(buf, name);
+                core.write_u64(buf + 8, passwd);
+                core.write_u64(buf + 16, 20);
+                core.write_u64(buf + 24, mem);
+                core.write_u64(mem, member);
+                core.write_u64(mem + 8, 0);
+                ret(gate, buf);
+            }
+        }
+        f::SETGRENT | f::ENDGRENT => {
+            // setgrent rewinds and endgrent
+            // closes the group iteration; the
+            // next getgrent reopens from the top.
+            let mut state = cell.borrow_mut();
+            state.libsys.grent_cursor = 0;
             ret(gate, 0);
         }
         // --- sockets (network-egress slice) ---
