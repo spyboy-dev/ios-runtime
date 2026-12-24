@@ -2971,7 +2971,36 @@ pub mod libsys_fn {
     pub const UTIMENSAT: u32 = 1620;
     pub const FUTIMENS: u32 = 1621;
     pub const LUTIMES: u32 = 1622;
-    pub const LAST: u32 = 1622;
+    // Directory-path family past the utimens trio
+    // so no existing index moves: mkpath_np and
+    // mkpathat_np had no symbol alias and answered
+    // ENOSYS (registry symbols only), while mkdir
+    // and mkdirat create one level at 424/1218.
+    // Real semantics over the guest sandbox:
+    // every missing component is created (the
+    // mkdir -p walk), existing directories --
+    // including a final component that is a
+    // directory or a symlink to one -- are left
+    // untouched and succeed, so the call is
+    // idempotent. Created directories take omode
+    // masked by the guest umask (1583); the host
+    // process mask can only narrow that further,
+    // the same limit mkfifo states. An existing
+    // non-directory final component is EEXIST, a
+    // non-directory or dangling-symlink component
+    // in the middle is ENOTDIR/EEXIST, and
+    // components created before a later failure
+    // stay created, as the real walk leaves them.
+    // The *at form joins through at_guest_path
+    // (EBADF unknown dirfd, ENOTDIR not a
+    // directory, absolute path ignores the
+    // dirfd). NULL path EFAULT, empty ENOENT,
+    // a missing component under the system image
+    // EROFS (existing system directories still
+    // succeed, nothing needs creating there).
+    pub const MKPATH_NP: u32 = 1623;
+    pub const MKPATHAT_NP: u32 = 1624;
+    pub const LAST: u32 = 1624;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3617,6 +3646,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_utimensat" => f::UTIMENSAT,
         "_futimens" => f::FUTIMENS,
         "_lutimes" => f::LUTIMES,
+        "_mkpath_np" => f::MKPATH_NP,
+        "_mkpathat_np" => f::MKPATHAT_NP,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -11964,6 +11995,122 @@ fn utimens_guest(
     }
 }
 
+
+/// mkpath_np(path, omode) and
+/// mkpathat_np(dirfd, path, omode): create every
+/// missing component of the guest path (see the
+/// 1623-1624 index comment). The walk is one
+/// guest prefix at a time through the
+/// symlink-aware checked resolver, creating each
+/// missing prefix before resolving the next, so
+/// intermediate symlinks, `.`/`..` prefixes, and
+/// sandbox containment get the same namei walk
+/// as mkdir, and a symlink component is followed
+/// to the directory it names instead of being
+/// created over. A prefix that resolves to an
+/// existing non-directory is EEXIST when final
+/// and ENOTDIR when more path follows; a prefix
+/// whose name is taken by a dangling symlink is
+/// EEXIST (the name cannot be created and its
+/// target does not exist to traverse).
+fn mkpath_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::DirBuilderExt;
+    let (dirfd, addr, omode) = match index {
+        f::MKPATHAT_NP => (Some(x[0] as i32), x[1], x[2] as u32),
+        _ => (None, x[0], x[1] as u32),
+    };
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let path = read_cstr_lossy(core, addr);
+    let guest = match dirfd {
+        Some(fd) => at_guest_path(state, fd, &path)?,
+        None => {
+            if path.is_empty() {
+                return Err(ENOENT);
+            }
+            path
+        }
+    };
+    let absolute = if guest.starts_with('/') {
+        guest
+    } else {
+        format!("/{guest}")
+    };
+    let mode = omode & 0o7777 & !state.libsys.umask_value;
+    let components: Vec<&str> =
+        absolute.split('/').filter(|c| !c.is_empty()).collect();
+    // "/" (or a path of only slashes) already
+    // exists as the guest root directory.
+    let mut prefix = String::new();
+    for (i, component) in components.iter().enumerate() {
+        let is_final = i + 1 == components.len();
+        prefix.push('/');
+        prefix.push_str(component);
+        match state.libsys.resolve_path_checked(&prefix, true) {
+            Ok((host, _)) => {
+                match std::fs::metadata(&host) {
+                    Ok(meta) if meta.is_dir() => continue,
+                    Ok(_) => {
+                        return Err(if is_final { EEXIST } else { ENOTDIR });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // Missing component (or a symlink
+                        // whose target is missing): the
+                        // no-follow resolution names the
+                        // host slot this component would
+                        // be created in.
+                        let (host, under_system) = state
+                            .libsys
+                            .resolve_path_checked(&prefix, false)?;
+                        if std::fs::symlink_metadata(&host).is_ok() {
+                            return Err(EEXIST);
+                        }
+                        if *component == "." || *component == ".." {
+                            return Err(ENOENT);
+                        }
+                        if under_system {
+                            return Err(EROFS);
+                        }
+                        let mut builder = std::fs::DirBuilder::new();
+                        builder.mode(mode);
+                        match builder.create(&host) {
+                            Ok(()) => continue,
+                            Err(e)
+                                if e.kind()
+                                    == std::io::ErrorKind::AlreadyExists =>
+                            {
+                                // Lost a race with another
+                                // creator: fine if what
+                                // appeared is a directory.
+                                match std::fs::metadata(&host) {
+                                    Ok(meta) if meta.is_dir() => continue,
+                                    _ => return Err(EEXIST),
+                                }
+                            }
+                            Err(e) => {
+                                return Err(match e.raw_os_error() {
+                                    Some(36) => ENAMETOOLONG,
+                                    _ => errno_of(&e),
+                                });
+                            }
+                        }
+                    }
+                    Err(e) => return Err(errno_of(&e)),
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(0)
+}
+
 /// mkstemp/mkdtemp/mkstemps/mktemp over the guest
 /// sandbox filesystem. The template must carry at
 /// least six trailing X characters (before the
@@ -15071,6 +15218,13 @@ pub fn call_libsys_fn(
         f::UTIMENSAT | f::FUTIMENS | f::LUTIMES => {
             let mut state = cell.borrow_mut();
             match utimens_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::MKPATH_NP | f::MKPATHAT_NP => {
+            let mut state = cell.borrow_mut();
+            match mkpath_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -41160,7 +41314,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41348,7 +41502,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41452,7 +41606,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41641,7 +41795,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41780,7 +41934,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42086,7 +42240,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42298,7 +42452,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42413,7 +42567,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42522,7 +42676,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -42679,7 +42833,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42766,7 +42920,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42879,7 +43033,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43042,7 +43196,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43166,7 +43320,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43279,7 +43433,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43482,7 +43636,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43760,7 +43914,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43977,7 +44131,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LUTIMES);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44263,6 +44417,330 @@ mod tests {
 
         call(&mut core, libsys_fn::UNLINK, [link, 0, 0, 0, 0, 0, 0, 0, 0]);
         call(&mut core, libsys_fn::UNLINK, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn mkpath_family_guest_round_trip() {
+        // Both had no alias and answered ENOSYS
+        // (registry symbols only).
+        for (symbol, index) in [
+            ("_mkpath_np", libsys_fn::MKPATH_NP),
+            ("_mkpathat_np", libsys_fn::MKPATHAT_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKPATHAT_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        // Permission bits of a guest path via stat.
+        let mode_of = |core: &mut BridgeCore, path: u64| -> u32 {
+            let buf = core.data_alloc(144, 8);
+            assert_eq!(
+                call(core, libsys_fn::STAT, [path, buf, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            let b = core.read_bytes(buf, 144).unwrap();
+            u16::from_le_bytes(b[4..6].try_into().unwrap()) as u32 & 0o7777
+        };
+        // Clear any tree a previous run left behind.
+        for dir in [
+            "/tmp/mkpath-test/a/b/c",
+            "/tmp/mkpath-test/a/b",
+            "/tmp/mkpath-test/a/via",
+            "/tmp/mkpath-test/a/d",
+            "/tmp/mkpath-test/a",
+            "/tmp/mkpath-test/masked",
+            "/tmp/mkpath-test/at/deep",
+            "/tmp/mkpath-test/at",
+            "/tmp/mkpath-test/partial",
+            "/tmp/mkpath-test",
+        ] {
+            let addr = put(&mut core, dir);
+            call(&mut core, libsys_fn::RMDIR, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        for file in [
+            "/tmp/mkpath-test/plain.txt",
+            "/tmp/mkpath-test/alink",
+            "/tmp/mkpath-test/dangle",
+        ] {
+            let addr = put(&mut core, file);
+            call(&mut core, libsys_fn::UNLINK, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+
+        // Nested creation: every missing level is
+        // made with omode (guest umask cleared so
+        // the bits are the caller's).
+        assert_eq!(call(&mut core, libsys_fn::UMASK, [0; 9]), 0o22);
+        let deep = put(&mut core, "/tmp/mkpath-test/a/b/c");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [deep, 0o751, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [deep, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let a_dir = put(&mut core, "/tmp/mkpath-test/a");
+        assert_eq!(mode_of(&mut core, a_dir), 0o751);
+        assert_eq!(mode_of(&mut core, deep), 0o751);
+        // Idempotent: existing directories succeed
+        // and keep their mode whatever omode says.
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [deep, 0o777, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(mode_of(&mut core, deep), 0o751);
+        // Guest umask narrows created modes.
+        call(&mut core, libsys_fn::UMASK, [0o27, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let masked = put(&mut core, "/tmp/mkpath-test/masked");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [masked, 0o777, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(mode_of(&mut core, masked), 0o750);
+        call(&mut core, libsys_fn::UMASK, [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Trailing slash and a dot component, the
+        // root, and an existing directory.
+        let dotted = put(&mut core, "/tmp/mkpath-test/a/./d/");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [dotted, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let d_dir = put(&mut core, "/tmp/mkpath-test/a/d");
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [d_dir, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let root = put(&mut core, "/");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [root, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // A file as final component is EEXIST, in
+        // the middle ENOTDIR.
+        let plain = put(&mut core, "/tmp/mkpath-test/plain.txt");
+        let fd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [plain, 0x200 | 2, 0o644, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "plain fd {fd}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [plain, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+        let through_file = put(&mut core, "/tmp/mkpath-test/plain.txt/sub");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATH_NP,
+                [through_file, 0o755, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTDIR);
+
+        // A symlink to a directory succeeds as the
+        // final component and is traversed in the
+        // middle; a dangling symlink is EEXIST.
+        let alink = put(&mut core, "/tmp/mkpath-test/alink");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [a_dir, alink, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [alink, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let via = put(&mut core, "/tmp/mkpath-test/alink/via");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [via, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let via_real = put(&mut core, "/tmp/mkpath-test/a/via");
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [via_real, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let missing_target = put(&mut core, "/tmp/mkpath-test/no-such");
+        let dangle = put(&mut core, "/tmp/mkpath-test/dangle");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SYMLINK,
+                [missing_target, dangle, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [dangle, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+
+        // NULL path EFAULT, empty path ENOENT.
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [0, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let empty = put(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [empty, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+
+        // Components created before a later failure
+        // stay created: an over-long final name is
+        // ENAMETOOLONG after its parent was made.
+        let long = put(
+            &mut core,
+            &format!("/tmp/mkpath-test/partial/{}", "x".repeat(300)),
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [long, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENAMETOOLONG);
+        let partial = put(&mut core, "/tmp/mkpath-test/partial");
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [partial, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mkpathat_np against a /tmp dirfd creates
+        // the relative tree under /tmp; a bad dirfd
+        // is EBADF, a file dirfd ENOTDIR, and an
+        // absolute path ignores the dirfd.
+        let tmp = put(&mut core, "/tmp");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [tmp, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 3, "dirfd {dirfd}");
+        let rel = put(&mut core, "mkpath-test/at/deep");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATHAT_NP,
+                [dirfd as u64, rel, 0o700, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let at_deep = put(&mut core, "/tmp/mkpath-test/at/deep");
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [at_deep, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(mode_of(&mut core, at_deep), 0o700);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATHAT_NP,
+                [9999, rel, 0o700, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATHAT_NP,
+                [9999, at_deep, 0o700, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATHAT_NP,
+                [dirfd as u64, 0, 0o700, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let plain_fd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [plain, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(plain_fd >= 3, "plain_fd {plain_fd}");
+        let sub = put(&mut core, "sub");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKPATHAT_NP,
+                [plain_fd as u64, sub, 0o700, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTDIR);
+        call(
+            &mut core,
+            libsys_fn::CLOSE,
+            [plain_fd as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::UMASK, [0o22, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        for file in [
+            "/tmp/mkpath-test/plain.txt",
+            "/tmp/mkpath-test/alink",
+            "/tmp/mkpath-test/dangle",
+        ] {
+            let addr = put(&mut core, file);
+            call(&mut core, libsys_fn::UNLINK, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        for dir in [
+            "/tmp/mkpath-test/a/b/c",
+            "/tmp/mkpath-test/a/b",
+            "/tmp/mkpath-test/a/via",
+            "/tmp/mkpath-test/a/d",
+            "/tmp/mkpath-test/a",
+            "/tmp/mkpath-test/masked",
+            "/tmp/mkpath-test/at/deep",
+            "/tmp/mkpath-test/at",
+            "/tmp/mkpath-test/partial",
+            "/tmp/mkpath-test",
+        ] {
+            let addr = put(&mut core, dir);
+            assert_eq!(
+                call(&mut core, libsys_fn::RMDIR, [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "rmdir {dir}"
+            );
+        }
     }
 
 }
