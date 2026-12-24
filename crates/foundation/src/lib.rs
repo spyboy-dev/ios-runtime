@@ -22034,6 +22034,149 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn apple_event_manager_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleEventManager";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let fourcc = |s: &str| {
+            let b = s.as_bytes();
+            iv(((b[0] as i64) << 24)
+                | ((b[1] as i64) << 16)
+                | ((b[2] as i64) << 8)
+                | b[3] as i64)
+        };
+        let shared = rt.send_class_message(cls, "shared", &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.send_class_message(cls,
+            "sharedAppleEventManager", &[]).unwrap(),
+            ov(shared));
+        let m = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", m, &[]).unwrap();
+        assert_ne!(m, shared);
+        for sel in ["currentAppleEvent",
+            "currentReplyAppleEvent"] {
+            assert_eq!(rt.send_message(cls, sel, m, &[])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        let handler = rt.nsstring("handler");
+        let sel = FoundationValue::String(
+            "handleEvent:withReply:".to_string());
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[ov(handler), sel.clone(),
+                fourcc("core"), fourcc("getd")]).unwrap();
+        // Registering again replaces the pair;
+        // guest handler held opaque by address.
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[FoundationValue::GuestAddr(0x1234),
+                sel.clone(), fourcc("core"),
+                fourcc("getd")]).unwrap();
+        rt.send_message(cls,
+            "removeEventHandlerForEventClass:andEventID:",
+            m, &[fourcc("core"), fourcc("getd")]).unwrap();
+        rt.send_message(cls,
+            "setEventHandler:andSelector:forEventClass:andEventID:",
+            m, &[ov(handler), sel.clone(),
+                fourcc("aevt"), fourcc("oapp")]).unwrap();
+        // Raw AEDesc unreadable: not handled,
+        // current stays nil.
+        assert_eq!(rt.send_message(cls,
+            "dispatchRawAppleEvent:withRawReply:handlerRefCon:",
+            m, &[FoundationValue::GuestAddr(0x2345),
+                FoundationValue::GuestAddr(0x3456),
+                iv(7)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "currentAppleEvent",
+            m, &[]).unwrap(), FoundationValue::Null);
+        let first = rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap();
+        assert_eq!(first, iv(1));
+        for sel in ["appleEventForSuspensionID:",
+            "replyAppleEventForSuspensionID:"] {
+            assert_eq!(rt.send_message(cls, sel, m, &[iv(1)])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        rt.send_message(cls,
+            "setCurrentAppleEventAndReplyEventWithSuspensionID:",
+            m, &[iv(1)]).unwrap();
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(1)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap(),
+            iv(2));
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(2)]).unwrap();
+        // Invalid values raise, old stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![FoundationValue::Null, sel.clone(),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler),
+                    FoundationValue::String(String::new()),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), iv(3),
+                    fourcc("core"), fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), sel.clone(), iv(0),
+                    fourcc("getd")]),
+            ("setEventHandler:andSelector:forEventClass:andEventID:",
+                vec![ov(handler), sel.clone(),
+                    fourcc("core"), iv(0)]),
+            ("removeEventHandlerForEventClass:andEventID:",
+                vec![iv(0), fourcc("getd")]),
+            ("dispatchRawAppleEvent:withRawReply:handlerRefCon:",
+                vec![iv(0), iv(0), iv(0)]),
+            ("resumeWithSuspensionID:", vec![iv(0)]),
+            ("resumeWithSuspensionID:", vec![iv(-1)]),
+            ("resumeWithSuspensionID:", vec![iv(99)]),
+            ("appleEventForSuspensionID:", vec![iv(99)]),
+            ("replyAppleEventForSuspensionID:",
+                vec![FoundationValue::String("x".into())]),
+            ("setCurrentAppleEventAndReplyEventWithSuspensionID:",
+                vec![iv(99)]),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(rt.send_message(cls, sel, m, &args)
+                .is_err(), "{sel}");
+        }
+        // Held handler survived the bad calls:
+        // description still counts it.
+        let desc = rt.send_message(cls, "description", m,
+            &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("handlers: 1"));
+        rt.send_message(cls, "init", m, &[]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "suspendCurrentAppleEvent", m, &[]).unwrap(),
+            iv(1));
+        rt.send_message(cls, "resumeWithSuspensionID:", m,
+            &[iv(1)]).unwrap();
+        for sel in ["descriptorType", "source", "index",
+            "saveOptions", "copy"] {
+            assert!(rt.send_message(cls, sel, m, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[ov(m)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", m,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", m, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn random_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSRandomSpecifier";
