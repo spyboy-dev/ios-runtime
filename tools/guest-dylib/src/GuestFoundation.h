@@ -4139,6 +4139,47 @@ enum {
 - (NSUInteger)saveOptions;
 @end
 
+// NSCreateCommand: subclass of
+// NSScriptCommand with its own
+// createClassDescription and
+// resolvedKeyDictionary. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process. The two own
+// values derive for real from the
+// held arguments
+// CreateClassDescription and
+// KeyDictionary entries; absent
+// or guest arguments held opaque
+// answer nil and an empty
+// dictionary. Plain init holds
+// none. executeCommand, execute
+// and performDefaultImplementation
+// answer nil and nothing is
+// created: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-dictionary arguments,
+// non-NSScriptClassDescription
+// CreateClassDescription,
+// non-dictionary KeyDictionary,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. KeySpecifier,
+// saveOptions and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSCreateCommand : NSScriptCommand
+- (id)createClassDescription;
+- (NSDictionary *)resolvedKeyDictionary;
+@end
+
 // NSScriptCommandDescription: suite
 // name, command name and suite
 // dictionary held as real values
