@@ -2823,7 +2823,37 @@ pub mod libsys_fn {
     pub const CFSETOSPEED: u32 = 1605;
     pub const CFSETSPEED: u32 = 1606;
     pub const CFMAKERAW: u32 = 1607;
-    pub const LAST: u32 = 1607;
+    // difftime/timegm/timelocal past cfmakeraw so
+    // no existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only), while gmtime/localtime/
+    // mktime are wired at 897-899 over the UTC
+    // guest zone (fill_tm, tzset a no-op).
+    // difftime is the exact signed difference of
+    // two time_t values as a double (computed in
+    // i128 so the full i64 span cannot wrap
+    // before the conversion). timegm reads the
+    // struct tm as UTC and timelocal as local
+    // time; the guest zone is UTC, so both agree
+    // with each other and with mktime on in-range
+    // fields. Unlike mktime they also normalize
+    // out-of-range fields (month 12 rolls the
+    // year, day 0 is the previous month's last
+    // day, hour 25 rolls the day) and write the
+    // normalized struct back, wday/yday/isdst
+    // recomputed, as the BSD originals do. A NULL
+    // or unreadable struct is -1/EFAULT and a
+    // result outside time_t (or a normalized
+    // tm_year outside i32) is -1/EOVERFLOW, the
+    // struct untouched in both cases. Limit:
+    // there is no DST or zone database, so
+    // timelocal never applies an offset mktime
+    // would not; that is the existing UTC model,
+    // not a new pretense.
+    pub const DIFFTIME: u32 = 1608;
+    pub const TIMEGM: u32 = 1609;
+    pub const TIMELOCAL: u32 = 1610;
+    pub const LAST: u32 = 1610;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3055,6 +3085,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_cfsetospeed" => f::CFSETOSPEED,
         "_cfsetspeed" => f::CFSETSPEED,
         "_cfmakeraw" => f::CFMAKERAW,
+        "_difftime" => f::DIFFTIME,
+        "_timegm" => f::TIMEGM,
+        "_timelocal" => f::TIMELOCAL,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -20973,6 +21006,23 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::DIFFTIME => {
+            // See the DIFFTIME index comment.
+            let diff = x[0] as i64 as i128 - x[1] as i64 as i128;
+            ret_f64(gate, diff as f64);
+        }
+        f::TIMEGM | f::TIMELOCAL => {
+            // See the DIFFTIME index comment: UTC
+            // guest zone, so both share one path.
+            match timegm_guest(core, x[0]) {
+                Ok(epoch) => ret_i64(gate, epoch),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, -1);
+                }
+            }
+        }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
             let mut state = cell.borrow_mut();
@@ -26587,6 +26637,41 @@ fn tm_fields_from_epoch(epoch: i64) -> [i32; 9] {
         yday as i32,
         0,
     ]
+}
+
+/// timegm/timelocal over the caller's struct tm;
+/// see the DIFFTIME index comment. Returns the
+/// epoch second with the normalized struct
+/// written back, or a Darwin errno with the
+/// struct untouched.
+fn timegm_guest(core: &mut BridgeCore, addr: u64) -> Result<i64, i32> {
+    if addr == 0 || guest_bytes(core, addr, 36).len() < 36 {
+        return Err(EFAULT);
+    }
+    let tm = read_tm(core, addr);
+    let months = tm[4] as i128;
+    let year = 1900i128 + tm[5] as i128 + months.div_euclid(12);
+    let month = (months.rem_euclid(12) + 1) as u32;
+    // days_from_civil takes i64; a year outside it
+    // cannot land inside time_t either.
+    let year_i64 = i64::try_from(year).map_err(|_| EOVERFLOW)?;
+    let days = days_from_civil(year_i64, month, 1) as i128
+        + (tm[3] as i128 - 1);
+    let epoch = days * 86400
+        + tm[2] as i128 * 3600
+        + tm[1] as i128 * 60
+        + tm[0] as i128;
+    let epoch = i64::try_from(epoch).map_err(|_| EOVERFLOW)?;
+    // The normalized tm_year must still fit the
+    // struct the caller handed us; fill_tm casts
+    // it to i32, so reject years it cannot name.
+    let (norm_year, _, _) =
+        civil_from_days(epoch.div_euclid(86400));
+    if i32::try_from(norm_year - 1900).is_err() {
+        return Err(EOVERFLOW);
+    }
+    fill_tm(core, addr, epoch);
+    Ok(epoch)
 }
 
 /// asctime text for read_tm fields, or None for
@@ -40086,7 +40171,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40274,7 +40359,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40378,7 +40463,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40567,7 +40652,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40706,7 +40791,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41012,7 +41097,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41224,7 +41309,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41339,7 +41424,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41448,7 +41533,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41605,7 +41690,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41692,7 +41777,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41805,7 +41890,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41968,7 +42053,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42082,4 +42167,110 @@ mod tests {
         assert_eq!(errno(&mut core, &mut call), 25);
     }
 
+    #[test]
+    fn difftime_timegm_timelocal_guest_round_trip() {
+        for (name, index) in [
+            ("_difftime", libsys_fn::DIFFTIME),
+            ("_timegm", libsys_fn::TIMEGM),
+            ("_timelocal", libsys_fn::TIMELOCAL),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> DirectGate {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> DirectGate|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]).x[0];
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // difftime: signed double difference,
+        // including across the epoch and the full
+        // i64 span without wrapping.
+        for (a, b, want) in [
+            (1_700_000_000i64, 1_600_000_000i64, 100_000_000.0f64),
+            (0, 1, -1.0),
+            (-1, 1, -2.0),
+            (i64::MAX, i64::MIN, 1.8446744073709552e19),
+        ] {
+            let gate = call(&mut core, libsys_fn::DIFFTIME,
+                            [a as u64, b as u64, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(f64::from_bits(gate.v[0] as u64), want, "{a} {b}");
+        }
+        let tm = core.data_alloc(56, 8);
+        let write_tm = |core: &mut BridgeCore, fields: [i32; 9]| {
+            for (i, value) in fields.iter().enumerate() {
+                put_bytes(core, tm + (i * 4) as u64, &value.to_le_bytes());
+            }
+        };
+        // Round trip: gmtime_r fills a struct tm
+        // that timegm and timelocal both invert
+        // (UTC guest zone), agreeing with mktime.
+        let epoch_addr = core.data_alloc(8, 8);
+        put_bytes(&mut core, epoch_addr, &1_700_000_000i64.to_le_bytes());
+        assert_eq!(
+            call(&mut core, libsys_fn::GMTIME,
+                 [epoch_addr, tm, 0, 0, 0, 0, 0, 0, 0]).x[0],
+            tm
+        );
+        for index in [libsys_fn::TIMEGM, libsys_fn::TIMELOCAL,
+                      libsys_fn::MKTIME] {
+            assert_eq!(
+                call(&mut core, index, [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0],
+                1_700_000_000
+            );
+        }
+        // Normalization writes the struct back:
+        // 2023-13-32 25:61:61 rolls to
+        // 2024-02-02 02:02:01, wday/yday recomputed.
+        write_tm(&mut core, [61, 61, 25, 32, 12, 123, 0, 0, 1]);
+        let rolled = call(&mut core, libsys_fn::TIMEGM,
+                          [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0] as i64;
+        assert_eq!(read_tm(&core, tm), [1, 2, 2, 2, 1, 124, 5, 32, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::TIMEGM,
+                 [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0] as i64,
+            rolled
+        );
+        // Day 0 is the previous month's last day;
+        // negative months roll the year back.
+        write_tm(&mut core, [0, 0, 0, 0, 0, 70, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::TIMELOCAL,
+                 [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0] as i64,
+            -86400
+        );
+        assert_eq!(read_tm(&core, tm), [0, 0, 0, 31, 11, 69, 3, 364, 0]);
+        write_tm(&mut core, [0, 0, 0, 15, -1, 70, 0, 0, 0]);
+        call(&mut core, libsys_fn::TIMEGM, [tm, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_tm(&core, tm)[3..6], [15, 11, 69]);
+        // NULL is -1/EFAULT; an unrepresentable
+        // year is -1/EOVERFLOW, struct untouched.
+        for index in [libsys_fn::TIMEGM, libsys_fn::TIMELOCAL] {
+            assert_eq!(call(&mut core, index, [0; 9]).x[0], u64::MAX);
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        write_tm(&mut core, [0, 0, 0, 1, 0, i32::MAX, 0, 0, 0]);
+        let before = core.read_bytes(tm, 36).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::TIMEGM,
+                 [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0],
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 75);
+        assert_eq!(core.read_bytes(tm, 36).unwrap(), before);
+    }
 }
