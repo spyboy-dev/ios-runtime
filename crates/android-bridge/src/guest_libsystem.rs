@@ -23124,8 +23124,24 @@ fn read_file_bytes(
     file: u64,
     out: &mut [u8],
 ) -> i64 {
+    match read_file_bytes_errno(state, file, out) {
+        Ok(n) => n as i64,
+        Err(_) => -1,
+    }
+}
+
+/// read_file_bytes keeping the errno, so line
+/// readers can tell EOF (Ok(0)) from a real
+/// error. Pushback bytes already delivered
+/// win over an error behind them; the next
+/// call surfaces it.
+fn read_file_bytes_errno(
+    state: &mut HleState,
+    file: u64,
+    out: &mut [u8],
+) -> Result<usize, i32> {
     let Some(fd) = file_fd(state, file) else {
-        return -1;
+        return Err(EBADF);
     };
     let mut filled = 0usize;
     if let Some(pushback) = state.libsys.file_pushback.get_mut(&file) {
@@ -23135,16 +23151,45 @@ fn read_file_bytes(
         }
     }
     if filled < out.len() {
-        let n = state.libsys.fd_read(fd, &mut out[filled..]);
-        if n < 0 {
-            return if filled > 0 { filled as i64 } else { -1 };
-        }
-        filled += n as usize;
-        if n == 0 {
-            state.libsys.file_eof.insert(file);
+        match state.libsys.fd_read_errno(fd, &mut out[filled..]) {
+            Ok(n) => {
+                filled += n;
+                if n == 0 {
+                    state.libsys.file_eof.insert(file);
+                }
+            }
+            Err(e) => {
+                if filled == 0 {
+                    return Err(e);
+                }
+            }
         }
     }
-    filled as i64
+    Ok(filled)
+}
+
+/// Read through `delim` inclusive, or to EOF.
+/// Returns the bytes and the read error if one
+/// stopped the line (bytes may be partial).
+fn read_delim_bytes(
+    state: &mut HleState,
+    file: u64,
+    delim: u8,
+) -> (Vec<u8>, Option<i32>) {
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let mut one = [0u8; 1];
+        match read_file_bytes_errno(state, file, &mut one) {
+            Ok(0) => return (line, None),
+            Ok(_) => {
+                line.push(one[0]);
+                if one[0] == delim {
+                    return (line, None);
+                }
+            }
+            Err(e) => return (line, Some(e)),
+        }
+    }
 }
 
 fn write_file_bytes(state: &mut HleState, file: u64, bytes: &[u8]) -> i64 {
@@ -23790,6 +23835,11 @@ fn call_libsys_fn_rest(
             match state.libsys.files.remove(&x[0]) {
                 Some(fd) => {
                     state.libsys.file_lock_counts.remove(&x[0]);
+                    if let Some((buf, _)) =
+                        state.libsys.fgetln_buffers.remove(&x[0])
+                    {
+                        state.libsys.heap_free_block(buf);
+                    }
                     state.libsys.fds.remove(&fd);
                     ret(gate, 0);
                 }
@@ -33536,6 +33586,161 @@ fn call_libsys_fn_census(
                 gate,
                 if n < 0 { -1 } else { x[0] as i64 & 0xff },
             );
+        }
+        f::GETCHAR_UNLOCKED => {
+            let mut one = [0u8; 1];
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stdin = state.libsys.stdin_file;
+            let n = read_file_bytes(&mut state, stdin, &mut one);
+            ret_i64(gate, if n <= 0 { -1 } else { one[0] as i64 });
+        }
+        f::PUTCHAR_UNLOCKED => {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stdout = state.libsys.stdout_file;
+            let n = write_file_bytes(&mut state, stdout, &[x[0] as u8]);
+            ret_i64(
+                gate,
+                if n < 0 { -1 } else { x[0] as i64 & 0xff },
+            );
+        }
+        f::GETDELIM => {
+            // getdelim(char **, size_t *, int, FILE *)
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            if !state.libsys.files.contains_key(&x[3]) {
+                state.libsys.set_errno(core, EBADF);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let mut buffer = core.read_u64(x[0]).unwrap_or(0);
+            // *n is ignored when *lineptr is NULL.
+            let mut capacity = if buffer == 0 {
+                0
+            } else {
+                core.read_u64(x[1]).unwrap_or(0)
+            };
+            if buffer != 0 && capacity == 0 {
+                // Buffer claimed with no size: EINVAL
+                // before consuming anything.
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let (mut line, read_err) =
+                read_delim_bytes(&mut state, x[3], x[2] as u8);
+            if line.is_empty() {
+                // EOF with no bytes leaves *lineptr
+                // and *n untouched; an error sets
+                // errno. Both answer -1.
+                if let Some(e) = read_err {
+                    state.libsys.set_errno(core, e);
+                }
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let need = line.len() as u64 + 1;
+            if buffer == 0 || capacity < need {
+                let grown = need
+                    .max(capacity.saturating_mul(2))
+                    .max(128)
+                    .next_power_of_two();
+                let fresh = state.libsys.heap_alloc(core, grown, 16);
+                if fresh == 0 {
+                    state.libsys.set_errno(core, ENOMEM);
+                    ret_i64(gate, -1);
+                    return Ok(());
+                }
+                if buffer != 0 {
+                    // realloc semantics for a heap
+                    // block; a non-heap caller buffer
+                    // is simply left behind.
+                    state.libsys.heap_free_block(buffer);
+                }
+                buffer = fresh;
+                capacity = grown;
+                core.write_u64(x[0], buffer);
+                core.write_u64(x[1], capacity);
+            }
+            let count = line.len() as i64;
+            line.push(0);
+            put_bytes(core, buffer, &line);
+            if let Some(e) = read_err {
+                // Partial line stored and
+                // NUL-terminated, call still
+                // reports the error.
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, -1);
+            } else {
+                ret_i64(gate, count);
+            }
+        }
+        f::FGETLN => {
+            // fgetln(FILE *, size_t *): internal
+            // per-FILE buffer, length includes the
+            // newline when present. NULL lenp is
+            // EINVAL here instead of a crash.
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            if !state.libsys.files.contains_key(&x[0]) {
+                core.write_u64(x[1], 0);
+                state.libsys.set_errno(core, EBADF);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let (mut line, read_err) =
+                read_delim_bytes(&mut state, x[0], b'\n');
+            if line.is_empty() || read_err.is_some() {
+                core.write_u64(x[1], 0);
+                if let Some(e) = read_err {
+                    state.libsys.set_errno(core, e);
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
+            let need = line.len() as u64 + 1;
+            let (mut buffer, mut capacity) = state
+                .libsys
+                .fgetln_buffers
+                .get(&x[0])
+                .copied()
+                .unwrap_or((0, 0));
+            if buffer == 0 || capacity < need {
+                let grown = need
+                    .max(capacity.saturating_mul(2))
+                    .max(128)
+                    .next_power_of_two();
+                let fresh = state.libsys.heap_alloc(core, grown, 16);
+                if fresh == 0 {
+                    core.write_u64(x[1], 0);
+                    state.libsys.set_errno(core, ENOMEM);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                if buffer != 0 {
+                    state.libsys.heap_free_block(buffer);
+                }
+                buffer = fresh;
+                capacity = grown;
+                state
+                    .libsys
+                    .fgetln_buffers
+                    .insert(x[0], (buffer, capacity));
+            }
+            let count = line.len() as u64;
+            line.push(0);
+            put_bytes(core, buffer, &line);
+            core.write_u64(x[1], count);
+            ret(gate, buffer);
         }
         f::HCREATE => {
             let mut state = cell.borrow_mut();
@@ -53443,7 +53648,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::PUTC_UNLOCKED);
+        assert!(libsys_fn::PUTC_UNLOCKED <= libsys_fn::LAST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -53567,4 +53772,245 @@ mod tests {
         );
         let _ = std::fs::remove_file(&path);
     }
+    #[test]
+    fn stdio_line_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_getchar_unlocked", libsys_fn::GETCHAR_UNLOCKED),
+            ("_putchar_unlocked", libsys_fn::PUTCHAR_UNLOCKED),
+            ("_getdelim", libsys_fn::GETDELIM),
+            ("_fgetln", libsys_fn::FGETLN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FGETLN);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let make_file = |core: &mut BridgeCore,
+                         tag: &str,
+                         fd: i32,
+                         content: &[u8]|
+         -> (std::path::PathBuf, u64) {
+            let path = std::env::temp_dir().join(format!(
+                "ios-runtime-stdio-line-{tag}-{}",
+                std::process::id()
+            ));
+            let mut host = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            host.write_all(content).unwrap();
+            host.seek(SeekFrom::Start(0)).unwrap();
+            cell.borrow_mut().libsys.fds.insert(fd, Fd::File(host));
+            let file = cell.borrow_mut().libsys.file_for_fd(core, fd);
+            (path, file)
+        };
+
+        // putchar_unlocked: real stdout byte IO.
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTCHAR_UNLOCKED, [b'Q' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'Q' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTCHAR_UNLOCKED, [b'\n' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'\n' as i64
+        );
+        assert!(cell.borrow().log_lines.iter().any(|l| l == "Q"));
+
+        // getchar_unlocked: real stdin byte IO,
+        // lock count untouched, EOF at end.
+        let (stdin_path, stdin_file) =
+            make_file(&mut core, "stdin", 0, b"Hi");
+        assert_eq!(stdin_file, cell.borrow().libsys.stdin_file);
+        call(&mut core, libsys_fn::FLOCKFILE, [stdin_file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]),
+            b'H' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]),
+            b'i' as i64
+        );
+        assert_eq!(call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]), -1);
+        assert_eq!(
+            cell.borrow()
+                .libsys
+                .file_lock_counts
+                .get(&stdin_file)
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+        call(&mut core, libsys_fn::FUNLOCKFILE, [stdin_file, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // getdelim errors consume nothing.
+        let mut content = b"ab:cd\n".to_vec();
+        content.extend(std::iter::repeat(b'x').take(200));
+        content.extend(b":tail-no-newline");
+        let (path, file) = make_file(&mut core, "delim", 42, &content);
+        let lineptr = core.data_alloc(8, 8);
+        let n_slot = core.data_alloc(8, 8);
+        core.write_u64(lineptr, 0);
+        core.write_u64(n_slot, 999);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [0, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, 0, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, 0xdead, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EBADF);
+        core.write_u64(lineptr, 0x1234);
+        core.write_u64(n_slot, 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+
+        // NULL buffer allocates (*n ignored),
+        // delimiter included, NUL terminated.
+        core.write_u64(lineptr, 0);
+        core.write_u64(n_slot, 999);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            3
+        );
+        let buf1 = core.read_u64(lineptr).unwrap();
+        let cap1 = core.read_u64(n_slot).unwrap();
+        assert_ne!(buf1, 0);
+        assert_eq!(cap1, 128);
+        assert_eq!(core.read_bytes(buf1, 4).unwrap(), b"ab:\0");
+        // Fitting line reuses buffer and capacity.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            3
+        );
+        assert_eq!(core.read_u64(lineptr).unwrap(), buf1);
+        assert_eq!(core.read_u64(n_slot).unwrap(), cap1);
+        assert_eq!(core.read_bytes(buf1, 4).unwrap(), b"cd\n\0");
+        // Long line grows the guest buffer.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            201
+        );
+        let buf2 = core.read_u64(lineptr).unwrap();
+        assert_ne!(buf2, buf1);
+        assert!(core.read_u64(n_slot).unwrap() >= 202);
+        let bytes = core.read_bytes(buf2, 202).unwrap();
+        assert!(bytes[..200].iter().all(|&b| b == b'x'));
+        assert_eq!(&bytes[200..], b":\0");
+        // Partial final line at EOF, then EOF -1
+        // with buffer/capacity untouched.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            15
+        );
+        assert_eq!(
+            core.read_bytes(buf2, 16).unwrap(),
+            b"tail-no-newline\0"
+        );
+        let cap2 = core.read_u64(n_slot).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(core.read_u64(lineptr).unwrap(), buf2);
+        assert_eq!(core.read_u64(n_slot).unwrap(), cap2);
+
+        // fgetln: pointer+length, newline counted,
+        // internal buffer reused/grown, partial
+        // last line, EOF NULL/len 0.
+        let mut content2 = b"one\n".to_vec();
+        content2.extend(std::iter::repeat(b'y').take(200));
+        content2.extend(b"\nlast");
+        let (path2, file2) = make_file(&mut core, "fgetln", 43, &content2);
+        let len_slot = core.data_alloc(8, 8);
+        core.write_u64(len_slot, 777);
+        let ptr1 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(ptr1, 0);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 4);
+        assert_eq!(core.read_bytes(ptr1, 4).unwrap(), b"one\n");
+        let ptr2 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(ptr2, 0);
+        assert_ne!(ptr2, ptr1);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 201);
+        let bytes = core.read_bytes(ptr2, 201).unwrap();
+        assert!(bytes[..200].iter().all(|&b| b == b'y'));
+        assert_eq!(bytes[200], b'\n');
+        let ptr3 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(ptr3, ptr2);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 4);
+        assert_eq!(core.read_bytes(ptr3, 4).unwrap(), b"last");
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [file2, len_slot, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(len_slot).unwrap(), 0);
+        // Errors: unknown FILE EBADF/len 0,
+        // NULL lenp EINVAL.
+        core.write_u64(len_slot, 777);
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [0xdead, len_slot, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(len_slot).unwrap(), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [file2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        // fclose frees/clears the internal buffer.
+        assert!(cell.borrow().libsys.fgetln_buffers.contains_key(&file2));
+        assert_eq!(
+            call(&mut core, libsys_fn::FCLOSE, [file2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(!cell.borrow().libsys.fgetln_buffers.contains_key(&file2));
+        let _ = std::fs::remove_file(&stdin_path);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&path2);
+    }
+
 }
