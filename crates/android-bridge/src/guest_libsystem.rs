@@ -41955,4 +41955,131 @@ mod tests {
         assert_eq!(cstr_at(&core, wide), "Sat Jan  1 00:00:00 10000\n");
     }
 
+    #[test]
+    fn cf_termios_guest_round_trip() {
+        for (name, index) in [
+            ("_cfgetispeed", libsys_fn::CFGETISPEED),
+            ("_cfgetospeed", libsys_fn::CFGETOSPEED),
+            ("_cfsetispeed", libsys_fn::CFSETISPEED),
+            ("_cfsetospeed", libsys_fn::CFSETOSPEED),
+            ("_cfsetspeed", libsys_fn::CFSETSPEED),
+            ("_cfmakeraw", libsys_fn::CFMAKERAW),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        // A zeroed 72-byte Darwin termios: speeds
+        // round-trip through the struct alone.
+        let tio = core.data_alloc(72, 8);
+        put_bytes(&mut core, tio, &[0; 72]);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 9600, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 9600);
+        assert_eq!(call(&mut core, libsys_fn::CFGETOSPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 9600);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 9600);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 9600);
+        // Independent setters, then input speed 0
+        // copies the output speed.
+        assert_eq!(call(&mut core, libsys_fn::CFSETOSPEED,
+                        [tio, 115200, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFSETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFGETISPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 115200);
+        // cfsetspeed 0 stores B0 in both.
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 0);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 0);
+        // A non-Darwin speed is EINVAL, untouched.
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 12345, 0, 0, 0, 0, 0, 0, 0]),
+                   u64::MAX);
+        assert_eq!(errno(&mut core, &mut call), 22);
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 0);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 0);
+        // cfmakeraw clears exactly the raw-mode
+        // bits, sets CS8 and VMIN/VTIME, and
+        // leaves other flags, c_cc and speeds.
+        let word = |core: &mut BridgeCore, off: u64, value: u64| {
+            put_bytes(core, tio + off, &value.to_le_bytes());
+        };
+        word(&mut core, 0, 0xffff_ffff);
+        word(&mut core, 8, 0xffff_ffff);
+        word(&mut core, 16, 0xffff_ffff);
+        word(&mut core, 24, 0xffff_ffff);
+        put_bytes(&mut core, tio + 32, &[0x5a; 20]);
+        assert_eq!(call(&mut core, libsys_fn::CFSETSPEED,
+                        [tio, 38400, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::CFMAKERAW,
+                        [tio, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(tio).unwrap(),
+                   0xffff_ffff & !(0x0001 | 0x0002 | 0x0008 | 0x0020
+                       | 0x0040 | 0x0080 | 0x0100 | 0x0200 | 0x2000));
+        assert_eq!(core.read_u64(tio + 8).unwrap(), 0xffff_fffe);
+        assert_eq!(core.read_u64(tio + 16).unwrap(),
+                   (0xffff_ffff & !(0x0300 | 0x1000)) | 0x0300);
+        assert_eq!(core.read_u64(tio + 24).unwrap(),
+                   0xffff_ffff & !(0x0008 | 0x0010 | 0x0100
+                       | 0x0080 | 0x0400));
+        let cc = core.read_bytes(tio + 32, 20).unwrap();
+        assert_eq!(cc[16], 1);
+        assert_eq!(cc[17], 0);
+        assert!(cc.iter().enumerate()
+            .all(|(i, b)| i == 16 || i == 17 || *b == 0x5a));
+        assert_eq!(core.read_u64(tio + 56).unwrap(), 38400);
+        assert_eq!(core.read_u64(tio + 64).unwrap(), 38400);
+        // NULL struct is EFAULT for every form.
+        for index in [
+            libsys_fn::CFGETISPEED, libsys_fn::CFGETOSPEED,
+            libsys_fn::CFMAKERAW,
+        ] {
+            assert_eq!(call(&mut core, index, [0; 9]), 0);
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        for index in [
+            libsys_fn::CFSETISPEED, libsys_fn::CFSETOSPEED,
+            libsys_fn::CFSETSPEED,
+        ] {
+            assert_eq!(
+                call(&mut core, index,
+                     [0, 9600, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 14);
+        }
+        // The struct model invents no terminal:
+        // tcsetattr on stdout still answers ENOTTY.
+        assert_eq!(
+            call(&mut core, libsys_fn::TCSETATTR,
+                 [1, 0, tio, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 25);
+    }
+
 }
