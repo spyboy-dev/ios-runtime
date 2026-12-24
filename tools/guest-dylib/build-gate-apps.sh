@@ -217,6 +217,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSMiddleSpecifier, _OBJC_METACLASS_$_NSMiddleSpecifier, "
          "_OBJC_CLASS_$_NSPositionalSpecifier, _OBJC_METACLASS_$_NSPositionalSpecifier, "
          "_OBJC_CLASS_$_NSCountCommand, _OBJC_METACLASS_$_NSCountCommand, "
+         "_OBJC_CLASS_$_NSExistsCommand, _OBJC_METACLASS_$_NSExistsCommand, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -447,3 +448,4 @@ build_one whosespecifier GateWhoseSpecifierApp com.example.gate.whosespecifier
 build_one middlespecifier GateMiddleSpecifierApp com.example.gate.middlespecifier
 build_one positionalspecifier GatePositionalSpecifierApp com.example.gate.positionalspecifier
 build_one countcommand GateCountCommandApp com.example.gate.countcommand
+build_one existscommand GateExistsCommandApp com.example.gate.existscommand
