@@ -11716,6 +11716,231 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn data_asset_and_menu_item_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain asset: empty name, no
+        // data, no type identifier,
+        // nothing invented.
+        let empty = alloc(&mut rt, "NSDataAsset");
+        send(&mut rt, "NSDataAsset", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", empty, &[]),
+            DispatchValue::Data(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "typeIdentifier", empty, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name-only init holds the
+        // name; no catalog is loaded,
+        // so data stays empty.
+        let asset = alloc(&mut rt, "NSDataAsset");
+        send(
+            &mut rt,
+            "NSDataAsset",
+            "initWithName:",
+            asset,
+            &[DispatchArg::Text("Payload".to_string())],
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", asset, &[]),
+            DispatchValue::Text("Payload".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(Vec::new())
+        );
+
+        // Supplied data and type
+        // identifier held exactly.
+        send(
+            &mut rt,
+            "NSDataAsset",
+            "initWithName:data:typeIdentifier:",
+            asset,
+            &[
+                DispatchArg::Text("Payload".to_string()),
+                DispatchArg::Data(vec![1, 2, 3, 4]),
+                DispatchArg::Text("public.data".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(vec![1, 2, 3, 4])
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "typeIdentifier", asset, &[]),
+            DispatchValue::Text("public.data".to_string())
+        );
+        // Read-only, identity, no copy.
+        assert!(rt
+            .dispatch_value(
+                "NSDataAsset",
+                "setName:",
+                asset,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("NSDataAsset", "copyWithZone:", asset, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataAsset",
+                "isEqual:",
+                asset,
+                &[DispatchArg::Object(asset)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "hash", asset, &[]),
+            DispatchValue::Int(asset)
+        );
+
+        // Nil name raises and the old
+        // values stay.
+        let err = rt
+            .dispatch_value(
+                "NSDataAsset",
+                "initWithName:",
+                asset,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", asset, &[]),
+            DispatchValue::Text("Payload".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(vec![1, 2, 3, 4])
+        );
+
+        // Plain menu item: empty
+        // title, no action.
+        let item = alloc(&mut rt, "UIMenuItem");
+        send(&mut rt, "UIMenuItem", "init", item, &[]);
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Title and action held as
+        // given; setters move them.
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "initWithTitle:action:",
+            item,
+            &[
+                DispatchArg::Text("Copy Link".to_string()),
+                DispatchArg::Text("copyLink:".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Copy Link".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Text("copyLink:".to_string())
+        );
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "setTitle:",
+            item,
+            &[DispatchArg::Text("Share".to_string())],
+        );
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "setAction:",
+            item,
+            &[DispatchArg::Text("share:".to_string())],
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Share".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Text("share:".to_string())
+        );
+
+        // Nil title raises and the old
+        // title stays; asset selectors
+        // do not leak onto a menu item.
+        let err = rt
+            .dispatch_value(
+                "UIMenuItem",
+                "setTitle:",
+                item,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Share".to_string())
+        );
+        assert!(rt
+            .dispatch_value("UIMenuItem", "name", item, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIMenuItem", "copyWithZone:", item, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIMenuItem",
+                "isEqual:",
+                item,
+                &[DispatchArg::Object(item)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "hash", item, &[]),
+            DispatchValue::Int(item)
+        );
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
