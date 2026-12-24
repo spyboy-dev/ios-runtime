@@ -45197,6 +45197,13 @@ mod tests {
                 text.len() as i64
             );
             call(core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            // open ignores its mode argument (no
+            // umask model there), so stamp the
+            // requested mode explicitly.
+            assert_eq!(
+                call(core, libsys_fn::CHMOD, [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
         };
         // (mode bits, inode, atime, mtime) from a
         // stat/lstat buffer (fill_stat offsets).
