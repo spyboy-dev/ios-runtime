@@ -990,8 +990,9 @@ pub mod libsys_fn {
     // arc4random, creation is exclusive (0600 file,
     // 0700 directory), and mktemp only checks the
     // generated name is unused, creating nothing,
-    // exactly its documented race. mkostemp and the
-    // _np at-variants stay unmapped.
+    // exactly its documented race. The _np
+    // at-variants stay unmapped here; mkostemp
+    // landed later at 1611-1613.
     pub const MKSTEMP: u32 = 1309;
     pub const MKDTEMP: u32 = 1310;
     pub const MKSTEMPS: u32 = 1311;
@@ -2854,7 +2855,31 @@ pub mod libsys_fn {
     pub const DIFFTIME: u32 = 1608;
     pub const TIMEGM: u32 = 1609;
     pub const TIMELOCAL: u32 = 1610;
-    pub const LAST: u32 = 1610;
+    // mkostemp family past timelocal so no existing
+    // index moves: mkostemp/mkostemps/
+    // mkostempsat_np had no symbol alias and
+    // answered ENOSYS (registry symbols only),
+    // while mkstemp/mkstemps are wired at
+    // 1309/1311 over the guest sandbox. All three
+    // ride that same exclusive-create model
+    // (0600, O_RDWR, template rewritten in place,
+    // suffix kept); mkostempsat_np resolves a
+    // relative template against its dirfd through
+    // the *at join and writes back only the
+    // relative name. oflags honoured: O_APPEND
+    // (host append mode), O_NONBLOCK/O_CLOEXEC/
+    // O_CLOFORK (the fd_flags table fcntl reads),
+    // O_SYNC/O_DSYNC (host sync flags). Any other
+    // bit, including access mode, O_CREAT, and the
+    // O_SHLOCK/O_EXLOCK lock flags this bridge has
+    // no flock model for, is EINVAL with the
+    // template unchanged rather than silently
+    // dropped. mkdtempat_np/mkstempsat_np/
+    // mkstemp_dprotected_np stay unmapped.
+    pub const MKOSTEMP: u32 = 1611;
+    pub const MKOSTEMPS: u32 = 1612;
+    pub const MKOSTEMPSAT_NP: u32 = 1613;
+    pub const LAST: u32 = 1613;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3488,6 +3513,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mkdtemp" => f::MKDTEMP,
         "_mkstemps" => f::MKSTEMPS,
         "_mktemp" => f::MKTEMP,
+        "_mkostemp" => f::MKOSTEMP,
+        "_mkostemps" => f::MKOSTEMPS,
+        "_mkostempsat_np" => f::MKOSTEMPSAT_NP,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -11609,6 +11637,13 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
 /// namei walk open uses. NULL or unreadable template
 /// is EFAULT, a bad X run or suffix length EINVAL,
 /// and the template is left unchanged on failure.
+/// mkostemp/mkostemps add oflags (honoured bits and
+/// the EINVAL rule are listed at 1611-1613);
+/// mkostempsat_np takes a leading dirfd, resolves a
+/// relative template against it through the *at
+/// join (EBADF unknown, ENOTDIR not a directory,
+/// absolute template ignores the dirfd), and writes
+/// back only the relative generated name.
 fn mktemp_guest(
     state: &mut HleState,
     core: &mut BridgeCore,
@@ -11617,16 +11652,38 @@ fn mktemp_guest(
 ) -> Result<i64, i32> {
     use libsys_fn as f;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let addr = x[0];
+    // Argument shapes: mkstemp/mkdtemp/mktemp
+    // (template), mkstemps (template, suffixlen),
+    // mkostemp (template, oflags), mkostemps
+    // (template, suffixlen, oflags),
+    // mkostempsat_np (dirfd, template, suffixlen,
+    // oflags).
+    let (dirfd, addr, suffixlen, oflags) = match index {
+        f::MKSTEMPS => (None, x[0], x[1] as i32, 0),
+        f::MKOSTEMP => (None, x[0], 0, x[1] as i32),
+        f::MKOSTEMPS => (None, x[0], x[1] as i32, x[2] as i32),
+        f::MKOSTEMPSAT_NP => {
+            (Some(x[0] as i32), x[1], x[2] as i32, x[3] as i32)
+        }
+        _ => (None, x[0], 0, 0),
+    };
+    // Darwin oflags this bridge can honour exactly:
+    // O_APPEND, O_NONBLOCK, O_SYNC, O_DSYNC,
+    // O_CLOEXEC, O_CLOFORK. Anything else is EINVAL
+    // before the template is touched.
+    const O_APPEND: i32 = 0x0008;
+    const O_SYNC: i32 = 0x0080;
+    const O_DSYNC: i32 = 0x0040_0000;
+    if oflags
+        & !(O_APPEND | O_NONBLOCK | O_SYNC | O_DSYNC | O_CLOEXEC | O_CLOFORK)
+        != 0
+    {
+        return Err(EINVAL);
+    }
     if addr == 0 {
         return Err(EFAULT);
     }
     let template = core.read_cstr(addr).map_err(|_| EFAULT)?;
-    let suffixlen = if index == f::MKSTEMPS {
-        x[1] as i32
-    } else {
-        0
-    };
     if suffixlen < 0 || suffixlen as usize >= template.len() {
         return Err(EINVAL);
     }
@@ -11652,8 +11709,14 @@ fn mktemp_guest(
             }
         }
         let candidate = String::from_utf8(name).map_err(|_| EINVAL)?;
+        // The at form creates under its dirfd but the
+        // template only ever holds the relative name.
+        let guest = match dirfd {
+            Some(fd) => at_guest_path(state, fd, &candidate)?,
+            None => candidate.clone(),
+        };
         let (host, under_system) =
-            state.libsys.resolve_path_checked(&candidate, false)?;
+            state.libsys.resolve_path_checked(&guest, false)?;
         if index == f::MKTEMP {
             if std::fs::symlink_metadata(&host).is_err() {
                 core.write_bytes(addr, candidate.as_bytes())
@@ -11679,8 +11742,37 @@ fn mktemp_guest(
         } else {
             let mut opts = std::fs::OpenOptions::new();
             opts.read(true).write(true).create_new(true).mode(0o600);
+            if oflags & O_APPEND != 0 {
+                opts.append(true);
+            }
+            // Host (Linux/Android) O_SYNC/O_DSYNC for
+            // the Darwin bits; both are real host
+            // status flags, so writes sync as asked.
+            let mut host_flags = 0;
+            if oflags & O_SYNC != 0 {
+                host_flags |= 0x0010_1000;
+            }
+            if oflags & O_DSYNC != 0 {
+                host_flags |= 0x1000;
+            }
+            if host_flags != 0 {
+                opts.custom_flags(host_flags);
+            }
             match opts.open(&host) {
-                Ok(file) => Ok(state.libsys.alloc_fd(Fd::File(file)) as i64),
+                Ok(file) => {
+                    let fd = state.libsys.alloc_fd(Fd::File(file));
+                    if oflags & (O_NONBLOCK | O_CLOEXEC | O_CLOFORK) != 0 {
+                        state.libsys.fd_flags.insert(
+                            fd,
+                            FdFlags {
+                                cloexec: oflags & O_CLOEXEC != 0,
+                                clofork: oflags & O_CLOFORK != 0,
+                                nonblock: oflags & O_NONBLOCK != 0,
+                            },
+                        );
+                    }
+                    Ok(fd as i64)
+                }
                 Err(e) => Err(errno_of(&e)),
             }
         };
@@ -11694,6 +11786,7 @@ fn mktemp_guest(
                         let _ = std::fs::remove_dir(&host);
                     } else {
                         state.libsys.fds.remove(&(value as i32));
+                        state.libsys.fd_flags.remove(&(value as i32));
                         let _ = std::fs::remove_file(&host);
                     }
                     return Err(EFAULT);
@@ -21965,7 +22058,8 @@ fn call_libsys_fn_tail(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
-        f::MKSTEMP | f::MKSTEMPS => {
+        f::MKSTEMP | f::MKSTEMPS | f::MKOSTEMP
+        | f::MKOSTEMPS | f::MKOSTEMPSAT_NP => {
             let mut state = cell.borrow_mut();
             match mktemp_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
@@ -33505,8 +33599,9 @@ mod tests {
     fn mktemp_family_symbols_and_guest_round_trip() {
         // mkstemp/mkdtemp/mkstemps had no alias and
         // answered ENOSYS; mktemp was ENOSYS_FAIL.
-        // The _np at-variants and mkostemp stay
-        // ENOSYS, never guessed.
+        // The remaining _np at-variants stay
+        // ENOSYS, never guessed (mkostemp landed
+        // later at 1611-1613).
         for (symbol, index) in [
             ("_mkstemp", libsys_fn::MKSTEMP),
             ("_mkdtemp", libsys_fn::MKDTEMP),
@@ -33519,7 +33614,6 @@ mod tests {
             );
         }
         for name in [
-            "mkostemp",
             "mkdtempat_np",
             "mkstempsat_np",
             "mkstemp_dprotected_np",
@@ -40172,7 +40266,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40360,7 +40454,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40464,7 +40558,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40653,7 +40747,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40792,7 +40886,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41098,7 +41192,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41310,7 +41404,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41425,7 +41519,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41534,7 +41628,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41691,7 +41785,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41778,7 +41872,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41891,7 +41985,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42054,7 +42148,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42178,7 +42272,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TIMELOCAL);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42276,5 +42370,208 @@ mod tests {
                  [tm, 0, 0, 0, 0, 0, 0, 0, 0]).x[0],
             far
         );
+    }
+    #[test]
+    fn mkostemp_family_symbols_and_guest_round_trip() {
+        // mkostemp/mkostemps/mkostempsat_np had no
+        // alias and answered ENOSYS (registry only).
+        for (symbol, index) in [
+            ("_mkostemp", libsys_fn::MKOSTEMP),
+            ("_mkostemps", libsys_fn::MKOSTEMPS),
+            ("_mkostempsat_np", libsys_fn::MKOSTEMPSAT_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MKOSTEMPSAT_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        const O_APPEND: u64 = 0x8;
+        const O_CLOEXEC: u64 = 0x0100_0000;
+
+        // mkostemp O_APPEND|O_CLOEXEC: real file,
+        // append wins over lseek, F_GETFD shows
+        // FD_CLOEXEC.
+        let tmpl = put(&mut core, "/tmp/mkostemp-test-XXXXXX");
+        let fd = call(
+            &mut core,
+            libsys_fn::MKOSTEMP,
+            [tmpl, O_APPEND | O_CLOEXEC, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "mkostemp fd {fd}");
+        let name = read_cstr_lossy(&core, tmpl);
+        assert!(name.starts_with("/tmp/mkostemp-test-"), "{name}");
+        assert!(!name.ends_with("XXXXXX"), "{name}");
+        assert_eq!(
+            call(&mut core, libsys_fn::FCNTL, [fd as u64, 1, 0, 0, 0, 0, 0, 0, 0]),
+            1,
+            "FD_CLOEXEC"
+        );
+        let hello = put(&mut core, "hello");
+        assert_eq!(
+            call(&mut core, libsys_fn::WRITE, [fd as u64, hello, 5, 0, 0, 0, 0, 0, 0]),
+            5
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LSEEK, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let bang = put(&mut core, "!");
+        assert_eq!(
+            call(&mut core, libsys_fn::WRITE, [fd as u64, bang, 1, 0, 0, 0, 0, 0, 0]),
+            1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LSEEK, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let buf = core.data_alloc(16, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::READ, [fd as u64, buf, 16, 0, 0, 0, 0, 0, 0]),
+            6
+        );
+        assert_eq!(&core.read_bytes(buf, 6).unwrap(), b"hello!");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mkostemps keeps the suffix, O_SYNC accepted.
+        let tmpl = put(&mut core, "/tmp/mkostemps-test-XXXXXX.log");
+        let fd = call(
+            &mut core,
+            libsys_fn::MKOSTEMPS,
+            [tmpl, 4, 0x80, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "mkostemps fd {fd}");
+        let name = read_cstr_lossy(&core, tmpl);
+        assert!(name.ends_with(".log") && !name.contains("XXXXXX"), "{name}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // mkostempsat_np: relative template against a
+        // /tmp dirfd, only the relative name written
+        // back, file really under /tmp.
+        let dir_path = put(&mut core, "/tmp");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [dir_path, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 3, "dirfd {dirfd}");
+        let tmpl = put(&mut core, "mkosat-test-XXXXXX.log");
+        let fd = call(
+            &mut core,
+            libsys_fn::MKOSTEMPSAT_NP,
+            [dirfd as u64, tmpl, 4, O_CLOEXEC, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "mkostempsat_np fd {fd}");
+        let rel = read_cstr_lossy(&core, tmpl);
+        assert!(
+            rel.starts_with("mkosat-test-") && rel.ends_with(".log")
+                && !rel.contains("XXXXXX") && !rel.contains('/'),
+            "{rel}"
+        );
+        let full = put(&mut core, &format!("/tmp/{rel}"));
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Bad dirfd EBADF, file dirfd ENOTDIR,
+        // template unchanged both times.
+        let tmpl = put(&mut core, "mkosat-bad-XXXXXX");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKOSTEMPSAT_NP,
+                [9999, tmpl, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(read_cstr_lossy(&core, tmpl), "mkosat-bad-XXXXXX");
+        let file_tmpl = put(&mut core, "/tmp/mkosat-file-XXXXXX");
+        let file_fd = call(
+            &mut core,
+            libsys_fn::MKOSTEMP,
+            [file_tmpl, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(file_fd >= 3);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKOSTEMPSAT_NP,
+                [file_fd as u64, tmpl, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTDIR);
+        assert_eq!(read_cstr_lossy(&core, tmpl), "mkosat-bad-XXXXXX");
+        call(&mut core, libsys_fn::CLOSE, [file_fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [file_tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // Unhonourable oflags are EINVAL, template
+        // unchanged: O_CREAT, O_WRONLY, O_SHLOCK.
+        for oflags in [0x200u64, 0x1, 0x10] {
+            let tmpl = put(&mut core, "/tmp/mkostemp-bad-XXXXXX");
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::MKOSTEMP,
+                    [tmpl, oflags, 0, 0, 0, 0, 0, 0, 0]
+                ),
+                -1,
+                "oflags {oflags:#x}"
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+            assert_eq!(
+                read_cstr_lossy(&core, tmpl),
+                "/tmp/mkostemp-bad-XXXXXX"
+            );
+        }
+        // NULL template EFAULT.
+        assert_eq!(
+            call(&mut core, libsys_fn::MKOSTEMP, [0; 9]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
     }
 }
