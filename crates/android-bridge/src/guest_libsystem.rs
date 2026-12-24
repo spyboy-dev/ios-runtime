@@ -3104,9 +3104,8 @@ pub mod libsys_fn {
     // EINVAL, a descriptor with no host inode
     // EBADF, F_TEST on a lock held elsewhere
     // EACCES). NULL path EFAULT, empty ENOENT, a
-    // system-image path EROFS. copyfile stays
-    // ENOSYS: its state/flags/xattr machine does
-    // not fit safely in this batch; stat64,
+    // system-image path EROFS. copyfile was left
+    // for its own batch (1638-1648 below); stat64,
     // lstat64 and fstat64 alias the stat family
     // instead (identical struct on arm64).
     pub const REMOVE: u32 = 1633;
@@ -3114,7 +3113,47 @@ pub mod libsys_fn {
     pub const LCHOWN: u32 = 1635;
     pub const UTIME: u32 = 1636;
     pub const LOCKF: u32 = 1637;
-    pub const LAST: u32 = 1637;
+    // copyfile/removefile families past lockf so
+    // no existing index moves: copyfile,
+    // fcopyfile and removefile (plus the
+    // removefile_state_* quartet) were aliased to
+    // ENOSYS_FAIL and copyfile_state_* had no
+    // alias at all. Real semantics over the guest
+    // sandbox (see copyfile_guest/removefile_guest):
+    // DATA/STAT/XATTR copy for real (ACL copies
+    // the empty ACL, none exist in this model),
+    // RECURSIVE/EXCL/NOFOLLOW_SRC/NOFOLLOW_DST/
+    // MOVE/UNLINK honoured, CHECK reports the
+    // would-copy mask, CLONE falls back to a copy
+    // (was_cloned stays false). PACK/UNPACK,
+    // CLONE_FORCE, RUN_IN_PLACE,
+    // PRESERVE_DST_TRACKED, DATA_SPARSE, VERBOSE
+    // and a recursive status callback have no
+    // honest model and answer ENOTSUP, never
+    // ignored; any other flag bit is EINVAL.
+    // removefile honours RECURSIVE/KEEP_PARENT,
+    // the secure overwrite passes and
+    // CROSS_MOUNT (one sandbox mount); a set
+    // confirm/error/status callback is ENOTSUP,
+    // an unknown flag bit EINVAL. State objects
+    // are bridge-held behind a guest heap handle:
+    // fds start -2, filenames NULL, copied 0;
+    // an unknown or freed state is EINVAL, NULL
+    // state works with defaults. NULL path
+    // EFAULT, empty ENOENT, system-image
+    // destination EROFS.
+    pub const COPYFILE: u32 = 1638;
+    pub const FCOPYFILE: u32 = 1639;
+    pub const COPYFILE_STATE_ALLOC: u32 = 1640;
+    pub const COPYFILE_STATE_FREE: u32 = 1641;
+    pub const COPYFILE_STATE_GET: u32 = 1642;
+    pub const COPYFILE_STATE_SET: u32 = 1643;
+    pub const REMOVEFILE: u32 = 1644;
+    pub const REMOVEFILE_STATE_ALLOC: u32 = 1645;
+    pub const REMOVEFILE_STATE_FREE: u32 = 1646;
+    pub const REMOVEFILE_STATE_GET: u32 = 1647;
+    pub const REMOVEFILE_STATE_SET: u32 = 1648;
+    pub const LAST: u32 = 1648;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3176,6 +3215,17 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_lchown" => f::LCHOWN,
         "_utime" => f::UTIME,
         "_lockf" => f::LOCKF,
+        "_copyfile" => f::COPYFILE,
+        "_fcopyfile" => f::FCOPYFILE,
+        "_copyfile_state_alloc" => f::COPYFILE_STATE_ALLOC,
+        "_copyfile_state_free" => f::COPYFILE_STATE_FREE,
+        "_copyfile_state_get" => f::COPYFILE_STATE_GET,
+        "_copyfile_state_set" => f::COPYFILE_STATE_SET,
+        "_removefile" => f::REMOVEFILE,
+        "_removefile_state_alloc" => f::REMOVEFILE_STATE_ALLOC,
+        "_removefile_state_free" => f::REMOVEFILE_STATE_FREE,
+        "_removefile_state_get" => f::REMOVEFILE_STATE_GET,
+        "_removefile_state_set" => f::REMOVEFILE_STATE_SET,
         "_stat64" => f::STAT,
         "_lstat64" => f::LSTAT,
         "_fstat64" => f::FSTAT,
@@ -4194,10 +4244,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sysdir_start_search_path_enumeration" | "_sysdir_get_next_search_path_enumeration" => {
             f::SYSDIR_ENUM
         }
-        "_getattrlist" | "_copyfile" | "_fcopyfile" | "_removefile" | "_removefile_state_alloc"
-        | "_removefile_state_free" | "_removefile_state_get" | "_removefile_state_set" => {
-            f::ENOSYS_FAIL
-        }
+        "_getattrlist" => f::ENOSYS_FAIL,
         "_fts_open" => f::FTS_OPEN,
         "_fts_close" | "_fts_read" | "_fts_set" => f::NOOP_ZERO,
         "_chflags" | "_chown" | "_fchown" | "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
@@ -4497,6 +4544,60 @@ struct FdFlags {
     cloexec: bool,
     clofork: bool,
     nonblock: bool,
+}
+
+/// One copyfile_state_t: bridge-held behind the
+/// guest heap handle copyfile_state_alloc hands
+/// out. Filenames keep a guest heap copy so
+/// COPYFILE_STATE_*_FILENAME get returns a stable
+/// pointer (0 = NULL, never set).
+struct CopyfileState {
+    src_fd: i32,
+    dst_fd: i32,
+    src_name: u64,
+    dst_name: u64,
+    status_cb: u64,
+    status_ctx: u64,
+    quarantine: u64,
+    copied: i64,
+    was_cloned: bool,
+    src_bsize: u64,
+    dst_bsize: u64,
+    bsize: u64,
+}
+
+impl Default for CopyfileState {
+    fn default() -> Self {
+        Self {
+            src_fd: -2,
+            dst_fd: -2,
+            src_name: 0,
+            dst_name: 0,
+            status_cb: 0,
+            status_ctx: 0,
+            quarantine: 0,
+            copied: 0,
+            was_cloned: false,
+            src_bsize: 0,
+            dst_bsize: 0,
+            bsize: 0,
+        }
+    }
+}
+
+/// One removefile_state_t, same handle model.
+/// Callbacks are stored verbatim; removefile
+/// answers ENOTSUP while any is set (the bridge
+/// cannot call back into the guest mid-delete).
+#[derive(Default)]
+struct RemovefileState {
+    confirm_cb: u64,
+    confirm_ctx: u64,
+    error_cb: u64,
+    error_ctx: u64,
+    errno: i32,
+    status_cb: u64,
+    status_ctx: u64,
 }
 
 /// Darwin flag values for the pipe2/dup3/fcntl paths
@@ -5003,6 +5104,10 @@ pub struct LibSysState {
     /// (uid, gid, flags) by (device, inode). Mode and
     /// times live on the host file itself.
     attr_overrides: HashMap<(u64, u64), (u32, u32, u32)>,
+    /// Live copyfile_state_t / removefile_state_t
+    /// objects by guest heap handle.
+    copyfile_states: HashMap<u64, CopyfileState>,
+    removefile_states: HashMap<u64, RemovefileState>,
     cf_runloop_addr: u64,
     cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
     cf_runloop_blocks: Vec<u64>,
@@ -5314,6 +5419,8 @@ impl LibSysState {
             cxx_vmi_typeinfo_vtable: 0,
             cxx_length_error_vtable: 0,
             attr_overrides: HashMap::new(),
+            copyfile_states: HashMap::new(),
+            removefile_states: HashMap::new(),
             cf_runloop_addr: 0,
             cf_runloop_observers: Vec::new(),
             cf_runloop_blocks: Vec::new(),
@@ -12948,6 +13055,1267 @@ fn clonefile_guest(
     }
 }
 
+/// Darwin copyfile flags (`copyfile.h`).
+const CF_ACL: u32 = 1 << 0;
+const CF_STAT: u32 = 1 << 1;
+const CF_XATTR: u32 = 1 << 2;
+const CF_DATA: u32 = 1 << 3;
+const CF_RECURSIVE: u32 = 1 << 15;
+const CF_CHECK: u32 = 1 << 16;
+const CF_EXCL: u32 = 1 << 17;
+const CF_NOFOLLOW_SRC: u32 = 1 << 18;
+const CF_NOFOLLOW_DST: u32 = 1 << 19;
+const CF_MOVE: u32 = 1 << 20;
+const CF_UNLINK: u32 = 1 << 21;
+const CF_PACK: u32 = 1 << 22;
+const CF_UNPACK: u32 = 1 << 23;
+const CF_CLONE: u32 = 1 << 24;
+const CF_CLONE_FORCE: u32 = 1 << 25;
+const CF_RUN_IN_PLACE: u32 = 1 << 26;
+const CF_DATA_SPARSE: u32 = 1 << 27;
+const CF_PRESERVE_DST_TRACKED: u32 = 1 << 28;
+const CF_VERBOSE: u32 = 1 << 30;
+
+/// Validate/expand copyfile flags: unknown bits
+/// EINVAL; the bits with no honest model here
+/// ENOTSUP (never silently dropped); CLONE
+/// expands to its documented equivalent and
+/// falls back to a real copy.
+fn copyfile_flags(flags: u32) -> Result<u32, i32> {
+    let known = CF_ACL
+        | CF_STAT
+        | CF_XATTR
+        | CF_DATA
+        | CF_RECURSIVE
+        | CF_CHECK
+        | CF_EXCL
+        | CF_NOFOLLOW_SRC
+        | CF_NOFOLLOW_DST
+        | CF_MOVE
+        | CF_UNLINK
+        | CF_PACK
+        | CF_UNPACK
+        | CF_CLONE
+        | CF_CLONE_FORCE
+        | CF_RUN_IN_PLACE
+        | CF_DATA_SPARSE
+        | CF_PRESERVE_DST_TRACKED
+        | CF_VERBOSE;
+    if flags & !known != 0 {
+        return Err(EINVAL);
+    }
+    if flags
+        & (CF_PACK
+            | CF_UNPACK
+            | CF_CLONE_FORCE
+            | CF_RUN_IN_PLACE
+            | CF_DATA_SPARSE
+            | CF_PRESERVE_DST_TRACKED
+            | CF_VERBOSE)
+        != 0
+    {
+        return Err(ENOTSUP);
+    }
+    let mut flags = flags;
+    if flags & CF_CLONE != 0 {
+        flags = (flags & !CF_CLONE)
+            | CF_EXCL
+            | CF_ACL
+            | CF_STAT
+            | CF_XATTR
+            | CF_DATA
+            | CF_NOFOLLOW_SRC;
+    }
+    Ok(flags)
+}
+
+/// Host xattr target for a path copy side: the
+/// link itself when nofollow, else the target.
+fn copy_xattr_target(host: &PathBuf, follow: bool) -> Result<XattrTarget, i32> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(XattrTarget::Path(
+        std::ffi::CString::new(host.as_os_str().as_bytes())
+            .map_err(|_| EINVAL)?,
+        follow,
+    ))
+}
+
+/// Mirror the guest (`user.`) xattrs from src to
+/// dst: names only on dst are removed, every src
+/// value is set. Host errors propagate (a symlink
+/// destination answers the host EPERM, as the
+/// xattr family does).
+fn copy_xattrs(
+    src: &XattrTarget,
+    dst: &XattrTarget,
+) -> Result<(), i32> {
+    let src_names = src.list()?;
+    for name in dst.list()? {
+        if !src_names.contains(&name) {
+            let cname = std::ffi::CString::new(format!("user.{name}"))
+                .map_err(|_| EINVAL)?;
+            dst.remove(&cname)?;
+        }
+    }
+    for name in &src_names {
+        let cname = std::ffi::CString::new(format!("user.{name}"))
+            .map_err(|_| EINVAL)?;
+        let value = src.get(&cname)?;
+        dst.set(&cname, &value, 0)?;
+    }
+    Ok(())
+}
+
+/// Apply COPYFILE_STAT to a host path: exact mode
+/// minus setuid/setgid (never preserved without a
+/// preserve request this bridge does not model),
+/// then atime/mtime.
+fn copy_stat_path(
+    host: &PathBuf,
+    meta: &std::fs::Metadata,
+    nofollow: bool,
+) -> Result<(), i32> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !meta.file_type().is_symlink() {
+        std::fs::set_permissions(
+            host,
+            std::fs::Permissions::from_mode(meta.mode() & 0o7777 & !0o6000),
+        )
+        .map_err(|e| clone_errno(&e))?;
+    }
+    clone_stamp(host, meta, nofollow);
+    Ok(())
+}
+
+/// Copy one regular file's selected contents to a
+/// destination path that may already exist (the
+/// caller handled EXCL/UNLINK/NOFOLLOW_DST and
+/// same-file). DATA truncates/rewrites, STAT and
+/// XATTR apply after the bytes; a fresh file
+/// without STAT takes 0666 & ~umask. Returns the
+/// data bytes copied.
+fn copy_one_file(
+    state: &HleState,
+    src_host: &PathBuf,
+    src_meta: &std::fs::Metadata,
+    dst_host: &PathBuf,
+    flags: u32,
+) -> Result<i64, i32> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let dst_meta = std::fs::symlink_metadata(dst_host).ok();
+    if let Some(meta) = &dst_meta {
+        if (meta.dev(), meta.ino()) == (src_meta.dev(), src_meta.ino()) {
+            return Err(EINVAL);
+        }
+        if meta.is_dir() {
+            return Err(EISDIR);
+        }
+        if meta.file_type().is_symlink() {
+            // NOFOLLOW_DST already unlinked the link
+            // and the followed form resolved past it,
+            // so a link here is never written through.
+            return Err(ELOOP);
+        }
+    }
+    let mut copied: i64 = 0;
+    if flags & CF_DATA != 0 || dst_meta.is_none() {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(flags & CF_DATA != 0)
+            .mode(0o666 & !state.libsys.umask_value)
+            .open(dst_host)
+            .map_err(|e| clone_errno(&e))?;
+        if flags & CF_DATA != 0 {
+            let mut input =
+                std::fs::File::open(src_host).map_err(|e| clone_errno(&e))?;
+            copied = std::io::copy(&mut input, &mut out)
+                .map_err(|e| clone_errno(&e))? as i64;
+            out.set_len(src_meta.len())
+                .map_err(|e| clone_errno(&e))?;
+        }
+        drop(out);
+    }
+    if flags & CF_XATTR != 0 {
+        copy_xattrs(
+            &copy_xattr_target(src_host, true)?,
+            &copy_xattr_target(dst_host, true)?,
+        )?;
+    }
+    if flags & CF_STAT != 0 {
+        // A read-only source mode lands last, after
+        // data and xattrs are in.
+        copy_stat_path(dst_host, src_meta, false)?;
+    } else if dst_meta.is_none() {
+        let _ = std::fs::set_permissions(
+            dst_host,
+            std::fs::Permissions::from_mode(
+                0o666 & !state.libsys.umask_value,
+            ),
+        );
+    }
+    Ok(copied)
+}
+
+/// Recreate a symlink destination (NOFOLLOW_SRC
+/// copy): an existing destination is unlinked
+/// first (EXCL was checked by the caller), a
+/// non-empty directory refuses.
+fn copy_one_symlink(
+    src_host: &PathBuf,
+    src_meta: &std::fs::Metadata,
+    dst_host: &PathBuf,
+    flags: u32,
+) -> Result<(), i32> {
+    let target =
+        std::fs::read_link(src_host).map_err(|e| clone_errno(&e))?;
+    if let Ok(meta) = std::fs::symlink_metadata(dst_host) {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) == (src_meta.dev(), src_meta.ino()) {
+            return Err(EINVAL);
+        }
+        if meta.is_dir() {
+            std::fs::remove_dir(dst_host)
+                .map_err(|e| clone_errno(&e))?;
+        } else {
+            std::fs::remove_file(dst_host)
+                .map_err(|e| clone_errno(&e))?;
+        }
+    }
+    std::os::unix::fs::symlink(&target, dst_host)
+        .map_err(|e| clone_errno(&e))?;
+    if flags & CF_XATTR != 0 {
+        copy_xattrs(
+            &copy_xattr_target(src_host, false)?,
+            &copy_xattr_target(dst_host, false)?,
+        )?;
+    }
+    if flags & CF_STAT != 0 {
+        clone_stamp(dst_host, src_meta, true);
+    }
+    Ok(())
+}
+
+/// Recursive directory copy: children first, the
+/// destination directory's own STAT/XATTR last so
+/// a read-only source mode cannot block filling
+/// it. Inner symlinks copy as links under
+/// NOFOLLOW_SRC and are followed otherwise (a
+/// followed cycle is ELOOP, a dangling link
+/// ENOENT); hard-link identity is not preserved.
+/// A failure leaves the partial tree, as the real
+/// recursive copy does. Returns data bytes.
+fn copy_tree(
+    state: &HleState,
+    src_host: &PathBuf,
+    src_meta: &std::fs::Metadata,
+    dst_host: &PathBuf,
+    flags: u32,
+    ancestors: &mut Vec<(u64, u64)>,
+) -> Result<i64, i32> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::symlink_metadata(dst_host) {
+        Ok(meta) if meta.is_dir() => {
+            if (meta.dev(), meta.ino())
+                == (src_meta.dev(), src_meta.ino())
+            {
+                return Err(EINVAL);
+            }
+        }
+        Ok(_) => return Err(ENOTDIR),
+        Err(_) => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder.create(dst_host).map_err(|e| clone_errno(&e))?;
+        }
+    }
+    let key = (src_meta.dev(), src_meta.ino());
+    if ancestors.contains(&key) {
+        return Err(ELOOP);
+    }
+    ancestors.push(key);
+    let mut copied: i64 = 0;
+    let result = (|| -> Result<(), i32> {
+        for entry in
+            std::fs::read_dir(src_host).map_err(|e| clone_errno(&e))?
+        {
+            let entry = entry.map_err(|e| clone_errno(&e))?;
+            let child_src = entry.path();
+            let child_dst = dst_host.join(entry.file_name());
+            let child_meta = std::fs::symlink_metadata(&child_src)
+                .map_err(|e| clone_errno(&e))?;
+            if child_meta.file_type().is_symlink()
+                && flags & CF_NOFOLLOW_SRC != 0
+            {
+                if flags & CF_EXCL != 0
+                    && std::fs::symlink_metadata(&child_dst).is_ok()
+                {
+                    return Err(EEXIST);
+                }
+                copy_one_symlink(
+                    &child_src,
+                    &child_meta,
+                    &child_dst,
+                    flags,
+                )?;
+            } else {
+                let followed = std::fs::metadata(&child_src)
+                    .map_err(|e| clone_errno(&e))?;
+                if followed.is_dir() {
+                    copied += copy_tree(
+                        state,
+                        &child_src,
+                        &followed,
+                        &child_dst,
+                        flags,
+                        ancestors,
+                    )?;
+                } else if followed.is_file() {
+                    if flags & CF_EXCL != 0
+                        && std::fs::symlink_metadata(&child_dst).is_ok()
+                    {
+                        return Err(EEXIST);
+                    }
+                    copied += copy_one_file(
+                        state,
+                        &child_src,
+                        &followed,
+                        &child_dst,
+                        flags,
+                    )?;
+                } else {
+                    return Err(ENOTSUP);
+                }
+            }
+        }
+        Ok(())
+    })();
+    ancestors.pop();
+    result?;
+    if flags & CF_XATTR != 0 {
+        copy_xattrs(
+            &copy_xattr_target(src_host, true)?,
+            &copy_xattr_target(dst_host, true)?,
+        )?;
+    }
+    if flags & CF_STAT != 0 {
+        copy_stat_path(dst_host, src_meta, false)?;
+    } else {
+        let _ = std::fs::set_permissions(
+            dst_host,
+            std::fs::Permissions::from_mode(
+                0o777 & !state.libsys.umask_value,
+            ),
+        );
+    }
+    Ok(copied)
+}
+
+/// Store a filename in a copyfile state as a guest
+/// heap copy (the pointer COPYFILE_STATE_*_FILENAME
+/// get hands back), freeing the previous copy.
+fn copyfile_state_name(
+    state: &mut HleState,
+    core: &BridgeCore,
+    handle: u64,
+    dst: bool,
+    name: &str,
+) {
+    let addr = state.libsys.heap_alloc(core, name.len() as u64 + 1, 8);
+    if addr != 0 {
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        core.write_bytes(addr, &bytes).ok();
+    }
+    if let Some(entry) = state.libsys.copyfile_states.get_mut(&handle) {
+        let old = if dst { entry.dst_name } else { entry.src_name };
+        if dst {
+            entry.dst_name = addr;
+        } else {
+            entry.src_name = addr;
+        }
+        if old != 0 {
+            state.libsys.heap_free_block(old);
+        }
+    }
+}
+
+/// Resolve a copyfile destination guest path:
+/// NOFOLLOW_DST unlinks a final symlink so a
+/// fresh file replaces it; otherwise a final
+/// symlink chain is chased in guest-path space
+/// (targets are guest text, never host paths)
+/// so data lands in the target, creating it when
+/// dangling. Returns (host, under_system).
+fn copyfile_dst_host(
+    state: &mut HleState,
+    dst_guest: &str,
+    flags: u32,
+) -> Result<(PathBuf, bool), i32> {
+    let mut guest = dst_guest.to_string();
+    for _ in 0..40 {
+        let (host, under_system) =
+            state.libsys.resolve_path_checked(&guest, false)?;
+        let meta = match std::fs::symlink_metadata(&host) {
+            Ok(meta) => meta,
+            Err(_) => return Ok((host, under_system)),
+        };
+        if !meta.file_type().is_symlink() {
+            return Ok((host, under_system));
+        }
+        if flags & CF_NOFOLLOW_DST != 0 {
+            if under_system {
+                return Err(EROFS);
+            }
+            std::fs::remove_file(&host).map_err(|e| clone_errno(&e))?;
+            return Ok((host, under_system));
+        }
+        let target =
+            std::fs::read_link(&host).map_err(|e| clone_errno(&e))?;
+        let target = target.to_string_lossy().to_string();
+        guest = if target.starts_with('/') {
+            target
+        } else {
+            let parent = guest
+                .rsplit_once('/')
+                .map(|(head, _)| head.to_string())
+                .unwrap_or_default();
+            format!("{parent}/{target}")
+        };
+    }
+    Err(ELOOP)
+}
+
+/// copyfile(from, to, state, flags) over the
+/// guest sandbox; see the 1638-1648 index
+/// comment. CHECK copies nothing and returns the
+/// would-copy mask (STAT/DATA as requested, XATTR
+/// only when the source really carries guest
+/// xattrs, ACL never: none exist here). MOVE
+/// removes the source after a successful copy
+/// and ignores a removal failure, per the man
+/// page. Copying a file onto itself is EINVAL.
+fn copyfile_path(
+    state: &mut HleState,
+    core: &BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use std::os::unix::fs::MetadataExt;
+    let flags = copyfile_flags(x[3] as u32)?;
+    if x[0] == 0 || x[1] == 0 {
+        return Err(EFAULT);
+    }
+    let from = read_cstr_lossy(core, x[0]);
+    let to = read_cstr_lossy(core, x[1]);
+    if from.is_empty() || to.is_empty() {
+        return Err(ENOENT);
+    }
+    let handle = x[2];
+    if handle != 0 {
+        match state.libsys.copyfile_states.get(&handle) {
+            None => return Err(EINVAL),
+            Some(entry) => {
+                if flags & CF_RECURSIVE != 0 && entry.status_cb != 0 {
+                    return Err(ENOTSUP);
+                }
+            }
+        }
+    }
+    if handle != 0 {
+        copyfile_state_name(state, core, handle, false, &from);
+        copyfile_state_name(state, core, handle, true, &to);
+    }
+    let nofollow_src = flags & CF_NOFOLLOW_SRC != 0;
+    let (src_host, _) =
+        state.libsys.resolve_path_checked(&from, !nofollow_src)?;
+    let src_meta =
+        std::fs::symlink_metadata(&src_host).map_err(|e| clone_errno(&e))?;
+    if flags & CF_CHECK != 0 {
+        let mut mask = flags & (CF_STAT | CF_DATA);
+        if flags & CF_XATTR != 0 {
+            let target =
+                copy_xattr_target(&src_host, !nofollow_src)?;
+            if !target.list()?.is_empty() {
+                mask |= CF_XATTR;
+            }
+        }
+        return Ok(mask as i64);
+    }
+    // UNLINK removes the destination first (the
+    // link itself, never its target).
+    if flags & CF_UNLINK != 0 {
+        let (host, under_system) =
+            state.libsys.resolve_path_checked(&to, false)?;
+        if under_system {
+            return Err(EROFS);
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(&host) {
+            let done = if meta.is_dir() {
+                std::fs::remove_dir(&host)
+            } else {
+                std::fs::remove_file(&host)
+            };
+            done.map_err(|e| clone_errno(&e))?;
+        }
+    }
+    if flags & CF_EXCL != 0 {
+        let (host, _) = state.libsys.resolve_path_checked(&to, false)?;
+        if std::fs::symlink_metadata(&host).is_ok() {
+            return Err(EEXIST);
+        }
+    }
+    let (dst_host, dst_system) = copyfile_dst_host(state, &to, flags)?;
+    if dst_system {
+        return Err(EROFS);
+    }
+    if let Ok(dst_meta) = std::fs::symlink_metadata(&dst_host) {
+        if (dst_meta.dev(), dst_meta.ino())
+            == (src_meta.dev(), src_meta.ino())
+            && !src_meta.is_dir()
+        {
+            return Err(EINVAL);
+        }
+    }
+    let copied = if src_meta.file_type().is_symlink() {
+        // Only reachable under NOFOLLOW_SRC: a
+        // followed link resolved to its target.
+        copy_one_symlink(&src_host, &src_meta, &dst_host, flags)?;
+        0
+    } else if src_meta.is_dir() {
+        if flags & CF_RECURSIVE == 0 {
+            if flags & CF_DATA != 0 {
+                return Err(EISDIR);
+            }
+            // Metadata-only directory copy.
+            match std::fs::symlink_metadata(&dst_host) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => return Err(ENOTDIR),
+                Err(_) => {
+                    std::fs::create_dir(&dst_host)
+                        .map_err(|e| clone_errno(&e))?;
+                }
+            }
+            if flags & CF_XATTR != 0 {
+                copy_xattrs(
+                    &copy_xattr_target(&src_host, true)?,
+                    &copy_xattr_target(&dst_host, true)?,
+                )?;
+            }
+            if flags & CF_STAT != 0 {
+                copy_stat_path(&dst_host, &src_meta, false)?;
+            }
+            0
+        } else {
+            if dst_host.starts_with(&src_host) {
+                return Err(EINVAL);
+            }
+            let mut ancestors = Vec::new();
+            copy_tree(
+                state,
+                &src_host,
+                &src_meta,
+                &dst_host,
+                flags,
+                &mut ancestors,
+            )?
+        }
+    } else if src_meta.is_file() {
+        copy_one_file(state, &src_host, &src_meta, &dst_host, flags)?
+    } else {
+        return Err(ENOTSUP);
+    };
+    if handle != 0 {
+        if let Some(entry) =
+            state.libsys.copyfile_states.get_mut(&handle)
+        {
+            entry.copied = copied;
+            entry.was_cloned = false;
+            entry.src_fd = -2;
+            entry.dst_fd = -2;
+        }
+    }
+    if flags & CF_MOVE != 0 {
+        // Removal failure is not reported (man page).
+        let _ = remove_host_tree(&src_host, &src_meta, 0, state);
+    }
+    Ok(0)
+}
+
+/// fcopyfile(from, to, state, flags): the
+/// descriptor form. Path-only bits (RECURSIVE,
+/// EXCL, NOFOLLOW_*, MOVE, UNLINK) are EINVAL,
+/// CLONE means its content bits with a copy
+/// fallback. Data moves by pread/pwrite from
+/// offset 0 and the destination is truncated to
+/// the source length; neither descriptor offset
+/// moves. A directory descriptor takes STAT/
+/// XATTR only (DATA is EISDIR).
+fn fcopyfile_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
+    let raw_flags = x[3] as u32;
+    let flags = copyfile_flags(raw_flags)?;
+    if raw_flags & CF_CLONE == 0
+        && flags
+            & (CF_RECURSIVE
+                | CF_EXCL
+                | CF_NOFOLLOW_SRC
+                | CF_NOFOLLOW_DST
+                | CF_MOVE
+                | CF_UNLINK)
+            != 0
+    {
+        return Err(EINVAL);
+    }
+    let flags = flags
+        & !(CF_RECURSIVE
+            | CF_EXCL
+            | CF_NOFOLLOW_SRC
+            | CF_NOFOLLOW_DST
+            | CF_MOVE
+            | CF_UNLINK);
+    let handle = x[2];
+    if handle != 0 && !state.libsys.copyfile_states.contains_key(&handle) {
+        return Err(EINVAL);
+    }
+    state.libsys.ensure_files(core);
+    let from_fd = x[0] as i32;
+    let to_fd = x[1] as i32;
+    enum Side {
+        File(std::fs::File),
+        Dir(PathBuf),
+    }
+    let side = |state: &HleState, fd: i32| -> Result<Side, i32> {
+        match state.libsys.fds.get(&fd) {
+            Some(Fd::File(file)) => Ok(Side::File(
+                file.try_clone().map_err(|e| clone_errno(&e))?,
+            )),
+            Some(Fd::Dir(path)) => Ok(Side::Dir(path.clone())),
+            Some(_) => Err(ENOTSUP),
+            None => Err(EBADF),
+        }
+    };
+    let src = side(state, from_fd)?;
+    let dst = side(state, to_fd)?;
+    let src_meta = match &src {
+        Side::File(file) => file.metadata().map_err(|e| clone_errno(&e))?,
+        Side::Dir(path) => {
+            std::fs::metadata(path).map_err(|e| clone_errno(&e))?
+        }
+    };
+    let dst_meta = match &dst {
+        Side::File(file) => file.metadata().map_err(|e| clone_errno(&e))?,
+        Side::Dir(path) => {
+            std::fs::metadata(path).map_err(|e| clone_errno(&e))?
+        }
+    };
+    if (src_meta.dev(), src_meta.ino()) == (dst_meta.dev(), dst_meta.ino()) {
+        return Err(EINVAL);
+    }
+    if flags & CF_CHECK != 0 {
+        let mut mask = flags & (CF_STAT | CF_DATA);
+        if flags & CF_XATTR != 0 {
+            let target = match &src {
+                Side::File(file) => XattrTarget::Fd(file.as_raw_fd()),
+                Side::Dir(path) => copy_xattr_target(path, true)?,
+            };
+            if !target.list()?.is_empty() {
+                mask |= CF_XATTR;
+            }
+        }
+        return Ok(mask as i64);
+    }
+    if src_meta.is_dir() || dst_meta.is_dir() {
+        if flags & CF_DATA != 0 {
+            return Err(EISDIR);
+        }
+        if !(src_meta.is_dir() && dst_meta.is_dir()) {
+            return Err(ENOTDIR);
+        }
+    }
+    let mut copied: i64 = 0;
+    if flags & CF_DATA != 0 {
+        let (Side::File(src_file), Side::File(dst_file)) = (&src, &dst)
+        else {
+            return Err(EISDIR);
+        };
+        let mut offset: u64 = 0;
+        let mut buf = [0u8; 65536];
+        loop {
+            let n = src_file
+                .read_at(&mut buf, offset)
+                .map_err(|e| clone_errno(&e))?;
+            if n == 0 {
+                break;
+            }
+            dst_file
+                .write_all_at(&buf[..n], offset)
+                .map_err(|e| clone_errno(&e))?;
+            offset += n as u64;
+        }
+        dst_file
+            .set_len(src_meta.len())
+            .map_err(|e| clone_errno(&e))?;
+        copied = offset as i64;
+    }
+    if flags & CF_XATTR != 0 {
+        let src_target = match &src {
+            Side::File(file) => XattrTarget::Fd(file.as_raw_fd()),
+            Side::Dir(path) => copy_xattr_target(path, true)?,
+        };
+        let dst_target = match &dst {
+            Side::File(file) => XattrTarget::Fd(file.as_raw_fd()),
+            Side::Dir(path) => copy_xattr_target(path, true)?,
+        };
+        copy_xattrs(&src_target, &dst_target)?;
+    }
+    if flags & CF_STAT != 0 {
+        match &dst {
+            Side::File(file) => {
+                file.set_permissions(std::fs::Permissions::from_mode(
+                    src_meta.mode() & 0o7777 & !0o6000,
+                ))
+                .map_err(|e| clone_errno(&e))?;
+                let times = [
+                    libc::timespec {
+                        tv_sec: src_meta.atime() as libc::time_t,
+                        tv_nsec: src_meta.atime_nsec() as libc::c_long,
+                    },
+                    libc::timespec {
+                        tv_sec: src_meta.mtime() as libc::time_t,
+                        tv_nsec: src_meta.mtime_nsec() as libc::c_long,
+                    },
+                ];
+                unsafe {
+                    libc::futimens(file.as_raw_fd(), times.as_ptr());
+                }
+            }
+            Side::Dir(path) => {
+                copy_stat_path(path, &src_meta, false)?;
+            }
+        }
+    }
+    if handle != 0 {
+        if let Some(entry) =
+            state.libsys.copyfile_states.get_mut(&handle)
+        {
+            entry.copied = copied;
+            entry.was_cloned = false;
+            entry.src_fd = from_fd;
+            entry.dst_fd = to_fd;
+        }
+    }
+    Ok(0)
+}
+
+/// copyfile_state_alloc/free/get/set. Keys are
+/// copyfile.h's: SRC_FD 1, SRC_FILENAME 2,
+/// DST_FD 3, DST_FILENAME 4, QUARANTINE 5,
+/// STATUS_CB 6, STATUS_CTX 7, COPIED 8,
+/// XATTRNAME 9, WAS_CLONED 10, SRC_BSIZE 11,
+/// DST_BSIZE 12, BSIZE 13. COPIED, XATTRNAME and
+/// WAS_CLONED are get-only (set is EINVAL);
+/// XATTRNAME is NULL outside an xattr callback,
+/// which never runs here. An unknown key or
+/// state is EINVAL, a NULL dst/src EFAULT.
+fn copyfile_state_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    if index == f::COPYFILE_STATE_ALLOC {
+        let addr = state.libsys.heap_alloc(core, 64, 16);
+        if addr == 0 {
+            state.libsys.set_errno(core, ENOMEM);
+            return Ok(0);
+        }
+        state
+            .libsys
+            .copyfile_states
+            .insert(addr, CopyfileState::default());
+        return Ok(addr as i64);
+    }
+    let handle = x[0];
+    if index == f::COPYFILE_STATE_FREE {
+        return match state.libsys.copyfile_states.remove(&handle) {
+            Some(entry) => {
+                if entry.src_name != 0 {
+                    state.libsys.heap_free_block(entry.src_name);
+                }
+                if entry.dst_name != 0 {
+                    state.libsys.heap_free_block(entry.dst_name);
+                }
+                state.libsys.heap_free_block(handle);
+                Ok(0)
+            }
+            None => Err(EINVAL),
+        };
+    }
+    if !state.libsys.copyfile_states.contains_key(&handle) {
+        return Err(EINVAL);
+    }
+    let key = x[1] as u32;
+    let ptr = x[2];
+    if ptr == 0 {
+        // Filename set with NULL clears the name.
+        if index == f::COPYFILE_STATE_SET && matches!(key, 2 | 4) {
+            if let Some(entry) =
+                state.libsys.copyfile_states.get_mut(&handle)
+            {
+                let old = if key == 4 {
+                    std::mem::replace(&mut entry.dst_name, 0)
+                } else {
+                    std::mem::replace(&mut entry.src_name, 0)
+                };
+                if old != 0 {
+                    state.libsys.heap_free_block(old);
+                }
+            }
+            return Ok(0);
+        }
+        return Err(EFAULT);
+    }
+    if index == f::COPYFILE_STATE_GET {
+        let entry = state.libsys.copyfile_states.get(&handle).unwrap();
+        let bytes: Vec<u8> = match key {
+            1 => entry.src_fd.to_le_bytes().to_vec(),
+            3 => entry.dst_fd.to_le_bytes().to_vec(),
+            2 => entry.src_name.to_le_bytes().to_vec(),
+            4 => entry.dst_name.to_le_bytes().to_vec(),
+            5 => entry.quarantine.to_le_bytes().to_vec(),
+            6 => entry.status_cb.to_le_bytes().to_vec(),
+            7 => entry.status_ctx.to_le_bytes().to_vec(),
+            8 => entry.copied.to_le_bytes().to_vec(),
+            9 => 0u64.to_le_bytes().to_vec(),
+            10 => vec![u8::from(entry.was_cloned)],
+            11 => entry.src_bsize.to_le_bytes().to_vec(),
+            12 => entry.dst_bsize.to_le_bytes().to_vec(),
+            13 => entry.bsize.to_le_bytes().to_vec(),
+            _ => return Err(EINVAL),
+        };
+        core.write_bytes(ptr, &bytes).map_err(|_| EFAULT)?;
+        return Ok(0);
+    }
+    // SET: filename src is the string itself, the
+    // fd/bsize src points at the value, callback,
+    // context and quarantine are the value itself.
+    match key {
+        2 | 4 => {
+            let name = core.read_cstr(ptr).map_err(|_| EFAULT)?;
+            copyfile_state_name(state, core, handle, key == 4, &name);
+            Ok(0)
+        }
+        1 | 3 => {
+            let bytes = core.read_bytes(ptr, 4).map_err(|_| EFAULT)?;
+            let value =
+                i32::from_le_bytes(bytes.try_into().unwrap());
+            let entry =
+                state.libsys.copyfile_states.get_mut(&handle).unwrap();
+            if key == 1 {
+                entry.src_fd = value;
+            } else {
+                entry.dst_fd = value;
+            }
+            Ok(0)
+        }
+        11 | 12 | 13 => {
+            let bytes = core.read_bytes(ptr, 8).map_err(|_| EFAULT)?;
+            let value =
+                u64::from_le_bytes(bytes.try_into().unwrap());
+            let entry =
+                state.libsys.copyfile_states.get_mut(&handle).unwrap();
+            match key {
+                11 => entry.src_bsize = value,
+                12 => entry.dst_bsize = value,
+                _ => entry.bsize = value,
+            }
+            Ok(0)
+        }
+        5 | 6 | 7 => {
+            let entry =
+                state.libsys.copyfile_states.get_mut(&handle).unwrap();
+            match key {
+                5 => entry.quarantine = ptr,
+                6 => entry.status_cb = ptr,
+                _ => entry.status_ctx = ptr,
+            }
+            Ok(0)
+        }
+        _ => Err(EINVAL),
+    }
+}
+
+/// The copyfile family dispatcher (1638-1643).
+fn copyfile_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    match index {
+        f::COPYFILE => copyfile_path(state, core, x),
+        f::FCOPYFILE => fcopyfile_guest(state, core, x),
+        _ => copyfile_state_guest(state, core, index, x),
+    }
+}
+
+/// Darwin removefile flags (`removefile.h`).
+const RF_RECURSIVE: u32 = 1 << 0;
+const RF_KEEP_PARENT: u32 = 1 << 1;
+const RF_SECURE_7_PASS: u32 = 1 << 2;
+const RF_SECURE_35_PASS: u32 = 1 << 3;
+const RF_SECURE_1_PASS: u32 = 1 << 4;
+const RF_SECURE_3_PASS: u32 = 1 << 5;
+const RF_SECURE_1_PASS_ZERO: u32 = 1 << 6;
+const RF_CROSS_MOUNT: u32 = 1 << 7;
+const EMLINK: i32 = 31;
+
+/// The secure-overwrite pass count a flag word
+/// asks for (the highest wins, per the man page)
+/// and whether a single pass is zeroes.
+fn removefile_passes(flags: u32) -> (u32, bool) {
+    if flags & RF_SECURE_35_PASS != 0 {
+        (35, false)
+    } else if flags & RF_SECURE_7_PASS != 0 {
+        (7, false)
+    } else if flags & RF_SECURE_3_PASS != 0 {
+        (3, false)
+    } else if flags & RF_SECURE_1_PASS_ZERO != 0 {
+        (1, true)
+    } else if flags & RF_SECURE_1_PASS != 0 {
+        (1, false)
+    } else {
+        (0, false)
+    }
+}
+
+/// Overwrite a regular file in place for the
+/// secure passes: the documented patterns for
+/// 1/3/7 passes, a 35-pass random/pattern mix
+/// for Gutmann, fsync after every pass so the
+/// bytes really reach the host file before the
+/// unlink. Randomness is the bridge arc4random
+/// source.
+fn secure_overwrite(
+    state: &mut HleState,
+    host: &PathBuf,
+    passes: u32,
+    zero: bool,
+) -> Result<(), i32> {
+    use std::io::{Seek, SeekFrom, Write};
+    let len = std::fs::metadata(host)
+        .map_err(|e| clone_errno(&e))?
+        .len();
+    if len == 0 || passes == 0 {
+        return Ok(());
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(host)
+        .map_err(|e| clone_errno(&e))?;
+    // None = random pass.
+    let pattern = |pass: u32| -> Option<u8> {
+        match (passes, pass) {
+            (1, _) if zero => Some(0),
+            (1, _) => None,
+            (3, 2) => Some(0xAA),
+            (3, _) => None,
+            (7, 0) => Some(0xF6),
+            (7, 1) | (7, 4) => Some(0x00),
+            (7, 2) | (7, 5) => Some(0xFF),
+            (7, _) => None,
+            _ => match pass % 5 {
+                0 => None,
+                1 => Some(0x55),
+                2 => Some(0xAA),
+                3 => Some(0x00),
+                _ => Some(0xFF),
+            },
+        }
+    };
+    let mut buf = vec![0u8; 65536];
+    for pass in 0..passes {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|e| clone_errno(&e))?;
+        let mut left = len;
+        while left > 0 {
+            let chunk = left.min(buf.len() as u64) as usize;
+            match pattern(pass) {
+                Some(byte) => buf[..chunk].fill(byte),
+                None => state.libsys.fill_random(&mut buf[..chunk]),
+            }
+            file.write_all(&buf[..chunk])
+                .map_err(|e| clone_errno(&e))?;
+            left -= chunk as u64;
+        }
+        file.sync_all().map_err(|e| clone_errno(&e))?;
+    }
+    Ok(())
+}
+
+/// Remove a host tree depth-first: symlinks are
+/// unlinked, never followed; regular files get
+/// the secure overwrite first when asked;
+/// directories are made writable on the way down
+/// so a read-only mode cannot strand the tree.
+/// The top object itself is kept when
+/// `keep_top` (REMOVEFILE_KEEP_PARENT).
+fn remove_host_tree(
+    host: &PathBuf,
+    meta: &std::fs::Metadata,
+    passes: u32,
+    state: &mut HleState,
+) -> Result<(), i32> {
+    remove_host_inner(host, meta, passes, false, state, true)
+}
+
+fn remove_host_inner(
+    host: &PathBuf,
+    meta: &std::fs::Metadata,
+    passes: u32,
+    zero: bool,
+    state: &mut HleState,
+    remove_top: bool,
+) -> Result<(), i32> {
+    use std::os::unix::fs::PermissionsExt;
+    if meta.is_dir() {
+        let _ = std::fs::set_permissions(
+            host,
+            std::fs::Permissions::from_mode(0o700),
+        );
+        for entry in
+            std::fs::read_dir(host).map_err(|e| clone_errno(&e))?
+        {
+            let entry = entry.map_err(|e| clone_errno(&e))?;
+            let child = entry.path();
+            let child_meta = std::fs::symlink_metadata(&child)
+                .map_err(|e| clone_errno(&e))?;
+            remove_host_inner(
+                &child,
+                &child_meta,
+                passes,
+                zero,
+                state,
+                true,
+            )?;
+        }
+        if remove_top {
+            std::fs::remove_dir(host).map_err(|e| clone_errno(&e))?;
+        }
+        Ok(())
+    } else {
+        if passes > 0 {
+            if meta.file_type().is_symlink() {
+                return Err(EMLINK);
+            }
+            if meta.is_file() {
+                secure_overwrite(state, host, passes, zero)?;
+            }
+        }
+        if remove_top {
+            std::fs::remove_file(host).map_err(|e| clone_errno(&e))?;
+        }
+        Ok(())
+    }
+}
+
+/// removefile(path, state, flags) over the guest
+/// sandbox; see the 1638-1648 index comment. A
+/// directory without RECURSIVE is rmdir (empty
+/// only); KEEP_PARENT alone deletes nothing;
+/// the state errno records the outcome.
+fn removefile_path(
+    state: &mut HleState,
+    core: &BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let flags = x[2] as u32;
+    let known = RF_RECURSIVE
+        | RF_KEEP_PARENT
+        | RF_SECURE_7_PASS
+        | RF_SECURE_35_PASS
+        | RF_SECURE_1_PASS
+        | RF_SECURE_3_PASS
+        | RF_SECURE_1_PASS_ZERO
+        | RF_CROSS_MOUNT;
+    let handle = x[1];
+    let run = |state: &mut HleState| -> Result<i64, i32> {
+        if flags & !known != 0 {
+            return Err(EINVAL);
+        }
+        if handle != 0 {
+            match state.libsys.removefile_states.get(&handle) {
+                None => return Err(EINVAL),
+                Some(entry) => {
+                    if entry.confirm_cb != 0
+                        || entry.error_cb != 0
+                        || entry.status_cb != 0
+                    {
+                        return Err(ENOTSUP);
+                    }
+                }
+            }
+        }
+        if x[0] == 0 {
+            return Err(EFAULT);
+        }
+        let path = read_cstr_lossy(core, x[0]);
+        if path.is_empty() {
+            return Err(ENOENT);
+        }
+        if final_dot_component(&path) {
+            return Err(EINVAL);
+        }
+        let (host, under_system) =
+            state.libsys.resolve_path_checked(&path, false)?;
+        if under_system {
+            return Err(EROFS);
+        }
+        let meta = std::fs::symlink_metadata(&host)
+            .map_err(|e| clone_errno(&e))?;
+        let (passes, zero) = removefile_passes(flags);
+        let keep = flags & RF_KEEP_PARENT != 0;
+        if meta.is_dir() {
+            if flags & RF_RECURSIVE != 0 {
+                remove_host_inner(
+                    &host, &meta, passes, zero, state, !keep,
+                )?;
+            } else if !keep {
+                std::fs::remove_dir(&host)
+                    .map_err(|e| clone_errno(&e))?;
+            }
+        } else if !keep {
+            remove_host_inner(&host, &meta, passes, zero, state, true)?;
+        } else if passes > 0 && meta.file_type().is_symlink() {
+            return Err(EMLINK);
+        }
+        Ok(0)
+    };
+    let result = run(state);
+    if handle != 0 {
+        if let Some(entry) =
+            state.libsys.removefile_states.get_mut(&handle)
+        {
+            entry.errno = match &result {
+                Ok(_) => 0,
+                Err(e) => *e,
+            };
+        }
+    }
+    result
+}
+
+/// removefile_state_alloc/free/get/set. Keys
+/// follow removefile.h's order: CONFIRM_CALLBACK
+/// 1, CONFIRM_CONTEXT 2, ERROR_CALLBACK 3,
+/// ERROR_CONTEXT 4, ERRNO 5, STATUS_CALLBACK 6,
+/// STATUS_CONTEXT 7. Callback/context values are
+/// the pointer itself (the man page example);
+/// ERRNO get writes an int, set reads one. An
+/// unknown key or state is EINVAL, a NULL
+/// dst/value EFAULT (NULL callback/context
+/// clears it).
+fn removefile_state_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    if index == f::REMOVEFILE_STATE_ALLOC {
+        let addr = state.libsys.heap_alloc(core, 64, 16);
+        if addr == 0 {
+            state.libsys.set_errno(core, ENOMEM);
+            return Ok(0);
+        }
+        state
+            .libsys
+            .removefile_states
+            .insert(addr, RemovefileState::default());
+        return Ok(addr as i64);
+    }
+    let handle = x[0];
+    if index == f::REMOVEFILE_STATE_FREE {
+        return match state.libsys.removefile_states.remove(&handle) {
+            Some(_) => {
+                state.libsys.heap_free_block(handle);
+                Ok(0)
+            }
+            None => Err(EINVAL),
+        };
+    }
+    if !state.libsys.removefile_states.contains_key(&handle) {
+        return Err(EINVAL);
+    }
+    let key = x[1] as u32;
+    let ptr = x[2];
+    if index == f::REMOVEFILE_STATE_GET {
+        if ptr == 0 {
+            return Err(EFAULT);
+        }
+        let entry = state.libsys.removefile_states.get(&handle).unwrap();
+        let bytes: Vec<u8> = match key {
+            1 => entry.confirm_cb.to_le_bytes().to_vec(),
+            2 => entry.confirm_ctx.to_le_bytes().to_vec(),
+            3 => entry.error_cb.to_le_bytes().to_vec(),
+            4 => entry.error_ctx.to_le_bytes().to_vec(),
+            5 => entry.errno.to_le_bytes().to_vec(),
+            6 => entry.status_cb.to_le_bytes().to_vec(),
+            7 => entry.status_ctx.to_le_bytes().to_vec(),
+            _ => return Err(EINVAL),
+        };
+        core.write_bytes(ptr, &bytes).map_err(|_| EFAULT)?;
+        return Ok(0);
+    }
+    // SET.
+    if key == 5 {
+        if ptr == 0 {
+            return Err(EFAULT);
+        }
+        let bytes = core.read_bytes(ptr, 4).map_err(|_| EFAULT)?;
+        let value = i32::from_le_bytes(bytes.try_into().unwrap());
+        state
+            .libsys
+            .removefile_states
+            .get_mut(&handle)
+            .unwrap()
+            .errno = value;
+        return Ok(0);
+    }
+    let entry = state.libsys.removefile_states.get_mut(&handle).unwrap();
+    match key {
+        1 => entry.confirm_cb = ptr,
+        2 => entry.confirm_ctx = ptr,
+        3 => entry.error_cb = ptr,
+        4 => entry.error_ctx = ptr,
+        6 => entry.status_cb = ptr,
+        7 => entry.status_ctx = ptr,
+        _ => return Err(EINVAL),
+    }
+    Ok(0)
+}
+
+/// The removefile family dispatcher (1644-1648).
+fn removefile_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    match index {
+        f::REMOVEFILE => removefile_path(state, core, x),
+        _ => removefile_state_guest(state, core, index, x),
+    }
+}
+
 /// mkstemp/mkdtemp/mkstemps/mktemp over the guest
 /// sandbox filesystem. The template must carry at
 /// least six trailing X characters (before the
@@ -16090,6 +17458,24 @@ pub fn call_libsys_fn(
         f::REMOVE | f::CREAT | f::LCHOWN | f::UTIME | f::LOCKF => {
             let mut state = cell.borrow_mut();
             match classic_file_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::COPYFILE | f::FCOPYFILE | f::COPYFILE_STATE_ALLOC
+        | f::COPYFILE_STATE_FREE | f::COPYFILE_STATE_GET
+        | f::COPYFILE_STATE_SET => {
+            let mut state = cell.borrow_mut();
+            match copyfile_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::REMOVEFILE | f::REMOVEFILE_STATE_ALLOC
+        | f::REMOVEFILE_STATE_FREE | f::REMOVEFILE_STATE_GET
+        | f::REMOVEFILE_STATE_SET => {
+            let mut state = cell.borrow_mut();
+            match removefile_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -42179,7 +43565,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42367,7 +43753,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42471,7 +43857,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42660,7 +44046,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42799,7 +44185,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43105,7 +44491,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43317,7 +44703,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43432,7 +44818,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43541,7 +44927,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -43698,7 +45084,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43785,7 +45171,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43898,7 +45284,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44061,7 +45447,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44185,7 +45571,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44298,7 +45684,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44501,7 +45887,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44779,7 +46165,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -44996,7 +46382,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -45297,7 +46683,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -45623,7 +47009,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46122,7 +47508,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46496,7 +47882,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46666,7 +48052,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46867,5 +48253,705 @@ mod tests {
             -1
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
+
+    #[test]
+    fn copyfile_removefile_family_guest_round_trip() {
+        // copyfile/fcopyfile/removefile and the
+        // removefile_state quartet were ENOSYS_FAIL
+        // aliases; copyfile_state had no alias.
+        for (symbol, index) in [
+            ("_copyfile", libsys_fn::COPYFILE),
+            ("_fcopyfile", libsys_fn::FCOPYFILE),
+            ("_copyfile_state_alloc", libsys_fn::COPYFILE_STATE_ALLOC),
+            ("_copyfile_state_free", libsys_fn::COPYFILE_STATE_FREE),
+            ("_copyfile_state_get", libsys_fn::COPYFILE_STATE_GET),
+            ("_copyfile_state_set", libsys_fn::COPYFILE_STATE_SET),
+            ("_removefile", libsys_fn::REMOVEFILE),
+            ("_removefile_state_alloc", libsys_fn::REMOVEFILE_STATE_ALLOC),
+            ("_removefile_state_free", libsys_fn::REMOVEFILE_STATE_FREE),
+            ("_removefile_state_get", libsys_fn::REMOVEFILE_STATE_GET),
+            ("_removefile_state_set", libsys_fn::REMOVEFILE_STATE_SET),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::REMOVEFILE_STATE_SET);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let read_all = |core: &mut BridgeCore, path: u64| -> Vec<u8> {
+            let fd = call(core, libsys_fn::OPEN, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert!(fd >= 3, "read fd {fd}");
+            let buf = core.data_alloc(256, 8);
+            let n = call(
+                core,
+                libsys_fn::READ,
+                [fd as u64, buf, 256, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(n >= 0, "read n {n}");
+            call(core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            core.read_bytes(buf, n as usize).unwrap()
+        };
+        let write_file = |core: &mut BridgeCore, path: u64, text: &str, mode: u64| {
+            let fd = call(
+                core,
+                libsys_fn::OPEN,
+                [path, 0x200 | 0x400 | 2, mode, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(fd >= 3, "write fd {fd}");
+            let data = put(core, text);
+            assert_eq!(
+                call(
+                    core,
+                    libsys_fn::WRITE,
+                    [fd as u64, data, text.len() as u64, 0, 0, 0, 0, 0, 0]
+                ),
+                text.len() as i64
+            );
+            call(core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(
+                call(core, libsys_fn::CHMOD, [path, mode, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        };
+        let absent = |core: &mut BridgeCore, path: u64| {
+            assert_eq!(
+                call(core, libsys_fn::ACCESS, [path, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+        };
+        // Clear any tree a previous run left behind,
+        // through removefile itself.
+        let base = put(&mut core, "/tmp/copyfile-test");
+        call(
+            &mut core,
+            libsys_fn::REMOVEFILE,
+            [base, 0, 1, 0, 0, 0, 0, 0, 0],
+        );
+        let tree = put(&mut core, "/tmp/copyfile-test/tree/sub");
+        assert_eq!(
+            call(&mut core, libsys_fn::MKPATH_NP, [tree, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+
+        // State defaults: fds -2, filename NULL,
+        // copied 0, was_cloned false.
+        let state = call(
+            &mut core,
+            libsys_fn::COPYFILE_STATE_ALLOC,
+            [0; 9],
+        );
+        assert!(state > 0, "state handle {state}");
+        let slot = core.data_alloc(64, 8);
+        let get_i32 = |core: &mut BridgeCore, key: u64| -> i32 {
+            assert_eq!(
+                call(
+                    core,
+                    libsys_fn::COPYFILE_STATE_GET,
+                    [state as u64, key, slot, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+            i32::from_le_bytes(
+                core.read_bytes(slot, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let get_u64 = |core: &mut BridgeCore, key: u64| -> u64 {
+            assert_eq!(
+                call(
+                    core,
+                    libsys_fn::COPYFILE_STATE_GET,
+                    [state as u64, key, slot, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+            u64::from_le_bytes(
+                core.read_bytes(slot, 8).unwrap().try_into().unwrap(),
+            )
+        };
+        assert_eq!(get_i32(&mut core, 1), -2);
+        assert_eq!(get_u64(&mut core, 2), 0);
+        assert_eq!(get_u64(&mut core, 8), 0);
+        assert_eq!(get_i32(&mut core, 10) & 0xff, 0);
+        // Context round-trips; an unknown key and a
+        // get-only key set are EINVAL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE_STATE_SET,
+                [state as u64, 7, 0x1234, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(get_u64(&mut core, 7), 0x1234);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE_STATE_GET,
+                [state as u64, 99, slot, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE_STATE_SET,
+                [state as u64, 8, slot, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // Source: content, mode 0640, an xattr, fixed
+        // stamps.
+        let src = put(&mut core, "/tmp/copyfile-test/src.txt");
+        write_file(&mut core, src, "copy-me", 0o640);
+        let xname = put(&mut core, "com.apple.test");
+        let xval = put(&mut core, "xval");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SETXATTR,
+                [src, xname, xval, 4, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let times = core.data_alloc(32, 8);
+        let mut tb = [0u8; 32];
+        tb[0..8].copy_from_slice(&1_000_000_000i64.to_le_bytes());
+        tb[16..24].copy_from_slice(&1_100_000_000i64.to_le_bytes());
+        core.write_bytes(times, &tb).unwrap();
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::UTIMENSAT,
+                [(-2i64) as u64, src, times, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+
+        // COPYFILE_ALL: data, mode, stamps, xattr.
+        let dst = put(&mut core, "/tmp/copyfile-test/dst.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dst, state as u64, 0xf, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let buf = core.data_alloc(144, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [dst, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let b = core.read_bytes(buf, 144).unwrap();
+        assert_eq!(
+            u16::from_le_bytes(b[4..6].try_into().unwrap()) as u32 & 0o7777,
+            0o640
+        );
+        assert_eq!(
+            i64::from_le_bytes(b[48..56].try_into().unwrap()),
+            1_100_000_000
+        );
+        assert_eq!(read_all(&mut core, dst), b"copy-me");
+        let xbuf = core.data_alloc(64, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::GETXATTR,
+                [dst, xname, xbuf, 64, 0, 0, 0, 0, 0]
+            ),
+            4
+        );
+        assert_eq!(core.read_bytes(xbuf, 4).unwrap(), b"xval");
+        assert_eq!(get_u64(&mut core, 8), 7);
+        let dst_name = get_u64(&mut core, 4);
+        assert_eq!(
+            core.read_cstr(dst_name).unwrap(),
+            "/tmp/copyfile-test/dst.txt"
+        );
+
+        // EXCL refuses the existing destination;
+        // unknown bit EINVAL; PACK and CLONE_FORCE
+        // ENOTSUP; CHECK reports the mask and
+        // copies nothing.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dst, 0, 0xf | (1 << 17), 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EEXIST);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dst, 0, 1 << 29, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for flag in [1u64 << 22, 1 << 25] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::COPYFILE,
+                    [src, dst, 0, flag, 0, 0, 0, 0, 0]
+                ),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), ENOTSUP);
+        }
+        let check_dst = put(&mut core, "/tmp/copyfile-test/check.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, check_dst, 0, (1 << 16) | 0xf, 0, 0, 0, 0, 0]
+            ),
+            0x2 | 0x4 | 0x8
+        );
+        absent(&mut core, check_dst);
+
+        // DATA alone truncates a longer destination.
+        write_file(&mut core, dst, "much-longer-content", 0o644);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dst, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(read_all(&mut core, dst), b"copy-me");
+
+        // Symlink source: followed by default,
+        // copied as a link under NOFOLLOW_SRC.
+        let link = put(&mut core, "/tmp/copyfile-test/link");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [src, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let link_dst = put(&mut core, "/tmp/copyfile-test/link-dst");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [link, link_dst, 0, 0x8 | (1 << 18), 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let lbuf = core.data_alloc(512, 8);
+        let n = call(
+            &mut core,
+            libsys_fn::READLINK,
+            [link_dst, lbuf, 512, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(n > 0);
+        assert_eq!(
+            String::from_utf8(core.read_bytes(lbuf, n as usize).unwrap())
+                .unwrap(),
+            "/tmp/copyfile-test/src.txt"
+        );
+        // Destination symlink: followed by default
+        // (target rewritten), replaced under
+        // NOFOLLOW_DST.
+        let target = put(&mut core, "/tmp/copyfile-test/target.txt");
+        write_file(&mut core, target, "old", 0o644);
+        let dlink = put(&mut core, "/tmp/copyfile-test/dlink");
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [target, dlink, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dlink, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(read_all(&mut core, target), b"copy-me");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dlink, 0, 0x8 | (1 << 19), 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::READLINK,
+                [dlink, lbuf, 512, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(read_all(&mut core, dlink), b"copy-me");
+
+        // Recursive tree copy; a destination inside
+        // the source is EINVAL; a directory with
+        // DATA but no RECURSIVE is EISDIR.
+        let inner = put(&mut core, "/tmp/copyfile-test/tree/inner.txt");
+        write_file(&mut core, inner, "inner", 0o644);
+        let deep = put(&mut core, "/tmp/copyfile-test/tree/sub/deep.txt");
+        write_file(&mut core, deep, "deep", 0o644);
+        let tree_src = put(&mut core, "/tmp/copyfile-test/tree");
+        let tree_dst = put(&mut core, "/tmp/copyfile-test/tree2");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [tree_src, tree_dst, 0, 0xf | (1 << 15), 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let inner2 = put(&mut core, "/tmp/copyfile-test/tree2/inner.txt");
+        assert_eq!(read_all(&mut core, inner2), b"inner");
+        let deep2 = put(&mut core, "/tmp/copyfile-test/tree2/sub/deep.txt");
+        assert_eq!(read_all(&mut core, deep2), b"deep");
+        let inside = put(&mut core, "/tmp/copyfile-test/tree/inside");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [tree_src, inside, 0, 0xf | (1 << 15), 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [tree_src, tree_dst, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EISDIR);
+
+        // MOVE copies then removes the source.
+        let move_src = put(&mut core, "/tmp/copyfile-test/move-src.txt");
+        write_file(&mut core, move_src, "move-me", 0o644);
+        let move_dst = put(&mut core, "/tmp/copyfile-test/move-dst.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [move_src, move_dst, 0, 0x8 | (1 << 20), 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, move_src);
+        assert_eq!(read_all(&mut core, move_dst), b"move-me");
+
+        // Validation: NULL EFAULT, empty and missing
+        // ENOENT with no destination left, same file
+        // EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::COPYFILE, [0, dst, 0, 0x8, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let missing = put(&mut core, "/tmp/copyfile-test/missing.txt");
+        let orphan = put(&mut core, "/tmp/copyfile-test/orphan.txt");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [missing, orphan, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        absent(&mut core, orphan);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, src, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // fcopyfile over open descriptors.
+        let fsrc = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [src, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fsrc >= 3);
+        let fdst_path = put(&mut core, "/tmp/copyfile-test/fdst.txt");
+        write_file(&mut core, fdst_path, "longer-old-content", 0o644);
+        let fdst = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [fdst_path, 2, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fdst >= 3);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCOPYFILE,
+                [fsrc as u64, fdst as u64, state as u64, 0xf, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(get_i32(&mut core, 1), fsrc as i32);
+        assert_eq!(get_u64(&mut core, 8), 7);
+        call(&mut core, libsys_fn::CLOSE, [fsrc as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [fdst as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read_all(&mut core, fdst_path), b"copy-me");
+        // Path-only flag and bad descriptor refuse.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCOPYFILE,
+                [fsrc as u64, fdst as u64, 0, 1 << 15, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FCOPYFILE,
+                [9999, fdst as u64, 0, 0x8, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+
+        // Freed state refuses reuse.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE_STATE_FREE,
+                [state as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::COPYFILE,
+                [src, dst, state as u64, 0x8, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // removefile state: a set confirm callback
+        // is ENOTSUP and deletes nothing; cleared,
+        // the removal runs and errno records 0.
+        let rstate = call(
+            &mut core,
+            libsys_fn::REMOVEFILE_STATE_ALLOC,
+            [0; 9],
+        );
+        assert!(rstate > 0);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_SET,
+                [rstate as u64, 1, 0x4242, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [dst, rstate as u64, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTSUP);
+        assert_eq!(read_all(&mut core, dst), b"copy-me");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_SET,
+                [rstate as u64, 1, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [dst, rstate as u64, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, dst);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_GET,
+                [rstate as u64, 5, slot, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            i32::from_le_bytes(
+                core.read_bytes(slot, 4).unwrap().try_into().unwrap()
+            ),
+            0
+        );
+        // Missing path ENOENT lands in the state too.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [dst, rstate as u64, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_GET,
+                [rstate as u64, 5, slot, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            i32::from_le_bytes(
+                core.read_bytes(slot, 4).unwrap().try_into().unwrap()
+            ),
+            ENOENT
+        );
+
+        // Non-recursive directory refuses non-empty;
+        // KEEP_PARENT empties but keeps; RECURSIVE
+        // removes the tree.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [tree_dst, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTEMPTY);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [tree_dst, 0, 1 | 2, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, inner2);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::ACCESS,
+                [tree_dst, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [tree_dst, 0, 1, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, tree_dst);
+
+        // Secure zero pass really overwrites: a hard
+        // link alias sees zeroes after the named
+        // file is removed.
+        let secret = put(&mut core, "/tmp/copyfile-test/secret.txt");
+        write_file(&mut core, secret, "secret-data", 0o600);
+        let alias = put(&mut core, "/tmp/copyfile-test/alias.txt");
+        assert_eq!(
+            call(&mut core, libsys_fn::LINK, [secret, alias, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [secret, 0, 1 << 6, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, secret);
+        assert_eq!(read_all(&mut core, alias), vec![0u8; 11]);
+
+        // Unknown flag EINVAL; freed state EINVAL.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [alias, 0, 1 << 20, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_FREE,
+                [rstate as u64, 0, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE_STATE_GET,
+                [rstate as u64, 5, slot, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+
+        // Leave no tree behind.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::REMOVEFILE,
+                [base, 0, 1, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        absent(&mut core, base);
     }
 }
