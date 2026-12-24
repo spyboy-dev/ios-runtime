@@ -252,6 +252,8 @@ pub struct Wave2State {
     pub dictation_phrases: HashMap<u64, DictationPhraseState>,
     pub lexicon_entries: HashMap<u64, LexiconEntryState>,
     pub drawing_contexts: HashMap<u64, DrawingContextState>,
+    pub data_assets: HashMap<u64, DataAssetState>,
+    pub menu_items: HashMap<u64, MenuItemState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1852,6 +1854,31 @@ impl Default for DrawingContextState {
             total_bounds: (0.0, 0.0, 0.0, 0.0),
         }
     }
+}
+
+/// An NSDataAsset (gate widening
+/// 196). Real values only: the
+/// asset name as given, plus data
+/// bytes and type identifier when
+/// supplied. No asset catalog is
+/// loaded or invented here, so a
+/// name-only asset holds no data.
+#[derive(Debug, Clone, Default)]
+pub struct DataAssetState {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub type_identifier: String,
+}
+
+/// A UIMenuItem (gate widening
+/// 197). Real values only: the
+/// title and action selector name
+/// as given. No menu is shown or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct MenuItemState {
+    pub title: String,
+    pub action: String,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7329,6 +7356,10 @@ impl UIKitRuntime {
             Some("UILexiconEntry")
         } else if w.drawing_contexts.contains_key(&handle) {
             Some("NSStringDrawingContext")
+        } else if w.data_assets.contains_key(&handle) {
+            Some("NSDataAsset")
+        } else if w.menu_items.contains_key(&handle) {
+            Some("UIMenuItem")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

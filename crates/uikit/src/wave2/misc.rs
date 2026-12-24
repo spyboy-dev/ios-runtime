@@ -5043,6 +5043,166 @@ fn drawing_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, 
     Some(Ok(result))
 }
 
+fn data_asset_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 196. Real name
+    // held as given; data bytes and
+    // type identifier held when
+    // supplied through the internal
+    // construction path a real asset
+    // catalog would use. No catalog
+    // is loaded or invented, so a
+    // name-only asset holds no data
+    // and no type identifier. Nil
+    // name raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .data_assets
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .data_assets
+                .insert(handle, DataAssetState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:" | "initWithName:bundle:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSDataAsset name must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.data_assets.insert(
+                handle,
+                DataAssetState {
+                    name: name.clone(),
+                    data: Vec::new(),
+                    type_identifier: String::new(),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithName:data:typeIdentifier:" => {
+            let (Some(DispatchArg::Text(name)), Some(DispatchArg::Data(data))) =
+                (args.first(), args.get(1))
+            else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSDataAsset name and data must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.data_assets.insert(
+                handle,
+                DataAssetState {
+                    name: name.clone(),
+                    data: data.clone(),
+                    type_identifier: text_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => DispatchValue::Text(state.name.clone()),
+        "data" => DispatchValue::Data(state.data.clone()),
+        "typeIdentifier" => {
+            if state.type_identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.type_identifier.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<NSDataAsset: name={:?} dataLength={}>",
+            state.name,
+            state.data.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn menu_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 197. Real title
+    // and action selector name held
+    // as given; no menu is shown or
+    // faked. Nil title raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .menu_items
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .menu_items
+                .insert(handle, MenuItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:action:" => {
+            let Some(DispatchArg::Text(title)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIMenuItem title must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.menu_items.insert(
+                handle,
+                MenuItemState {
+                    title: title.clone(),
+                    action: text_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let Some(DispatchArg::Text(title)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIMenuItem title must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2
+                .menu_items
+                .entry(handle)
+                .or_insert_with(MenuItemState::default)
+                .title = title.clone();
+            DispatchValue::Void
+        }
+        "action" => {
+            if state.action.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.action.clone())
+            }
+        }
+        "setAction:" => {
+            rt.wave2
+                .menu_items
+                .entry(handle)
+                .or_insert_with(MenuItemState::default)
+                .action = text_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIMenuItem: title={:?} action={:?}>",
+            state.title, state.action
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6511,6 +6671,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DrawingContextState::default);
     }
+    if rt.class_inherits(class_name, "NSDataAsset") {
+        rt.wave2
+            .data_assets
+            .entry(handle)
+            .or_insert_with(DataAssetState::default);
+    }
+    if rt.class_inherits(class_name, "UIMenuItem") {
+        rt.wave2
+            .menu_items
+            .entry(handle)
+            .or_insert_with(MenuItemState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7505,6 +7677,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.drawing_contexts.contains_key(&object) {
         return drawing_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.data_assets.contains_key(&object) {
+        return data_asset_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.menu_items.contains_key(&object) {
+        return menu_item_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -8568,6 +8746,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("actualTrackingAdjustment", "d@:"),
             ("totalBounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("copyWithZone:", "@@:^v"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "NSDataAsset" => vec![
+            ("init", "@@:"),
+            ("initWithName:", "@@:@"),
+            ("initWithName:bundle:", "@@:@ @"),
+            ("initWithName:data:typeIdentifier:", "@@:@ @ @"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("data", "@@:"),
+            ("typeIdentifier", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIMenuItem" => vec![
+            ("init", "@@:"),
+            ("initWithTitle:action:", "@@:@ :"),
+            ("initWithCoder:", "@@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("action", ":@:"),
+            ("setAction:", "v@::"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
