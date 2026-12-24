@@ -44494,12 +44494,13 @@ mod tests {
         }
 
         // Nested creation: every missing level is
-        // made with omode (guest umask cleared so
-        // the bits are the caller's).
+        // made with omode (guest umask cleared; the
+        // host mask can only narrow, so omode here
+        // carries no bits for it to strip).
         assert_eq!(call(&mut core, libsys_fn::UMASK, [0; 9]), 0o22);
         let deep = put(&mut core, "/tmp/mkpath-test/a/b/c");
         assert_eq!(
-            call(&mut core, libsys_fn::MKPATH_NP, [deep, 0o751, 0, 0, 0, 0, 0, 0, 0]),
+            call(&mut core, libsys_fn::MKPATH_NP, [deep, 0o750, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
         assert_eq!(
@@ -44507,15 +44508,15 @@ mod tests {
             0
         );
         let a_dir = put(&mut core, "/tmp/mkpath-test/a");
-        assert_eq!(mode_of(&mut core, a_dir), 0o751);
-        assert_eq!(mode_of(&mut core, deep), 0o751);
+        assert_eq!(mode_of(&mut core, a_dir), 0o750);
+        assert_eq!(mode_of(&mut core, deep), 0o750);
         // Idempotent: existing directories succeed
         // and keep their mode whatever omode says.
         assert_eq!(
             call(&mut core, libsys_fn::MKPATH_NP, [deep, 0o777, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
-        assert_eq!(mode_of(&mut core, deep), 0o751);
+        assert_eq!(mode_of(&mut core, deep), 0o750);
         // Guest umask narrows created modes.
         call(&mut core, libsys_fn::UMASK, [0o27, 0, 0, 0, 0, 0, 0, 0, 0]);
         let masked = put(&mut core, "/tmp/mkpath-test/masked");
