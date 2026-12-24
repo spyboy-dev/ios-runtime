@@ -17689,7 +17689,11 @@ fn pack_attrs(
             free_files: 50_000,
         },
     );
-    let vol_bytes = |blocks: i64| blocks.saturating_mul(fs.block_size);
+    let vol_bytes = |blocks: u64| {
+        blocks
+            .saturating_mul(fs.block_size)
+            .min(i64::MAX as u64) as i64
+    };
 
     for bit_index in 0..32 {
         let bit = 1u32 << bit_index;
@@ -17871,7 +17875,7 @@ fn pack_attrs(
             0x0000_0080 => (Some(u32b(fs.block_size as u32)), 4), // IOBLOCKSIZE
             0x0000_0100 => (Some(u32b(fs.total_files as u32)), 4), // OBJCOUNT
             0x0000_0200 => (
-                Some(u32b((fs.total_files - fs.free_files).max(0) as u32)),
+                Some(u32b(fs.total_files.saturating_sub(fs.free_files) as u32)),
                 4,
             ), // FILECOUNT
             0x0000_0400 => (None, 4), // DIRCOUNT
@@ -17917,7 +17921,9 @@ fn pack_attrs(
             0x0020_0000 => (Some(u32b(0)), 4), // FSSUBTYPE
             0x0040_0000 => (None, 4),  // OWNER
             0x0080_0000 => (
-                Some(i64b(vol_bytes(fs.total_blocks - fs.free_blocks))),
+                Some(i64b(vol_bytes(
+                    fs.total_blocks.saturating_sub(fs.free_blocks),
+                ))),
                 8,
             ), // SPACEUSED
             0x1000_0000 => (None, 8), // QUOTA_SIZE
