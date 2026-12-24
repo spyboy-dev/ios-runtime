@@ -5026,6 +5026,25 @@ fn service_classes() -> Vec<ObjCClass> {
             ("descriptorWithDescriptorType:data:", "@@:I@"),
             ("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:", "@@:II@qq"),
         ]),
+        cls("NSAppleEventManager", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("currentAppleEvent", "@@:"),
+            ("currentReplyAppleEvent", "@@:"),
+            ("setEventHandler:andSelector:forEventClass:andEventID:", "v@:@:II"),
+            ("removeEventHandlerForEventClass:andEventID:", "v@:II"),
+            ("dispatchRawAppleEvent:withRawReply:handlerRefCon:", "c@:^^v^vq"),
+            ("suspendCurrentAppleEvent", "q@:"),
+            ("resumeWithSuspensionID:", "v@:q"),
+            ("appleEventForSuspensionID:", "@@:q"),
+            ("replyAppleEventForSuspensionID:", "@@:q"),
+            ("setCurrentAppleEventAndReplyEventWithSuspensionID:", "v@:q"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+            ("shared", "@@:"),
+            ("sharedAppleEventManager", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -24043,6 +24062,9 @@ impl FoundationRuntime {
                     target_addr: 0,
                 }
             }
+            "NSAppleEventManager" => {
+                Self::apple_event_manager_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -24460,6 +24482,10 @@ impl FoundationRuntime {
             }
             "NSAppleEventDescriptor" => {
                 self.apple_event_descriptor_send(
+                    selector, receiver, args)
+            }
+            "NSAppleEventManager" => {
+                self.apple_event_manager_send(
                     selector, receiver, args)
             }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
@@ -24941,6 +24967,17 @@ impl FoundationRuntime {
                 self.apple_event_descriptor_class(
                     selector, args)
             }
+            "NSAppleEventManager" => match selector {
+                "shared" | "sharedAppleEventManager" => {
+                    Ok(FoundationValue::Object(
+                        self.get_or_make_singleton(
+                            "appleEventManager",
+                            Self::apple_event_manager_state(),
+                        ),
+                    ))
+                }
+                _ => Err(no_method(class, selector)),
+            },
             "NSFileAccessIntent" => match selector {
                 "readingIntentWithURL:" => {
                     let url = self.coordinator_file_url(args, 0, selector)?;
@@ -56959,6 +56996,402 @@ impl FoundationRuntime {
             }
             _ => Err(no_method(
                 "NSAppleEventDescriptor", selector)),
+        }
+    }
+
+
+    fn apple_event_manager_state() -> FoundationObject {
+        FoundationObject::AppleEventManager {
+            handlers: Vec::new(),
+            current: None,
+            current_addr: 0,
+            reply: None,
+            reply_addr: 0,
+            suspended: Vec::new(),
+            next_suspension: 1,
+        }
+    }
+
+    fn apple_event_manager_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 159.
+        // NSAppleEventManager holds real
+        // event handlers by event
+        // class/id FourCC (a guest
+        // handler is held opaque by
+        // address, its selector held as
+        // text), the held current and
+        // reply Apple Events (guest
+        // descriptors opaque by
+        // address), and held suspended
+        // events by suspension ID, all
+        // in-process. Plain init holds
+        // no handlers, no current or
+        // reply event and no suspended
+        // events; shared and
+        // sharedAppleEventManager vend
+        // one singleton. Registering a
+        // handler for an event class/id
+        // replaces the held handler for
+        // that pair; removing one drops
+        // it. Suspending holds the
+        // current and reply events under
+        // a fresh positive suspension ID
+        // and clears current; resuming
+        // restores them as current and
+        // drops the suspension;
+        // setCurrentAppleEventAndReply
+        // EventWithSuspensionID: makes
+        // the suspended pair current
+        // without dropping it.
+        // dispatchRawAppleEvent: answers
+        // NO: a raw AEDesc is not
+        // readable here, so no handler
+        // is invoked and current stays
+        // as held; no Apple Event is
+        // received from or sent to any
+        // process. A nil or non-object
+        // handler, a nil, empty or
+        // non-selector handler selector,
+        // a zero event class or ID, a
+        // nil coder, a NULL raw event, a
+        // non-integer or non-positive
+        // suspension ID, or an unknown
+        // suspension ID raise
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Re-init clears held values.
+        // Other objects' selectors do
+        // not leak onto it. Identity
+        // equality and hash, no copy.
+        let code = |i: usize, what: &str| match args.get(i) {
+            Some(FoundationValue::Int(n)) if *n != 0 => {
+                Ok(*n as u32)
+            }
+            _ => Err(provider_invalid(what)),
+        };
+        let suspension_id =
+            |args: &[FoundationValue]| match args.first() {
+                Some(FoundationValue::Int(n)) if *n > 0 => {
+                    Ok(*n)
+                }
+                _ => Err(provider_invalid(
+                    "NSAppleEventManager suspension ID must be a positive integer",
+                )),
+            };
+        let held = |id: Option<ObjectId>, addr: u64| {
+            match id {
+                Some(id) => FoundationValue::Object(id),
+                None if addr != 0 => {
+                    FoundationValue::GuestAddr(addr)
+                }
+                None => FoundationValue::Null,
+            }
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Self::apple_event_manager_state();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager coder must be an object",
+                        ))
+                    }
+                }
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = Self::apple_event_manager_state();
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "currentAppleEvent"
+            | "currentReplyAppleEvent" => {
+                match self.objects.get(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            ..
+                        },
+                    ) => Ok(if selector
+                        == "currentAppleEvent"
+                    {
+                        held(*current, *current_addr)
+                    } else {
+                        held(*reply, *reply_addr)
+                    }),
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "setEventHandler:andSelector:forEventClass:andEventID:" => {
+                let (handler, handler_addr) =
+                    match args.first() {
+                        Some(FoundationValue::Object(id))
+                            if id.0 != 0 =>
+                        {
+                            (Some(*id), 0)
+                        }
+                        Some(FoundationValue::GuestAddr(a))
+                            if *a != 0 =>
+                        {
+                            (None, *a)
+                        }
+                        _ => {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager event handler must be an object",
+                            ))
+                        }
+                    };
+                let handler_selector = match args.get(1) {
+                    Some(FoundationValue::String(s))
+                        if !s.is_empty()
+                            && !s.contains(char::is_whitespace) =>
+                    {
+                        s.clone()
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager handler selector must be a non-empty selector",
+                        ))
+                    }
+                };
+                let event_class = code(2,
+                    "NSAppleEventManager event class must be a nonzero FourCC")?;
+                let event_id = code(3,
+                    "NSAppleEventManager event ID must be a nonzero FourCC")?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            handlers,
+                            ..
+                        },
+                    ) => {
+                        handlers.retain(|(c, i, ..)| {
+                            *c != event_class
+                                || *i != event_id
+                        });
+                        handlers.push((
+                            event_class,
+                            event_id,
+                            handler,
+                            handler_addr,
+                            handler_selector,
+                        ));
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "removeEventHandlerForEventClass:andEventID:" => {
+                let event_class = code(0,
+                    "NSAppleEventManager event class must be a nonzero FourCC")?;
+                let event_id = code(1,
+                    "NSAppleEventManager event ID must be a nonzero FourCC")?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            handlers,
+                            ..
+                        },
+                    ) => {
+                        handlers.retain(|(c, i, ..)| {
+                            *c != event_class
+                                || *i != event_id
+                        });
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "dispatchRawAppleEvent:withRawReply:handlerRefCon:" => {
+                let raw = |i: usize| match args.get(i) {
+                    Some(FoundationValue::GuestAddr(a)) => {
+                        Some(*a)
+                    }
+                    Some(FoundationValue::Int(n)) => {
+                        Some(*n as u64)
+                    }
+                    Some(FoundationValue::Null) => Some(0),
+                    _ => None,
+                };
+                match raw(0) {
+                    Some(0) | None => {
+                        return Err(provider_invalid(
+                            "NSAppleEventManager raw Apple Event must not be NULL",
+                        ))
+                    }
+                    Some(_) => {}
+                }
+                if raw(1).is_none() || raw(2).is_none() {
+                    return Err(provider_invalid(
+                        "NSAppleEventManager raw reply and handlerRefCon must be pointers or integers",
+                    ));
+                }
+                // A raw AEDesc is not readable
+                // here: no handler is invoked,
+                // current stays as held, and
+                // the event is not handled.
+                Ok(FoundationValue::Bool(false))
+            }
+            "suspendCurrentAppleEvent" => {
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            suspended,
+                            next_suspension,
+                            ..
+                        },
+                    ) => {
+                        let id = *next_suspension;
+                        *next_suspension += 1;
+                        suspended.push((
+                            id,
+                            current.take(),
+                            std::mem::take(current_addr),
+                            reply.take(),
+                            std::mem::take(reply_addr),
+                        ));
+                        Ok(FoundationValue::Int(id))
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "resumeWithSuspensionID:"
+            | "setCurrentAppleEventAndReplyEventWithSuspensionID:" => {
+                let id = suspension_id(args)?;
+                match self.objects.get_mut(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            current,
+                            current_addr,
+                            reply,
+                            reply_addr,
+                            suspended,
+                            ..
+                        },
+                    ) => {
+                        let pos = suspended
+                            .iter()
+                            .position(|(s, ..)| *s == id);
+                        let Some(pos) = pos else {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager suspension ID is unknown",
+                            ));
+                        };
+                        let entry =
+                            if selector
+                                == "resumeWithSuspensionID:"
+                            {
+                                suspended.remove(pos)
+                            } else {
+                                suspended[pos].clone()
+                            };
+                        *current = entry.1;
+                        *current_addr = entry.2;
+                        *reply = entry.3;
+                        *reply_addr = entry.4;
+                        Ok(FoundationValue::Void)
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "appleEventForSuspensionID:"
+            | "replyAppleEventForSuspensionID:" => {
+                let id = suspension_id(args)?;
+                match self.objects.get(&receiver) {
+                    Some(
+                        FoundationObject::AppleEventManager {
+                            suspended,
+                            ..
+                        },
+                    ) => {
+                        let Some(entry) = suspended
+                            .iter()
+                            .find(|(s, ..)| *s == id)
+                        else {
+                            return Err(provider_invalid(
+                                "NSAppleEventManager suspension ID is unknown",
+                            ));
+                        };
+                        Ok(if selector
+                            == "appleEventForSuspensionID:"
+                        {
+                            held(entry.1, entry.2)
+                        } else {
+                            held(entry.3, entry.4)
+                        })
+                    }
+                    _ => Err(missing("NSAppleEventManager")),
+                }
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => Ok(FoundationValue::Int(
+                (receiver.0 as i64)
+                    .wrapping_mul(1099511628211),
+            )),
+            "description" => {
+                let (handlers, suspended, has_current) =
+                    match self.objects.get(&receiver) {
+                        Some(
+                            FoundationObject::AppleEventManager {
+                                handlers,
+                                suspended,
+                                current,
+                                current_addr,
+                                ..
+                            },
+                        ) => (
+                            handlers.len(),
+                            suspended.len(),
+                            current.is_some()
+                                || *current_addr != 0,
+                        ),
+                        _ => {
+                            return Err(missing(
+                                "NSAppleEventManager",
+                            ))
+                        }
+                    };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSAppleEventManager: {:#x}> {{ handlers: {}, suspended: {}, current: {} }}",
+                        receiver.0,
+                        handlers,
+                        suspended,
+                        if has_current {
+                            "held"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(
+                "NSAppleEventManager", selector)),
         }
     }
 

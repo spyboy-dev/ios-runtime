@@ -1143,6 +1143,35 @@ enum FoundationObject {
         target: Option<ObjectId>,
         target_addr: u64,
     },
+    /// NSAppleEventManager (gate
+    /// widening 159). Held event
+    /// handlers by event class/id
+    /// FourCC (guest handler opaque by
+    /// address, handler selector held
+    /// as text), held current and
+    /// reply Apple Events (guest
+    /// descriptors opaque by address),
+    /// and held suspended events by
+    /// suspension ID. Values are real
+    /// in-process; no Apple Event is
+    /// received from or sent to any
+    /// process and no handler is
+    /// invoked on a raw AEDesc.
+    AppleEventManager {
+        handlers: Vec<(u32, u32, Option<ObjectId>, u64, String)>,
+        current: Option<ObjectId>,
+        current_addr: u64,
+        reply: Option<ObjectId>,
+        reply_addr: u64,
+        suspended: Vec<(
+            i64,
+            Option<ObjectId>,
+            u64,
+            Option<ObjectId>,
+            u64,
+        )>,
+        next_suspension: i64,
+    },
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -1552,6 +1581,7 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSRandomSpecifier" => "NSScriptObjectSpecifier",
         "NSPositionalSpecifier" => "NSObject",
         "NSAppleEventDescriptor" => "NSObject",
+        "NSAppleEventManager" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2286,6 +2316,9 @@ impl FoundationRuntime {
             FoundationObject::AppleEventDescriptor {
                 ..
             } => "NSAppleEventDescriptor".to_string(),
+            FoundationObject::AppleEventManager {
+                ..
+            } => "NSAppleEventManager".to_string(),
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
             FoundationObject::FileProviderDomain { .. } => {
