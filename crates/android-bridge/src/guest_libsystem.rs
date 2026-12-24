@@ -3182,7 +3182,36 @@ pub mod libsys_fn {
     pub const FCHFLAGS: u32 = 1652;
     pub const LCHFLAGS: u32 = 1653;
     pub const LCHMOD: u32 = 1654;
-    pub const LAST: u32 = 1654;
+    // fts family past chown/flags so no existing
+    // index moves: fts_open (922) answered NULL
+    // always, fts_close/read/set were NOOP_ZERO
+    // fake success, and fts_children/fts_open_b
+    // had no alias at all (registry symbols
+    // only). Real lazy traversal over the guest
+    // sandbox (see fts_guest): preorder FTS_D,
+    // children, postorder FTS_DP, FTS_SL/SLNONE
+    // under FTS_PHYSICAL, followed links under
+    // FTS_LOGICAL/FTS_COMFOLLOW/FTS_FOLLOW,
+    // FTS_DC on an ancestor cycle, FTS_DNR for
+    // an unreadable directory, FTS_NS for a
+    // missing root, FTS_DOT only with
+    // FTS_SEEDOT, FTS_XDEV stops descent at a
+    // device change. fts_children links the
+    // current directory's children, fts_set
+    // honours SKIP/AGAIN/FOLLOW/NOINSTR.
+    // A comparator (fts_open) or block
+    // (fts_open_b) cannot run mid-sort on this
+    // bridge and answers ENOTSUP, never an
+    // unsorted fake; children otherwise come
+    // in host directory order. The guest cwd
+    // never moves (FTS_NOCHDIR shape always):
+    // fts_accpath is the full guest path.
+    pub const FTS_READ: u32 = 1655;
+    pub const FTS_CHILDREN: u32 = 1656;
+    pub const FTS_SET: u32 = 1657;
+    pub const FTS_CLOSE: u32 = 1658;
+    pub const FTS_OPEN_B: u32 = 1659;
+    pub const LAST: u32 = 1659;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4281,7 +4310,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         }
         "_getattrlist" => f::ENOSYS_FAIL,
         "_fts_open" => f::FTS_OPEN,
-        "_fts_close" | "_fts_read" | "_fts_set" => f::NOOP_ZERO,
+        "_fts_open_b" => f::FTS_OPEN_B,
+        "_fts_read" => f::FTS_READ,
+        "_fts_children" => f::FTS_CHILDREN,
+        "_fts_set" => f::FTS_SET,
+        "_fts_close" => f::FTS_CLOSE,
         "_flockfile" | "_funlockfile" => f::NOOP_ZERO,
         "_getpwnam_r" => f::GETPWNAM_R,
         "_getpwuid_r" => f::GETPWUID_R,
@@ -4633,6 +4666,44 @@ struct RemovefileState {
     errno: i32,
     status_cb: u64,
     status_ctx: u64,
+}
+
+/// One FTSENT node: bridge-held traversal state
+/// behind the guest heap ent fts_read hands out.
+/// `path` is the guest path (root argument as
+/// prefix), `meta` the stat fts_statp mirrors
+/// (lstat under FTS_PHYSICAL, stat when a link
+/// is followed), `instr` the last fts_set
+/// instruction (0 = none yet).
+struct FtsNode {
+    path: String,
+    name: String,
+    level: i16,
+    parent: Option<usize>,
+    info: u16,
+    errno: i32,
+    meta: Option<std::fs::Metadata>,
+    ent: u64,
+    stat_addr: u64,
+    path_addr: u64,
+    instr: u16,
+    flags: u16,
+    expanded: bool,
+    queued: bool,
+    children: Vec<usize>,
+    returned: bool,
+    cycle: Option<usize>,
+}
+
+/// One FTS hierarchy: nodes in creation order,
+/// a visit queue of (node, postorder) pairs, and
+/// every guest heap block to free at fts_close.
+struct FtsState {
+    options: i32,
+    nodes: Vec<FtsNode>,
+    queue: VecDeque<(usize, bool)>,
+    current: Option<(usize, bool)>,
+    allocs: Vec<u64>,
 }
 
 /// Darwin flag values for the pipe2/dup3/fcntl paths
@@ -5143,6 +5214,8 @@ pub struct LibSysState {
     /// objects by guest heap handle.
     copyfile_states: HashMap<u64, CopyfileState>,
     removefile_states: HashMap<u64, RemovefileState>,
+    /// Live FTS hierarchies by guest heap handle.
+    fts_states: HashMap<u64, FtsState>,
     cf_runloop_addr: u64,
     cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
     cf_runloop_blocks: Vec<u64>,
@@ -5456,6 +5529,7 @@ impl LibSysState {
             attr_overrides: HashMap::new(),
             copyfile_states: HashMap::new(),
             removefile_states: HashMap::new(),
+            fts_states: HashMap::new(),
             cf_runloop_addr: 0,
             cf_runloop_observers: Vec::new(),
             cf_runloop_blocks: Vec::new(),
@@ -12626,6 +12700,707 @@ fn classic_file_guest(
                 Ok(0)
             } else {
                 Err(host_time_errno())
+            }
+        }
+    }
+}
+
+/// fts_open / fts_open_b / fts_read /
+/// fts_children / fts_set / fts_close: see the
+/// 1655-1659 index comment. FTSENT is the Darwin
+/// arm64 layout: cycle 0, parent 8, link 16,
+/// number 24, pointer 32, accpath 40, path 48,
+/// errno 56, symfd 60, pathlen 64, namelen 66,
+/// ino 72, dev 80, nlink 84, level 86, info 88,
+/// flags 90, instr 92, statp 96, name 104.
+/// Pointer returns answer NULL with errno set;
+/// only fts_set/fts_close answer -1 via Err.
+fn fts_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    use std::os::unix::fs::MetadataExt;
+    // fts.h options and info/instruction codes.
+    const COMFOLLOW: i32 = 0x0001;
+    const LOGICAL: i32 = 0x0002;
+    const NOSTAT: i32 = 0x0008;
+    const PHYSICAL: i32 = 0x0010;
+    const SEEDOT: i32 = 0x0020;
+    const XDEV: i32 = 0x0040;
+    const NAMEONLY: i32 = 0x0100;
+    const INFO_D: u16 = 1;
+    const INFO_DC: u16 = 2;
+    const INFO_DEFAULT: u16 = 3;
+    const INFO_DNR: u16 = 4;
+    const INFO_DOT: u16 = 5;
+    const INFO_DP: u16 = 6;
+    const INFO_F: u16 = 8;
+    const INFO_NS: u16 = 10;
+    const INFO_NSOK: u16 = 11;
+    const INFO_SL: u16 = 12;
+    const INFO_SLNONE: u16 = 13;
+    const INSTR_AGAIN: u16 = 1;
+    const INSTR_FOLLOW: u16 = 2;
+    const INSTR_NOINSTR: u16 = 3;
+    const INSTR_SKIP: u16 = 4;
+
+    fn classify(meta: &std::fs::Metadata) -> u16 {
+        if meta.is_dir() {
+            INFO_D
+        } else if meta.is_file() {
+            INFO_F
+        } else {
+            INFO_DEFAULT
+        }
+    }
+
+    // Build one node for a guest path. `follow`
+    // decides symlink handling for this node.
+    fn make_node(
+        state: &mut HleState,
+        core: &mut BridgeCore,
+        handle: u64,
+        path: String,
+        name: String,
+        level: i16,
+        parent: Option<usize>,
+        follow: bool,
+    ) -> usize {
+        let options = state.libsys.fts_states[&handle].options;
+        let mut info = INFO_NS;
+        let mut errno = 0;
+        let mut meta = None;
+        let mut flags = 0u16;
+        if name == "." || name == ".." {
+            info = INFO_DOT;
+        }
+        match state.libsys.resolve_path_checked(&path, false) {
+            Err(e) => errno = e,
+            Ok((host, _)) => match std::fs::symlink_metadata(&host) {
+                Err(e) => errno = errno_of(&e),
+                Ok(lmeta) => {
+                    if lmeta.file_type().is_symlink() && !follow {
+                        let target_ok = state
+                            .libsys
+                            .resolve_path_checked(&path, true)
+                            .map(|(h, _)| std::fs::metadata(&h).is_ok())
+                            .unwrap_or(false);
+                        if info != INFO_DOT {
+                            info = if target_ok {
+                                INFO_SL
+                            } else {
+                                INFO_SLNONE
+                            };
+                        }
+                        if !target_ok {
+                            errno = ENOENT;
+                        }
+                        meta = Some(lmeta);
+                    } else if lmeta.file_type().is_symlink() {
+                        flags |= 0x02; // FTS_SYMFOLLOW
+                        match state
+                            .libsys
+                            .resolve_path_checked(&path, true)
+                            .and_then(|(h, _)| {
+                                std::fs::metadata(&h)
+                                    .map_err(|e| errno_of(&e))
+                            }) {
+                            Ok(m) => {
+                                if info != INFO_DOT {
+                                    info = classify(&m);
+                                }
+                                meta = Some(m);
+                            }
+                            Err(e) => {
+                                if info != INFO_DOT {
+                                    info = INFO_SLNONE;
+                                }
+                                errno = e;
+                                meta = Some(lmeta);
+                            }
+                        }
+                    } else {
+                        if info != INFO_DOT {
+                            info = classify(&lmeta);
+                        }
+                        meta = Some(lmeta);
+                    }
+                }
+            },
+        }
+        if options & NOSTAT != 0 && info == INFO_F {
+            info = INFO_NSOK;
+        }
+        // Ancestor cycle: a directory already on
+        // the parent chain is FTS_DC, not descended.
+        let mut cycle = None;
+        if info == INFO_D {
+            if let Some(m) = &meta {
+                let key = (m.dev(), m.ino());
+                let mut anc = parent;
+                while let Some(a) = anc {
+                    let node = &state.libsys.fts_states[&handle].nodes[a];
+                    if let Some(am) = &node.meta {
+                        if (am.dev(), am.ino()) == key {
+                            cycle = Some(a);
+                            break;
+                        }
+                    }
+                    anc = node.parent;
+                }
+                if cycle.is_some() {
+                    info = INFO_DC;
+                }
+            }
+        }
+        let ent = state
+            .libsys
+            .heap_alloc(core, 104 + name.len() as u64 + 1, 16);
+        let stat_addr = state.libsys.heap_alloc(core, 144, 16);
+        let path_addr =
+            state.libsys.heap_alloc(core, path.len() as u64 + 1, 16);
+        write_cstr(core, path_addr, &path, path.len() + 1);
+        if options & NOSTAT == 0 {
+            if let Some(m) = &meta {
+                fill_stat(core, stat_addr, m);
+            }
+        }
+        let st = state.libsys.fts_states.get_mut(&handle).unwrap();
+        st.allocs.extend([ent, stat_addr, path_addr]);
+        st.nodes.push(FtsNode {
+            path,
+            name,
+            level,
+            parent,
+            info,
+            errno,
+            meta,
+            ent,
+            stat_addr,
+            path_addr,
+            instr: 0,
+            flags,
+            expanded: false,
+            queued: false,
+            children: Vec::new(),
+            returned: false,
+            cycle,
+        });
+        st.nodes.len() - 1
+    }
+
+    // Write the guest FTSENT for a node. The
+    // guest-owned fts_number/fts_pointer words
+    // (24/32) are never rewritten.
+    fn write_ent(
+        state: &HleState,
+        core: &mut BridgeCore,
+        handle: u64,
+        idx: usize,
+        info: u16,
+    ) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let st = &state.libsys.fts_states[&handle];
+        let node = &st.nodes[idx];
+        let ent = node.ent;
+        let parent_ent = node
+            .parent
+            .map(|p| st.nodes[p].ent)
+            .unwrap_or(0);
+        let cycle_ent = node
+            .cycle
+            .map(|c| st.nodes[c].ent)
+            .unwrap_or(0);
+        core.write_u64(ent, cycle_ent);
+        core.write_u64(ent + 8, parent_ent);
+        core.write_u64(ent + 40, node.path_addr);
+        core.write_u64(ent + 48, node.path_addr);
+        let mut tail = [0u8; 48];
+        tail[0..4].copy_from_slice(&node.errno.to_le_bytes());
+        tail[4..8].copy_from_slice(&(-1i32).to_le_bytes());
+        tail[8..10]
+            .copy_from_slice(&(node.path.len() as u16).to_le_bytes());
+        tail[10..12]
+            .copy_from_slice(&(node.name.len() as u16).to_le_bytes());
+        if let Some(m) = &node.meta {
+            tail[16..24].copy_from_slice(&m.ino().to_le_bytes());
+            tail[24..28]
+                .copy_from_slice(&(m.dev() as i32).to_le_bytes());
+            tail[28..30]
+                .copy_from_slice(&(m.nlink() as u16).to_le_bytes());
+        }
+        tail[30..32].copy_from_slice(&node.level.to_le_bytes());
+        tail[32..34].copy_from_slice(&info.to_le_bytes());
+        tail[34..36].copy_from_slice(&node.flags.to_le_bytes());
+        tail[36..38].copy_from_slice(&node.instr.to_le_bytes());
+        tail[40..48].copy_from_slice(&node.stat_addr.to_le_bytes());
+        put_bytes(core, ent + 56, &tail);
+        write_cstr(core, ent + 104, &node.name, node.name.len() + 1);
+        ent
+    }
+
+    // Create (once) the child nodes of a
+    // directory node. Err(errno) when the
+    // directory cannot be read: the node is
+    // FTS_DNR and is not descended.
+    fn expand(
+        state: &mut HleState,
+        core: &mut BridgeCore,
+        handle: u64,
+        idx: usize,
+    ) -> Result<Vec<usize>, i32> {
+        {
+            let st = &state.libsys.fts_states[&handle];
+            if st.nodes[idx].expanded {
+                return Ok(st.nodes[idx].children.clone());
+            }
+        }
+        let (dir_path, level, options) = {
+            let st = &state.libsys.fts_states[&handle];
+            (
+                st.nodes[idx].path.clone(),
+                st.nodes[idx].level,
+                st.options,
+            )
+        };
+        let (host, _) =
+            state.libsys.resolve_path_checked(&dir_path, true)?;
+        let read = std::fs::read_dir(&host).map_err(|e| errno_of(&e))?;
+        let mut names: Vec<String> = Vec::new();
+        for entry in read {
+            let entry = entry.map_err(|e| errno_of(&e))?;
+            names.push(entry.file_name().to_string_lossy().to_string());
+        }
+        let mut children = Vec::new();
+        if options & SEEDOT != 0 {
+            for dot in [".", ".."] {
+                let path = join_guest(&dir_path, dot);
+                children.push(make_node(
+                    state,
+                    core,
+                    handle,
+                    path,
+                    dot.to_string(),
+                    level + 1,
+                    Some(idx),
+                    options & LOGICAL != 0,
+                ));
+            }
+        }
+        for name in names {
+            let path = join_guest(&dir_path, &name);
+            children.push(make_node(
+                state,
+                core,
+                handle,
+                path,
+                name,
+                level + 1,
+                Some(idx),
+                options & LOGICAL != 0,
+            ));
+        }
+        let st = state.libsys.fts_states.get_mut(&handle).unwrap();
+        st.nodes[idx].expanded = true;
+        st.nodes[idx].children = children.clone();
+        Ok(children)
+    }
+
+    fn join_guest(dir: &str, name: &str) -> String {
+        if dir.ends_with('/') {
+            format!("{dir}{name}")
+        } else {
+            format!("{dir}/{name}")
+        }
+    }
+
+    fn is_descendant(st: &FtsState, mut idx: usize, anc: usize) -> bool {
+        while let Some(p) = st.nodes[idx].parent {
+            if p == anc {
+                return true;
+            }
+            idx = p;
+        }
+        false
+    }
+
+    if index == f::FTS_OPEN || index == f::FTS_OPEN_B {
+        let fail_ptr = |state: &mut HleState,
+                        core: &mut BridgeCore,
+                        e: i32|
+         -> Result<i64, i32> {
+            state.libsys.set_errno(core, e);
+            Ok(0)
+        };
+        if x[0] == 0 {
+            return fail_ptr(state, core, EFAULT);
+        }
+        let options = x[1] as i32;
+        if options & !0x00ff != 0
+            || (options & LOGICAL != 0) == (options & PHYSICAL != 0)
+        {
+            return fail_ptr(state, core, EINVAL);
+        }
+        if x[2] != 0 {
+            // Comparator/block cannot run mid-sort.
+            return fail_ptr(state, core, ENOTSUP);
+        }
+        let mut roots: Vec<String> = Vec::new();
+        for i in 0..1024u64 {
+            let ptr = match core.read_u64(x[0] + i * 8) {
+                Ok(p) => p,
+                Err(_) => return fail_ptr(state, core, EFAULT),
+            };
+            if ptr == 0 {
+                break;
+            }
+            match core.read_cstr(ptr) {
+                Ok(p) => roots.push(p),
+                Err(_) => return fail_ptr(state, core, EFAULT),
+            }
+        }
+        if roots.is_empty() {
+            return fail_ptr(state, core, EINVAL);
+        }
+        let handle = state.libsys.heap_alloc(core, 64, 16);
+        if handle == 0 {
+            return fail_ptr(state, core, ENOMEM);
+        }
+        state.libsys.fts_states.insert(
+            handle,
+            FtsState {
+                options,
+                nodes: Vec::new(),
+                queue: VecDeque::new(),
+                current: None,
+                allocs: vec![handle],
+            },
+        );
+        // Root-parent node (level -1) first.
+        let root_parent = make_node(
+            state,
+            core,
+            handle,
+            String::new(),
+            String::new(),
+            -1,
+            None,
+            false,
+        );
+        {
+            let st = state.libsys.fts_states.get_mut(&handle).unwrap();
+            st.nodes[root_parent].info = 9; // FTS_INIT
+            st.nodes[root_parent].errno = 0;
+        }
+        for root in roots {
+            let trimmed = root.trim_end_matches('/');
+            let disp = if trimmed.is_empty() {
+                if root.starts_with('/') {
+                    "/".to_string()
+                } else {
+                    root.clone()
+                }
+            } else {
+                trimmed.to_string()
+            };
+            let name = disp
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("/")
+                .to_string();
+            let follow = options & (LOGICAL | COMFOLLOW) != 0;
+            let idx = make_node(
+                state,
+                core,
+                handle,
+                disp,
+                name,
+                0,
+                Some(root_parent),
+                follow,
+            );
+            state
+                .libsys
+                .fts_states
+                .get_mut(&handle)
+                .unwrap()
+                .queue
+                .push_back((idx, false));
+        }
+        return Ok(handle as i64);
+    }
+
+    let handle = x[0];
+    if !state.libsys.fts_states.contains_key(&handle) {
+        if index == f::FTS_SET || index == f::FTS_CLOSE {
+            return Err(EINVAL);
+        }
+        state.libsys.set_errno(core, EINVAL);
+        return Ok(0);
+    }
+
+    match index {
+        f::FTS_CLOSE => {
+            let st = state.libsys.fts_states.remove(&handle).unwrap();
+            for addr in st.allocs {
+                state.libsys.heap_free_block(addr);
+            }
+            Ok(0)
+        }
+        f::FTS_READ => loop {
+            let next = state
+                .libsys
+                .fts_states
+                .get_mut(&handle)
+                .unwrap()
+                .queue
+                .pop_front();
+            let Some((idx, post)) = next else {
+                state.libsys.set_errno(core, 0);
+                return Ok(0);
+            };
+            let (info, instr, returned) = {
+                let n = &state.libsys.fts_states[&handle].nodes[idx];
+                (n.info, n.instr, n.returned)
+            };
+            // SKIP set before the visit discards
+            // the node (and its postorder twin).
+            if instr == INSTR_SKIP && !returned {
+                continue;
+            }
+            if post {
+                let st =
+                    state.libsys.fts_states.get_mut(&handle).unwrap();
+                st.current = Some((idx, true));
+                st.nodes[idx].returned = true;
+                let ent = write_ent(state, core, handle, idx, INFO_DP);
+                return Ok(ent as i64);
+            }
+            if info == INFO_D && instr != INSTR_SKIP {
+                // Descend unless XDEV crosses a
+                // device from the root's device.
+                let options =
+                    state.libsys.fts_states[&handle].options;
+                let cross_dev = options & XDEV != 0 && {
+                    let st = &state.libsys.fts_states[&handle];
+                    let root_dev = st
+                        .nodes
+                        .iter()
+                        .find(|n| n.level == 0)
+                        .and_then(|n| n.meta.as_ref().map(|m| m.dev()));
+                    let dev = st.nodes[idx]
+                        .meta
+                        .as_ref()
+                        .map(|m| m.dev());
+                    root_dev.is_some() && dev != root_dev
+                };
+                let already = state.libsys.fts_states[&handle].nodes[idx]
+                    .queued;
+                if !already && !cross_dev {
+                    match expand(state, core, handle, idx) {
+                        Ok(children) => {
+                            let st = state
+                                .libsys
+                                .fts_states
+                                .get_mut(&handle)
+                                .unwrap();
+                            st.nodes[idx].queued = true;
+                            let mut front: VecDeque<(usize, bool)> =
+                                children
+                                    .iter()
+                                    .map(|&c| (c, false))
+                                    .collect();
+                            front.push_back((idx, true));
+                            front.extend(st.queue.drain(..));
+                            st.queue = front;
+                        }
+                        Err(e) => {
+                            let st = state
+                                .libsys
+                                .fts_states
+                                .get_mut(&handle)
+                                .unwrap();
+                            st.nodes[idx].info = INFO_DNR;
+                            st.nodes[idx].errno = e;
+                            st.nodes[idx].queued = true;
+                        }
+                    }
+                } else if !already {
+                    // XDEV: preorder then postorder,
+                    // no children.
+                    let st = state
+                        .libsys
+                        .fts_states
+                        .get_mut(&handle)
+                        .unwrap();
+                    st.nodes[idx].queued = true;
+                    st.queue.push_front((idx, true));
+                }
+            }
+            let st = state.libsys.fts_states.get_mut(&handle).unwrap();
+            st.current = Some((idx, false));
+            st.nodes[idx].returned = true;
+            let info = st.nodes[idx].info;
+            let ent = write_ent(state, core, handle, idx, info);
+            return Ok(ent as i64);
+        },
+        f::FTS_CHILDREN => {
+            if x[1] as i32 & !NAMEONLY != 0 {
+                state.libsys.set_errno(core, EINVAL);
+                return Ok(0);
+            }
+            let current =
+                state.libsys.fts_states[&handle].current;
+            let Some((idx, false)) = current else {
+                state.libsys.set_errno(core, EINVAL);
+                return Ok(0);
+            };
+            if state.libsys.fts_states[&handle].nodes[idx].info
+                != INFO_D
+            {
+                state.libsys.set_errno(core, EINVAL);
+                return Ok(0);
+            }
+            match expand(state, core, handle, idx) {
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    Ok(0)
+                }
+                Ok(children) if children.is_empty() => {
+                    state.libsys.set_errno(core, 0);
+                    Ok(0)
+                }
+                Ok(children) => {
+                    for (i, &child) in children.iter().enumerate() {
+                        let info = state.libsys.fts_states[&handle]
+                            .nodes[child]
+                            .info;
+                        let ent =
+                            write_ent(state, core, handle, child, info);
+                        let link = children
+                            .get(i + 1)
+                            .map(|&n| {
+                                state.libsys.fts_states[&handle].nodes[n]
+                                    .ent
+                            })
+                            .unwrap_or(0);
+                        core.write_u64(ent + 16, link);
+                    }
+                    let first =
+                        state.libsys.fts_states[&handle].nodes[children[0]]
+                            .ent;
+                    Ok(first as i64)
+                }
+            }
+        }
+        _ => {
+            // FTS_SET
+            let instr = x[2] as u16;
+            if !(INSTR_AGAIN..=INSTR_SKIP).contains(&instr) {
+                return Err(EINVAL);
+            }
+            let idx = {
+                let st = &state.libsys.fts_states[&handle];
+                st.nodes.iter().position(|n| n.ent == x[1])
+            };
+            let Some(idx) = idx else {
+                return Err(EINVAL);
+            };
+            match instr {
+                INSTR_NOINSTR => {
+                    state.libsys.fts_states.get_mut(&handle).unwrap()
+                        .nodes[idx]
+                        .instr = INSTR_NOINSTR;
+                    Ok(0)
+                }
+                INSTR_SKIP => {
+                    let st =
+                        state.libsys.fts_states.get_mut(&handle).unwrap();
+                    st.nodes[idx].instr = INSTR_SKIP;
+                    // Drop queued descendants and the
+                    // postorder visit of a directory
+                    // already returned preorder.
+                    if st.nodes[idx].returned {
+                        st.queue.retain(|&(q, post)| {
+                            !(q == idx && post)
+                                && !is_descendant(st, q, idx)
+                        });
+                    }
+                    Ok(0)
+                }
+                INSTR_AGAIN => {
+                    let st =
+                        state.libsys.fts_states.get_mut(&handle).unwrap();
+                    if !st.nodes[idx].returned {
+                        return Err(EINVAL);
+                    }
+                    st.queue.retain(|&(q, _)| {
+                        q != idx && !is_descendant(st, q, idx)
+                    });
+                    let node = &mut st.nodes[idx];
+                    node.instr = INSTR_NOINSTR;
+                    node.expanded = false;
+                    node.queued = false;
+                    node.children.clear();
+                    if node.info == INFO_DNR {
+                        node.info = INFO_D;
+                        node.errno = 0;
+                    }
+                    st.queue.push_front((idx, false));
+                    Ok(0)
+                }
+                _ => {
+                    // INSTR_FOLLOW
+                    let info =
+                        state.libsys.fts_states[&handle].nodes[idx].info;
+                    if info != INFO_SL && info != INFO_SLNONE {
+                        return Err(EINVAL);
+                    }
+                    let (path, name, level, parent) = {
+                        let n =
+                            &state.libsys.fts_states[&handle].nodes[idx];
+                        (
+                            n.path.clone(),
+                            n.name.clone(),
+                            n.level,
+                            n.parent,
+                        )
+                    };
+                    // Rebuild the node in place as
+                    // the followed target, keeping
+                    // its guest ent (number/pointer
+                    // survive) and requeue it.
+                    let fresh = make_node(
+                        state,
+                        core,
+                        handle,
+                        path,
+                        name,
+                        level,
+                        parent,
+                        true,
+                    );
+                    let st =
+                        state.libsys.fts_states.get_mut(&handle).unwrap();
+                    let fresh_node = st.nodes.remove(fresh);
+                    let ent = st.nodes[idx].ent;
+                    st.nodes[idx] = FtsNode {
+                        ent,
+                        returned: true,
+                        instr: INSTR_NOINSTR,
+                        ..fresh_node
+                    };
+                    // Children of the fresh node
+                    // point at its old index; none
+                    // exist yet (not expanded).
+                    st.queue.retain(|&(q, _)| q != idx);
+                    st.queue.push_front((idx, false));
+                    Ok(0)
+                }
             }
         }
     }
@@ -30912,7 +31687,14 @@ fn call_libsys_fn_census(
             let mut state = cell.borrow_mut();
             fail(core, &mut state, gate, ENOSYS);
         }
-        f::FTS_OPEN => ret(gate, 0),
+        f::FTS_OPEN | f::FTS_OPEN_B | f::FTS_READ
+        | f::FTS_CHILDREN | f::FTS_SET | f::FTS_CLOSE => {
+            let mut state = cell.borrow_mut();
+            match fts_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         f::NOOP_ZERO => ret(gate, 0),
         f::GETPWNAM_R | f::GETPWUID_R => {
             // struct passwd: name, passwd, uid, gid, change,
@@ -43730,7 +44512,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -43918,7 +44700,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44022,7 +44804,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44211,7 +44993,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44350,7 +45132,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44656,7 +45438,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44868,7 +45650,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44983,7 +45765,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45092,7 +45874,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -45249,7 +46031,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45336,7 +46118,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45449,7 +46231,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45612,7 +46394,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45736,7 +46518,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45849,7 +46631,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46052,7 +46834,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46330,7 +47112,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46547,7 +47329,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46848,7 +47630,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47174,7 +47956,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47673,7 +48455,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48047,7 +48829,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48217,7 +48999,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48443,7 +49225,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -49138,7 +49920,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::LCHMOD);
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -49306,5 +50088,308 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn fts_family_guest_round_trip() {
+        // fts_open answered NULL, close/read/set
+        // were NOOP_ZERO, children/open_b had no
+        // alias and answered ENOSYS.
+        for (symbol, index) in [
+            ("_fts_open", libsys_fn::FTS_OPEN),
+            ("_fts_open_b", libsys_fn::FTS_OPEN_B),
+            ("_fts_read", libsys_fn::FTS_READ),
+            ("_fts_children", libsys_fn::FTS_CHILDREN),
+            ("_fts_set", libsys_fn::FTS_SET),
+            ("_fts_close", libsys_fn::FTS_CLOSE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        // Tree: /tmp/fts-test/{a.txt, sub/b.txt,
+        // link -> a.txt, dangling -> nowhere}
+        let base = put(&mut core, "/tmp/fts-test");
+        let sub = put(&mut core, "/tmp/fts-test/sub");
+        let a = put(&mut core, "/tmp/fts-test/a.txt");
+        let b = put(&mut core, "/tmp/fts-test/sub/b.txt");
+        let link = put(&mut core, "/tmp/fts-test/link");
+        let dangling = put(&mut core, "/tmp/fts-test/dangling");
+        let nowhere = put(&mut core, "/tmp/fts-test/nowhere");
+        for addr in [link, dangling, a, b] {
+            call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, libsys_fn::RMDIR, [sub, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::MKDIR, [base, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::MKDIR, [sub, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        for addr in [a, b] {
+            let fd = call(
+                &mut core,
+                libsys_fn::CREAT,
+                [addr, 0o644, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(fd >= 3);
+            call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [a, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::SYMLINK,
+                [nowhere, dangling, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let paths = core.data_alloc(64, 8);
+        core.write_u64(paths, base);
+        core.write_u64(paths + 8, 0);
+        let read_ent = |core: &mut BridgeCore, ent: u64| -> (String, u16, i16) {
+            let name = core.read_cstr(ent + 104).unwrap();
+            let raw = core.read_bytes(ent + 86, 4).unwrap();
+            let level = i16::from_le_bytes([raw[0], raw[1]]);
+            let info = u16::from_le_bytes([raw[2], raw[3]]);
+            (name, info, level)
+        };
+        // Validation: no LOGICAL/PHYSICAL, both,
+        // unknown option bit, comparator set.
+        for (options, compar, want) in [
+            (0u64, 0u64, EINVAL),
+            (0x12, 0, EINVAL),
+            (0x110, 0, EINVAL),
+            (0x10, 0x1234, ENOTSUP),
+        ] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::FTS_OPEN,
+                    [paths, options, compar, 0, 0, 0, 0, 0, 0]
+                ),
+                0
+            );
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+        // PHYSICAL walk: D, children, DP pairs.
+        let fts = call(
+            &mut core,
+            libsys_fn::FTS_OPEN,
+            [paths, 0x10, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fts > 0);
+        let mut seen: Vec<(String, u16, i16)> = Vec::new();
+        let mut first_children: Vec<String> = Vec::new();
+        loop {
+            let ent = call(
+                &mut core,
+                libsys_fn::FTS_READ,
+                [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            if ent == 0 {
+                break;
+            }
+            let entry = read_ent(&mut core, ent as u64);
+            if seen.is_empty() {
+                // fts_children links the root's
+                // children without advancing.
+                let mut child = call(
+                    &mut core,
+                    libsys_fn::FTS_CHILDREN,
+                    [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+                );
+                assert!(child > 0);
+                while child > 0 {
+                    first_children
+                        .push(read_ent(&mut core, child as u64).0);
+                    child = core.read_u64(child as u64 + 16).unwrap() as i64;
+                }
+                // Path/stat fields on the root ent.
+                let path_ptr = core.read_u64(ent as u64 + 48).unwrap();
+                assert_eq!(core.read_cstr(path_ptr).unwrap(), "/tmp/fts-test");
+                let stat_ptr = core.read_u64(ent as u64 + 96).unwrap();
+                assert!(stat_ptr > 0);
+                let mode = core.read_bytes(stat_ptr + 4, 2).unwrap();
+                assert_eq!(
+                    u16::from_le_bytes([mode[0], mode[1]]) & 0o170000,
+                    0o040000
+                );
+            }
+            seen.push(entry);
+        }
+        assert_eq!(errno(&cell, &mut core), 0);
+        assert_eq!(seen.first().unwrap(), &("fts-test".into(), 1, 0));
+        assert_eq!(seen.last().unwrap(), &("fts-test".into(), 6, 0));
+        let has = |name: &str, info: u16| {
+            seen.iter().any(|(n, i, _)| n == name && *i == info)
+        };
+        assert!(has("a.txt", 8), "{seen:?}");
+        assert!(has("sub", 1) && has("sub", 6), "{seen:?}");
+        assert!(has("b.txt", 8), "{seen:?}");
+        assert!(has("link", 12), "{seen:?}");
+        assert!(has("dangling", 13), "{seen:?}");
+        for name in ["a.txt", "sub", "link", "dangling"] {
+            assert!(first_children.iter().any(|n| n == name));
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::FTS_CLOSE, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Closed handle: read NULL/EINVAL, close -1.
+        assert_eq!(
+            call(&mut core, libsys_fn::FTS_READ, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::FTS_CLOSE, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        // SKIP on sub: no b.txt, no sub DP.
+        let fts = call(
+            &mut core,
+            libsys_fn::FTS_OPEN,
+            [paths, 0x10, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let mut names: Vec<(String, u16)> = Vec::new();
+        loop {
+            let ent = call(
+                &mut core,
+                libsys_fn::FTS_READ,
+                [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
+            if ent == 0 {
+                break;
+            }
+            let (name, info, _) = read_ent(&mut core, ent as u64);
+            if name == "sub" && info == 1 {
+                assert_eq!(
+                    call(
+                        &mut core,
+                        libsys_fn::FTS_SET,
+                        [fts as u64, ent as u64, 4, 0, 0, 0, 0, 0, 0]
+                    ),
+                    0
+                );
+            }
+            names.push((name, info));
+        }
+        assert!(!names.iter().any(|(n, _)| n == "b.txt"), "{names:?}");
+        assert!(!names.iter().any(|(n, i)| n == "sub" && *i == 6));
+        // Bad instruction and foreign ent.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FTS_SET,
+                [fts as u64, 0x1234, 4, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        call(&mut core, libsys_fn::FTS_CLOSE, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // FOLLOW a symlink under PHYSICAL, AGAIN
+        // re-reads a file; missing root is FTS_NS.
+        let link_paths = core.data_alloc(64, 8);
+        core.write_u64(link_paths, link);
+        core.write_u64(link_paths + 8, 0);
+        let fts = call(
+            &mut core,
+            libsys_fn::FTS_OPEN,
+            [link_paths, 0x10, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let ent = call(
+            &mut core,
+            libsys_fn::FTS_READ,
+            [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(read_ent(&mut core, ent as u64).1, 12);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FTS_SET,
+                [fts as u64, ent as u64, 2, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let ent2 = call(
+            &mut core,
+            libsys_fn::FTS_READ,
+            [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(ent2, ent);
+        assert_eq!(read_ent(&mut core, ent2 as u64).1, 8);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::FTS_SET,
+                [fts as u64, ent as u64, 1, 0, 0, 0, 0, 0, 0]
+            ),
+            0
+        );
+        let ent3 = call(
+            &mut core,
+            libsys_fn::FTS_READ,
+            [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(read_ent(&mut core, ent3 as u64).1, 8);
+        call(&mut core, libsys_fn::FTS_CLOSE, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let missing = put(&mut core, "/tmp/fts-test-missing");
+        let miss_paths = core.data_alloc(64, 8);
+        core.write_u64(miss_paths, missing);
+        core.write_u64(miss_paths + 8, 0);
+        let fts = call(
+            &mut core,
+            libsys_fn::FTS_OPEN,
+            [miss_paths, 0x02, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fts > 0);
+        let ent = call(
+            &mut core,
+            libsys_fn::FTS_READ,
+            [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert_eq!(read_ent(&mut core, ent as u64).1, 10);
+        let raw = core.read_bytes(ent as u64 + 56, 4).unwrap();
+        assert_eq!(i32::from_le_bytes(raw.try_into().unwrap()), ENOENT);
+        call(&mut core, libsys_fn::FTS_CLOSE, [fts as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for addr in [link, dangling, a, b] {
+            call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        call(&mut core, libsys_fn::RMDIR, [sub, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::RMDIR, [base, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
