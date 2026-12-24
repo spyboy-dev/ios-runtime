@@ -13652,7 +13652,7 @@ fn copyfile_path(
 /// XATTR only (DATA is EISDIR).
 fn fcopyfile_guest(
     state: &mut HleState,
-    core: &BridgeCore,
+    core: &mut BridgeCore,
     x: &[u64],
 ) -> Result<i64, i32> {
     use std::os::fd::AsRawFd;
