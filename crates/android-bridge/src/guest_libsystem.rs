@@ -3359,7 +3359,40 @@ pub mod libsys_fn {
     pub const PUTCHAR_UNLOCKED: u32 = 1691;
     pub const GETDELIM: u32 = 1692;
     pub const FGETLN: u32 = 1693;
-    pub const LAST: u32 = 1693;
+    // mach port info family past the stdio line
+    // family so no existing index moves; all
+    // four were registry symbols only, no alias
+    // or handler in any crate. dnrequest_info
+    // counts armed dead-name requests on the
+    // named receive port; the request table is
+    // modelled exact-fit, so total == used.
+    // space_basic_info writes the 16-word
+    // ipc_info_space_basic: table size is the
+    // in-use count rounded up to a power of two
+    // (minimum 16), table next is one past the
+    // highest live name (names are dense small
+    // integers here), reserved words zero.
+    // peek reports the front queued message's
+    // seqno (the set_seqno value, default 0;
+    // receives do not advance it yet), size and
+    // id without dequeuing; empty queue is
+    // KERN_NOT_WAITING, and only NULL/SEQNO
+    // trailers are filled, other trailer types
+    // KERN_INVALID_ARGUMENT. assert_attributes
+    // compares the caller's words against
+    // get_attributes for the flavor (qlimit
+    // override included); a mismatch, wrong
+    // count or unknown flavor is
+    // KERN_INVALID_ARGUMENT. All four share the
+    // get_srights task checks (null task 4,
+    // non-self 16); dnrequest/peek/assert also
+    // need the receive right (unknown name 15,
+    // no receive 17).
+    pub const MACH_PORT_DNREQUEST_INFO: u32 = 1694;
+    pub const MACH_PORT_SPACE_BASIC_INFO: u32 = 1695;
+    pub const MACH_PORT_PEEK: u32 = 1696;
+    pub const MACH_PORT_ASSERT_ATTRIBUTES: u32 = 1697;
+    pub const LAST: u32 = 1697;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4512,6 +4545,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_putchar_unlocked" => f::PUTCHAR_UNLOCKED,
         "_getdelim" => f::GETDELIM,
         "_fgetln" => f::FGETLN,
+        "_mach_port_dnrequest_info" => f::MACH_PORT_DNREQUEST_INFO,
+        "_mach_port_space_basic_info" => f::MACH_PORT_SPACE_BASIC_INFO,
+        "_mach_port_peek" => f::MACH_PORT_PEEK,
+        "_mach_port_assert_attributes" => f::MACH_PORT_ASSERT_ATTRIBUTES,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,

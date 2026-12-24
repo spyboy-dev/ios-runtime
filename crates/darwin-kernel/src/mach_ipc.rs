@@ -116,6 +116,20 @@ impl MachIpc {
         self.queues.get(&port).map_or(0, VecDeque::len)
     }
 
+    /// `mach_port_peek` queue half: the front queued
+    /// message's header size and id, without dequeuing.
+    /// `None` when the queue is empty or absent.
+    pub fn peek(&self, port: u32) -> Option<(u32, i32)> {
+        let front = self.queues.get(&port)?.front()?;
+        if front.len() < MACH_MSG_HEADER_SIZE {
+            return None;
+        }
+        Some((
+            header_u32(front, 4),
+            header_u32(front, 20) as i32,
+        ))
+    }
+
     /// `mach_port_allocate`: only a receive right or a port
     /// set can be allocated fresh; send rights are made from
     /// a receive right with `insert_right`.
