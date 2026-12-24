@@ -5285,6 +5285,128 @@ typedef NSInteger NSGrammaticalPronounType;
 - (NSMorphology *)dependentMorphology;
 @end
 
+// NSPresentationIntent: NSObject
+// subclass holding kind, identity,
+// parent and the kind parameters
+// as real values in-process
+// (guest parent, language hint
+// and alignments opaque by
+// address). Plain and coder init
+// are a paragraph, identity 0, no
+// parent. Indentation level is
+// the parent chain depth. Header
+// level 1-6, ordinal at least 1,
+// column count at least 1 with
+// nil alignments all left or one
+// alignment 0-2 per column, row
+// and column at least 0, language
+// hint nil or non-empty; bad
+// values raise
+// NSInvalidArgumentException.
+// Equivalence compares kind and
+// kind parameters only; equality
+// also identity and parent. Copy
+// makes an equal instance.
+@interface NSPresentationIntent : NSObject
++ (NSPresentationIntent *)
+    paragraphIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    headerIntentWithIdentity:(NSInteger)identity
+    level:(NSInteger)level
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    orderedListIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    unorderedListIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    listItemIntentWithIdentity:(NSInteger)identity
+    ordinal:(NSInteger)ordinal
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    codeBlockIntentWithIdentity:(NSInteger)identity
+    languageHint:(NSString *)languageHint
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    blockQuoteIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableIntentWithIdentity:(NSInteger)identity
+    columnCount:(NSInteger)columnCount
+    alignments:(NSArray *)alignments
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableHeaderRowIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableRowIntentWithIdentity:(NSInteger)identity
+    row:(NSInteger)row
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    tableCellIntentWithIdentity:(NSInteger)identity
+    column:(NSInteger)column
+    nestedInsideIntent:(NSPresentationIntent *)parent;
++ (NSPresentationIntent *)
+    thematicBreakIntentWithIdentity:(NSInteger)identity
+    nestedInsideIntent:(NSPresentationIntent *)parent;
+- (NSInteger)identity;
+- (NSInteger)intentKind;
+- (NSPresentationIntent *)parentIntent;
+- (NSInteger)indentationLevel;
+- (NSInteger)headerLevel;
+- (NSInteger)ordinal;
+- (NSString *)languageHint;
+- (NSInteger)columnCount;
+- (NSArray *)columnAlignments;
+- (NSInteger)row;
+- (NSInteger)column;
+- (BOOL)isEquivalentToPresentationIntent:
+    (NSPresentationIntent *)other;
+@end
+
+// NSProxy: a root class, not an
+// NSObject subclass, so its
+// superclass is nil. Identity
+// equality and hash, no copy.
+// The base proxy forwards
+// nothing: forwardInvocation
+// counts the attempt and raises,
+// and methodSignatureForSelector
+// counts the query and answers
+// nil instead of inventing a
+// signature. Weak references are
+// allowed and isProxy is YES.
+@interface NSProxy {
+    Class isa;
+}
++ (id)alloc;
++ (Class)class;
+- (id)init;
+- (Class)class;
+- (Class)superclass;
+- (id)self;
+- (BOOL)isKindOfClass:(Class)aClass;
+- (BOOL)isMemberOfClass:(Class)aClass;
+- (BOOL)respondsToSelector:(SEL)selector;
+- (id)retain;
+- (void)release;
+- (id)autorelease;
+- (NSUInteger)retainCount;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+- (NSString *)debugDescription;
+- (BOOL)isProxy;
+- (BOOL)allowsWeakReference;
+- (BOOL)retainWeakReference;
+- (void)forwardInvocation:(id)invocation;
+- (id)methodSignatureForSelector:(SEL)selector;
+- (void)dealloc;
+- (void)finalize;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
