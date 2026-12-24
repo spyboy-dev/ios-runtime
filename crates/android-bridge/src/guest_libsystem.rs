@@ -40607,4 +40607,109 @@ mod tests {
         );
     }
 
+    #[test]
+    fn gethostuuid_guest_round_trip() {
+        assert_eq!(
+            libsys_fn_for_symbol("_gethostuuid"),
+            Some(libsys_fn::GETHOSTUUID)
+        );
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::GETHOSTUUID));
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETHOSTUUID);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let errno = |core: &mut BridgeCore,
+                     call: &mut dyn FnMut(&mut BridgeCore, u32, [u64; 9]) -> u64|
+         -> u32 {
+            let addr = call(core, libsys_fn::ERROR_FN, [0; 9]);
+            u32::from_le_bytes(
+                core.read_bytes(addr, 4).unwrap().try_into().unwrap(),
+            )
+        };
+        let id = core.data_alloc(16, 8);
+        let id2 = core.data_alloc(16, 8);
+        // NULL wait (indefinite on Darwin) succeeds
+        // at once; UUID is non-null, version 5,
+        // variant 10xx, and stable across calls.
+        put_bytes(&mut core, id, &[0xad; 16]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let uuid = core.read_bytes(id, 16).unwrap();
+        assert!(uuid.iter().any(|&b| b != 0));
+        assert_eq!(uuid[6] & 0xf0, 0x50);
+        assert_eq!(uuid[8] & 0xc0, 0x80);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+        // Zero wait (poll) and a generous wait both
+        // succeed immediately with the same UUID.
+        let wait = core.data_alloc(16, 8);
+        for (sec, nsec) in [(0i64, 0i64), (5, 999_999_999)] {
+            put_bytes(&mut core, wait, &sec.to_le_bytes());
+            put_bytes(&mut core, wait + 8, &nsec.to_le_bytes());
+            put_bytes(&mut core, id2, &[0xad; 16]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETHOSTUUID,
+                     [id2, wait, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+            assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+        }
+        // Invalid waits are EINVAL and write nothing.
+        for (sec, nsec) in [(-1i64, 0i64), (0, -1), (0, 1_000_000_000)] {
+            put_bytes(&mut core, wait, &sec.to_le_bytes());
+            put_bytes(&mut core, wait + 8, &nsec.to_le_bytes());
+            put_bytes(&mut core, id2, &[0xad; 16]);
+            assert_eq!(
+                call(&mut core, libsys_fn::GETHOSTUUID,
+                     [id2, wait, 0, 0, 0, 0, 0, 0, 0]),
+                u64::MAX
+            );
+            assert_eq!(errno(&mut core, &mut call), 22);
+            assert_eq!(core.read_bytes(id2, 16).unwrap(), vec![0xad; 16]);
+        }
+        // NULL id and an unreadable wait are EFAULT.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETHOSTUUID,
+                 [id, 0xdead_0000, 0, 0, 0, 0, 0, 0, 0]),
+            u64::MAX
+        );
+        assert_eq!(errno(&mut core, &mut call), 14);
+        // A fresh guest state derives the same UUID:
+        // deterministic for the modelled host.
+        let cell2 = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: libsys_fn::GETHOSTUUID as u64,
+            x: [id2, 0, 0, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        put_bytes(&mut core, id2, &[0xad; 16]);
+        call_libsys_fn(&cell2, &mut core, libsys_fn::GETHOSTUUID, &mut gate)
+            .unwrap();
+        assert_eq!(gate.x[0], 0);
+        assert_eq!(core.read_bytes(id2, 16).unwrap(), uuid);
+    }
+
 }
