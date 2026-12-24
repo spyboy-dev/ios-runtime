@@ -22773,6 +22773,244 @@ mod tests {
         }
     }
     #[test]
+    fn morphology_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphology";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let morph = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", morph, &[]).unwrap();
+        for sel in [
+            "grammaticalGender",
+            "number",
+            "partOfSpeech",
+            "definiteness",
+            "determination",
+            "grammaticalCase",
+            "grammaticalPerson",
+            "pronounType",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, morph, &[]).unwrap(),
+                iv(0),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // userMorphology is a fresh
+        // unspecified instance.
+        let user = rt
+            .send_class_message(cls, "userMorphology", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(user, morph);
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", user, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Held enum values.
+        rt.send_message(cls, "setGrammaticalGender:", morph, &[iv(1)])
+            .unwrap();
+        rt.send_message(cls, "setNumber:", morph, &[iv(2)]).unwrap();
+        rt.send_message(cls, "setPartOfSpeech:", morph, &[iv(5)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "grammaticalGender", morph, &[])
+                .unwrap(),
+            iv(1)
+        );
+        assert_eq!(
+            rt.send_message(cls, "number", morph, &[]).unwrap(),
+            iv(2)
+        );
+        assert_eq!(
+            rt.send_message(cls, "partOfSpeech", morph, &[])
+                .unwrap(),
+            iv(5)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Custom pronoun held by
+        // language; another language
+        // answers nil.
+        let pronoun = rt.nsstring("pronoun");
+        let english = rt.nsstring("en");
+        let french = rt.nsstring("fr");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "setCustomPronoun:forLanguage:error:",
+                morph,
+                &[
+                    ov(pronoun),
+                    ov(english),
+                    FoundationValue::GuestAddr(0x1234),
+                ],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(english)],
+            )
+            .unwrap(),
+            ov(pronoun)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(french)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        let text = rt
+            .send_message(cls, "description", morph, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("gender: 1"), "{text}");
+        assert!(text.contains("number: 2"), "{text}");
+        assert!(text.contains("partOfSpeech: 5"), "{text}");
+        assert!(
+            text.contains("customPronounLanguage: en"),
+            "{text}"
+        );
+        // Copy is an equal instance;
+        // value equality and hash.
+        let copy = rt
+            .send_message(cls, "copy", morph, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, morph);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", morph, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Guest pronoun and language
+        // held opaque.
+        rt.send_message(
+            cls,
+            "setCustomPronoun:forLanguage:error:",
+            morph,
+            &[
+                FoundationValue::GuestAddr(0x2345),
+                FoundationValue::GuestAddr(0x3456),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[FoundationValue::GuestAddr(0x3456)],
+            )
+            .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        // Invalid values raise, old
+        // stays.
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setGrammaticalGender:", vec![iv(4)]),
+            ("setGrammaticalGender:", vec![iv(-1)]),
+            ("setNumber:", vec![iv(7)]),
+            ("setPartOfSpeech:", vec![iv(15)]),
+            (
+                "customPronounForLanguage:",
+                vec![FoundationValue::Null],
+            ),
+            (
+                "setCustomPronoun:forLanguage:error:",
+                vec![iv(3), ov(english), FoundationValue::Null],
+            ),
+            (
+                "setCustomPronoun:forLanguage:error:",
+                vec![
+                    ov(pronoun),
+                    FoundationValue::Null,
+                    FoundationValue::Null,
+                ],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, morph, &args).is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "grammaticalGender", morph, &[])
+                .unwrap(),
+            iv(1)
+        );
+        // Re-init clears held values.
+        rt.send_message(cls, "init", morph, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isUnspecified", morph, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "customPronounForLanguage:",
+                morph,
+                &[ov(english)],
+            )
+            .unwrap(),
+            FoundationValue::Null
+        );
+        for sel in ["isEnabled", "inputItems", "source", "descriptorType"] {
+            assert!(
+                rt.send_message(cls, sel, morph, &[]).is_err(),
+                "{sel}"
+            );
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        rt.send_message(cls, "setNumber:", other, &[iv(1)]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[ov(other)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", morph, &[FoundationValue::Null])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+    }
+    #[test]
     fn garbage_collector_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSGarbageCollector";
