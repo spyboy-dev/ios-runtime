@@ -23754,6 +23754,7 @@ fn call_libsys_fn_rest(
             let mut state = cell.borrow_mut();
             match state.libsys.files.remove(&x[0]) {
                 Some(fd) => {
+                    state.libsys.file_lock_counts.remove(&x[0]);
                     state.libsys.fds.remove(&fd);
                     ret(gate, 0);
                 }
@@ -33436,6 +33437,70 @@ fn call_libsys_fn_census(
                 0
             };
             ret_i64(gate, rc);
+        }
+        f::FLOCKFILE => {
+            let mut state = cell.borrow_mut();
+            if state.libsys.files.contains_key(&x[0]) {
+                *state
+                    .libsys
+                    .file_lock_counts
+                    .entry(x[0])
+                    .or_insert(0) += 1;
+            }
+            ret(gate, 0);
+        }
+        f::FUNLOCKFILE => {
+            let mut state = cell.borrow_mut();
+            if let Some(count) =
+                state.libsys.file_lock_counts.get_mut(&x[0])
+            {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    state.libsys.file_lock_counts.remove(&x[0]);
+                }
+            }
+            ret(gate, 0);
+        }
+        f::FTRYLOCKFILE => {
+            // Single guest thread: an unlocked or
+            // already self-locked FILE always
+            // acquires (recursive count grows);
+            // unknown/NULL is nonzero/EBADF, never
+            // a fake success.
+            let mut state = cell.borrow_mut();
+            if state.libsys.files.contains_key(&x[0]) {
+                *state
+                    .libsys
+                    .file_lock_counts
+                    .entry(x[0])
+                    .or_insert(0) += 1;
+                ret(gate, 0);
+            } else {
+                state.libsys.set_errno(core, EBADF);
+                ret_i64(gate, -1);
+            }
+        }
+        f::GETC_UNLOCKED => {
+            let mut one = [0u8; 1];
+            let mut state = cell.borrow_mut();
+            let n = read_file_bytes(&mut state, x[0], &mut one);
+            if n <= 0 {
+                ret_i64(gate, -1);
+            } else {
+                ret_i64(gate, one[0] as i64);
+            }
+        }
+        f::PUTC_UNLOCKED => {
+            let mut state = cell.borrow_mut();
+            let n = write_file_bytes(
+                &mut state,
+                x[1],
+                &[x[0] as u8],
+            );
+            ret_i64(
+                gate,
+                if n < 0 { -1 } else { x[0] as i64 & 0xff },
+            );
         }
         f::HCREATE => {
             let mut state = cell.borrow_mut();
@@ -53110,7 +53175,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::REMQUE);
+        assert!(libsys_fn::REMQUE <= libsys_fn::LAST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -53327,5 +53392,144 @@ mod tests {
         assert_eq!(core.read_u64(c + 8).unwrap(), a);
         call(&mut core, libsys_fn::REMQUE, [a, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(core.read_u64(c + 8).unwrap(), 0);
+    }
+
+    #[test]
+    fn stdio_locking_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_flockfile", libsys_fn::FLOCKFILE),
+            ("_funlockfile", libsys_fn::FUNLOCKFILE),
+            ("_ftrylockfile", libsys_fn::FTRYLOCKFILE),
+            ("_getc_unlocked", libsys_fn::GETC_UNLOCKED),
+            ("_putc_unlocked", libsys_fn::PUTC_UNLOCKED),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::PUTC_UNLOCKED);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let count = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     file: u64|
+         -> u32 {
+            cell.borrow()
+                .libsys
+                .file_lock_counts
+                .get(&file)
+                .copied()
+                .unwrap_or(0)
+        };
+        let path = std::env::temp_dir().join(format!(
+            "ios-runtime-stdio-lock-{}",
+            std::process::id()
+        ));
+        let host = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        cell.borrow_mut().libsys.fds.insert(42, Fd::File(host));
+        let file = cell.borrow_mut().libsys.file_for_fd(&mut core, 42);
+        let other = cell.borrow_mut().libsys.file_for_fd(&mut core, 1);
+        assert_ne!(file, other);
+        // Recursive count: flock x2, one funlock
+        // still held, ftrylock while self-held
+        // succeeds and grows the count.
+        call(&mut core, libsys_fn::FLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::FLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(count(&cell, file), 2);
+        assert_eq!(count(&cell, other), 0);
+        call(&mut core, libsys_fn::FUNLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(count(&cell, file), 1);
+        assert_eq!(
+            call(&mut core, libsys_fn::FTRYLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&cell, file), 2);
+        // Unlocked IO inside the held lock does
+        // real byte IO and leaves the count alone.
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTC_UNLOCKED, [b'A' as u64, file, 0, 0, 0, 0, 0, 0, 0]),
+            b'A' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTC_UNLOCKED, [b'B' as u64, file, 0, 0, 0, 0, 0, 0, 0]),
+            b'B' as i64
+        );
+        assert_eq!(count(&cell, file), 2);
+        call(&mut core, libsys_fn::FSEEK, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETC_UNLOCKED, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'A' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETC_UNLOCKED, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'B' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETC_UNLOCKED, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(count(&cell, file), 2);
+        // Drain, then extra funlock never goes
+        // negative; ftrylock re-acquires from zero.
+        call(&mut core, libsys_fn::FUNLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::FUNLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::FUNLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(count(&cell, file), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::FTRYLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&cell, file), 1);
+        // Unknown/NULL: ftrylock nonzero/EBADF,
+        // flock creates no count, unlocked IO EOF.
+        assert_ne!(
+            call(&mut core, libsys_fn::FTRYLOCKFILE, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EBADF
+        );
+        call(&mut core, libsys_fn::FLOCKFILE, [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(count(&cell, 0xdead), 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETC_UNLOCKED, [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTC_UNLOCKED, [b'X' as u64, 0xdead, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        // fclose clears the held count; the closed
+        // FILE no longer try-locks.
+        assert_eq!(
+            call(&mut core, libsys_fn::FCLOSE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(count(&cell, file), 0);
+        assert_ne!(
+            call(&mut core, libsys_fn::FTRYLOCKFILE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }
