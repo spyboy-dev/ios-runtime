@@ -12344,9 +12344,9 @@ fn classic_file_guest(
         };
         let mut lock: libc::flock = unsafe { std::mem::zeroed() };
         lock.l_type = if cmd == 0 {
-            libc::F_UNLCK
+            libc::F_UNLCK as i16
         } else {
-            libc::F_WRLCK
+            libc::F_WRLCK as i16
         };
         lock.l_whence = libc::SEEK_CUR as i16;
         lock.l_start = 0;
@@ -12365,7 +12365,7 @@ fn classic_file_guest(
                 _ => EIO,
             });
         }
-        if cmd == 3 && lock.l_type != libc::F_UNLCK {
+        if cmd == 3 && lock.l_type != libc::F_UNLCK as i16 {
             return Err(EACCES);
         }
         return Ok(0);
@@ -46641,6 +46641,229 @@ mod tests {
                 libsys_fn::SHM_OPEN,
                 [name, 0x200 | 0x8 | 2, 0o600, 0, 0, 0, 0, 0, 0]
             ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+    }
+
+    #[test]
+    fn classic_file_family_guest_round_trip() {
+        // All five had no alias and answered ENOSYS
+        // (registry symbols only); stat64 family
+        // aliases the stat indices.
+        for (symbol, index) in [
+            ("_remove", libsys_fn::REMOVE),
+            ("_creat", libsys_fn::CREAT),
+            ("_lchown", libsys_fn::LCHOWN),
+            ("_utime", libsys_fn::UTIME),
+            ("_lockf", libsys_fn::LOCKF),
+            ("_stat64", libsys_fn::STAT),
+            ("_lstat64", libsys_fn::LSTAT),
+            ("_fstat64", libsys_fn::FSTAT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::LOCKF);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(512, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let buf = core.data_alloc(256, 8);
+        let stat_field = |core: &mut BridgeCore, off: usize, len: usize| -> i64 {
+            let b = core.read_bytes(buf + off as u64, len).unwrap();
+            let mut v = [0u8; 8];
+            v[..len].copy_from_slice(&b);
+            i64::from_le_bytes(v)
+        };
+        let file = put(&mut core, "/tmp/classic-file-test.txt");
+        let link = put(&mut core, "/tmp/classic-file-link");
+        let dir = put(&mut core, "/tmp/classic-file-dir");
+        let inner = put(&mut core, "/tmp/classic-file-dir/inner");
+        for addr in [link, inner, file, dir] {
+            call(&mut core, libsys_fn::REMOVE, [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        // creat makes the file with mode & ~umask,
+        // writes through the returned descriptor.
+        let fd = call(&mut core, libsys_fn::CREAT, [file, 0o640, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "creat fd {fd}");
+        let data = put(&mut core, "classic-bytes");
+        assert_eq!(
+            call(&mut core, libsys_fn::WRITE, [fd as u64, data, 13, 0, 0, 0, 0, 0, 0]),
+            13
+        );
+        // lockf: try-lock, test (own lock is not a
+        // conflict), unlock; bad command and bad
+        // descriptor refused.
+        for cmd in [2u64, 3, 1, 0] {
+            assert_eq!(
+                call(&mut core, libsys_fn::LOCKF, [fd as u64, cmd, 0, 0, 0, 0, 0, 0, 0]),
+                0,
+                "lockf cmd {cmd}"
+            );
+        }
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCKF, [fd as u64, 9, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::LOCKF, [9999, 2, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(stat_field(&mut core, 4, 2) & 0o7777, 0o640);
+        assert_eq!(stat_field(&mut core, 96, 8), 13);
+        // Re-creat truncates and keeps the old mode.
+        let fd = call(&mut core, libsys_fn::CREAT, [file, 0o777, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "re-creat fd {fd}");
+        assert_eq!(
+            call(&mut core, libsys_fn::FSTAT, [fd as u64, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(stat_field(&mut core, 96, 8), 0);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(stat_field(&mut core, 4, 2) & 0o7777, 0o640);
+        // utime stamps both seconds; NULL means now.
+        let times = core.data_alloc(16, 8);
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&1_000_000_000i64.to_le_bytes());
+        raw.extend_from_slice(&1_100_000_000i64.to_le_bytes());
+        core.write_bytes(times, &raw).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::UTIME, [file, times, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(stat_field(&mut core, 32, 8), 1_000_000_000);
+        assert_eq!(stat_field(&mut core, 48, 8), 1_100_000_000);
+        assert_eq!(
+            call(&mut core, libsys_fn::UTIME, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(stat_field(&mut core, 48, 8) > 1_100_000_000);
+        // lchown keys ownership on the link itself.
+        assert_eq!(
+            call(&mut core, libsys_fn::SYMLINK, [file, link, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::LCHOWN, [link, 1234, 5678, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(cell
+            .borrow()
+            .libsys
+            .attr_overrides
+            .values()
+            .any(|v| *v == (1234, 5678, 0)));
+        assert_eq!(
+            call(&mut core, libsys_fn::LSTAT, [link, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(stat_field(&mut core, 4, 2) & 0o170000, 0o120000);
+        let missing = put(&mut core, "/tmp/classic-file-missing");
+        assert_eq!(
+            call(&mut core, libsys_fn::LCHOWN, [missing, 1, 1, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        // remove takes the link, not its target,
+        // then the file; a second remove is ENOENT.
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [link, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::STAT, [file, buf, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        // remove on a directory is rmdir: non-empty
+        // refused, empty removed.
+        assert_eq!(
+            call(&mut core, libsys_fn::MKDIR, [dir, 0o755, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let fd = call(&mut core, libsys_fn::CREAT, [inner, 0o644, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd >= 3, "inner fd {fd}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [dir, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOTEMPTY);
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [inner, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [dir, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Validation: NULL EFAULT, empty ENOENT,
+        // final dot EINVAL.
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        let empty = put(&mut core, "");
+        assert_eq!(
+            call(&mut core, libsys_fn::CREAT, [empty, 0o644, 0, 0, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let dot = put(&mut core, "/tmp/.");
+        assert_eq!(
+            call(&mut core, libsys_fn::REMOVE, [dot, 0, 0, 0, 0, 0, 0, 0, 0]),
             -1
         );
         assert_eq!(errno(&cell, &mut core), EINVAL);
