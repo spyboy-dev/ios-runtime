@@ -4027,6 +4027,44 @@ enum {
 - (id)keySpecifier;
 @end
 
+// NSMoveCommand: subclass of
+// NSScriptCommand with its own
+// keySpecifier. Held command
+// description, arguments, direct
+// parameter, receivers and key
+// specifiers, Apple event, error
+// and suspension state as real
+// values in-process.
+// setReceiversSpecifier: splits a
+// host specifier for real: its
+// container specifier becomes the
+// receivers specifier and the
+// passed specifier itself becomes
+// the key specifier; a guest or
+// non-specifier value cannot be
+// split in-process and is held as
+// both, nil clears both. Plain
+// init holds none. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer nil and nothing is
+// moved: no scriptable object
+// graph in-process, no Apple Event
+// built or sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Save-options and other objects'
+// selectors do not leak onto it.
+// Equality and hash are by
+// identity; no copy.
+@interface NSMoveCommand : NSScriptCommand
+- (id)keySpecifier;
+@end
+
 // NSScriptCommandDescription: suite
 // name, command name and suite
 // dictionary held as real values
