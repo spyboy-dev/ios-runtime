@@ -5407,6 +5407,109 @@ typedef NSInteger NSGrammaticalPronounType;
 - (void)finalize;
 @end
 
+// NSURLHandle: NSObject subclass
+// holding URL, cache flag, load
+// status, loaded bytes,
+// properties and clients as real
+// values in-process (guest URL,
+// property values and clients
+// opaque by address). Loading is
+// real for file and data URLs in
+// the sandbox; other schemes fail
+// honestly, no network load is
+// faked. Status: notLoaded 0,
+// loadSucceeded 1, loadInProgress
+// 2, loadFailed 3. Identity
+// equality and hash, no copy.
+// Wrong-type URL, key, data,
+// client or class raises
+// NSInvalidArgumentException.
+@interface NSURLHandle : NSObject
++ (BOOL)canInitWithURL:(NSURL *)url;
++ (NSURLHandle *)cachedHandleForURL:(NSURL *)url;
++ (void)registerURLHandleClass:(Class)handleClass;
+- (id)initWithURL:(NSURL *)url cached:(BOOL)cached;
+- (NSInteger)status;
+- (NSString *)failureReason;
+- (NSData *)resourceData;
+- (NSData *)availableResourceData;
+- (NSInteger)expectedResourceDataSize;
+- (BOOL)loadInForeground;
+- (void)loadInBackground;
+- (void)beginLoadInBackground;
+- (void)cancelLoadInBackground;
+- (void)endLoadInBackground;
+- (void)flushCachedData;
+- (void)didLoadBytes:(NSData *)data
+    loadComplete:(BOOL)loadComplete;
+- (void)backgroundLoadDidFailWithReason:
+    (NSString *)reason;
+- (void)addClient:(id)client;
+- (void)removeClient:(id)client;
+- (id)propertyForKey:(NSString *)key;
+- (id)propertyForKeyIfAvailable:(NSString *)key;
+- (BOOL)writeProperty:(id)property
+    forKey:(NSString *)key;
+- (BOOL)writeData:(NSData *)data;
+@end
+
+// NSUserNotification: NSObject
+// subclass holding the writable
+// notification fields as real
+// values in-process (guest
+// strings and objects opaque by
+// address). Nil setters clear a
+// field; wrong-type host values
+// raise NSInvalidArgumentException
+// with old values staying.
+// Delivery facts are read-only
+// and stay undelivered: there is
+// no notification daemon here and
+// none is faked. Identity
+// equality and hash; copy makes
+// an equal-fields instance.
+@interface NSUserNotification : NSObject
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (NSString *)subtitle;
+- (void)setSubtitle:(NSString *)subtitle;
+- (NSString *)informativeText;
+- (void)setInformativeText:(NSString *)text;
+- (id)contentImage;
+- (void)setContentImage:(id)image;
+- (NSString *)soundName;
+- (void)setSoundName:(NSString *)soundName;
+- (NSDate *)deliveryDate;
+- (void)setDeliveryDate:(NSDate *)date;
+- (NSDateComponents *)deliveryRepeatInterval;
+- (void)setDeliveryRepeatInterval:
+    (NSDateComponents *)interval;
+- (NSTimeZone *)deliveryTimeZone;
+- (void)setDeliveryTimeZone:(NSTimeZone *)zone;
+- (NSDate *)actualDeliveryDate;
+- (BOOL)isPresented;
+- (BOOL)isRemote;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:(NSDictionary *)userInfo;
+- (NSString *)actionButtonTitle;
+- (void)setActionButtonTitle:(NSString *)title;
+- (NSString *)otherButtonTitle;
+- (void)setOtherButtonTitle:(NSString *)title;
+- (BOOL)hasActionButton;
+- (void)setHasActionButton:(BOOL)has;
+- (BOOL)hasReplyButton;
+- (void)setHasReplyButton:(BOOL)has;
+- (NSString *)responsePlaceholder;
+- (void)setResponsePlaceholder:(NSString *)text;
+- (id)response;
+- (NSInteger)activationType;
+- (NSArray *)additionalActions;
+- (void)setAdditionalActions:(NSArray *)actions;
+- (id)additionalActivationAction;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
