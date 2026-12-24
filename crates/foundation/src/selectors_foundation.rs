@@ -2335,7 +2335,6 @@ pub static BATCH: &[(&str, &str)] = &[
     ("NSScriptSuiteRegistry", "loadSuitesFrom:"),
     ("NSScriptSuiteRegistry", "register:"),
     ("NSScriptSuiteRegistry", "setShared:"),
-    ("NSScriptSuiteRegistry", "shared"),
     ("NSScriptSuiteRegistry", "suiteForAppleEventCode:"),
     ("NSScriptSuiteRegistry", "suiteNames"),
     ("NSScriptWhoseTest", "isTrue"),
@@ -3468,6 +3467,28 @@ pub(crate) fn wave1_real_class(class: &str) -> bool {
         | "NSCloseCommand"
         | "NSCreateCommand"
         | "NSQuitCommand"
+        | "NSCountCommand"
+        | "NSExistsCommand"
+        | "NSScriptCommand"
+        | "NSScriptCommandDescription"
+        | "NSScriptClassDescription"
+        | "NSScriptCoercionHandler"
+        | "NSScriptExecutionContext"
+        | "NSScriptObjectSpecifier"
+        | "NSScriptSuiteRegistry"
+        | "NSScriptWhoseTest"
+        | "NSWhoseSpecifier"
+        | "NSIndexSpecifier"
+        | "NSMiddleSpecifier"
+        | "NSNameSpecifier"
+        | "NSPositionalSpecifier"
+        | "NSPropertySpecifier"
+        | "NSRandomSpecifier"
+        | "NSRangeSpecifier"
+        | "NSRelativeSpecifier"
+        | "NSUniqueIDSpecifier"
+        | "NSLogicalTest"
+        | "NSSpecifierTest"
     )
 }
 
