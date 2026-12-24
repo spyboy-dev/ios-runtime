@@ -454,6 +454,118 @@ pub(crate) struct InflectionRuleExplicitState {
     pub morphology: OptObj,
 }
 
+/// NSTermOfAddress state (gate widening 181).
+/// Kind, language identifier and pronouns held
+/// as real values (guest language and pronouns
+/// opaque by address). No user profile or
+/// localization engine exists here: the class
+/// kinds are fresh instances with nil language
+/// and pronouns, currentUser carries no
+/// invented profile, and the localized factory
+/// holds what it was given, never applied.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct TermOfAddressState {
+    pub kind: Option<String>,
+    pub language: OptObj,
+    pub language_text: Option<String>,
+    pub pronouns: OptObj,
+}
+
+/// NSLocalizedNumberFormatRule state (gate
+/// widening 182). Automatic flag held as a real
+/// value. No number-format localization engine
+/// exists here: automatic is a fresh automatic
+/// instance and no localized format is faked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct LocalizedNumberFormatRuleState {
+    pub automatic: bool,
+}
+
+/// NSFileSecurity state (gate widening 183).
+/// Opaque file security descriptor: Apple
+/// exposes no public accessors for its ACL
+/// contents, and no ACL is invented here.
+/// The initialized flag is held as a real
+/// value; plain and coder init set it, copy
+/// makes a fresh instance carrying it, and
+/// supportsSecureCoding answers true.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct FileSecurityState {
+    pub initialized: bool,
+}
+
+/// NSKeyValueObservation state (gate
+/// widening 184). Valid flag and invalidation
+/// count held as real values. invalidate is
+/// idempotent: the first call flips valid to
+/// false and counts once, later calls change
+/// nothing. No observed object is held here,
+/// so no KVO callback is faked.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyValueObservationState {
+    pub valid: bool,
+    pub invalidations: u64,
+}
+
+impl Default for KeyValueObservationState {
+    fn default() -> Self {
+        Self { valid: true, invalidations: 0 }
+    }
+}
+
+/// NSKeyValueSharedObserversSnapshot state
+/// (gate widening 185). Opaque snapshot of
+/// shared KVO observers: Apple exposes no
+/// public accessors for its contents, and
+/// no observer is invented here. The
+/// initialized flag and observer count are
+/// held as real values; a plain init in
+/// this process, where no shared observers
+/// are registered through a snapshot,
+/// holds an empty snapshot.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct KeyValueSharedObserversSnapshotState {
+    pub initialized: bool,
+    pub observers: u64,
+}
+
+/// NSPurgeableData state (gate widening
+/// 186). NSMutableData subclass adopting
+/// NSDiscardableContent: real bytes held
+/// with a content access count and a
+/// discarded flag. A fresh init starts
+/// accessed (count one); beginContentAccess
+/// answers false once discarded and counts
+/// up otherwise, endContentAccess counts
+/// down to zero, and discardContentIfPossible
+/// drops the bytes only at zero access.
+/// Byte access while not accessed raises,
+/// as Apple documents.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct PurgeableDataState {
+    pub bytes: Vec<u8>,
+    pub access_count: u64,
+    pub discarded: bool,
+}
+
+/// NSXPCListenerEndpoint state
+/// (gate widening 187). Opaque
+/// endpoint token: Apple exposes
+/// no public accessors for its
+/// contents, and no listener or
+/// connection is invented here.
+/// The initialized flag is held
+/// as a real value; plain and
+/// coder init set it. Creating
+/// an NSXPCConnection from an
+/// endpoint stays the XPC
+/// bridge's job, never faked
+/// by this token.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct XpcListenerEndpointState {
+    pub initialized: bool,
+}
+
 /// Parse the leading number of a string, as NSString
 /// doubleValue does: whitespace skipped, 0.0 when the string
 /// does not start with a number.
@@ -1681,6 +1793,37 @@ enum FoundationObject {
     /// 180). NSInflectionRule subclass holding
     /// morphology; never applied.
     InflectionRuleExplicit(InflectionRuleExplicitState),
+    /// NSTermOfAddress (gate widening 181). No
+    /// user profile or localization engine;
+    /// kind, language and pronouns held only.
+    TermOfAddress(TermOfAddressState),
+    /// NSLocalizedNumberFormatRule (gate
+    /// widening 182). No localized number
+    /// format engine; automatic flag held only.
+    LocalizedNumberFormatRule(LocalizedNumberFormatRuleState),
+    /// NSFileSecurity (gate widening 183).
+    /// Opaque descriptor; initialized flag
+    /// held only, no ACL invented.
+    FileSecurity(FileSecurityState),
+    /// NSKeyValueObservation (gate widening
+    /// 184). Valid flag held; invalidate is
+    /// idempotent, no callback faked.
+    KeyValueObservation(KeyValueObservationState),
+    /// NSKeyValueSharedObserversSnapshot
+    /// (gate widening 185). Opaque empty
+    /// snapshot; no observer invented.
+    KeyValueSharedObserversSnapshot(
+        KeyValueSharedObserversSnapshotState,
+    ),
+    /// NSPurgeableData (gate widening 186).
+    /// Real bytes, access count and
+    /// discarded flag held.
+    PurgeableData(PurgeableDataState),
+    /// NSXPCListenerEndpoint (gate
+    /// widening 187). Opaque token;
+    /// initialized flag held only,
+    /// no connection invented.
+    XpcListenerEndpoint(XpcListenerEndpointState),
     FileAccessIntent {
         url: ObjectId,
         writing: bool,
@@ -2111,6 +2254,13 @@ pub fn foundation_superclass(name: &str) -> Option<&'static str> {
         "NSSpellServer" => "NSObject",
         "NSInflectionRule" => "NSObject",
         "NSInflectionRuleExplicit" => "NSInflectionRule",
+        "NSTermOfAddress" => "NSObject",
+        "NSLocalizedNumberFormatRule" => "NSObject",
+        "NSFileSecurity" => "NSObject",
+        "NSKeyValueObservation" => "NSObject",
+        "NSKeyValueSharedObserversSnapshot" => "NSObject",
+        "NSPurgeableData" => "NSMutableData",
+        "NSXPCListenerEndpoint" => "NSObject",
         "NSCountCommand" => "NSScriptCommand",
         "NSExistsCommand" => "NSScriptCommand",
         "NSGetCommand" => "NSScriptCommand",
@@ -2919,6 +3069,29 @@ impl FoundationRuntime {
             }
             FoundationObject::InflectionRuleExplicit(_) => {
                 "NSInflectionRuleExplicit".to_string()
+            }
+            FoundationObject::TermOfAddress(_) => {
+                "NSTermOfAddress".to_string()
+            }
+            FoundationObject::LocalizedNumberFormatRule(_) => {
+                "NSLocalizedNumberFormatRule".to_string()
+            }
+            FoundationObject::FileSecurity(_) => {
+                "NSFileSecurity".to_string()
+            }
+            FoundationObject::KeyValueObservation(_) => {
+                "NSKeyValueObservation".to_string()
+            }
+            FoundationObject::KeyValueSharedObserversSnapshot(
+                _,
+            ) => {
+                "NSKeyValueSharedObserversSnapshot".to_string()
+            }
+            FoundationObject::PurgeableData(_) => {
+                "NSPurgeableData".to_string()
+            }
+            FoundationObject::XpcListenerEndpoint(_) => {
+                "NSXPCListenerEndpoint".to_string()
             }
             FoundationObject::FileAccessIntent { .. } => "NSFileAccessIntent".to_string(),
             FoundationObject::FileCoordinator { .. } => "NSFileCoordinator".to_string(),
@@ -3971,6 +4144,14 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Data(b)) => Some(b.clone()),
             Some(FoundationObject::MutableData(b)) => Some(b.clone()),
+            // Purgeable bytes are only
+            // readable while accessed and
+            // not discarded.
+            Some(FoundationObject::PurgeableData(state))
+                if !state.discarded && state.access_count > 0 =>
+            {
+                Some(state.bytes.clone())
+            }
             _ => None,
         }
     }
@@ -7355,6 +7536,34 @@ mod tests {
         let timers = rt.take_pending_timers();
         assert_eq!(timers.len(), 1);
         assert_eq!(timers[0].block, 777);
+    }
+
+    #[test]
+    fn advance_run_loop_coalescing_coalesces_repeating_timer() {
+        // v0.246.0 post-tap crash shape: guest time catches
+        // up to wall time in one multi-second step, and a
+        // 60 Hz repeating timer must fire once for the
+        // missed intervals (as on iOS), not once per
+        // interval queued into a single present.
+        let mut rt = FoundationRuntime::new();
+        let _timer = obj(send_class(
+            &mut rt,
+            "NSTimer",
+            "scheduledTimerWithTimeInterval:repeats:block:",
+            &[
+                FoundationValue::Double(1.0 / 60.0),
+                FoundationValue::Bool(true),
+                FoundationValue::GuestAddr(778),
+            ],
+        ));
+        let now = rt.now_reference();
+        assert!(rt.advance_run_loop_coalescing(now + 6.0));
+        let timers = rt.take_pending_timers();
+        assert_eq!(timers.len(), 1, "one coalesced firing, not ~360");
+        assert_eq!(timers[0].block, 778);
+        // Rescheduled past the limit: not due again at once.
+        assert!(!rt.advance_run_loop_coalescing(now + 6.0));
+        assert!(rt.take_pending_timers().is_empty());
     }
 
     #[test]
@@ -26974,6 +27183,1114 @@ mod tests {
         ] {
             assert!(
                 rt.send_message(cls, sel, rule, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn term_of_address_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSTermOfAddress";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let term = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", term, &[]).unwrap();
+        for sel in ["languageIdentifier", "pronouns"] {
+            assert_eq!(
+                rt.send_message(cls, sel, term, &[])
+                    .unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        let text = rt
+            .send_message(cls, "description", term, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("kind: none"), "{text}");
+        // Class kinds are fresh
+        // instances, nil language
+        // and pronouns; currentUser
+        // invents no profile.
+        for kind in [
+            "feminine",
+            "masculine",
+            "neutral",
+            "currentUser",
+        ] {
+            let made = rt
+                .send_class_message(cls, kind, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_ne!(made, term);
+            let text = rt
+                .send_message(cls, "description", made, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            let text = rt.string_value(text).unwrap();
+            assert!(
+                text.contains(&format!("kind: {kind}")),
+                "{text}"
+            );
+            assert!(
+                text.contains("language: none"),
+                "{text}"
+            );
+            assert!(
+                text.contains("pronouns: none"),
+                "{text}"
+            );
+        }
+        let feminine2 = rt
+            .send_message(cls, "feminine", term, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let feminine = rt
+            .send_class_message(cls, "feminine", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(feminine2, feminine);
+        // Localized factory holds
+        // language and pronouns.
+        let language = rt.nsstring("en");
+        let pronouns = rt
+            .alloc_default("NSMorphologyPronoun")
+            .unwrap();
+        let localized = rt
+            .send_class_message(
+                cls,
+                "localizedForLanguageIdentifier:withPronouns:",
+                &[ov(language), ov(pronouns)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "languageIdentifier",
+                localized,
+                &[],
+            )
+            .unwrap(),
+            ov(language)
+        );
+        assert_eq!(
+            rt.send_message(cls, "pronouns", localized, &[])
+                .unwrap(),
+            ov(pronouns)
+        );
+        let text = rt
+            .send_message(cls, "description", localized, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("kind: localized"), "{text}");
+        assert!(text.contains("language: en"), "{text}");
+        assert!(text.contains("pronouns: set"), "{text}");
+        // Guest language and
+        // pronouns opaque.
+        let guest = rt
+            .send_message(
+                cls,
+                "localizedForLanguageIdentifier:withPronouns:",
+                term,
+                &[
+                    FoundationValue::GuestAddr(0x7c00),
+                    FoundationValue::GuestAddr(0x7c10),
+                ],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronouns", guest, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x7c10)
+        );
+        // Nil, empty or wrong types
+        // raise, old values staying.
+        let empty = rt.nsstring("");
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null, ov(pronouns)],
+            vec![ov(empty), ov(pronouns)],
+            vec![ov(number), ov(pronouns)],
+            vec![ov(language), FoundationValue::Null],
+            vec![ov(language), ov(number)],
+            vec![ov(language), ov(language)],
+            vec![
+                FoundationValue::Int(3),
+                ov(pronouns),
+            ],
+        ] {
+            assert!(
+                rt.send_class_message(
+                    cls,
+                    "localizedForLanguageIdentifier:withPronouns:",
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "pronouns", localized, &[])
+                .unwrap(),
+            ov(pronouns)
+        );
+        // Coder init resets; nil coder
+        // raises. Identity, no copy,
+        // other selectors do not leak.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                localized,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            localized,
+            &[ov(coder)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronouns", localized, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", term, &[ov(term)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", term, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "automatic",
+            "automaticRule",
+            "morphology",
+            "delegate",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, term, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn localized_number_format_rule_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSLocalizedNumberFormatRule";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let rule = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", rule, &[]).unwrap();
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("automatic: false"),
+            "{text}"
+        );
+        // automatic is a fresh
+        // automatic instance, class
+        // and instance side; no
+        // localized format is faked.
+        let automatic = rt
+            .send_class_message(cls, "automatic", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(automatic, rule);
+        let text = rt
+            .send_message(cls, "description", automatic, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("automatic: true"), "{text}");
+        let automatic2 = rt
+            .send_message(cls, "automatic", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(automatic2, automatic);
+        // Re-init and coder init
+        // clear; nil or wrong-type
+        // coder raises, old values
+        // staying.
+        rt.send_message(cls, "init", automatic, &[])
+            .unwrap();
+        let text = rt
+            .send_message(cls, "description", automatic, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("automatic: false"),
+            "{text}"
+        );
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithCoder:",
+                    automatic2,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = rt
+            .send_message(cls, "description", automatic2, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("automatic: true"), "{text}");
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            automatic2,
+            &[ov(coder)],
+        )
+        .unwrap();
+        let text = rt
+            .send_message(cls, "description", automatic2, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(
+            text.contains("automatic: false"),
+            "{text}"
+        );
+        // Identity, no copy, other
+        // selectors do not leak.
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(rule)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "automaticRule",
+            "canInflectLanguage:",
+            "languageIdentifier",
+            "pronouns",
+            "delegate",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, rule, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn key_value_shared_observers_snapshot_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSKeyValueSharedObserversSnapshot";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // holds an empty snapshot.
+        // No observer is invented.
+        let snapshot = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, snapshot);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        assert!(text.contains("observers: 0"), "{text}");
+        rt.send_message(cls, "init", snapshot, &[])
+            .unwrap();
+        let text = desc(&mut rt, snapshot);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        assert!(text.contains("observers: 0"), "{text}");
+        // Re-init holds empty again;
+        // a second snapshot is
+        // independent, identity only.
+        rt.send_message(cls, "init", snapshot, &[])
+            .unwrap();
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_ne!(other, snapshot);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[ov(snapshot)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // No copy, other selectors
+        // do not leak.
+        for sel in [
+            "copy",
+            "invalidate",
+            "snapshot",
+            "count",
+            "observers",
+            "supportsSecureCoding",
+            "delegate",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, snapshot, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn purgeable_data_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPurgeableData";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSMutableData")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        let send = |rt: &mut FoundationRuntime,
+                    sel: &str,
+                    id,
+                    args: &[FoundationValue]| {
+            rt.send_message(cls, sel, id, args)
+        };
+        // Alloc alone: empty, not
+        // accessed, not discarded.
+        // initWithLength: starts
+        // accessed at count one.
+        let data = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, data);
+        assert!(text.contains("length: 0"), "{text}");
+        assert!(text.contains("accessCount: 0"), "{text}");
+        assert!(text.contains("discarded: false"), "{text}");
+        send(
+            &mut rt,
+            "initWithLength:",
+            data,
+            &[FoundationValue::Int(4)],
+        )
+        .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(4)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 1"), "{text}");
+        // Append real bytes, compare
+        // and copy while accessed.
+        let extra =
+            rt.alloc(FoundationObject::Data(vec![1, 2]));
+        send(&mut rt, "appendData:", data, &[ov(extra)])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(6)
+        );
+        let expected = rt.alloc(FoundationObject::Data(
+            vec![0, 0, 0, 0, 1, 2],
+        ));
+        assert_eq!(
+            send(
+                &mut rt,
+                "isEqualToData:",
+                data,
+                &[ov(expected)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "isEqual:", data, &[ov(expected)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let copied = send(&mut rt, "copy", data, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copied, data);
+        assert_eq!(
+            rt.data_value(copied),
+            Some(vec![0, 0, 0, 0, 1, 2])
+        );
+        // Discard while accessed does
+        // nothing; begin/end balance.
+        send(&mut rt, "discardContentIfPossible", data, &[])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "beginContentAccess", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 2"), "{text}");
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        // At zero access byte reads
+        // raise; discard then drops
+        // the bytes for real.
+        assert!(send(&mut rt, "length", data, &[]).is_err());
+        assert!(send(&mut rt, "copy", data, &[]).is_err());
+        send(&mut rt, "discardContentIfPossible", data, &[])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("length: 0"), "{text}");
+        assert!(text.contains("discarded: true"), "{text}");
+        assert_eq!(
+            send(&mut rt, "beginContentAccess", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // endContentAccess floors at
+        // zero, never negative.
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 0"), "{text}");
+        // Invalid arguments raise with
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, args) in [
+            (
+                "initWithData:",
+                vec![FoundationValue::Null],
+            ),
+            ("initWithData:", vec![ov(number)]),
+            (
+                "initWithLength:",
+                vec![FoundationValue::Int(-1)],
+            ),
+        ] {
+            assert!(
+                send(&mut rt, sel, data, &args).is_err(),
+                "{sel} {args:?}"
+            );
+        }
+        let text = desc(&mut rt, data);
+        assert!(text.contains("discarded: true"), "{text}");
+        // Re-init with real data
+        // revives, accessed again.
+        let seed =
+            rt.alloc(FoundationObject::Data(vec![9, 8, 7]));
+        send(&mut rt, "initWithData:", data, &[ov(seed)])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert!(
+            send(
+                &mut rt,
+                "appendData:",
+                data,
+                &[FoundationValue::Null],
+            )
+            .is_err()
+        );
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        // setLength:/increaseLengthBy:
+        // hold real zero-filled bytes.
+        send(
+            &mut rt,
+            "increaseLengthBy:",
+            data,
+            &[FoundationValue::Int(2)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.data_value(data),
+            Some(vec![9, 8, 7, 0, 0])
+        );
+        send(
+            &mut rt,
+            "setLength:",
+            data,
+            &[FoundationValue::Int(1)],
+        )
+        .unwrap();
+        assert_eq!(rt.data_value(data), Some(vec![9]));
+        // Class constructors keep the
+        // purgeable class, accessed.
+        let made = rt
+            .send_class_message(
+                cls,
+                "dataWithLength:",
+                &[FoundationValue::Int(3)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", made, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        let text = desc(&mut rt, made);
+        assert!(text.contains("accessCount: 1"), "{text}");
+        // Same bytes hash equal; other
+        // selectors do not leak.
+        let twin = rt.alloc_default(cls).unwrap();
+        send(&mut rt, "initWithData:", twin, &[ov(seed)])
+            .unwrap();
+        send(
+            &mut rt,
+            "setData:",
+            data,
+            &[ov(seed)],
+        )
+        .unwrap();
+        assert_eq!(
+            send(&mut rt, "hash", data, &[]).unwrap(),
+            send(&mut rt, "hash", twin, &[]).unwrap()
+        );
+        for sel in [
+            "invalidate",
+            "automatic",
+            "delegate",
+            "snapshot",
+            "supportsSecureCoding",
+        ] {
+            assert!(
+                send(&mut rt, sel, data, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn xpc_listener_endpoint_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSXPCListenerEndpoint";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // sets the flag. No listener
+        // or connection is invented.
+        let endpoint = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, endpoint);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        rt.send_message(cls, "init", endpoint, &[])
+            .unwrap();
+        let text = desc(&mut rt, endpoint);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // NSSecureCoding class fact,
+        // instance and class side.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "supportsSecureCoding",
+                endpoint,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "supportsSecureCoding",
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Coder init sets the flag;
+        // nil or wrong-type coder
+        // raises with old values
+        // staying.
+        let other = rt.alloc_default(cls).unwrap();
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            other,
+            &[ov(coder)],
+        )
+        .unwrap();
+        let text = desc(&mut rt, other);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithCoder:",
+                    other,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = desc(&mut rt, other);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // Identity equality and
+        // hash, no copy, no fake
+        // connection selectors.
+        assert_ne!(other, endpoint);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[ov(endpoint)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                endpoint,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", endpoint, &[])
+                .unwrap(),
+            FoundationValue::Int(endpoint.0 as i64)
+        );
+        for sel in [
+            "copy",
+            "copyWithZone:",
+            "endpoint",
+            "connection",
+            "remoteObjectProxy",
+            "resume",
+            "invalidate",
+            "delegate",
+            "serviceName",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, endpoint, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn file_security_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSFileSecurity";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // sets the flag. No ACL
+        // contents are exposed.
+        let security = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, security);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        rt.send_message(cls, "init", security, &[])
+            .unwrap();
+        let text = desc(&mut rt, security);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // supportsSecureCoding, class
+        // and instance side.
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "supportsSecureCoding",
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "supportsSecureCoding",
+                security,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        // Copy makes a fresh
+        // instance carrying the
+        // flag; identity equality.
+        let copied = rt
+            .send_message(cls, "copy", security, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copied, security);
+        let text = desc(&mut rt, copied);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        let zoned = rt
+            .send_message(
+                cls,
+                "copyWithZone:",
+                security,
+                &[FoundationValue::Null],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(zoned, security);
+        assert_ne!(zoned, copied);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                security,
+                &[ov(security)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                security,
+                &[ov(copied)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Nil or wrong-type coder
+        // raises, old values staying;
+        // a real coder initializes.
+        let bare = rt.alloc_default(cls).unwrap();
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "initWithCoder:",
+                    bare,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = desc(&mut rt, bare);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(
+            cls,
+            "initWithCoder:",
+            bare,
+            &[ov(coder)],
+        )
+        .unwrap();
+        let text = desc(&mut rt, bare);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        // Other selectors do not leak.
+        for sel in [
+            "invalidate",
+            "automatic",
+            "languageIdentifier",
+            "pronouns",
+            "delegate",
+            "fileAttributes",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, security, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn key_value_observation_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSKeyValueObservation";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Fresh observation is valid
+        // with no invalidations.
+        let observation =
+            rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", observation, &[])
+            .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: true"), "{text}");
+        assert!(
+            text.contains("invalidations: 0"),
+            "{text}"
+        );
+        // invalidate flips once and
+        // is idempotent after that.
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: false"), "{text}");
+        assert!(
+            text.contains("invalidations: 1"),
+            "{text}"
+        );
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "invalidate",
+            observation,
+            &[],
+        )
+        .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: false"), "{text}");
+        assert!(
+            text.contains("invalidations: 1"),
+            "{text}"
+        );
+        // A second observation is
+        // independent; re-init resets.
+        let other = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, other);
+        assert!(text.contains("valid: true"), "{text}");
+        rt.send_message(cls, "init", observation, &[])
+            .unwrap();
+        let text = desc(&mut rt, observation);
+        assert!(text.contains("valid: true"), "{text}");
+        assert!(
+            text.contains("invalidations: 0"),
+            "{text}"
+        );
+        // Identity, no copy, other
+        // selectors do not leak.
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                observation,
+                &[ov(observation)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                observation,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "supportsSecureCoding",
+            "automatic",
+            "delegate",
+            "observedObject",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, observation, &[])
+                    .is_err(),
                 "{sel}"
             );
         }

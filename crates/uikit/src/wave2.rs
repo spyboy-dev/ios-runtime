@@ -244,6 +244,14 @@ pub struct Wave2State {
     pub print_formatters: HashMap<u64, FormatterState>,
     pub doc_interactions: HashMap<u64, DocInteractionState>,
     pub shortcut_items: HashMap<u64, ShortcutItemState>,
+    pub cubic_timings: HashMap<u64, CubicTimingState>,
+    pub spring_timings: HashMap<u64, SpringTimingState>,
+    pub accelerations: HashMap<u64, AccelerationState>,
+    pub accelerometers: HashMap<u64, AccelerometerState>,
+    pub screen_modes: HashMap<u64, ScreenModeState>,
+    pub dictation_phrases: HashMap<u64, DictationPhraseState>,
+    pub lexicon_entries: HashMap<u64, LexiconEntryState>,
+    pub drawing_contexts: HashMap<u64, DrawingContextState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1680,6 +1688,170 @@ pub struct ShortcutItemState {
     pub title: String,
     pub subtitle: String,
     pub icon: u64,
+}
+
+/// A UICubicTimingParameters (gate
+/// widening 188). Real values only:
+/// the named animation curve and
+/// its two Bezier control points.
+/// No animation is run or faked
+/// by holding these parameters.
+#[derive(Debug, Clone)]
+pub struct CubicTimingState {
+    pub curve: i64,
+    pub control_point1: (f64, f64),
+    pub control_point2: (f64, f64),
+}
+
+impl Default for CubicTimingState {
+    fn default() -> Self {
+        // Plain init is the default
+        // ease-in-out curve.
+        Self {
+            curve: 0,
+            control_point1: (0.42, 0.0),
+            control_point2: (0.58, 1.0),
+        }
+    }
+}
+
+/// A UISpringTimingParameters (gate
+/// widening 189). Real values only:
+/// damping ratio, mass, stiffness,
+/// damping and initial velocity as
+/// given. Only initialVelocity is
+/// a public property on iOS; the
+/// rest stay internal state for a
+/// future animator, and no spring
+/// motion is faked here.
+#[derive(Debug, Clone)]
+pub struct SpringTimingState {
+    pub damping_ratio: f64,
+    pub mass: f64,
+    pub stiffness: f64,
+    pub damping: f64,
+    pub duration: f64,
+    pub bounce: f64,
+    pub initial_velocity: (f64, f64),
+}
+
+impl Default for SpringTimingState {
+    fn default() -> Self {
+        Self {
+            damping_ratio: 1.0,
+            mass: 1.0,
+            stiffness: 100.0,
+            damping: 20.0,
+            duration: 0.0,
+            bounce: 0.0,
+            initial_velocity: (0.0, 0.0),
+        }
+    }
+}
+
+/// A UIAcceleration (gate widening
+/// 190). Real values only: the
+/// timestamp and x/y/z components
+/// in g's as given. No motion
+/// sample is invented here.
+#[derive(Debug, Clone, Default)]
+pub struct AccelerationState {
+    pub timestamp: f64,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// A UIAccelerometer (gate widening
+/// 191). The shared singleton holds
+/// a weak delegate reference (the
+/// handle only, never retained)
+/// and the update interval as set.
+/// No sensor is read and no
+/// accelerometer:didAccelerate:
+/// event is faked or delivered.
+#[derive(Debug, Clone, Default)]
+pub struct AccelerometerState {
+    pub delegate: ObjRef,
+    pub update_interval: f64,
+}
+
+/// A UIScreenMode (gate widening
+/// 192). Real values only: the
+/// mode size in pixels and the
+/// pixel aspect ratio as given.
+/// No display mode is invented
+/// or switched here.
+#[derive(Debug, Clone)]
+pub struct ScreenModeState {
+    pub size: (f64, f64),
+    pub pixel_aspect_ratio: f64,
+}
+
+impl Default for ScreenModeState {
+    fn default() -> Self {
+        // Plain init: no mode size,
+        // square pixels.
+        Self {
+            size: (0.0, 0.0),
+            pixel_aspect_ratio: 1.0,
+        }
+    }
+}
+
+/// A UIDictationPhrase (gate
+/// widening 193). Real values
+/// only: the recognized text and
+/// its alternative interpretations
+/// as given. No dictation is
+/// recognized or invented here.
+#[derive(Debug, Clone, Default)]
+pub struct DictationPhraseState {
+    pub text: String,
+    pub alternatives: Vec<String>,
+}
+
+/// A UILexiconEntry (gate
+/// widening 194). Real values
+/// only: the user input and the
+/// document text it maps to, as
+/// given. No lexicon is loaded
+/// or invented here.
+#[derive(Debug, Clone, Default)]
+pub struct LexiconEntryState {
+    pub user_input: String,
+    pub document_text: String,
+}
+
+/// An NSStringDrawingContext
+/// (gate widening 195). Real
+/// values only: minimum scale
+/// factor and tracking adjustment
+/// as set, actual scale factor
+/// and tracking adjustment and
+/// total bounds as held. No text
+/// is measured or drawn here, so
+/// the actuals stay at their
+/// untouched defaults.
+#[derive(Debug, Clone)]
+pub struct DrawingContextState {
+    pub minimum_scale_factor: f64,
+    pub actual_scale_factor: f64,
+    pub minimum_tracking_adjustment: f64,
+    pub actual_tracking_adjustment: f64,
+    pub total_bounds: (f64, f64, f64, f64),
+}
+
+impl Default for DrawingContextState {
+    fn default() -> Self {
+        Self {
+            minimum_scale_factor: 0.0,
+            actual_scale_factor: 1.0,
+            minimum_tracking_adjustment: 0.0,
+            actual_tracking_adjustment: 0.0,
+            total_bounds: (0.0, 0.0, 0.0, 0.0),
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7147,6 +7319,22 @@ impl UIKitRuntime {
                 2 => "UIViewPrintFormatter",
                 _ => "UISimpleTextPrintFormatter",
             })
+        } else if w.cubic_timings.contains_key(&handle) {
+            Some("UICubicTimingParameters")
+        } else if w.spring_timings.contains_key(&handle) {
+            Some("UISpringTimingParameters")
+        } else if w.accelerations.contains_key(&handle) {
+            Some("UIAcceleration")
+        } else if w.accelerometers.contains_key(&handle) {
+            Some("UIAccelerometer")
+        } else if w.screen_modes.contains_key(&handle) {
+            Some("UIScreenMode")
+        } else if w.dictation_phrases.contains_key(&handle) {
+            Some("UIDictationPhrase")
+        } else if w.lexicon_entries.contains_key(&handle) {
+            Some("UILexiconEntry")
+        } else if w.drawing_contexts.contains_key(&handle) {
+            Some("NSStringDrawingContext")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

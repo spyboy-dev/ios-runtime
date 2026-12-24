@@ -251,6 +251,13 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSSpellServer, _OBJC_METACLASS_$_NSSpellServer, "
          "_OBJC_CLASS_$_NSInflectionRule, _OBJC_METACLASS_$_NSInflectionRule, "
          "_OBJC_CLASS_$_NSInflectionRuleExplicit, _OBJC_METACLASS_$_NSInflectionRuleExplicit, "
+         "_OBJC_CLASS_$_NSTermOfAddress, _OBJC_METACLASS_$_NSTermOfAddress, "
+         "_OBJC_CLASS_$_NSLocalizedNumberFormatRule, _OBJC_METACLASS_$_NSLocalizedNumberFormatRule, "
+         "_OBJC_CLASS_$_NSFileSecurity, _OBJC_METACLASS_$_NSFileSecurity, "
+         "_OBJC_CLASS_$_NSKeyValueObservation, _OBJC_METACLASS_$_NSKeyValueObservation, "
+         "_OBJC_CLASS_$_NSKeyValueSharedObserversSnapshot, _OBJC_METACLASS_$_NSKeyValueSharedObserversSnapshot, "
+         "_OBJC_CLASS_$_NSPurgeableData, _OBJC_METACLASS_$_NSPurgeableData, "
+         "_OBJC_CLASS_$_NSXPCListenerEndpoint, _OBJC_METACLASS_$_NSXPCListenerEndpoint, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -514,3 +521,18 @@ build_one userautomatortask GateUserAutomatorTaskApp com.example.gate.userautoma
 build_one spellserver GateSpellServerApp com.example.gate.spellserver
 build_one inflectionrule GateInflectionRuleApp com.example.gate.inflectionrule
 build_one inflectionruleexplicit GateInflectionRuleExplicitApp com.example.gate.inflectionruleexplicit
+build_one termofaddress GateTermOfAddressApp com.example.gate.termofaddress
+build_one localizednumberformatrule GateLocalizedNumberFormatRuleApp com.example.gate.localizednumberformatrule
+build_one filesecurity GateFileSecurityApp com.example.gate.filesecurity
+build_one keyvalueobservation GateKeyValueObservationApp com.example.gate.keyvalueobservation
+build_one keyvaluesharedobserverssnapshot GateKeyValueSharedObserversSnapshotApp com.example.gate.keyvaluesharedobserverssnapshot
+build_one purgeabledata GatePurgeableDataApp com.example.gate.purgeabledata
+build_one xpclistenerendpoint GateXPCListenerEndpointApp com.example.gate.xpclistenerendpoint
+build_one cubictimingparameters GateCubicTimingApp com.example.gate.cubictimingparameters
+build_one springtimingparameters GateSpringTimingApp com.example.gate.springtimingparameters
+build_one acceleration GateAccelerationApp com.example.gate.acceleration
+build_one accelerometer GateAccelerometerApp com.example.gate.accelerometer
+build_one screenmode GateScreenModeApp com.example.gate.screenmode
+build_one dictationphrase GateDictationPhraseApp com.example.gate.dictationphrase
+build_one lexiconentry GateLexiconEntryApp com.example.gate.lexiconentry
+build_one stringdrawingcontext GateStringDrawingContextApp com.example.gate.stringdrawingcontext

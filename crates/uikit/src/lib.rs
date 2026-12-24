@@ -3746,6 +3746,14 @@ impl UIKitRuntime {
             ("ChartView", Some("UIView")),
             ("MKMapView", Some("UIView")),
             ("ContentUnavailableView", Some("UIView")),
+            ("UICubicTimingParameters", Some("NSObject")),
+            ("UISpringTimingParameters", Some("NSObject")),
+            ("UIAcceleration", Some("NSObject")),
+            ("UIAccelerometer", Some("NSObject")),
+            ("UIScreenMode", Some("NSObject")),
+            ("UIDictationPhrase", Some("NSObject")),
+            ("UILexiconEntry", Some("NSObject")),
+            ("NSStringDrawingContext", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -10839,6 +10847,870 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cubic_and_spring_timing_parameters_hold_real_values() {
+        // Gate widening 188+189.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let point = |v: DispatchValue| match v {
+            DispatchValue::Point(p) => (p.x, p.y),
+            other => panic!("point: {other:?}"),
+        };
+
+        // Cubic plain init: default
+        // ease-in-out curve and points.
+        let cubic = alloc(&mut rt, "UICubicTimingParameters");
+        send(&mut rt, "UICubicTimingParameters", "init", cubic, &[]);
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "animationCurve", cubic, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", cubic, &[])),
+            (0.42, 0.0)
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", cubic, &[])),
+            (0.58, 1.0)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "timingCurveType", cubic, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "cubicTimingParameters", cubic, &[]),
+            DispatchValue::Object(cubic)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "springTimingParameters", cubic, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Named curves hold their
+        // real control points.
+        for (curve, p1, p2) in [
+            (1i64, (0.42f32, 0.0f32), (1.0f32, 1.0f32)),
+            (2, (0.0, 0.0), (0.58, 1.0)),
+            (3, (0.0, 0.0), (1.0, 1.0)),
+        ] {
+            let obj = alloc(&mut rt, "UICubicTimingParameters");
+            send(
+                &mut rt,
+                "UICubicTimingParameters",
+                "initWithAnimationCurve:",
+                obj,
+                &[DispatchArg::Int(curve)],
+            );
+            assert_eq!(
+                send(&mut rt, "UICubicTimingParameters", "animationCurve", obj, &[]),
+                DispatchValue::Int(curve as u64)
+            );
+            assert_eq!(
+                point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", obj, &[])),
+                p1
+            );
+            assert_eq!(
+                point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", obj, &[])),
+                p2
+            );
+        }
+
+        // Custom points are held as
+        // given, independent per
+        // object; copy clones them.
+        let custom = alloc(&mut rt, "UICubicTimingParameters");
+        send(
+            &mut rt,
+            "UICubicTimingParameters",
+            "initWithControlPoint1:controlPoint2:",
+            custom,
+            &[
+                DispatchArg::Point(CGPoint::new(0.25, 0.1)),
+                DispatchArg::Point(CGPoint::new(0.75, 0.9)),
+            ],
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", custom, &[])),
+            (0.25, 0.1)
+        );
+        let copy = match send(
+            &mut rt,
+            "UICubicTimingParameters",
+            "copyWithZone:",
+            custom,
+            &[DispatchArg::Guest(0)],
+        ) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, custom);
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", copy, &[])),
+            (0.75, 0.9)
+        );
+        // Other objects' selectors do
+        // not leak onto cubic.
+        assert!(rt
+            .dispatch_value("UICubicTimingParameters", "initialVelocity", custom, &[])
+            .is_err());
+
+        // Spring: damping ratio and
+        // velocity held; only
+        // initialVelocity is public.
+        let spring = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithDampingRatio:initialVelocity:",
+            spring,
+            &[
+                DispatchArg::Number(0.7),
+                DispatchArg::Point(CGPoint::new(0.5, -0.25)),
+            ],
+        );
+        assert_eq!(
+            point(send(&mut rt, "UISpringTimingParameters", "initialVelocity", spring, &[])),
+            (0.5, -0.25)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "timingCurveType", spring, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "springTimingParameters", spring, &[]),
+            DispatchValue::Object(spring)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "cubicTimingParameters", spring, &[]),
+            DispatchValue::Object(0)
+        );
+        let state = &rt.wave2.spring_timings[&spring];
+        assert_eq!(state.damping_ratio, 0.7);
+        assert!((state.damping - 14.0).abs() < 1e-9);
+
+        // Mass/stiffness/damping init
+        // derives the ratio.
+        let physics = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithMass:stiffness:damping:initialVelocity:",
+            physics,
+            &[
+                DispatchArg::Number(2.0),
+                DispatchArg::Number(50.0),
+                DispatchArg::Number(10.0),
+                DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+            ],
+        );
+        let state = &rt.wave2.spring_timings[&physics];
+        assert_eq!((state.mass, state.stiffness, state.damping), (2.0, 50.0, 10.0));
+        assert!((state.damping_ratio - 0.5).abs() < 1e-9);
+
+        // Duration/bounce init holds
+        // both and derives ratio
+        // 1 - bounce.
+        let bouncy = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithDuration:bounce:",
+            bouncy,
+            &[DispatchArg::Number(0.5), DispatchArg::Number(0.3)],
+        );
+        let state = &rt.wave2.spring_timings[&bouncy];
+        assert_eq!((state.duration, state.bounce), (0.5, 0.3));
+        assert!((state.damping_ratio - 0.7).abs() < 1e-9);
+        assert_eq!(
+            point(send(&mut rt, "UISpringTimingParameters", "initialVelocity", bouncy, &[])),
+            (0.0, 0.0)
+        );
+        // Cubic selectors do not leak
+        // onto spring.
+        assert!(rt
+            .dispatch_value("UISpringTimingParameters", "controlPoint1", spring, &[])
+            .is_err());
+    }
+
+    #[test]
+    fn acceleration_and_accelerometer_hold_real_values() {
+        // Gate widening 190+191.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain init: zero sample,
+        // nothing invented.
+        let plain = alloc(&mut rt, "UIAcceleration");
+        send(&mut rt, "UIAcceleration", "init", plain, &[]);
+        for sel in ["timestamp", "x", "y", "z"] {
+            assert_eq!(
+                send(&mut rt, "UIAcceleration", sel, plain, &[]),
+                DispatchValue::Double(0.0)
+            );
+        }
+
+        // Value init holds timestamp
+        // and x/y/z exactly, per
+        // object.
+        let sample = alloc(&mut rt, "UIAcceleration");
+        send(
+            &mut rt,
+            "UIAcceleration",
+            "initWithTimestamp:x:y:z:",
+            sample,
+            &[
+                DispatchArg::Number(1234.5),
+                DispatchArg::Number(0.25),
+                DispatchArg::Number(-0.5),
+                DispatchArg::Number(-0.75),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "timestamp", sample, &[]),
+            DispatchValue::Double(1234.5)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "x", sample, &[]),
+            DispatchValue::Double(0.25)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "y", sample, &[]),
+            DispatchValue::Double(-0.5)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "z", sample, &[]),
+            DispatchValue::Double(-0.75)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAcceleration", "x", plain, &[]),
+            DispatchValue::Double(0.0)
+        );
+        // Read-only: no setters leak.
+        assert!(rt
+            .dispatch_value("UIAcceleration", "setX:", sample, &[DispatchArg::Number(9.0)])
+            .is_err());
+
+        // Shared accelerometer is one
+        // singleton; delegate and
+        // interval held as set.
+        let shared = match rt
+            .dispatch_class("UIAccelerometer", "sharedAccelerometer", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        let again = match rt
+            .dispatch_class("UIAccelerometer", "sharedAccelerometer", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared again: {other:?}"),
+        };
+        assert_eq!(shared, again);
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "updateInterval", shared, &[]),
+            DispatchValue::Double(0.0)
+        );
+        let delegate = alloc(&mut rt, "UIAcceleration");
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setDelegate:",
+            shared,
+            &[DispatchArg::Object(delegate)],
+        );
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setUpdateInterval:",
+            shared,
+            &[DispatchArg::Number(0.05)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(delegate)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "updateInterval", shared, &[]),
+            DispatchValue::Double(0.05)
+        );
+        // Clearing delegate and
+        // interval holds too; no
+        // event selector exists.
+        send(
+            &mut rt,
+            "UIAccelerometer",
+            "setDelegate:",
+            shared,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccelerometer", "delegate", shared, &[]),
+            DispatchValue::Object(0)
+        );
+        assert!(rt
+            .dispatch_value(
+                "UIAccelerometer",
+                "accelerometer:didAccelerate:",
+                shared,
+                &[DispatchArg::Object(shared), DispatchArg::Object(sample)],
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn screen_mode_and_dictation_phrase_hold_real_values() {
+        // Gate widening 192+193.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain init: zero size,
+        // square pixels, no mode
+        // invented.
+        let plain = alloc(&mut rt, "UIScreenMode");
+        send(&mut rt, "UIScreenMode", "init", plain, &[]);
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", plain, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "pixelAspectRatio", plain, &[]),
+            DispatchValue::Double(1.0)
+        );
+
+        // Value init holds size and
+        // ratio exactly, per object.
+        let mode = alloc(&mut rt, "UIScreenMode");
+        send(
+            &mut rt,
+            "UIScreenMode",
+            "initWithSize:pixelAspectRatio:",
+            mode,
+            &[
+                DispatchArg::Size(CGSize::new(1170.0, 2532.0)),
+                DispatchArg::Number(1.0),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", mode, &[]),
+            DispatchValue::Size(CGSize::new(1170.0, 2532.0))
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "size", plain, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0))
+        );
+        // Read-only: no setters or
+        // copy leak.
+        assert!(rt
+            .dispatch_value(
+                "UIScreenMode",
+                "setSize:",
+                mode,
+                &[DispatchArg::Size(CGSize::new(1.0, 1.0))],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIScreenMode", "copyWithZone:", mode, &[])
+            .is_err());
+        // Identity equality and hash.
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIScreenMode",
+                "isEqual:",
+                mode,
+                &[DispatchArg::Object(mode)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIScreenMode",
+                "isEqual:",
+                mode,
+                &[DispatchArg::Object(plain)],
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIScreenMode", "hash", mode, &[]),
+            DispatchValue::Int(mode)
+        );
+
+        // Invalid size or ratio
+        // raises and old values stay.
+        for args in [
+            vec![
+                DispatchArg::Size(CGSize::new(-1.0, 100.0)),
+                DispatchArg::Number(1.0),
+            ],
+            vec![
+                DispatchArg::Size(CGSize::new(100.0, 100.0)),
+                DispatchArg::Number(0.0),
+            ],
+            vec![
+                DispatchArg::Size(CGSize::new(100.0, 100.0)),
+                DispatchArg::Number(-2.0),
+            ],
+        ] {
+            let err = rt
+                .dispatch_value(
+                    "UIScreenMode",
+                    "initWithSize:pixelAspectRatio:",
+                    mode,
+                    &args,
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(&mut rt, "UIScreenMode", "size", mode, &[]),
+                DispatchValue::Size(CGSize::new(1170.0, 2532.0))
+            );
+            assert_eq!(
+                send(&mut rt, "UIScreenMode", "pixelAspectRatio", mode, &[]),
+                DispatchValue::Double(1.0)
+            );
+        }
+
+        // Plain dictation phrase:
+        // empty text, no alternatives
+        // invented.
+        let empty = alloc(&mut rt, "UIDictationPhrase");
+        send(&mut rt, "UIDictationPhrase", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "alternativeInterpretations",
+                empty,
+                &[],
+            ),
+            DispatchValue::Texts(Vec::new())
+        );
+
+        // Value init holds text and
+        // alternatives exactly.
+        let phrase = alloc(&mut rt, "UIDictationPhrase");
+        send(
+            &mut rt,
+            "UIDictationPhrase",
+            "initWithText:alternativeInterpretations:",
+            phrase,
+            &[
+                DispatchArg::Text("hello world".to_string()),
+                DispatchArg::Texts(vec![
+                    "hello word".to_string(),
+                    "hullo world".to_string(),
+                ]),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", phrase, &[]),
+            DispatchValue::Text("hello world".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "alternativeInterpretations",
+                phrase,
+                &[],
+            ),
+            DispatchValue::Texts(vec![
+                "hello word".to_string(),
+                "hullo world".to_string(),
+            ])
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        // Read-only, identity, no copy,
+        // and screen-mode selectors
+        // do not leak onto a phrase.
+        assert!(rt
+            .dispatch_value(
+                "UIDictationPhrase",
+                "setText:",
+                phrase,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIDictationPhrase", "copyWithZone:", phrase, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIDictationPhrase", "pixelAspectRatio", phrase, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIDictationPhrase",
+                "isEqual:",
+                phrase,
+                &[DispatchArg::Object(phrase)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "hash", phrase, &[]),
+            DispatchValue::Int(phrase)
+        );
+
+        // Nil text raises and the old
+        // values stay.
+        let err = rt
+            .dispatch_value(
+                "UIDictationPhrase",
+                "initWithText:alternativeInterpretations:",
+                phrase,
+                &[DispatchArg::Object(0), DispatchArg::Texts(Vec::new())],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIDictationPhrase", "text", phrase, &[]),
+            DispatchValue::Text("hello world".to_string())
+        );
+    }
+
+    #[test]
+    fn lexicon_entry_and_drawing_context_hold_real_values() {
+        // Gate widening 194+195.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain entry: empty input
+        // and document text, nothing
+        // invented.
+        let empty = alloc(&mut rt, "UILexiconEntry");
+        send(&mut rt, "UILexiconEntry", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "userInput", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "documentText", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+
+        // Value init holds both
+        // strings exactly.
+        let entry = alloc(&mut rt, "UILexiconEntry");
+        send(
+            &mut rt,
+            "UILexiconEntry",
+            "initWithUserInput:documentText:",
+            entry,
+            &[
+                DispatchArg::Text("omw".to_string()),
+                DispatchArg::Text("On my way!".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "userInput", entry, &[]),
+            DispatchValue::Text("omw".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "documentText", entry, &[]),
+            DispatchValue::Text("On my way!".to_string())
+        );
+        // Read-only, identity, no copy.
+        assert!(rt
+            .dispatch_value(
+                "UILexiconEntry",
+                "setUserInput:",
+                entry,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("UILexiconEntry", "copyWithZone:", entry, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UILexiconEntry",
+                "isEqual:",
+                entry,
+                &[DispatchArg::Object(entry)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UILexiconEntry", "hash", entry, &[]),
+            DispatchValue::Int(entry)
+        );
+
+        // Nil either side raises and
+        // the old values stay.
+        for args in [
+            vec![
+                DispatchArg::Object(0),
+                DispatchArg::Text("y".to_string()),
+            ],
+            vec![
+                DispatchArg::Text("x".to_string()),
+                DispatchArg::Object(0),
+            ],
+        ] {
+            let err = rt
+                .dispatch_value(
+                    "UILexiconEntry",
+                    "initWithUserInput:documentText:",
+                    entry,
+                    &args,
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(&mut rt, "UILexiconEntry", "userInput", entry, &[]),
+                DispatchValue::Text("omw".to_string())
+            );
+        }
+
+        // Plain drawing context:
+        // untouched defaults, no text
+        // measured.
+        let context = alloc(&mut rt, "NSStringDrawingContext");
+        send(&mut rt, "NSStringDrawingContext", "init", context, &[]);
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "actualScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(1.0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "totalBounds",
+                context,
+                &[],
+            ),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0))
+        );
+
+        // Setters hold values as set;
+        // actuals stay untouched.
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumScaleFactor:",
+            context,
+            &[DispatchArg::Number(0.5)],
+        );
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumTrackingAdjustment:",
+            context,
+            &[DispatchArg::Number(-0.25)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumTrackingAdjustment",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(-0.25)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "actualTrackingAdjustment",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.0)
+        );
+
+        // Invalid scale factor raises
+        // and the old value stays.
+        for bad in [-0.5, 1.5, f64::NAN] {
+            let err = rt
+                .dispatch_value(
+                    "NSStringDrawingContext",
+                    "setMinimumScaleFactor:",
+                    context,
+                    &[DispatchArg::Number(bad)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+            assert_eq!(
+                send(
+                    &mut rt,
+                    "NSStringDrawingContext",
+                    "minimumScaleFactor",
+                    context,
+                    &[],
+                ),
+                DispatchValue::Double(0.5)
+            );
+        }
+
+        // Copy clones held values and
+        // then moves independently;
+        // lexicon selectors do not
+        // leak onto a context.
+        let copy = match send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "copyWithZone:",
+            context,
+            &[],
+        ) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, context);
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                copy,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        send(
+            &mut rt,
+            "NSStringDrawingContext",
+            "setMinimumScaleFactor:",
+            copy,
+            &[DispatchArg::Number(0.75)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "minimumScaleFactor",
+                context,
+                &[],
+            ),
+            DispatchValue::Double(0.5)
+        );
+        assert!(rt
+            .dispatch_value("NSStringDrawingContext", "userInput", context, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSStringDrawingContext",
+                "isEqual:",
+                context,
+                &[DispatchArg::Object(context)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSStringDrawingContext", "hash", context, &[]),
+            DispatchValue::Int(context)
+        );
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
@@ -11042,6 +11914,7 @@ mod integration {
         let ret = enter_guest(&mut state).expect("guest code runs");
         assert_eq!(ret, 42);
     }
+
 
 
 }

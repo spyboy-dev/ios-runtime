@@ -3512,6 +3512,13 @@ pub(crate) fn wave1_real_class(class: &str) -> bool {
         | "NSSpellServer"
         | "NSInflectionRule"
         | "NSInflectionRuleExplicit"
+        | "NSTermOfAddress"
+        | "NSLocalizedNumberFormatRule"
+        | "NSFileSecurity"
+        | "NSKeyValueObservation"
+        | "NSKeyValueSharedObserversSnapshot"
+        | "NSPurgeableData"
+        | "NSXPCListenerEndpoint"
     )
 }
 

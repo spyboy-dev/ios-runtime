@@ -401,8 +401,9 @@ pub struct HleState {
     pub(crate) gesture_begun: Vec<u64>,
     /// NSStringDrawingContext values by object address:
     /// (scaledLineHeight, baselineOffset, actualScaleFactor,
-    /// minimumScaleFactor, numberOfLineFragments).
-    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64)>,
+    /// minimumScaleFactor, numberOfLineFragments,
+    /// minimumTrackingAdjustment).
+    pub(crate) drawing_contexts: HashMap<u64, (f64, f64, f64, f64, i64, f64)>,
     /// Selector batch 1 property storage: registry
     /// read-write properties served by round-trip storage
     /// where no guest IMP or host route implements them.
@@ -2618,7 +2619,7 @@ pub(crate) fn dispatch_call(
     // guest class IMPs would read zeroed ivars.
     if call.class == "NSStringDrawingContext" && !call.is_class_method {
         let mut state = cell.borrow_mut();
-        return drawing_context_dispatch(&mut state, call);
+        return drawing_context_dispatch(&mut state, core, call);
     }
     // alloc and new allocate the receiver class; they are not
     // chain-dispatched. A guest alloc/new IMP still wins.
@@ -3139,7 +3140,7 @@ fn call_guest_imp(
     let indirect = return_enc.starts_with('{')
         && !matches!(
             struct_name(&return_enc).as_deref(),
-            Some("CGRect" | "CGPoint" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
+            Some("CGRect" | "CGPoint" | "CGVector" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
         )
         && type_size(&return_enc) > 16;
     let stret_dest = if indirect { call.stret_dest } else { 0 };
@@ -3183,7 +3184,7 @@ fn convert_guest_return(
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(double_at(0), double_at(1), double_at(2), double_at(3))
                 }
-                "CGPoint" | "NSPoint" => MsgSendResult::Point(double_at(0), double_at(1)),
+                "CGPoint" | "NSPoint" | "CGVector" => MsgSendResult::Point(double_at(0), double_at(1)),
                 "CGSize" | "NSSize" => MsgSendResult::Size(double_at(0), double_at(1)),
                 "CGAffineTransform" => MsgSendResult::AffineTransform(
                     buffer_at(0),
@@ -4004,7 +4005,7 @@ fn try_class(
     }
     if class == "NSStringDrawingContext" {
         let mut state = cell.borrow_mut();
-        return drawing_context_dispatch(&mut state, call);
+        return drawing_context_dispatch(&mut state, core, call);
     }
     if matches!(
         class,
@@ -6612,7 +6613,7 @@ fn zero_result(core: &mut BridgeCore, types: Option<&str>, call: &MsgCall) -> Ms
             let name = struct_name(enc).unwrap_or_default();
             match name.as_str() {
                 "_NSRange" | "NSRange" => MsgSendResult::Pair(u64::MAX, 0),
-                "CGPoint" | "NSPoint" => MsgSendResult::Point(0.0, 0.0),
+                "CGPoint" | "NSPoint" | "CGVector" => MsgSendResult::Point(0.0, 0.0),
                 "CGSize" | "NSSize" => MsgSendResult::Size(0.0, 0.0),
                 "CGRect" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" => {
                     MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0)
@@ -19469,13 +19470,37 @@ pub(crate) fn guest_measure_string(
 /// SwiftUI text layout reads them back for its height.
 fn drawing_context_dispatch(
     state: &mut HleState,
+    core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
     eprintln!("DRAWCTX sel={} addr={:#x} dbl0={}", call.selector, call.object_addr, call.args.double(0));
+    if call.selector == "copyWithZone:" {
+        let cloned = state
+            .drawing_contexts
+            .get(&call.object_addr)
+            .copied()
+            .unwrap_or((0.0, 0.0, 1.0, 0.0, 0, 0.0));
+        let addr = core.alloc_guest_object("NSStringDrawingContext")?;
+        state.drawing_contexts.insert(addr, cloned);
+        return Ok(MsgSendResult::Value(addr));
+    }
+    if call.selector == "description" {
+        let entry = state
+            .drawing_contexts
+            .get(&call.object_addr)
+            .copied()
+            .unwrap_or((0.0, 0.0, 1.0, 0.0, 0, 0.0));
+        let text = format!(
+            "<NSStringDrawingContext: minimumScaleFactor={} actualScaleFactor={}>",
+            entry.3, entry.2
+        );
+        let id = state.foundation.nsstring(&text);
+        return Ok(state.object_result(core, id));
+    }
     let entry = state
         .drawing_contexts
         .entry(call.object_addr)
-        .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+        .or_insert((0.0, 0.0, 1.0, 0.0, 0, 0.0));
     let result = match call.selector.as_str() {
         "init" => MsgSendResult::Value(call.object_addr),
         "scaledLineHeight" => MsgSendResult::Double(entry.0),
@@ -19493,9 +19518,26 @@ fn drawing_context_dispatch(
         "actualScaleFactor" => MsgSendResult::Double(entry.2),
         "minimumScaleFactor" => MsgSendResult::Double(entry.3),
         "setMinimumScaleFactor:" => {
-            entry.3 = call.args.double(0);
+            // Apple documents the valid
+            // range as 0...1; an invalid
+            // value is refused and the
+            // old value stays.
+            let value = call.args.double(0);
+            if (0.0..=1.0).contains(&value) {
+                entry.3 = value;
+            }
             MsgSendResult::Void
         }
+        "minimumTrackingAdjustment" => MsgSendResult::Double(entry.5),
+        "setMinimumTrackingAdjustment:" => {
+            let value = call.args.double(0);
+            if value.is_finite() {
+                entry.5 = value;
+            }
+            MsgSendResult::Void
+        }
+        "actualTrackingAdjustment" => MsgSendResult::Double(0.0),
+        "totalBounds" => MsgSendResult::Rect(0.0, 0.0, 0.0, 0.0),
         "numberOfLineFragments" => MsgSendResult::Value(entry.4 as u64),
         "hasTruncatedRanges" => MsgSendResult::Value(0),
         "setWantsNumberOfLineFragments:"
@@ -19851,7 +19893,7 @@ fn string_drawing_interception(
                 let entry = state
                     .drawing_contexts
                     .entry(context_addr)
-                    .or_insert((0.0, 0.0, 1.0, 0.0, 0));
+                    .or_insert((0.0, 0.0, 1.0, 0.0, 0, 0.0));
                 entry.0 = h;
                 entry.1 = default_draw_font().ascent() as f64;
                 entry.2 = 1.0;
@@ -26675,6 +26717,7 @@ fn bridge_tick(
     cell: &HleCell,
     core: &mut BridgeCore,
     ms: u64,
+    coalesce_timers: bool,
 ) -> Result<usize, BridgeError> {
     let now_ms = {
         let mut state = cell.borrow_mut();
@@ -26697,7 +26740,11 @@ fn bridge_tick(
         let virtual_now = base + (now as f64) / 1000.0;
         state.foundation.set_now_override(Some(virtual_now));
         let limit = state.foundation.now_reference();
-        state.foundation.advance_run_loop(limit);
+        if coalesce_timers {
+            state.foundation.advance_run_loop_coalescing(limit);
+        } else {
+            state.foundation.advance_run_loop(limit);
+        }
         // Stepper auto-repeat while held.
         if let Some(touch) = state.touch_state.as_ref() {
             if let Some(control_view) = touch.control_view {
@@ -30563,24 +30610,35 @@ pub struct RealAppSession {
 
 /// Guest-time step for one touch-window presented frame:
 /// the real elapsed time since the previous present,
-/// clamped to [32, 1000] ms. A fixed 32 ms step made
-/// guest time run far slower than wall time on slow
-/// renders (v0.245.0 tester: 7 presents and 256 ms of
-/// Foundation time across the 6.0 s between taps, media
-/// time 17.290 -> 23.290), so the 0.47 s SwiftUI Button
-/// press animation never completed before the next tap
-/// reset it and the Increment label view the guest
-/// removed at the first post-tap layout was never
-/// reinserted. Elapsed-based steps keep the guest clock
-/// tracking the wall clock the touch timestamps already
-/// use; the floor keeps fast frames advancing guest
-/// time, the cap bounds the jump after a long idle gap
-/// to one second, past the press animation.
+/// floored at 32 ms and otherwise uncapped. A fixed
+/// 32 ms step made guest time run far slower than wall
+/// time on slow renders (v0.245.0 tester: 7 presents and
+/// 256 ms of Foundation time across the 6.0 s between
+/// taps), so the SwiftUI Button press animation never
+/// completed and the Increment label view removed at the
+/// first post-tap layout was never reinserted. Capping
+/// the step at one second (v0.246.0) still left the
+/// Foundation clock ~3.5 s behind wall time at the
+/// second tap (foundation_now 1798127675.477 vs wall
+/// 1798127679.014): the idle gap between the launch
+/// present and the first tap was mostly discarded, so
+/// the NSTimer SwiftUI's hosting view schedules for its
+/// next update (fire date from wall-clock Date) stayed
+/// ahead of the virtual run-loop limit and never came
+/// due, and each present rescheduled it further out.
+/// The full elapsed step brings the guest clock back to
+/// wall time in the first post-touch present; repeating
+/// timers coalesce in the present's advance, so the catch-up
+/// jump cannot burst one firing per missed interval
+/// (the v0.246.0 post-tap SIGSEGV followed ~850 ms steps
+/// queueing dozens of repeating-timer firings per
+/// present). The floor keeps fast frames advancing
+/// guest time.
 fn touch_window_tick_step_ms(last_present_fire_ns: Option<u64>, fire_ns: u64) -> u64 {
     let elapsed_ms = last_present_fire_ns
         .map(|last| fire_ns.saturating_sub(last) / 1_000_000)
         .unwrap_or(32);
-    elapsed_ms.clamp(32, 1_000)
+    elapsed_ms.max(32)
 }
 
 impl RealAppSession {
@@ -30687,7 +30745,7 @@ impl RealAppSession {
         let tick_step_ms = touch_window_tick_step_ms(self.last_present_fire_ns, fire_ns);
         self.last_present_fire_ns = Some(fire_ns);
         if self.state.borrow().pacer.touch_window_active(fire_ns) {
-            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, tick_step_ms) {
+            if let Ok(presses) = bridge_tick(&self.state, &mut self.bridge.core, tick_step_ms, true) {
                 self.guest_presses += presses as u64;
             }
         }
@@ -31193,7 +31251,7 @@ impl RealAppSession {
         }
         let _guard = self.bridge.activate();
         for turn in 1..=turns {
-            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100)
+            let presses = bridge_tick(&self.state, &mut self.bridge.core, 100, false)
                 .unwrap_or(0);
             self.guest_presses += presses as u64;
             crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
@@ -31304,7 +31362,7 @@ impl RealAppSession {
     pub fn tick(&mut self, ms: u64) -> Result<bool, String> {
         let _guard = self.bridge.activate();
         let presses =
-            bridge_tick(&self.state, &mut self.bridge.core, ms).map_err(|e| e.to_string())?;
+            bridge_tick(&self.state, &mut self.bridge.core, ms, false).map_err(|e| e.to_string())?;
         self.guest_presses += presses as u64;
         crate::guest_quartzcore::tick_display_links(&self.state, &mut self.bridge.core);
         self.run_loop_turn();
@@ -35573,8 +35631,15 @@ mod tests {
         let first = touch_window_tick_step_ms(Some(0), 850 * ms);
         let second = touch_window_tick_step_ms(Some(850 * ms), 1_700 * ms);
         assert!(first + second > 470);
-        // A long idle gap before the touch frame is capped
-        // at one second, not the full gap.
-        assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 1_000);
+        // v0.246.0 regression: capping the step at one
+        // second discarded most of the idle gap between
+        // the launch present and the first tap, leaving
+        // Foundation time ~3.5 s behind wall time so
+        // SwiftUI's wall-clock-dated update NSTimer never
+        // came due and the label stayed removed. The full
+        // idle gap must advance in the first post-touch
+        // present, bringing guest time back to wall time.
+        assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 6_000);
+        assert_eq!(touch_window_tick_step_ms(Some(0), 13_000 * ms), 13_000);
     }
 }

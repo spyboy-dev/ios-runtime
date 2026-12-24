@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.247.0 (2026-12-25)
+
+SwiftUI Increment label, fifth half: on the v0.246.0 tester Count went 0 to 1 with the label absent, then SIGSEGV after the second tap; Foundation time lagged wall by about 3.5s because the one-second cap on the touch-window tick step discarded most of the idle gap, so the wall-clock-dated NSTimer SwiftUI hosting schedules never came due against the virtual run-loop limit. The first post-touch present now advances the full elapsed step, and repeating timers coalesce only on that touch-present catch-up, not on simulated tick (verify/swiftui-label-drop5 at f76349de). Also merged verify/app-gate-widen98 at 903b5223 (gate widening 181-195, 15 new gate fixtures with probe rows) and verify/kernel-grouplist at 60f741cc (guest libSystem handlers through 1705, LAST 1705; stale LAST asserts updated to 1705/THREAD_SWAP_MACH_VOUCHER). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.246.0 (2026-12-24)
 
 SwiftUI Increment label, fourth half: guest time advanced only 256ms across 6.0s between taps on the v0.245.0 tester, so the 0.47s Button press animation never completed and the label removed at the first post-tap layout was never reinserted; render_frame now advances guest time by real elapsed time since the previous present, clamped to [32,1000]ms, so the guest clock tracks the wall clock (verify/swiftui-label-drop4 at f616b0d3). Also merged verify/app-gate-widen98 at a5a37cdf (gate widening 173-180: NSXPCCoder, NSUserScriptTask, NSUserUnixTask, NSUserAppleScriptTask, NSUserAutomatorTask, NSSpellServer, NSInflectionRule, NSInflectionRuleExplicit; 8 new gate fixtures with probe rows; the new classes joined wave1_real_class) and verify/kernel-grouplist at 8f90a11e (guest libSystem handlers through 1663, LAST 1663: copyfile/removefile, fts and getattrlist families; stale LAST asserts updated to 1663/GETATTRLISTBULK). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

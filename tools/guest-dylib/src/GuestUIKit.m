@@ -14931,3 +14931,566 @@ static NSData *gu_pasteboard_data_value(id value) {
 }
 
 @end
+
+
+// --- Timing parameters (gate widening 188+189) ---------------
+// Real values held; no animation
+// or spring motion is faked.
+
+static void gu_cubic_points(NSInteger curve, CGPoint *p1,
+                            CGPoint *p2) {
+    switch (curve) {
+    case UIViewAnimationCurveEaseIn:
+        *p1 = CGPointMake(0.42, 0);
+        *p2 = CGPointMake(1, 1);
+        break;
+    case UIViewAnimationCurveEaseOut:
+        *p1 = CGPointMake(0, 0);
+        *p2 = CGPointMake(0.58, 1);
+        break;
+    case UIViewAnimationCurveLinear:
+        *p1 = CGPointMake(0, 0);
+        *p2 = CGPointMake(1, 1);
+        break;
+    default:
+        *p1 = CGPointMake(0.42, 0);
+        *p2 = CGPointMake(0.58, 1);
+        break;
+    }
+}
+
+@implementation UICubicTimingParameters
+
+- (id)init {
+    return [self initWithAnimationCurve:
+        UIViewAnimationCurveEaseInOut];
+}
+
+- (id)initWithAnimationCurve:(UIViewAnimationCurve)curve {
+    self = [super init];
+    if (self) {
+        _curve = curve;
+        gu_cubic_points(curve, &_controlPoint1,
+                        &_controlPoint2);
+    }
+    return self;
+}
+
+- (id)initWithControlPoint1:(CGPoint)point1
+              controlPoint2:(CGPoint)point2 {
+    self = [super init];
+    if (self) {
+        _controlPoint1 = point1;
+        _controlPoint2 = point2;
+        _curve = UIViewAnimationCurveEaseInOut;
+        for (NSInteger curve = 0; curve <= 3; curve++) {
+            CGPoint p1, p2;
+            gu_cubic_points(curve, &p1, &p2);
+            if (p1.x == point1.x && p1.y == point1.y &&
+                p2.x == point2.x && p2.y == point2.y) {
+                _curve = curve;
+                break;
+            }
+        }
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (UIViewAnimationCurve)animationCurve {
+    return _curve;
+}
+
+- (CGPoint)controlPoint1 {
+    return _controlPoint1;
+}
+
+- (CGPoint)controlPoint2 {
+    return _controlPoint2;
+}
+
+- (UITimingCurveType)timingCurveType {
+    return UITimingCurveTypeCubic;
+}
+
+- (UICubicTimingParameters *)cubicTimingParameters {
+    return self;
+}
+
+- (id)springTimingParameters {
+    return nil;
+}
+
+- (id)copyWithZone:(void *)zone {
+    UICubicTimingParameters *copy =
+        [[UICubicTimingParameters alloc] init];
+    copy->_curve = _curve;
+    copy->_controlPoint1 = _controlPoint1;
+    copy->_controlPoint2 = _controlPoint2;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICubicTimingParameters: curve=%ld "
+        @"controlPoint1=(%g,%g) controlPoint2=(%g,%g)>",
+        (long)_curve,
+        _controlPoint1.x, _controlPoint1.y,
+        _controlPoint2.x, _controlPoint2.y];
+}
+
+@end
+
+@implementation UISpringTimingParameters
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _dampingRatio = 1;
+        _mass = 1;
+        _stiffness = 100;
+        _damping = 20;
+        _duration = 0;
+        _bounce = 0;
+        _initialVelocity = CGVectorMake(0, 0);
+    }
+    return self;
+}
+
+- (id)initWithDampingRatio:(CGFloat)ratio {
+    return [self initWithDampingRatio:ratio
+                      initialVelocity:CGVectorMake(0, 0)];
+}
+
+- (id)initWithDampingRatio:(CGFloat)ratio
+           initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _dampingRatio = ratio;
+        _damping = ratio * 20;
+        _initialVelocity = velocity;
+    }
+    return self;
+}
+
+- (id)initWithMass:(CGFloat)mass
+         stiffness:(CGFloat)stiffness
+           damping:(CGFloat)damping
+   initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _mass = mass;
+        _stiffness = stiffness;
+        _damping = damping;
+        _initialVelocity = velocity;
+        if (mass > 0 && stiffness > 0) {
+            double root = mass * stiffness;
+            double guess = root > 1 ? root : 1;
+            for (int i = 0; i < 40; i++) {
+                guess = 0.5 * (guess + root / guess);
+            }
+            _dampingRatio = damping / (2 * guess);
+        }
+    }
+    return self;
+}
+
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce {
+    return [self initWithDuration:duration
+                           bounce:bounce
+                  initialVelocity:CGVectorMake(0, 0)];
+}
+
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce
+       initialVelocity:(CGVector)velocity {
+    self = [self init];
+    if (self) {
+        _duration = duration;
+        _bounce = bounce;
+        _dampingRatio = bounce >= 0 ? 1 - bounce
+                                    : 1 / (1 + bounce);
+        _initialVelocity = velocity;
+        if (duration > 0) {
+            double w = 2 * 3.141592653589793 / duration;
+            _stiffness = w * w;
+            _damping = 4 * 3.141592653589793 *
+                _dampingRatio / duration;
+        }
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (CGVector)initialVelocity {
+    return _initialVelocity;
+}
+
+- (UITimingCurveType)timingCurveType {
+    return UITimingCurveTypeSpring;
+}
+
+- (id)cubicTimingParameters {
+    return nil;
+}
+
+- (UISpringTimingParameters *)springTimingParameters {
+    return self;
+}
+
+- (id)copyWithZone:(void *)zone {
+    UISpringTimingParameters *copy =
+        [[UISpringTimingParameters alloc] init];
+    copy->_dampingRatio = _dampingRatio;
+    copy->_mass = _mass;
+    copy->_stiffness = _stiffness;
+    copy->_damping = _damping;
+    copy->_duration = _duration;
+    copy->_bounce = _bounce;
+    copy->_initialVelocity = _initialVelocity;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISpringTimingParameters: dampingRatio=%g "
+        @"initialVelocity=(%g,%g)>",
+        _dampingRatio,
+        _initialVelocity.dx, _initialVelocity.dy];
+}
+
+@end
+
+
+// --- Acceleration (gate widening 190+191) --------------------
+// Real values held; no sensor is
+// read and no motion event is
+// faked or delivered.
+
+@implementation UIAcceleration
+
+- (id)init {
+    return [self initWithTimestamp:0 x:0 y:0 z:0];
+}
+
+- (id)initWithTimestamp:(NSTimeInterval)timestamp
+                      x:(UIAccelerationValue)x
+                      y:(UIAccelerationValue)y
+                      z:(UIAccelerationValue)z {
+    self = [super init];
+    if (self) {
+        _timestamp = timestamp;
+        _x = x;
+        _y = y;
+        _z = z;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSTimeInterval)timestamp {
+    return _timestamp;
+}
+
+- (UIAccelerationValue)x {
+    return _x;
+}
+
+- (UIAccelerationValue)y {
+    return _y;
+}
+
+- (UIAccelerationValue)z {
+    return _z;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAcceleration: timestamp=%g x=%g y=%g z=%g>",
+        _timestamp, _x, _y, _z];
+}
+
+@end
+
+@implementation UIAccelerometer
+
++ (UIAccelerometer *)sharedAccelerometer {
+    static UIAccelerometer *shared = nil;
+    if (!shared) {
+        shared = [[UIAccelerometer alloc] init];
+    }
+    return shared;
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _updateInterval = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)delegate {
+    return _delegate;
+}
+
+- (void)setDelegate:(id)delegate {
+    // Weak-held: stored only,
+    // never retained.
+    _delegate = delegate;
+}
+
+- (NSTimeInterval)updateInterval {
+    return _updateInterval;
+}
+
+- (void)setUpdateInterval:(NSTimeInterval)interval {
+    _updateInterval = interval;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccelerometer: updateInterval=%g delegate=%p>",
+        _updateInterval, _delegate];
+}
+
+@end
+
+// --- Screen mode and dictation phrase (gate widening 192+193) ---
+// Real values held; no display
+// mode is switched and no
+// dictation is recognized or
+// faked. Invalid value-init
+// arguments return nil and the
+// old values stay.
+
+@implementation UIScreenMode
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _size = CGSizeMake(0, 0);
+        _pixelAspectRatio = 1;
+    }
+    return self;
+}
+
+- (id)initWithSize:(CGSize)size
+    pixelAspectRatio:(double)pixelAspectRatio {
+    if (!(size.width >= 0) || !(size.height >= 0) ||
+        !(pixelAspectRatio > 0)) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _size = size;
+        _pixelAspectRatio = pixelAspectRatio;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (CGSize)size {
+    return _size;
+}
+
+- (double)pixelAspectRatio {
+    return _pixelAspectRatio;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScreenMode: size=%gx%g pixelAspectRatio=%g>",
+        _size.width, _size.height, _pixelAspectRatio];
+}
+
+@end
+
+@implementation UIDictationPhrase
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _text = @"";
+        _alternatives = [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithText:(NSString *)text
+    alternativeInterpretations:(NSArray *)alternatives {
+    if (!text) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _text = text;
+        _alternatives = alternatives ?
+            alternatives : [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)text {
+    return _text;
+}
+
+- (NSArray *)alternativeInterpretations {
+    return _alternatives;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDictationPhrase: text=%@ alternatives=%lu>",
+        _text, (unsigned long)[_alternatives count]];
+}
+
+@end
+
+// --- Lexicon entry and drawing context (gate widening 194+195) ---
+// Real values held; no lexicon
+// is loaded and no text is
+// measured or faked. Invalid
+// arguments return nil or are
+// refused and the old values
+// stay.
+
+@implementation UILexiconEntry
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _userInput = @"";
+        _documentText = @"";
+    }
+    return self;
+}
+
+- (id)initWithUserInput:(NSString *)userInput
+           documentText:(NSString *)documentText {
+    if (!userInput || !documentText) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _userInput = userInput;
+        _documentText = documentText;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)userInput {
+    return _userInput;
+}
+
+- (NSString *)documentText {
+    return _documentText;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UILexiconEntry: userInput=%@ documentText=%@>",
+        _userInput, _documentText];
+}
+
+@end
+
+@implementation NSStringDrawingContext
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimumScaleFactor = 0;
+        _actualScaleFactor = 1;
+        _minimumTrackingAdjustment = 0;
+        _actualTrackingAdjustment = 0;
+        _totalBounds = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (double)minimumScaleFactor {
+    return _minimumScaleFactor;
+}
+
+- (void)setMinimumScaleFactor:(double)factor {
+    if (!(factor >= 0) || factor > 1) {
+        return;
+    }
+    _minimumScaleFactor = factor;
+}
+
+- (double)actualScaleFactor {
+    return _actualScaleFactor;
+}
+
+- (double)minimumTrackingAdjustment {
+    return _minimumTrackingAdjustment;
+}
+
+- (void)setMinimumTrackingAdjustment:(double)adjustment {
+    if (adjustment != adjustment) {
+        return;
+    }
+    _minimumTrackingAdjustment = adjustment;
+}
+
+- (double)actualTrackingAdjustment {
+    return _actualTrackingAdjustment;
+}
+
+- (CGRect)totalBounds {
+    return _totalBounds;
+}
+
+- (id)copyWithZone:(void *)zone {
+    NSStringDrawingContext *copy =
+        [[NSStringDrawingContext alloc] init];
+    copy->_minimumScaleFactor = _minimumScaleFactor;
+    copy->_actualScaleFactor = _actualScaleFactor;
+    copy->_minimumTrackingAdjustment =
+        _minimumTrackingAdjustment;
+    copy->_actualTrackingAdjustment =
+        _actualTrackingAdjustment;
+    copy->_totalBounds = _totalBounds;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<NSStringDrawingContext: "
+        @"minimumScaleFactor=%g actualScaleFactor=%g>",
+        _minimumScaleFactor, _actualScaleFactor];
+}
+
+@end

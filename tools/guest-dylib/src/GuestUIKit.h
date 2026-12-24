@@ -3978,4 +3978,241 @@ extern UIPasteboardName const UIPasteboardNameGeneral;
 - (UILayoutGuide *)safeAreaLayoutGuide;
 @end
 
+
+// Gate widening 188+189: timing
+// parameters. Real values held in
+// the guest objects; no animation
+// or spring motion is faked.
+typedef struct CGVector {
+    CGFloat dx;
+    CGFloat dy;
+} CGVector;
+
+static inline CGVector CGVectorMake(CGFloat dx, CGFloat dy) {
+    CGVector vector = {dx, dy};
+    return vector;
+}
+
+typedef NSInteger UIViewAnimationCurve;
+enum {
+    UIViewAnimationCurveEaseInOut = 0,
+    UIViewAnimationCurveEaseIn = 1,
+    UIViewAnimationCurveEaseOut = 2,
+    UIViewAnimationCurveLinear = 3,
+};
+
+typedef NSInteger UITimingCurveType;
+enum {
+    UITimingCurveTypeCubic = 0,
+    UITimingCurveTypeSpring = 1,
+};
+
+@interface UICubicTimingParameters : NSObject {
+@public
+    NSInteger _curve;
+    CGPoint _controlPoint1;
+    CGPoint _controlPoint2;
+}
+- (id)init;
+- (id)initWithAnimationCurve:(UIViewAnimationCurve)curve;
+- (id)initWithControlPoint1:(CGPoint)point1
+              controlPoint2:(CGPoint)point2;
+- (id)initWithCoder:(id)coder;
+- (UIViewAnimationCurve)animationCurve;
+- (CGPoint)controlPoint1;
+- (CGPoint)controlPoint2;
+- (UITimingCurveType)timingCurveType;
+- (UICubicTimingParameters *)cubicTimingParameters;
+- (id)springTimingParameters;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
+@interface UISpringTimingParameters : NSObject {
+@public
+    CGFloat _dampingRatio;
+    CGFloat _mass;
+    CGFloat _stiffness;
+    CGFloat _damping;
+    CGFloat _duration;
+    CGFloat _bounce;
+    CGVector _initialVelocity;
+}
+- (id)init;
+- (id)initWithDampingRatio:(CGFloat)ratio;
+- (id)initWithDampingRatio:(CGFloat)ratio
+           initialVelocity:(CGVector)velocity;
+- (id)initWithMass:(CGFloat)mass
+         stiffness:(CGFloat)stiffness
+           damping:(CGFloat)damping
+   initialVelocity:(CGVector)velocity;
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce;
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce
+       initialVelocity:(CGVector)velocity;
+- (id)initWithCoder:(id)coder;
+- (CGVector)initialVelocity;
+- (UITimingCurveType)timingCurveType;
+- (id)cubicTimingParameters;
+- (UISpringTimingParameters *)springTimingParameters;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
+// Gate widening 190+191:
+// acceleration. Real values held
+// in the guest objects; no sensor
+// is read and no motion event is
+// faked or delivered.
+typedef double UIAccelerationValue;
+
+@class UIAccelerometer;
+@class UIAcceleration;
+
+@protocol UIAccelerometerDelegate <NSObject>
+@optional
+- (void)accelerometer:(UIAccelerometer *)accelerometer
+        didAccelerate:(UIAcceleration *)acceleration;
+@end
+
+@interface UIAcceleration : NSObject {
+@public
+    NSTimeInterval _timestamp;
+    UIAccelerationValue _x;
+    UIAccelerationValue _y;
+    UIAccelerationValue _z;
+}
+- (id)init;
+// Internal construction path a
+// real sensor delivery would
+// use; public properties below
+// stay read-only.
+- (id)initWithTimestamp:(NSTimeInterval)timestamp
+                      x:(UIAccelerationValue)x
+                      y:(UIAccelerationValue)y
+                      z:(UIAccelerationValue)z;
+- (id)initWithCoder:(id)coder;
+- (NSTimeInterval)timestamp;
+- (UIAccelerationValue)x;
+- (UIAccelerationValue)y;
+- (UIAccelerationValue)z;
+- (NSString *)description;
+@end
+
+@interface UIAccelerometer : NSObject {
+@public
+    id _delegate;
+    NSTimeInterval _updateInterval;
+}
++ (UIAccelerometer *)sharedAccelerometer;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+// Weak-held: the delegate is
+// stored, never retained.
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSTimeInterval)updateInterval;
+- (void)setUpdateInterval:(NSTimeInterval)interval;
+- (NSString *)description;
+@end
+
+// Gate widening 192+193: screen
+// mode and dictation phrase. Real
+// values held in the guest
+// objects; no display mode is
+// switched and no dictation is
+// recognized or faked. Invalid
+// value-init arguments raise
+// NSInvalidArgumentException on
+// the host; in the guest the
+// init returns nil and the old
+// values stay.
+@interface UIScreenMode : NSObject {
+@public
+    CGSize _size;
+    double _pixelAspectRatio;
+}
+- (id)init;
+// Internal construction path a
+// real screen would use; public
+// properties below stay
+// read-only.
+- (id)initWithSize:(CGSize)size
+    pixelAspectRatio:(double)pixelAspectRatio;
+- (id)initWithCoder:(id)coder;
+- (CGSize)size;
+- (double)pixelAspectRatio;
+- (NSString *)description;
+@end
+
+@interface UIDictationPhrase : NSObject {
+@public
+    NSString *_text;
+    NSArray *_alternatives;
+}
+- (id)init;
+// Internal construction path a
+// real dictation delivery would
+// use; public properties below
+// stay read-only.
+- (id)initWithText:(NSString *)text
+    alternativeInterpretations:(NSArray *)alternatives;
+- (id)initWithCoder:(id)coder;
+- (NSString *)text;
+- (NSArray *)alternativeInterpretations;
+- (NSString *)description;
+@end
+
+// Gate widening 194+195: lexicon
+// entry and string drawing
+// context. Real values held in
+// the guest objects; no lexicon
+// is loaded and no text is
+// measured or faked. Invalid
+// arguments raise
+// NSInvalidArgumentException on
+// the host; in the guest the
+// init returns nil or the setter
+// is refused and the old values
+// stay.
+@interface UILexiconEntry : NSObject {
+@public
+    NSString *_userInput;
+    NSString *_documentText;
+}
+- (id)init;
+// Internal construction path a
+// real supplementary lexicon
+// would use; public properties
+// below stay read-only.
+- (id)initWithUserInput:(NSString *)userInput
+           documentText:(NSString *)documentText;
+- (id)initWithCoder:(id)coder;
+- (NSString *)userInput;
+- (NSString *)documentText;
+- (NSString *)description;
+@end
+
+@interface NSStringDrawingContext : NSObject {
+@public
+    double _minimumScaleFactor;
+    double _actualScaleFactor;
+    double _minimumTrackingAdjustment;
+    double _actualTrackingAdjustment;
+    CGRect _totalBounds;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)minimumScaleFactor;
+- (void)setMinimumScaleFactor:(double)factor;
+- (double)actualScaleFactor;
+- (double)minimumTrackingAdjustment;
+- (void)setMinimumTrackingAdjustment:(double)adjustment;
+- (double)actualTrackingAdjustment;
+- (CGRect)totalBounds;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
 #endif
