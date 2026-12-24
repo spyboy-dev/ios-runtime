@@ -469,6 +469,9 @@ pub struct FramePacer {
     stop_detector: StopDetector,
     guest_millihz: u32,
     screen_millihz: u32,
+    /// Last touch-commit instant: bounds the post-touch
+    /// present window (see `touch_window_active`).
+    last_touch_ns: Option<u64>,
 }
 
 impl FramePacer {
@@ -496,6 +499,7 @@ impl FramePacer {
             stop_detector: StopDetector::new(),
             guest_millihz: 60_000,
             screen_millihz: 60_000,
+            last_touch_ns: None,
         }
     }
 
@@ -527,6 +531,7 @@ impl FramePacer {
         self.scroll.stop();
         self.pace_gate.stop();
         self.stop_detector.reset();
+        self.last_touch_ns = None;
     }
 
     pub fn period_ns(&self) -> u64 {
@@ -551,6 +556,9 @@ impl FramePacer {
     /// unconsumed one counts as dropped (coalesced away);
     /// the newest commit always wins.
     pub fn post_commit(&mut self, now_ns: u64, touch_ns: Option<u64>) -> u64 {
+        if touch_ns.is_some() {
+            self.last_touch_ns = touch_ns;
+        }
         self.next_seq += 1;
         let commit = Commit {
             seq: self.next_seq,
@@ -579,6 +587,25 @@ impl FramePacer {
             }
         }
         commit.seq
+    }
+
+    /// True for one second after a touch commit. A touch
+    /// starts guest animations (SwiftUI Button press
+    /// opacity, 0.47 s) whose updates arrive through run
+    /// loop turns, not layer commits or display links:
+    /// with no pending commit and no active link the
+    /// presenter went Idle after the touch frame and the
+    /// animation froze mid-state (v0.241.0 tester:
+    /// Increment label dropped from the display list,
+    /// layout slot intact, never restored). On hardware
+    /// the run loop keeps turning while such an
+    /// animation runs; presenting on the grid for this
+    /// bounded window gives the guest those turns. The
+    /// window is one second, past the longest standard
+    /// press animation, and polls outside it stay Idle.
+    pub fn touch_window_active(&self, now_ns: u64) -> bool {
+        self.last_touch_ns
+            .is_some_and(|touch| now_ns.saturating_sub(touch) < 1_000_000_000)
     }
 
     fn has_pending(&self) -> bool {
@@ -1525,5 +1552,16 @@ mod tests {
         assert!(!pacer.observe_refresh(2));
         assert!(pacer.observe_refresh(0));
         assert_eq!(pacer.scroll_state(), ScrollState::Idle);
+    }
+    #[test]
+    fn touch_window_bounds_post_touch_presents() {
+        let mut pacer = FramePacer::new(PacerMode::CommitVsync, 0);
+        assert!(!pacer.touch_window_active(0));
+        pacer.post_commit(100 * MS, None);
+        assert!(!pacer.touch_window_active(100 * MS));
+        pacer.post_commit(200 * MS, Some(200 * MS));
+        assert!(pacer.touch_window_active(200 * MS));
+        assert!(pacer.touch_window_active(200 * MS + 999 * MS));
+        assert!(!pacer.touch_window_active(200 * MS + 1_000 * MS));
     }
 }

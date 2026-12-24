@@ -30710,8 +30710,10 @@ impl RealAppSession {
         }
         let due = {
             let state = self.state.borrow();
-            let links_active = state.display_links.values().any(|paused| !paused);
-            state.pacer.decide(state.now_ns(), links_active)
+            let now_ns = state.now_ns();
+            let links_active = state.display_links.values().any(|paused| !paused)
+                || state.pacer.touch_window_active(now_ns);
+            state.pacer.decide(now_ns, links_active)
                 == crate::frame_pacer::Decision::FireNow
         };
         if due {
