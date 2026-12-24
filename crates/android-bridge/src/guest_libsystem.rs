@@ -2874,8 +2874,8 @@ pub mod libsys_fn {
     // O_SHLOCK/O_EXLOCK lock flags this bridge has
     // no flock model for, is EINVAL with the
     // template unchanged rather than silently
-    // dropped. mkstemp_dprotected_np stays
-    // unmapped.
+    // dropped. mkstemp_dprotected_np landed
+    // later at 1617.
     pub const MKOSTEMP: u32 = 1611;
     pub const MKOSTEMPS: u32 = 1612;
     pub const MKOSTEMPSAT_NP: u32 = 1613;
@@ -2917,7 +2917,36 @@ pub mod libsys_fn {
     pub const STRPTIME: u32 = 1614;
     pub const MKSTEMPSAT_NP: u32 = 1615;
     pub const MKDTEMPAT_NP: u32 = 1616;
-    pub const LAST: u32 = 1616;
+    // Data-protection family past mkdtempat_np so
+    // no existing index moves: mkstemp_dprotected_np
+    // /open_dprotected_np/openat_dprotected_np had
+    // no symbol alias and answered ENOSYS (registry
+    // symbols only), while mkstemp/open/openat are
+    // wired at 1309/1207/1208 over the guest
+    // sandbox. Darwin classes: A=1 complete (key
+    // gone on lock), B=2 complete unless open,
+    // C=3 complete until first user authentication
+    // (the third-party default), D=4 no protection.
+    // Honest model: this bridge has no lock state,
+    // passcode, or class keys, and a running guest
+    // app is by construction unlocked and past
+    // first authentication, so every documented
+    // class is accessible here and the file is
+    // created/opened exactly as the plain call
+    // does (0600 for mkstemp_dprotected_np). No
+    // encryption or lock behaviour is pretended:
+    // nothing becomes inaccessible later, because
+    // there is no later lock event in this model.
+    // A class outside 1..=4 or any nonzero dpflags
+    // bit (no public dpflags are documented) is
+    // EINVAL before the template/path is touched,
+    // rather than silently dropped. The mode
+    // vararg of the open forms is ignored exactly
+    // as open/openat ignore it (no umask model).
+    pub const MKSTEMP_DPROTECTED_NP: u32 = 1617;
+    pub const OPEN_DPROTECTED_NP: u32 = 1618;
+    pub const OPENAT_DPROTECTED_NP: u32 = 1619;
+    pub const LAST: u32 = 1619;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3557,6 +3586,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strptime" => f::STRPTIME,
         "_mkstempsat_np" => f::MKSTEMPSAT_NP,
         "_mkdtempat_np" => f::MKDTEMPAT_NP,
+        "_mkstemp_dprotected_np" => f::MKSTEMP_DPROTECTED_NP,
+        "_open_dprotected_np" => f::OPEN_DPROTECTED_NP,
+        "_openat_dprotected_np" => f::OPENAT_DPROTECTED_NP,
         "_tmpfile" => f::TMPFILE,
         "_tmpnam" => f::TMPNAM,
         "_tempnam" => f::TEMPNAM,
@@ -11661,6 +11693,61 @@ fn wait_guest(index: u32, x: &[u64]) -> Result<i64, i32> {
     }
 }
 
+/// Validate a Darwin data-protection class/dpflags
+/// pair (see the 1617-1619 index comment): classes
+/// A-D are 1..=4 and no public dpflags exist, so
+/// anything else is EINVAL, never silently dropped.
+fn check_dprotected(class: i32, dpflags: i32) -> Result<(), i32> {
+    if (1..=4).contains(&class) && dpflags == 0 {
+        Ok(())
+    } else {
+        Err(EINVAL)
+    }
+}
+
+/// open_dprotected_np(path, flags, class, dpflags,
+/// mode) and openat_dprotected_np(dirfd, path,
+/// flags, class, dpflags, mode) over the same
+/// guest sandbox view as open/openat: class/dpflags
+/// validated first (EINVAL), NULL path EFAULT, the
+/// *at form joins through at_guest_path (EBADF
+/// unknown dirfd, ENOTDIR not a directory), and
+/// O_CLOEXEC/O_CLOFORK/O_NONBLOCK land in the
+/// fd_flags table fcntl reads, as open records them.
+fn dprotected_open_guest(
+    state: &mut HleState,
+    core: &BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    let (dirfd, addr, flags, class, dpflags) = match index {
+        f::OPENAT_DPROTECTED_NP => {
+            (Some(x[0] as i32), x[1], x[2] as i32, x[3] as i32, x[4] as i32)
+        }
+        _ => (None, x[0], x[1] as i32, x[2] as i32, x[3] as i32),
+    };
+    check_dprotected(class, dpflags)?;
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let path = read_cstr_lossy(core, addr);
+    let guest = match dirfd {
+        Some(fd) => at_guest_path(state, fd, &path)?,
+        None => path,
+    };
+    let fd = open_guest_path(state, &guest, flags as u32)?;
+    state.libsys.fd_flags.insert(
+        fd,
+        FdFlags {
+            cloexec: flags & O_CLOEXEC != 0,
+            clofork: flags & O_CLOFORK != 0,
+            nonblock: flags & O_NONBLOCK != 0,
+        },
+    );
+    Ok(fd as i64)
+}
+
 /// mkstemp/mkdtemp/mkstemps/mktemp over the guest
 /// sandbox filesystem. The template must carry at
 /// least six trailing X characters (before the
@@ -11701,7 +11788,9 @@ fn mktemp_guest(
     // (template, suffixlen, oflags),
     // mkostempsat_np (dirfd, template, suffixlen,
     // oflags), mkstempsat_np (dirfd, template,
-    // suffixlen), mkdtempat_np (dirfd, template).
+    // suffixlen), mkdtempat_np (dirfd, template),
+    // mkstemp_dprotected_np (template, class,
+    // dpflags) with the class pair validated first.
     let (dirfd, addr, suffixlen, oflags) = match index {
         f::MKSTEMPS => (None, x[0], x[1] as i32, 0),
         f::MKOSTEMP => (None, x[0], 0, x[1] as i32),
@@ -11715,6 +11804,9 @@ fn mktemp_guest(
         f::MKDTEMPAT_NP => (Some(x[0] as i32), x[1], 0, 0),
         _ => (None, x[0], 0, 0),
     };
+    if index == f::MKSTEMP_DPROTECTED_NP {
+        check_dprotected(x[1] as i32, x[2] as i32)?;
+    }
     // Darwin oflags this bridge can honour exactly:
     // O_APPEND, O_NONBLOCK, O_SYNC, O_DSYNC,
     // O_CLOEXEC, O_CLOFORK. Anything else is EINVAL
@@ -14749,6 +14841,13 @@ pub fn call_libsys_fn(
         | f::MKDIRAT => {
             let mut state = cell.borrow_mut();
             match at_family_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::OPEN_DPROTECTED_NP | f::OPENAT_DPROTECTED_NP => {
+            let mut state = cell.borrow_mut();
+            match dprotected_open_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -22121,7 +22220,7 @@ fn call_libsys_fn_tail(
         }
         f::MKSTEMP | f::MKSTEMPS | f::MKOSTEMP
         | f::MKOSTEMPS | f::MKOSTEMPSAT_NP
-        | f::MKSTEMPSAT_NP => {
+        | f::MKSTEMPSAT_NP | f::MKSTEMP_DPROTECTED_NP => {
             let mut state = cell.borrow_mut();
             match mktemp_guest(&mut state, core, index, &x) {
                 Ok(value) => ret_i64(gate, value),
@@ -34182,10 +34281,9 @@ mod tests {
     fn mktemp_family_symbols_and_guest_round_trip() {
         // mkstemp/mkdtemp/mkstemps had no alias and
         // answered ENOSYS; mktemp was ENOSYS_FAIL.
-        // mkstemp_dprotected_np stays ENOSYS,
-        // never guessed (mkostemp landed later
-        // at 1611-1613, the other at-variants
-        // at 1615-1616).
+        // mkstemp_dprotected_np landed later at
+        // 1617 (mkostemp at 1611-1613, the other
+        // at-variants at 1615-1616).
         for (symbol, index) in [
             ("_mkstemp", libsys_fn::MKSTEMP),
             ("_mkdtemp", libsys_fn::MKDTEMP),
@@ -34195,13 +34293,6 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!(
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
-            );
-        }
-        for name in ["mkstemp_dprotected_np"] {
-            assert_eq!(
-                libsys_fn_for_symbol(&format!("_{name}")),
-                None,
-                "{name} stays ENOSYS"
             );
         }
         let mut core = BridgeCore::new().unwrap();
@@ -40846,7 +40937,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41034,7 +41125,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41138,7 +41229,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41327,7 +41418,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41466,7 +41557,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41772,7 +41863,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41984,7 +42075,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42099,7 +42190,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42208,7 +42299,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -42365,7 +42456,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42452,7 +42543,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42565,7 +42656,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42728,7 +42819,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42852,7 +42943,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -42965,7 +43056,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43168,7 +43259,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MKDTEMPAT_NP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -43429,6 +43520,223 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), EBADF);
         assert_eq!(read_cstr_lossy(&core, tmpl), "mksat-bad-XXXXXX");
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn dprotected_family_guest_round_trip() {
+        // All three had no alias and answered
+        // ENOSYS (registry symbols only).
+        for (symbol, index) in [
+            ("_mkstemp_dprotected_np", libsys_fn::MKSTEMP_DPROTECTED_NP),
+            ("_open_dprotected_np", libsys_fn::OPEN_DPROTECTED_NP),
+            ("_openat_dprotected_np", libsys_fn::OPENAT_DPROTECTED_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::OPENAT_DPROTECTED_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let put = |core: &mut BridgeCore, text: &str| -> u64 {
+            let addr = core.data_alloc(256, 8);
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+            addr
+        };
+        let neg = |v: i64| v as u64;
+
+        // Every documented class A-D creates a real
+        // 0600 file the fd can write, template
+        // rewritten in place.
+        for class in 1..=4u64 {
+            let tmpl = put(&mut core, "/tmp/dprot-test-XXXXXX");
+            let fd = call(
+                &mut core,
+                libsys_fn::MKSTEMP_DPROTECTED_NP,
+                [tmpl, class, 0, 0, 0, 0, 0, 0, 0],
+            );
+            assert!(fd >= 3, "class {class} fd {fd}");
+            let name = read_cstr_lossy(&core, tmpl);
+            assert!(
+                name.starts_with("/tmp/dprot-test-")
+                    && !name.ends_with("XXXXXX"),
+                "{name}"
+            );
+            let payload = put(&mut core, "hello");
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::WRITE,
+                    [fd as u64, payload, 5, 0, 0, 0, 0, 0, 0]
+                ),
+                5
+            );
+            call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(
+                call(&mut core, libsys_fn::UNLINK, [tmpl, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0
+            );
+        }
+        // Bad class or nonzero dpflags: EINVAL,
+        // template unchanged, nothing created.
+        for (class, dpflags) in [(0u64, 0u64), (5, 0), (neg(-1), 0), (3, 1)] {
+            let tmpl = put(&mut core, "/tmp/dprot-bad-XXXXXX");
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::MKSTEMP_DPROTECTED_NP,
+                    [tmpl, class, dpflags, 0, 0, 0, 0, 0, 0]
+                ),
+                -1,
+                "class {class} dpflags {dpflags}"
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+            assert_eq!(read_cstr_lossy(&core, tmpl), "/tmp/dprot-bad-XXXXXX");
+        }
+        // NULL template EFAULT (class checked first,
+        // so pass a valid one).
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::MKSTEMP_DPROTECTED_NP,
+                [0, 3, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // open_dprotected_np: O_CREAT|O_RDWR class C
+        // creates and writes; reopen O_RDONLY class A
+        // reads the bytes back.
+        let path = put(&mut core, "/tmp/dprot-open-test.txt");
+        call(&mut core, libsys_fn::UNLINK, [path, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let fd = call(
+            &mut core,
+            libsys_fn::OPEN_DPROTECTED_NP,
+            [path, 0x200 | 2, 3, 0, 0o600, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "open_dprotected fd {fd}");
+        let payload = put(&mut core, "secret");
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::WRITE,
+                [fd as u64, payload, 6, 0, 0, 0, 0, 0, 0]
+            ),
+            6
+        );
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let fd = call(
+            &mut core,
+            libsys_fn::OPEN_DPROTECTED_NP,
+            [path, 0, 1, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(fd >= 3, "reopen fd {fd}");
+        let buf = core.data_alloc(16, 8);
+        assert_eq!(
+            call(&mut core, libsys_fn::READ, [fd as u64, buf, 16, 0, 0, 0, 0, 0, 0]),
+            6
+        );
+        assert_eq!(&core.read_bytes(buf, 6).unwrap(), b"secret");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [path, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Invalid class/dpflags create nothing.
+        for (class, dpflags) in [(0u64, 0u64), (9, 0), (3, 2)] {
+            assert_eq!(
+                call(
+                    &mut core,
+                    libsys_fn::OPEN_DPROTECTED_NP,
+                    [path, 0x200 | 2, class, dpflags, 0o600, 0, 0, 0, 0]
+                ),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+            assert_eq!(
+                call(&mut core, libsys_fn::ACCESS, [path, 0, 0, 0, 0, 0, 0, 0, 0]),
+                -1
+            );
+            assert_eq!(errno(&cell, &mut core), ENOENT);
+        }
+        // NULL path EFAULT.
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::OPEN_DPROTECTED_NP,
+                [0, 0, 3, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+
+        // openat_dprotected_np: relative path against
+        // a /tmp dirfd creates under /tmp; bad dirfd
+        // EBADF, bad class EINVAL before dirfd use.
+        let dir_path = put(&mut core, "/tmp");
+        let dirfd = call(
+            &mut core,
+            libsys_fn::OPEN,
+            [dir_path, 0x10_0000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        assert!(dirfd >= 3, "dirfd {dirfd}");
+        let rel = put(&mut core, "dprot-at-test.txt");
+        let full = put(&mut core, "/tmp/dprot-at-test.txt");
+        call(&mut core, libsys_fn::UNLINK, [full, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let fd = call(
+            &mut core,
+            libsys_fn::OPENAT_DPROTECTED_NP,
+            [dirfd as u64, rel, 0x200 | 2, 2, 0, 0o600, 0, 0, 0],
+        );
+        assert!(fd >= 3, "openat_dprotected fd {fd}");
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::ACCESS, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::UNLINK, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::OPENAT_DPROTECTED_NP,
+                [9999, rel, 0, 3, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(
+            call(
+                &mut core,
+                libsys_fn::OPENAT_DPROTECTED_NP,
+                [9999, rel, 0, 0, 0, 0, 0, 0, 0]
+            ),
+            -1
+        );
+        assert_eq!(errno(&cell, &mut core), EINVAL);
         call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
