@@ -2676,7 +2676,46 @@ pub mod libsys_fn {
     pub const MKFIFOAT: u32 = 1580;
     pub const MKNOD: u32 = 1581;
     pub const MKNODAT: u32 = 1582;
-    pub const LAST: u32 = 1582;
+    // umask past mknodat so no existing index
+    // moves: it had no symbol alias and
+    // answered ENOSYS (registry symbol and the
+    // darwin-kernel syscall table only), while
+    // creation handlers stated there was no
+    // umask model. The mask is guest state,
+    // seeded 022 (the Darwin process default),
+    // set from the permission bits of the
+    // argument (other bits are dropped, as
+    // Darwin keeps only 0777), and the previous
+    // mask is returned; umask never fails.
+    // Limit: the creation handlers do not yet
+    // apply the guest mask (open/mkdir ignore
+    // the mode argument, mkfifo passes its
+    // permission bits to the host, whose own
+    // process mask applies on top), so the
+    // mask is tracked and reported exactly but
+    // does not yet narrow created modes.
+    pub const UMASK: u32 = 1583;
+    // usershell family past umask so no
+    // existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only). The modelled /etc/shells
+    // holds the one shell this guest publishes
+    // everywhere else, /bin/sh (the SHELL
+    // environment and the passwd shell for uid
+    // 501); no other shell exists in the guest
+    // system image, so none is invented.
+    // getusershell returns each entry once in
+    // a static buffer, then NULL;
+    // setusershell rewinds, endusershell
+    // closes (the next getusershell reopens
+    // from the top, as for the netdb
+    // iterations). Limit: a guest expecting
+    // the full Darwin /etc/shells list sees
+    // only the shell that can actually run.
+    pub const GETUSERSHELL: u32 = 1584;
+    pub const SETUSERSHELL: u32 = 1585;
+    pub const ENDUSERSHELL: u32 = 1586;
+    pub const LAST: u32 = 1586;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -2883,6 +2922,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mkfifoat" => f::MKFIFOAT,
         "_mknod" => f::MKNOD,
         "_mknodat" => f::MKNODAT,
+        "_umask" => f::UMASK,
+        "_getusershell" => f::GETUSERSHELL,
+        "_setusershell" => f::SETUSERSHELL,
+        "_endusershell" => f::ENDUSERSHELL,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -4274,6 +4317,11 @@ pub struct LibSysState {
     hostname: String,
     domain_name: String,
     host_id: i64,
+    /// Guest file mode creation mask (umask):
+    /// seeded 022, guest-owned after that; see
+    /// the UMASK index comment for the
+    /// creation-mode limit.
+    umask_value: u32,
     fds: HashMap<i32, Fd>,
     fd_flags: HashMap<i32, FdFlags>,
     closed_fds: HashSet<i32>,
@@ -4391,6 +4439,12 @@ pub struct LibSysState {
     servent_cursor: usize,
     protoent_cursor: usize,
     netent_cursor: usize,
+    /// getusershell iteration cursor into the
+    /// modelled /etc/shells and its static
+    /// result buffer, allocated once; 0 until
+    /// first use.
+    usershell_cursor: usize,
+    usershell_addr: u64,
     h_errno_slot: u64,
     /// glob(3) allocations by guest glob_t address:
     /// (pathv vector, string blocks, gl_offs), so
@@ -4663,6 +4717,7 @@ impl LibSysState {
                 }
                 ((hash & 0x7fff_ffff) as i64).max(1)
             },
+            umask_value: 0o022,
             fds: HashMap::new(),
             fd_flags: HashMap::new(),
             closed_fds: HashSet::new(),
@@ -4743,6 +4798,8 @@ impl LibSysState {
             servent_cursor: 0,
             protoent_cursor: 0,
             netent_cursor: 0,
+            usershell_cursor: 0,
+            usershell_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
             regex_compiled: HashMap::new(),
@@ -20421,6 +20478,52 @@ fn call_libsys_fn_tail(
                 Ok(()) => ret(gate, 0),
                 Err(e) => fail(core, &mut state, gate, e),
             }
+        }
+        f::UMASK => {
+            // umask(mask): set the guest creation
+            // mask from the permission bits and
+            // return the previous mask; never
+            // fails. See the index comment for
+            // the creation-mode limit.
+            let mut state = cell.borrow_mut();
+            let previous = state.libsys.umask_value;
+            state.libsys.umask_value = (x[0] as u32) & 0o777;
+            ret(gate, u64::from(previous));
+        }
+        f::GETUSERSHELL => {
+            // getusershell(): next modelled
+            // /etc/shells entry in the static
+            // buffer, NULL at the end.
+            let mut state = cell.borrow_mut();
+            let cursor = state.libsys.usershell_cursor;
+            match ["/bin/sh"].get(cursor) {
+                Some(shell) => {
+                    state.libsys.usershell_cursor = cursor + 1;
+                    if state.libsys.usershell_addr == 0 {
+                        state.libsys.usershell_addr =
+                            core.data_alloc(16, 1);
+                    }
+                    let buf = state.libsys.usershell_addr;
+                    write_cstr(core, buf, shell, 16);
+                    ret(gate, buf);
+                }
+                None => ret(gate, 0),
+            }
+        }
+        f::SETUSERSHELL => {
+            // setusershell(): rewind the shells
+            // iteration; no file is held.
+            let mut state = cell.borrow_mut();
+            state.libsys.usershell_cursor = 0;
+            ret(gate, 0);
+        }
+        f::ENDUSERSHELL => {
+            // endusershell(): close the shells
+            // iteration; the next getusershell
+            // reopens from the top.
+            let mut state = cell.borrow_mut();
+            state.libsys.usershell_cursor = 0;
+            ret(gate, 0);
         }
         // --- sockets (network-egress slice) ---
         f::SOCKET => {
