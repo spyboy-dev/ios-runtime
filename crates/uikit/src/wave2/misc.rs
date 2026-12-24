@@ -4717,6 +4717,171 @@ fn accelerometer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn screen_mode_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 192. Real mode
+    // size and pixel aspect ratio
+    // held as given; no display
+    // mode is invented or switched.
+    // The value init is the internal
+    // construction path a real
+    // screen would use; public
+    // properties stay read-only.
+    // Invalid size or ratio raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .screen_modes
+                .insert(handle, ScreenModeState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSize:pixelAspectRatio:" => {
+            let size = match args.first() {
+                Some(DispatchArg::Size(size)) => {
+                    (size.width as f64, size.height as f64)
+                }
+                _ => (float_arg(args, 0), float_arg(args, 1)),
+            };
+            let ratio = if matches!(args.first(), Some(DispatchArg::Size(_))) {
+                float_arg(args, 1)
+            } else {
+                float_arg(args, 2)
+            };
+            if !size.0.is_finite()
+                || !size.1.is_finite()
+                || size.0 < 0.0
+                || size.1 < 0.0
+                || !ratio.is_finite()
+                || ratio <= 0.0
+            {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIScreenMode size must be finite and non-negative and pixelAspectRatio positive"
+                        .to_string(),
+                )));
+            }
+            rt.wave2.screen_modes.insert(
+                handle,
+                ScreenModeState {
+                    size,
+                    pixel_aspect_ratio: ratio,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "size" => {
+            let state = rt
+                .wave2
+                .screen_modes
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Size(CGSize::new(
+                state.size.0 as f32,
+                state.size.1 as f32,
+            ))
+        }
+        "pixelAspectRatio" => DispatchValue::Double(
+            rt.wave2
+                .screen_modes
+                .get(&handle)
+                .map(|s| s.pixel_aspect_ratio)
+                .unwrap_or(1.0),
+        ),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            let state = rt
+                .wave2
+                .screen_modes
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UIScreenMode: size={}x{} pixelAspectRatio={}>",
+                state.size.0, state.size.1, state.pixel_aspect_ratio
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn dictation_phrase_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 193. Real text
+    // and alternative interpretations
+    // held as given; no dictation
+    // is recognized or invented.
+    // The value init is the internal
+    // construction path a real
+    // dictation delivery would use;
+    // public properties stay
+    // read-only. Nil text raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .dictation_phrases
+                .insert(handle, DictationPhraseState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithText:alternativeInterpretations:" => {
+            // Nil text arrives as an
+            // object-zero or missing arg,
+            // never as a text arg.
+            let text = match args.first() {
+                Some(DispatchArg::Text(text)) => text.clone(),
+                _ => {
+                    return Some(Err(UIKitError::InvalidState(
+                        "NSInvalidArgumentException: UIDictationPhrase text must not be nil"
+                            .to_string(),
+                    )));
+                }
+            };
+            rt.wave2.dictation_phrases.insert(
+                handle,
+                DictationPhraseState {
+                    text,
+                    alternatives: texts_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "text" => DispatchValue::Text(
+            rt.wave2
+                .dictation_phrases
+                .get(&handle)
+                .map(|s| s.text.clone())
+                .unwrap_or_default(),
+        ),
+        "alternativeInterpretations" => DispatchValue::Texts(
+            rt.wave2
+                .dictation_phrases
+                .get(&handle)
+                .map(|s| s.alternatives.clone())
+                .unwrap_or_default(),
+        ),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            let state = rt
+                .wave2
+                .dictation_phrases
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UIDictationPhrase: text={:?} alternatives={}>",
+                state.text,
+                state.alternatives.len()
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6161,6 +6326,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(AccelerometerState::default);
     }
+    if rt.class_inherits(class_name, "UIScreenMode") {
+        rt.wave2
+            .screen_modes
+            .entry(handle)
+            .or_insert_with(ScreenModeState::default);
+    }
+    if rt.class_inherits(class_name, "UIDictationPhrase") {
+        rt.wave2
+            .dictation_phrases
+            .entry(handle)
+            .or_insert_with(DictationPhraseState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7143,6 +7320,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.accelerometers.contains_key(&object) {
         return accelerometer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.screen_modes.contains_key(&object) {
+        return screen_mode_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.dictation_phrases.contains_key(&object) {
+        return dictation_phrase_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -8163,6 +8346,26 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setDelegate:", "v@:@"),
             ("updateInterval", "d@:"),
             ("setUpdateInterval:", "v@:d"),
+            ("description", "@@:"),
+        ],
+        "UIScreenMode" => vec![
+            ("init", "@@:"),
+            ("initWithSize:pixelAspectRatio:", "@@:{CGSize=dd}d"),
+            ("initWithCoder:", "@@:@"),
+            ("size", "{CGSize=dd}@:"),
+            ("pixelAspectRatio", "d@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDictationPhrase" => vec![
+            ("init", "@@:"),
+            ("initWithText:alternativeInterpretations:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("text", "@@:"),
+            ("alternativeInterpretations", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
             ("description", "@@:"),
         ],
         "UIEvent" => vec![

@@ -3753,6 +3753,8 @@ impl UIKitRuntime {
             ("UISpringTimingParameters", Some("NSObject")),
             ("UIAcceleration", Some("NSObject")),
             ("UIAccelerometer", Some("NSObject")),
+            ("UIScreenMode", Some("NSObject")),
+            ("UIDictationPhrase", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);

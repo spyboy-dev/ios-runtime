@@ -248,6 +248,8 @@ pub struct Wave2State {
     pub spring_timings: HashMap<u64, SpringTimingState>,
     pub accelerations: HashMap<u64, AccelerationState>,
     pub accelerometers: HashMap<u64, AccelerometerState>,
+    pub screen_modes: HashMap<u64, ScreenModeState>,
+    pub dictation_phrases: HashMap<u64, DictationPhraseState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1770,6 +1772,41 @@ pub struct AccelerationState {
 pub struct AccelerometerState {
     pub delegate: ObjRef,
     pub update_interval: f64,
+}
+
+/// A UIScreenMode (gate widening
+/// 192). Real values only: the
+/// mode size in pixels and the
+/// pixel aspect ratio as given.
+/// No display mode is invented
+/// or switched here.
+#[derive(Debug, Clone)]
+pub struct ScreenModeState {
+    pub size: (f64, f64),
+    pub pixel_aspect_ratio: f64,
+}
+
+impl Default for ScreenModeState {
+    fn default() -> Self {
+        // Plain init: no mode size,
+        // square pixels.
+        Self {
+            size: (0.0, 0.0),
+            pixel_aspect_ratio: 1.0,
+        }
+    }
+}
+
+/// A UIDictationPhrase (gate
+/// widening 193). Real values
+/// only: the recognized text and
+/// its alternative interpretations
+/// as given. No dictation is
+/// recognized or invented here.
+#[derive(Debug, Clone, Default)]
+pub struct DictationPhraseState {
+    pub text: String,
+    pub alternatives: Vec<String>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7239,6 +7276,10 @@ impl UIKitRuntime {
             Some("UIAcceleration")
         } else if w.accelerometers.contains_key(&handle) {
             Some("UIAccelerometer")
+        } else if w.screen_modes.contains_key(&handle) {
+            Some("UIScreenMode")
+        } else if w.dictation_phrases.contains_key(&handle) {
+            Some("UIDictationPhrase")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
