@@ -3211,7 +3211,31 @@ pub mod libsys_fn {
     pub const FTS_SET: u32 = 1657;
     pub const FTS_CLOSE: u32 = 1658;
     pub const FTS_OPEN_B: u32 = 1659;
-    pub const LAST: u32 = 1659;
+    // getattrlist family past fts so no existing
+    // index moves: getattrlist was aliased to
+    // ENOSYS_FAIL and fgetattrlist/getattrlistat/
+    // getattrlistbulk had no alias at all
+    // (registry symbols only). Real packed
+    // attribute records over the guest sandbox
+    // (see getattrlist_guest): common/volume/
+    // directory/file/fork groups in bit order,
+    // 4-byte aligned, attrreference payloads at
+    // the tail, ATTR_CMN_RETURNED_ATTRS first
+    // (ATTR_CMN_ERROR second in bulk), owner/
+    // group/flags from the same attr_overrides
+    // store setattrlist/chown/chflags write.
+    // Unsupported attributes are skipped, or
+    // zero-packed under FSOPT_PACK_INVAL_ATTRS,
+    // and never claimed in the returned set.
+    // getattrlistbulk iterates a directory
+    // descriptor with a per-fd cursor (lseek/
+    // close resets it), 8-byte aligned records,
+    // ERANGE when one record cannot fit.
+    pub const GETATTRLIST: u32 = 1660;
+    pub const FGETATTRLIST: u32 = 1661;
+    pub const GETATTRLISTAT: u32 = 1662;
+    pub const GETATTRLISTBULK: u32 = 1663;
+    pub const LAST: u32 = 1663;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4308,7 +4332,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sysdir_start_search_path_enumeration" | "_sysdir_get_next_search_path_enumeration" => {
             f::SYSDIR_ENUM
         }
-        "_getattrlist" => f::ENOSYS_FAIL,
+        "_getattrlist" => f::GETATTRLIST,
+        "_fgetattrlist" => f::FGETATTRLIST,
+        "_getattrlistat" => f::GETATTRLISTAT,
+        "_getattrlistbulk" => f::GETATTRLISTBULK,
         "_fts_open" => f::FTS_OPEN,
         "_fts_open_b" => f::FTS_OPEN_B,
         "_fts_read" => f::FTS_READ,
@@ -5216,6 +5243,10 @@ pub struct LibSysState {
     removefile_states: HashMap<u64, RemovefileState>,
     /// Live FTS hierarchies by guest heap handle.
     fts_states: HashMap<u64, FtsState>,
+    /// getattrlistbulk cursors by directory fd:
+    /// (host directory, entry names snapshot,
+    /// next index). lseek/close drops the cursor.
+    bulk_cursors: HashMap<i32, (PathBuf, Vec<String>, usize)>,
     cf_runloop_addr: u64,
     cf_runloop_observers: Vec<(u64, u64, u64, bool, u64)>,
     cf_runloop_blocks: Vec<u64>,
@@ -5530,6 +5561,7 @@ impl LibSysState {
             copyfile_states: HashMap::new(),
             removefile_states: HashMap::new(),
             fts_states: HashMap::new(),
+            bulk_cursors: HashMap::new(),
             cf_runloop_addr: 0,
             cf_runloop_observers: Vec::new(),
             cf_runloop_blocks: Vec::new(),
@@ -17215,6 +17247,893 @@ fn read_setattr_path(core: &BridgeCore, addr: u64) -> Result<String, i32> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// One object `getattrlist_guest` packs attributes
+/// for. `meta` is `None` only for a bulk entry that
+/// vanished between the directory snapshot and its
+/// stat, which packs name/error alone.
+struct AttrTarget {
+    meta: Option<std::fs::Metadata>,
+    name: Option<String>,
+    fullpath: Option<String>,
+    host: Option<PathBuf>,
+    parent_ino: Option<u64>,
+    uid: u32,
+    gid: u32,
+    flags: u32,
+    entry_error: u32,
+}
+
+/// `getattrlist` / `fgetattrlist` /
+/// `getattrlistat` / `getattrlistbulk`: see the
+/// 1660-1663 index comment. Attribute bits, group
+/// order, and packing follow `sys/attr.h` and
+/// getattrlist(2): a leading u32 length, then
+/// ATTR_CMN_RETURNED_ATTRS (attribute_set_t, 20
+/// bytes) when requested, ATTR_CMN_ERROR next in
+/// bulk, then common, volume, directory, file,
+/// and fork (or extended-common under
+/// FSOPT_ATTR_CMN_EXTENDED) attributes in bit
+/// order, each 4-byte aligned, variable-length
+/// payloads behind attrreference_t at the tail.
+/// An attribute this runtime has no honest value
+/// for (UUIDs, backup/added time, script
+/// encoding, generation/document ids, user
+/// access, volume name/UUID/quota, extents,
+/// clone ids) is skipped, or zero-packed under
+/// FSOPT_PACK_INVAL_ATTRS, and is never claimed
+/// in the returned set. Single-object buffers
+/// truncate silently (the length word reports
+/// bytes copied, or the full size under
+/// FSOPT_REPORT_FULLSIZE) and cap at
+/// ATTR_MAX_BUFFER (8192, ENOMEM past it);
+/// bulk records are 8-byte aligned, a record
+/// that cannot fit alone is ERANGE, and the
+/// per-fd cursor continues until it answers 0.
+fn getattrlist_guest(
+    state: &mut HleState,
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use darwin_kernel::setattrlist::AttrList;
+    use libsys_fn as f;
+    use std::os::unix::fs::MetadataExt;
+
+    const FSOPT_NOFOLLOW: u64 = 0x0001;
+    const FSOPT_REPORT_FULLSIZE: u64 = 0x0004;
+    const FSOPT_PACK_INVAL: u64 = 0x0008;
+    const FSOPT_EXTENDED: u64 = 0x0020;
+    const FSOPT_RETURN_REALDEV: u64 = 0x0200;
+    const FSOPT_NOFOLLOW_ANY: u64 = 0x0800;
+    const FSOPT_RESOLVE_BENEATH: u64 = 0x1000;
+    // Common bits (sys/attr.h).
+    const CMN_NAME: u32 = 0x0000_0001;
+    const CMN_RETURNED: u32 = 0x8000_0000;
+    const CMN_ERROR: u32 = 0x2000_0000;
+    const CMN_GEN_COUNT: u32 = 0x0008_0000;
+    const CMN_DOCUMENT_ID: u32 = 0x0010_0000;
+    const CMN_EXTSEC: u32 = 0x0040_0000;
+    const CMN_UUID: u32 = 0x0080_0000;
+    const CMN_GRPUUID: u32 = 0x0100_0000;
+    const CMN_FILEID: u32 = 0x0200_0000;
+    const CMN_PARENTID: u32 = 0x0400_0000;
+    const VOL_INFO: u32 = 0x8000_0000;
+
+    let bulk = index == f::GETATTRLISTBULK;
+    let (alist_at, buf_at, size_at, options_at) = match index {
+        f::GETATTRLISTAT => (2usize, 3usize, 4usize, 5usize),
+        _ => (1usize, 2usize, 3usize, 4usize),
+    };
+    let options = x[options_at];
+    let buf_addr = x[buf_at];
+    let buf_size = x[size_at] as usize;
+
+    // Option validation first, as XNU checks the
+    // flag word before any lookup. Restricted
+    // lookups refuse ENOTSUP (the setattrlist
+    // rule); FSOPT_UTIMES_NULL / NOINMEMUPDATE
+    // are setattr-only and land in EINVAL here.
+    let known = FSOPT_NOFOLLOW
+        | FSOPT_REPORT_FULLSIZE
+        | FSOPT_PACK_INVAL
+        | FSOPT_EXTENDED
+        | FSOPT_RETURN_REALDEV
+        | FSOPT_NOFOLLOW_ANY
+        | FSOPT_RESOLVE_BENEATH;
+    if options & !known != 0 {
+        return Err(EINVAL);
+    }
+    if options & (FSOPT_NOFOLLOW_ANY | FSOPT_RESOLVE_BENEATH) != 0 {
+        return Err(ENOTSUP);
+    }
+    if buf_addr == 0 {
+        return Err(EFAULT);
+    }
+    if bulk {
+        if buf_size > 64 * 1024 * 1024 {
+            return Err(ENOMEM);
+        }
+    } else if buf_size > 8192 {
+        return Err(ENOMEM);
+    }
+    // Copy in the attrlist (24 guest bytes).
+    let alist_bytes = core
+        .read_bytes(x[alist_at], AttrList::GUEST_SIZE)
+        .map_err(|_| EFAULT)?;
+    let reserved = u16::from_le_bytes([alist_bytes[2], alist_bytes[3]]);
+    let al = AttrList::from_guest_bytes(&alist_bytes).ok_or(EFAULT)?;
+    if al.bitmapcount != 5 || reserved != 0 {
+        return Err(EINVAL);
+    }
+    let extended = options & FSOPT_EXTENDED != 0;
+    // Per-group valid masks (sys/attr.h); common
+    // is fully assigned.
+    if al.volattr & !0xf0ff_ffff != 0
+        || al.dirattr & !0x0000_003f != 0
+        || al.fileattr & !0x0000_37ff != 0
+        || (extended && al.forkattr & !0x0000_1ffc != 0)
+        || (!extended && al.forkattr & !0x0000_0003 != 0)
+    {
+        return Err(EINVAL);
+    }
+    if !extended && al.commonattr & (CMN_GEN_COUNT | CMN_DOCUMENT_ID) != 0 {
+        return Err(EINVAL);
+    }
+    if options & FSOPT_PACK_INVAL != 0 && al.commonattr & CMN_RETURNED == 0 {
+        return Err(EINVAL);
+    }
+    if bulk {
+        if al.volattr != 0
+            || al.commonattr & (CMN_NAME | CMN_RETURNED)
+                != (CMN_NAME | CMN_RETURNED)
+        {
+            return Err(EINVAL);
+        }
+    } else if al.volattr & !VOL_INFO != 0 {
+        // Volume attributes need ATTR_VOL_INFO and
+        // cannot mix with directory/file/fork or
+        // the extended common identity attributes.
+        if al.volattr & VOL_INFO == 0
+            || al.dirattr != 0
+            || al.fileattr != 0
+            || al.forkattr != 0
+            || extended
+            || al.commonattr
+                & (CMN_EXTSEC | CMN_UUID | CMN_GRPUUID | CMN_FILEID | CMN_PARENTID)
+                != 0
+        {
+            return Err(EINVAL);
+        }
+    }
+
+    let overrides = |state: &HleState,
+                     meta: &std::fs::Metadata,
+                     under_system: bool|
+     -> (u32, u32, u32) {
+        let (def_uid, def_gid) = if under_system { (0, 0) } else { (501, 20) };
+        state
+            .libsys
+            .attr_overrides
+            .get(&(meta.dev(), meta.ino()))
+            .copied()
+            .unwrap_or((def_uid, def_gid, 0))
+    };
+
+    if bulk {
+        let dirfd = x[0] as i32;
+        let dir_host = match state.libsys.fds.get(&dirfd) {
+            None => return Err(EBADF),
+            Some(Fd::Dir(host)) => host.clone(),
+            Some(_) => return Err(ENOTDIR),
+        };
+        let dir_meta =
+            std::fs::metadata(&dir_host).map_err(|e| errno_of(&e))?;
+        if !dir_meta.is_dir() {
+            return Err(ENOTDIR);
+        }
+        let guest_dir = state.libsys.guest_path_for(&dir_host, false);
+        // Snapshot the entry names once per cursor;
+        // later calls continue where the last stopped.
+        let stale = match state.libsys.bulk_cursors.get(&dirfd) {
+            Some((host, _, _)) => host != &dir_host,
+            None => true,
+        };
+        if stale {
+            let read =
+                std::fs::read_dir(&dir_host).map_err(|e| errno_of(&e))?;
+            let names: Vec<String> = read
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            state
+                .libsys
+                .bulk_cursors
+                .insert(dirfd, (dir_host.clone(), names, 0));
+        }
+        let (_, names, mut pos) =
+            state.libsys.bulk_cursors.get(&dirfd).unwrap().clone();
+        let mut out: Vec<u8> = Vec::new();
+        let mut count: i64 = 0;
+        while pos < names.len() {
+            let name = names[pos].clone();
+            let child = dir_host.join(&name);
+            let (meta, entry_error) = match std::fs::symlink_metadata(&child) {
+                Ok(m) => (Some(m), 0),
+                Err(e) => (None, errno_of(&e) as u32),
+            };
+            let (uid, gid, flags) = match &meta {
+                Some(m) => overrides(state, m, false),
+                None => (501, 20, 0),
+            };
+            let fullpath = if guest_dir == "/" {
+                format!("/{name}")
+            } else {
+                format!("{guest_dir}/{name}")
+            };
+            let target = AttrTarget {
+                meta,
+                name: Some(name),
+                fullpath: Some(fullpath),
+                host: Some(child),
+                parent_ino: Some(dir_meta.ino()),
+                uid,
+                gid,
+                flags,
+                entry_error,
+            };
+            let record = pack_attrs(&al, options, true, &target);
+            let aligned = (record.len() + 7) & !7;
+            if out.len() + aligned > buf_size {
+                if count == 0 {
+                    // One record cannot fit: ERANGE,
+                    // cursor does not advance.
+                    state
+                        .libsys
+                        .bulk_cursors
+                        .insert(dirfd, (dir_host, names, pos));
+                    return Err(ERANGE);
+                }
+                break;
+            }
+            out.extend_from_slice(&record);
+            out.resize(out.len() + (aligned - record.len()), 0);
+            pos += 1;
+            count += 1;
+        }
+        state
+            .libsys
+            .bulk_cursors
+            .insert(dirfd, (dir_host, names, pos));
+        if !out.is_empty() {
+            core.write_bytes(buf_addr, &out).map_err(|_| EFAULT)?;
+        }
+        return Ok(count);
+    }
+
+    // Single object: resolve the target first, as
+    // XNU holds it before packing.
+    let follow = options & FSOPT_NOFOLLOW == 0;
+    let target = match index {
+        f::FGETATTRLIST => {
+            let fd = x[0] as i32;
+            match state.libsys.fds.get(&fd) {
+                None => return Err(EBADF),
+                Some(Fd::File(file)) => {
+                    let meta =
+                        file.metadata().map_err(|e| errno_of(&e))?;
+                    let (uid, gid, flags) = overrides(state, &meta, false);
+                    AttrTarget {
+                        meta: Some(meta),
+                        // The bridge does not track a
+                        // file descriptor's path, so
+                        // name/fullpath are honestly
+                        // unsupported on this form.
+                        name: None,
+                        fullpath: None,
+                        host: None,
+                        parent_ino: None,
+                        uid,
+                        gid,
+                        flags,
+                        entry_error: 0,
+                    }
+                }
+                Some(Fd::Dir(host)) => {
+                    let host = host.clone();
+                    let meta = std::fs::metadata(&host)
+                        .map_err(|e| errno_of(&e))?;
+                    let (uid, gid, flags) = overrides(state, &meta, false);
+                    let fullpath = state.libsys.guest_path_for(&host, false);
+                    let name = fullpath
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
+                    let parent_ino = host
+                        .parent()
+                        .and_then(|p| std::fs::metadata(p).ok())
+                        .map(|m| m.ino());
+                    AttrTarget {
+                        meta: Some(meta),
+                        name: Some(name),
+                        fullpath: Some(fullpath),
+                        host: Some(host),
+                        parent_ino,
+                        uid,
+                        gid,
+                        flags,
+                        entry_error: 0,
+                    }
+                }
+                Some(_) => return Err(EINVAL),
+            }
+        }
+        _ => {
+            let path_addr = if index == f::GETATTRLISTAT { x[1] } else { x[0] };
+            if path_addr == 0 {
+                return Err(EFAULT);
+            }
+            let raw_path = read_setattr_path(core, path_addr)?;
+            let guest = if index == f::GETATTRLISTAT {
+                at_guest_path(state, x[0] as i32, &raw_path)?
+            } else {
+                if raw_path.is_empty() {
+                    return Err(ENOENT);
+                }
+                raw_path.clone()
+            };
+            let (host, under_system) =
+                state.libsys.resolve_path_checked(&guest, follow)?;
+            let dir_only = raw_path.len() > 1 && raw_path.ends_with('/');
+            let meta = if follow || dir_only {
+                std::fs::metadata(&host)
+            } else {
+                std::fs::symlink_metadata(&host)
+            }
+            .map_err(|e| errno_of(&e))?;
+            if dir_only && !meta.is_dir() {
+                return Err(ENOTDIR);
+            }
+            let (uid, gid, flags) = overrides(state, &meta, under_system);
+            let fullpath = state.libsys.guest_path_for(&host, under_system);
+            let name = guest
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let parent_ino = host
+                .parent()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .map(|m| m.ino());
+            AttrTarget {
+                meta: Some(meta),
+                name: Some(name),
+                fullpath: Some(fullpath),
+                host: Some(host),
+                parent_ino,
+                uid,
+                gid,
+                flags,
+                entry_error: 0,
+            }
+        }
+    };
+
+    if buf_size < 4 {
+        return Err(EINVAL);
+    }
+    let mut record = pack_attrs(&al, options, false, &target);
+    let full = record.len();
+    let copied = full.min(buf_size);
+    let reported = if options & FSOPT_REPORT_FULLSIZE != 0 {
+        full
+    } else {
+        copied
+    };
+    record[0..4].copy_from_slice(&(reported as u32).to_le_bytes());
+    core.write_bytes(buf_addr, &record[..copied])
+        .map_err(|_| EFAULT)?;
+    Ok(0)
+}
+
+/// Pack one attribute record (leading length word
+/// included) for `target` under request `al`.
+/// See `getattrlist_guest` for the layout rules.
+fn pack_attrs(
+    al: &darwin_kernel::setattrlist::AttrList,
+    options: u64,
+    bulk: bool,
+    target: &AttrTarget,
+) -> Vec<u8> {
+    use std::os::unix::fs::MetadataExt;
+    const PACK_INVAL: u64 = 0x0008;
+    const EXTENDED: u64 = 0x0020;
+    let pack_inval = options & PACK_INVAL != 0;
+    let extended = options & EXTENDED != 0;
+    let meta = target.meta.as_ref();
+    let is_dir = meta.map(|m| m.is_dir()).unwrap_or(false);
+    let is_file = meta.map(|m| m.is_file()).unwrap_or(false);
+
+    // One requested attribute: fixed bytes, or a
+    // variable payload behind an attrreference.
+    enum Item {
+        Fixed(Vec<u8>),
+        Var(Vec<u8>),
+    }
+    // (group, bit, supported item, inval size)
+    let mut items: Vec<(usize, u32, Option<Item>, usize)> = Vec::new();
+    let u32b = |v: u32| Item::Fixed(v.to_le_bytes().to_vec());
+    let i64b = |v: i64| Item::Fixed(v.to_le_bytes().to_vec());
+    let timeb = |(sec, nsec): (i64, i64)| {
+        let mut b = sec.to_le_bytes().to_vec();
+        b.extend_from_slice(&nsec.to_le_bytes());
+        Item::Fixed(b)
+    };
+    let cstr = |text: &str| {
+        let mut b = text.as_bytes().to_vec();
+        b.push(0);
+        Item::Var(b)
+    };
+
+    // Volume geometry from the same host statfs
+    // the statfs fill reports, fallback included.
+    let fs = darwin_kernel::round4::host_statfs(&sandbox_base()).unwrap_or(
+        darwin_kernel::round4::GuestStatfs {
+            block_size: 4096,
+            total_blocks: 1_000_000,
+            free_blocks: 500_000,
+            available_blocks: 500_000,
+            total_files: 100_000,
+            free_files: 50_000,
+        },
+    );
+    let vol_bytes = |blocks: i64| blocks.saturating_mul(fs.block_size);
+
+    for bit_index in 0..32 {
+        let bit = 1u32 << bit_index;
+        if al.commonattr & bit == 0
+            || bit == 0x8000_0000
+            || bit == 0x2000_0000
+        {
+            continue;
+        }
+        let (item, size): (Option<Item>, usize) = match bit {
+            0x0000_0001 => (
+                target.name.as_deref().map(|n| cstr(n)),
+                8,
+            ), // NAME
+            0x0000_0002 => (meta.map(|m| u32b(m.dev() as u32)), 4), // DEVID
+            0x0000_0004 => (meta.map(|_| Item::Fixed(vec![0u8; 8])), 8), // FSID (statfs f_fsid is 0)
+            0x0000_0008 => (
+                meta.map(|m| {
+                    u32b(match m.mode() & 0o170000 {
+                        0o100000 => 1, // VREG
+                        0o040000 => 2, // VDIR
+                        0o060000 => 3, // VBLK
+                        0o020000 => 4, // VCHR
+                        0o120000 => 5, // VLNK
+                        0o140000 => 6, // VSOCK
+                        0o010000 => 7, // VFIFO
+                        _ => 0,        // VNON
+                    })
+                }),
+                4,
+            ), // OBJTYPE
+            0x0000_0010 => (None, 4), // OBJTAG
+            0x0000_0020 | 0x0000_0040 => (
+                meta.map(|m| {
+                    let mut b = (m.ino() as u32).to_le_bytes().to_vec();
+                    b.extend_from_slice(&0u32.to_le_bytes());
+                    Item::Fixed(b)
+                }),
+                8,
+            ), // OBJID / OBJPERMANENTID
+            0x0000_0080 => (
+                target.parent_ino.map(|ino| {
+                    let mut b = (ino as u32).to_le_bytes().to_vec();
+                    b.extend_from_slice(&0u32.to_le_bytes());
+                    Item::Fixed(b)
+                }),
+                8,
+            ), // PAROBJID
+            0x0000_0100 => (None, 4), // SCRIPT
+            0x0000_0200 => (
+                meta.map(|m| {
+                    let created = m
+                        .created()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| (d.as_secs() as i64, d.subsec_nanos() as i64))
+                        .unwrap_or((m.mtime(), m.mtime_nsec()));
+                    timeb(created)
+                }),
+                16,
+            ), // CRTIME
+            0x0000_0400 => (
+                meta.map(|m| timeb((m.mtime(), m.mtime_nsec()))),
+                16,
+            ), // MODTIME
+            0x0000_0800 => (
+                meta.map(|m| timeb((m.ctime(), m.ctime_nsec()))),
+                16,
+            ), // CHGTIME
+            0x0000_1000 => (
+                meta.map(|m| timeb((m.atime(), m.atime_nsec()))),
+                16,
+            ), // ACCTIME
+            0x0000_2000 => (None, 16), // BKUPTIME
+            0x0000_4000 => (meta.map(|_| Item::Fixed(vec![0u8; 32])), 32), // FNDRINFO (empty)
+            0x0000_8000 => (meta.map(|_| u32b(target.uid)), 4), // OWNERID
+            0x0001_0000 => (meta.map(|_| u32b(target.gid)), 4), // GRPID
+            0x0002_0000 => (meta.map(|m| u32b(m.mode() & 0o7777)), 4), // ACCESSMASK
+            0x0004_0000 => (meta.map(|_| u32b(target.flags)), 4), // FLAGS
+            0x0008_0000 => (None, 4),  // GEN_COUNT
+            0x0010_0000 => (None, 4),  // DOCUMENT_ID
+            0x0020_0000 => (None, 4),  // USERACCESS
+            0x0040_0000 => (
+                meta.map(|_| {
+                    // Empty ACL: kauth_filesec header
+                    // with KAUTH_FILESEC_NOACL (-1).
+                    let mut b = vec![0u8; 40];
+                    b[0..4].copy_from_slice(&0x012c_c16du32.to_le_bytes());
+                    b[36..40].copy_from_slice(&(-1i32).to_le_bytes());
+                    Item::Var(b)
+                }),
+                8,
+            ), // EXTENDED_SECURITY
+            0x0080_0000 => (None, 16), // UUID
+            0x0100_0000 => (None, 16), // GRPUUID
+            0x0200_0000 => (meta.map(|m| i64b(m.ino() as i64)), 8), // FILEID
+            0x0400_0000 => (target.parent_ino.map(|ino| i64b(ino as i64)), 8), // PARENTID
+            0x0800_0000 => (
+                target.fullpath.as_deref().map(|p| cstr(p)),
+                8,
+            ), // FULLPATH
+            0x1000_0000 => (None, 16), // ADDEDTIME
+            0x4000_0000 => (meta.map(|_| u32b(0)), 4), // DATA_PROTECT_FLAGS
+            _ => (None, 4),
+        };
+        items.push((0, bit, item, size));
+    }
+
+    // Supported-attribute masks ATTR_VOL_ATTRIBUTES
+    // reports (valid == native in this model).
+    const SUP_CMN: u32 = 0x0000_0001
+        | 0x0000_0002
+        | 0x0000_0004
+        | 0x0000_0008
+        | 0x0000_0020
+        | 0x0000_0040
+        | 0x0000_0080
+        | 0x0000_0200
+        | 0x0000_0400
+        | 0x0000_0800
+        | 0x0000_1000
+        | 0x0000_4000
+        | 0x0000_8000
+        | 0x0001_0000
+        | 0x0002_0000
+        | 0x0004_0000
+        | 0x0040_0000
+        | 0x0200_0000
+        | 0x0400_0000
+        | 0x0800_0000
+        | 0x4000_0000
+        | 0x8000_0000;
+    const SUP_VOL: u32 = 0x0000_0004
+        | 0x0000_0008
+        | 0x0000_0010
+        | 0x0000_0020
+        | 0x0000_0040
+        | 0x0000_0080
+        | 0x0000_0100
+        | 0x0000_0200
+        | 0x0000_0800
+        | 0x0000_1000
+        | 0x0000_4000
+        | 0x0000_8000
+        | 0x0002_0000
+        | 0x0008_0000
+        | 0x0010_0000
+        | 0x0020_0000
+        | 0x0080_0000
+        | 0x4000_0000
+        | 0x8000_0000;
+    const SUP_DIR: u32 = 0x0000_003f;
+    const SUP_FILE: u32 = 0x0000_0001
+        | 0x0000_0002
+        | 0x0000_0004
+        | 0x0000_0008
+        | 0x0000_0020
+        | 0x0000_0040
+        | 0x0000_0080
+        | 0x0000_0200
+        | 0x0000_0400
+        | 0x0000_1000
+        | 0x0000_2000;
+    const SUP_FORK: u32 = 0x0000_0003;
+
+    for bit_index in 0..32 {
+        let bit = 1u32 << bit_index;
+        if al.volattr & bit == 0 || bit == 0x8000_0000 {
+            continue;
+        }
+        let (item, size): (Option<Item>, usize) = match bit {
+            0x0000_0001 => (None, 4), // FSTYPE
+            0x0000_0002 => (None, 4), // SIGNATURE
+            0x0000_0004 => (Some(i64b(vol_bytes(fs.total_blocks))), 8), // SIZE
+            0x0000_0008 => (Some(i64b(vol_bytes(fs.free_blocks))), 8), // SPACEFREE
+            0x0000_0010 => (Some(i64b(vol_bytes(fs.available_blocks))), 8), // SPACEAVAIL
+            0x0000_0020 => (Some(u32b(fs.block_size as u32)), 4), // MINALLOCATION
+            0x0000_0040 => (Some(u32b(fs.block_size as u32)), 4), // ALLOCATIONCLUMP
+            0x0000_0080 => (Some(u32b(fs.block_size as u32)), 4), // IOBLOCKSIZE
+            0x0000_0100 => (Some(u32b(fs.total_files as u32)), 4), // OBJCOUNT
+            0x0000_0200 => (
+                Some(u32b((fs.total_files - fs.free_files).max(0) as u32)),
+                4,
+            ), // FILECOUNT
+            0x0000_0400 => (None, 4), // DIRCOUNT
+            0x0000_0800 => (Some(u32b(fs.total_files as u32)), 4), // MAXOBJCOUNT
+            0x0000_1000 => (Some(cstr("/")), 8), // MOUNTPOINT
+            0x0000_2000 => (None, 8), // NAME
+            0x0000_4000 => (Some(u32b(0)), 4), // MOUNTFLAGS
+            0x0000_8000 => (Some(cstr("/dev/disk0s1")), 8), // MOUNTEDDEVICE
+            0x0001_0000 => (None, 8), // ENCODINGSUSED
+            0x0002_0000 => (
+                Some(Item::Fixed({
+                    // vol_capabilities_attr_t: format,
+                    // interfaces, reserved, reserved,
+                    // then the same as the valid set.
+                    let format: u32 = 0x0000_0001 // PERSISTENTOBJECTIDS
+                        | 0x0000_0002 // SYMBOLICLINKS
+                        | 0x0000_0004 // HARDLINKS
+                        | 0x0000_0040 // SPARSE_FILES
+                        | 0x0000_0100 // CASE_SENSITIVE
+                        | 0x0000_0200 // CASE_PRESERVING
+                        | 0x0000_2000 // HIDDEN_FILES
+                        | 0x0002_0000; // 64BIT_OBJECT_IDS
+                    let interfaces: u32 = 0x0000_0002 // ATTRLIST
+                        | 0x0000_0008 // READDIRATTR
+                        | 0x0000_0010 // EXCHANGEDATA
+                        | 0x0000_0020 // COPYFILE
+                        | 0x0000_0100 // ADVLOCK
+                        | 0x0000_0200 // FLOCK
+                        | 0x0000_4000 // EXTENDED_ATTR
+                        | 0x0004_0000 // RENAME_SWAP
+                        | 0x0008_0000; // RENAME_EXCL
+                    let mut b = Vec::with_capacity(32);
+                    for word in [format, interfaces, 0, 0, format, interfaces, 0, 0] {
+                        b.extend_from_slice(&word.to_le_bytes());
+                    }
+                    b
+                })),
+                32,
+            ), // CAPABILITIES
+            0x0004_0000 => (None, 16), // UUID
+            0x0008_0000 => (Some(i64b(0)), 8), // MOUNTEXTFLAGS
+            0x0010_0000 => (Some(cstr("apfs")), 8), // FSTYPENAME
+            0x0020_0000 => (Some(u32b(0)), 4), // FSSUBTYPE
+            0x0040_0000 => (None, 4),  // OWNER
+            0x0080_0000 => (
+                Some(i64b(vol_bytes(fs.total_blocks - fs.free_blocks))),
+                8,
+            ), // SPACEUSED
+            0x1000_0000 => (None, 8), // QUOTA_SIZE
+            0x2000_0000 => (None, 8), // RESERVED_SIZE
+            0x4000_0000 => (
+                Some(Item::Fixed({
+                    let mut b = Vec::with_capacity(40);
+                    for _ in 0..2 {
+                        for mask in [SUP_CMN, SUP_VOL, SUP_DIR, SUP_FILE, SUP_FORK] {
+                            b.extend_from_slice(&mask.to_le_bytes());
+                        }
+                    }
+                    b
+                })),
+                40,
+            ), // ATTRIBUTES
+            _ => (None, 4),
+        };
+        items.push((1, bit, item, size));
+    }
+
+    for bit_index in 0..32 {
+        let bit = 1u32 << bit_index;
+        if al.dirattr & bit == 0 {
+            continue;
+        }
+        let (item, size): (Option<Item>, usize) = if !is_dir {
+            (None, match bit {
+                0x0000_0008 | 0x0000_0020 => 8,
+                _ => 4,
+            })
+        } else {
+            match bit {
+                0x0000_0001 => (meta.map(|m| u32b(m.nlink() as u32)), 4), // LINKCOUNT
+                0x0000_0002 => (
+                    target.host.as_ref().and_then(|host| {
+                        std::fs::read_dir(host)
+                            .ok()
+                            .map(|read| u32b(read.flatten().count() as u32))
+                    }),
+                    4,
+                ), // ENTRYCOUNT
+                0x0000_0004 => (
+                    Some(u32b(
+                        u32::from(target.fullpath.as_deref() == Some("/")),
+                    )),
+                    4,
+                ), // MOUNTSTATUS
+                0x0000_0008 => (
+                    meta.map(|m| i64b((m.blocks() * 512) as i64)),
+                    8,
+                ), // ALLOCSIZE
+                0x0000_0010 => (Some(u32b(4096)), 4), // IOBLOCKSIZE
+                0x0000_0020 => (meta.map(|m| i64b(m.len() as i64)), 8), // DATALENGTH
+                _ => (None, 4),
+            }
+        };
+        items.push((2, bit, item, size));
+    }
+
+    for bit_index in 0..32 {
+        let bit = 1u32 << bit_index;
+        if al.fileattr & bit == 0 {
+            continue;
+        }
+        let (item, size): (Option<Item>, usize) = if !is_file {
+            (None, match bit {
+                0x0000_0002 | 0x0000_0004 | 0x0000_0200 | 0x0000_0400
+                | 0x0000_1000 | 0x0000_2000 => 8,
+                0x0000_0800 | 0x0000_4000 => 64,
+                0x0000_0100 => 8,
+                _ => 4,
+            })
+        } else {
+            match bit {
+                0x0000_0001 => (meta.map(|m| u32b(m.nlink() as u32)), 4), // LINKCOUNT
+                0x0000_0002 => (meta.map(|m| i64b(m.len() as i64)), 8), // TOTALSIZE
+                0x0000_0004 => (
+                    meta.map(|m| i64b((m.blocks() * 512) as i64)),
+                    8,
+                ), // ALLOCSIZE
+                0x0000_0008 => (Some(u32b(4096)), 4), // IOBLOCKSIZE
+                0x0000_0010 => (None, 4),             // CLUMPSIZE (obsolete)
+                0x0000_0020 => (meta.map(|m| u32b(m.rdev() as u32)), 4), // DEVTYPE
+                0x0000_0040 => (Some(u32b(0)), 4),    // FILETYPE (always zero)
+                0x0000_0080 => (Some(u32b(1)), 4),    // FORKCOUNT (data fork)
+                0x0000_0100 => (None, 8),             // FORKLIST
+                0x0000_0200 => (meta.map(|m| i64b(m.len() as i64)), 8), // DATALENGTH
+                0x0000_0400 => (
+                    meta.map(|m| i64b((m.blocks() * 512) as i64)),
+                    8,
+                ), // DATAALLOCSIZE
+                0x0000_0800 => (None, 64), // DATAEXTENTS (obsolete)
+                0x0000_1000 => (Some(i64b(0)), 8), // RSRCLENGTH
+                0x0000_2000 => (Some(i64b(0)), 8), // RSRCALLOCSIZE
+                0x0000_4000 => (None, 64), // RSRCEXTENTS (obsolete)
+                _ => (None, 4),
+            }
+        };
+        items.push((3, bit, item, size));
+    }
+
+    for bit_index in 0..32 {
+        let bit = 1u32 << bit_index;
+        if al.forkattr & bit == 0 {
+            continue;
+        }
+        let (item, size): (Option<Item>, usize) = if extended {
+            match bit {
+                0x0000_0004 => (
+                    target.fullpath.as_deref().map(|p| {
+                        cstr(p.strip_prefix('/').unwrap_or(p))
+                    }),
+                    8,
+                ), // CMNEXT_RELPATH
+                0x0000_0008 => (
+                    meta.map(|m| i64b((m.blocks() * 512) as i64)),
+                    8,
+                ), // CMNEXT_PRIVATESIZE
+                0x0000_0010 => (meta.map(|m| i64b(m.ino() as i64)), 8), // CMNEXT_LINKID
+                0x0000_0020 => (
+                    target.fullpath.as_deref().map(|p| cstr(p)),
+                    8,
+                ), // CMNEXT_NOFIRMLINKPATH
+                0x0000_0040 => (meta.map(|m| u32b(m.dev() as u32)), 4), // CMNEXT_REALDEVID
+                0x0000_0080 => (meta.map(|_| Item::Fixed(vec![0u8; 8])), 8), // CMNEXT_REALFSID
+                0x0000_0100 => (None, 8), // CMNEXT_CLONEID
+                0x0000_0200 => (meta.map(|_| i64b(0)), 8), // CMNEXT_EXT_FLAGS
+                0x0000_0400 => (None, 8), // CMNEXT_RECURSIVE_GENCOUNT
+                0x0000_0800 => (None, 4), // CMNEXT_ATTRIBUTION_TAG
+                0x0000_1000 => (None, 4), // CMNEXT_CLONE_REFCNT
+                _ => (None, 4),
+            }
+        } else if !is_file {
+            (None, 8)
+        } else {
+            match bit {
+                0x0000_0001 => (meta.map(|m| i64b(m.len() as i64)), 8), // FORK_TOTALSIZE
+                0x0000_0002 => (
+                    meta.map(|m| i64b((m.blocks() * 512) as i64)),
+                    8,
+                ), // FORK_ALLOCSIZE
+                _ => (None, 8),
+            }
+        };
+        items.push((4, bit, item, size));
+    }
+
+    // Returned set: supported bits only, plus
+    // RETURNED itself, ERROR in bulk, and the
+    // data-less VOL_INFO marker.
+    let mut returned = [0u32; 5];
+    for (group, bit, item, _) in &items {
+        if item.is_some() {
+            returned[*group] |= bit;
+        }
+    }
+    if al.commonattr & 0x8000_0000 != 0 {
+        returned[0] |= 0x8000_0000;
+    }
+    if bulk && al.commonattr & 0x2000_0000 != 0 {
+        returned[0] |= 0x2000_0000;
+    }
+    if al.volattr & 0x8000_0000 != 0 {
+        returned[1] |= 0x8000_0000;
+    }
+
+    let mut out: Vec<u8> = vec![0u8; 4]; // length word
+    let mut var_payloads: Vec<(usize, Vec<u8>)> = Vec::new();
+    if al.commonattr & 0x8000_0000 != 0 {
+        for mask in returned {
+            out.extend_from_slice(&mask.to_le_bytes());
+        }
+    }
+    if bulk && al.commonattr & 0x2000_0000 != 0 {
+        out.extend_from_slice(&target.entry_error.to_le_bytes());
+    }
+    for (_, _, item, size) in items {
+        match item {
+            Some(Item::Fixed(bytes)) => out.extend_from_slice(&bytes),
+            Some(Item::Var(payload)) => {
+                var_payloads.push((out.len(), payload));
+                out.extend_from_slice(&[0u8; 8]); // attrreference placeholder
+            }
+            None => {
+                if pack_inval {
+                    out.resize(out.len() + size, 0);
+                }
+            }
+        }
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    }
+    // Variable payloads at the tail, 4-aligned;
+    // each attrreference offset is relative to
+    // the attrreference itself.
+    for (ref_at, payload) in var_payloads {
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        let data_at = out.len();
+        out.extend_from_slice(&payload);
+        let offset = (data_at - ref_at) as i32;
+        out[ref_at..ref_at + 4].copy_from_slice(&offset.to_le_bytes());
+        out[ref_at + 4..ref_at + 8]
+            .copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    }
+    while out.len() % 4 != 0 {
+        out.push(0);
+    }
+    let total = out.len() as u32;
+    out[0..4].copy_from_slice(&total.to_le_bytes());
+    out
+}
+
 // --- socket helpers (network-egress slice) ---
 
 type SockRc = Rc<std::cell::RefCell<crate::guest_sockets::GuestSocket>>;
@@ -18432,6 +19351,14 @@ pub fn call_libsys_fn(
                 Err(e) => fail(core, &mut state, gate, e),
             }
         }
+        f::GETATTRLIST | f::FGETATTRLIST | f::GETATTRLISTAT
+        | f::GETATTRLISTBULK => {
+            let mut state = cell.borrow_mut();
+            match getattrlist_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
         // Vector IO: one helper over fd_read_errno/
         // fd_write_errno and FileExt read_at/write_at
         // (see vector_io_guest).
@@ -18453,6 +19380,7 @@ pub fn call_libsys_fn(
         f::CLOSE => {
             let mut state = cell.borrow_mut();
             let fd = x[0] as i32;
+            state.libsys.bulk_cursors.remove(&fd);
             state.libsys.release_fd(fd);
             if state.libsys.fds.remove(&fd).is_some() {
                 if fd <= 2 {
@@ -18480,7 +19408,10 @@ pub fn call_libsys_fn(
                         Err(e) => fail(core, &mut state, gate, errno_of(&e)),
                     }
                 }
-                Some(Fd::Dir(_)) => ret_i64(gate, 0),
+                Some(Fd::Dir(_)) => {
+                    state.libsys.bulk_cursors.remove(&fd);
+                    ret_i64(gate, 0)
+                }
                 _ => fail(core, &mut state, gate, EBADF),
             }
         }
@@ -44524,7 +45455,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44712,7 +45643,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -44816,7 +45747,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45005,7 +45936,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45144,7 +46075,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45450,7 +46381,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45662,7 +46593,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45777,7 +46708,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -45886,7 +46817,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -46043,7 +46974,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -46130,7 +47061,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -46243,7 +47174,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -46406,7 +47337,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -46530,7 +47461,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -46643,7 +47574,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -46846,7 +47777,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47124,7 +48055,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47341,7 +48272,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47642,7 +48573,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -47968,7 +48899,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48467,7 +49398,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -48841,7 +49772,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -49011,7 +49942,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -49237,7 +50168,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -49932,7 +50863,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -50120,7 +51051,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FTS_OPEN_B);
+        assert_eq!(libsys_fn::LAST, libsys_fn::GETATTRLISTBULK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
