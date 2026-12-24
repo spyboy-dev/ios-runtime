@@ -4992,6 +4992,67 @@ typedef unsigned int AEKeyword;
     timeout:(double)timeout;
 @end
 
+// NSAppleEventManager: NSObject
+// subclass holding event handlers
+// by event class/id FourCC (guest
+// handler opaque by address,
+// selector held as text), current
+// and reply Apple Events, and
+// suspended events by suspension
+// ID as real values in-process.
+// shared vends one singleton.
+// Suspending holds current/reply
+// under a fresh positive ID and
+// clears current; resuming
+// restores them. dispatchRaw
+// answers NO: a raw AEDesc is not
+// readable here, no handler is
+// invoked, and no Apple Event is
+// received or sent. Nil handler,
+// empty selector, zero event
+// class/id, NULL raw event, or
+// unknown suspension ID raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by identity; no
+// copy.
+typedef NSInteger
+    NSAppleEventManagerSuspensionID;
+@interface NSAppleEventManager : NSObject
++ (NSAppleEventManager *)shared;
++ (NSAppleEventManager *)
+    sharedAppleEventManager;
+- (NSAppleEventDescriptor *)
+    currentAppleEvent;
+- (NSAppleEventDescriptor *)
+    currentReplyAppleEvent;
+- (void)setEventHandler:(id)handler
+    andSelector:(SEL)selector
+    forEventClass:(AEDescType)eventClass
+    andEventID:(AEDescType)eventID;
+- (void)removeEventHandlerForEventClass:
+        (AEDescType)eventClass
+    andEventID:(AEDescType)eventID;
+- (BOOL)dispatchRawAppleEvent:
+        (const void *)event
+    withRawReply:(void *)reply
+    handlerRefCon:(NSInteger)handlerRefCon;
+- (NSAppleEventManagerSuspensionID)
+    suspendCurrentAppleEvent;
+- (void)resumeWithSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (NSAppleEventDescriptor *)
+    appleEventForSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (NSAppleEventDescriptor *)
+    replyAppleEventForSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+- (void)
+    setCurrentAppleEventAndReplyEventWithSuspensionID:
+    (NSAppleEventManagerSuspensionID)suspensionID;
+@end
+
 // NSPositionalSpecifier: NSObject
 // subclass, not an
 // NSScriptObjectSpecifier. Held
