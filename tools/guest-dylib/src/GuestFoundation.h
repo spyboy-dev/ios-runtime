@@ -5168,6 +5168,38 @@ typedef NSInteger NSComparisonResult;
     locale:(NSLocale *)locale;
 @end
 
+// NSGarbageCollector: NSObject
+// subclass holding the enabled
+// flag, collect counts and the
+// pointers with collection
+// disabled as real values
+// in-process. There is no
+// garbage collector here (ARC
+// and manual retain and release
+// only): nothing is collected,
+// isCollecting is always NO and
+// the zone is nil. The default
+// collector is one shared
+// instance. A nil pointer or a
+// nil or wrong-type coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Equality and hash are by
+// identity; no copy.
+@interface NSGarbageCollector : NSObject
++ (NSGarbageCollector *)defaultCollector;
+- (BOOL)isEnabled;
+- (void)enable;
+- (void)disable;
+- (BOOL)isCollecting;
+- (void)collectIfNeeded;
+- (void)collectExhaustively;
+- (void)disableCollectorForPointer:(void *)ptr;
+- (void)enableCollectorForPointer:(void *)ptr;
+- (void *)zone;
+@end
+
 // NSExtensionContext: NSObject
 // subclass holding input items,
 // completed items, cancel error,

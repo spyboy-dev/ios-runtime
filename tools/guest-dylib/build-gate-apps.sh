@@ -232,6 +232,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSAppleScript, _OBJC_METACLASS_$_NSAppleScript, "
          "_OBJC_CLASS_$_NSCalendarDate, _OBJC_METACLASS_$_NSCalendarDate, "
          "_OBJC_CLASS_$_NSExtensionContext, _OBJC_METACLASS_$_NSExtensionContext, "
+         "_OBJC_CLASS_$_NSGarbageCollector, _OBJC_METACLASS_$_NSGarbageCollector, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -477,3 +478,4 @@ build_one appleeventmanager GateAppleEventManagerApp com.example.gate.appleevent
 build_one applescript GateAppleScriptApp com.example.gate.applescript
 build_one calendardate GateCalendarDateApp com.example.gate.calendardate
 build_one extensioncontext GateExtensionContextApp com.example.gate.extensioncontext
+build_one garbagecollector GateGarbageCollectorApp com.example.gate.garbagecollector
