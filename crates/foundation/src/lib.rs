@@ -22196,6 +22196,155 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn apple_script_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSAppleScript";
+        let ov = FoundationValue::Object;
+        let iv = FoundationValue::Int;
+        let s = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", s, &[]).unwrap();
+        for sel in ["source", "richTextSource",
+            "errorAppName", "errorBriefMessage",
+            "errorMessage"] {
+            assert_eq!(rt.send_message(cls, sel, s, &[])
+                .unwrap(), FoundationValue::Null, "{sel}");
+        }
+        assert_eq!(rt.send_message(cls, "isCompiled", s,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "errorNumber", s,
+            &[]).unwrap(), iv(0));
+        assert_eq!(rt.send_message(cls, "errorRange", s,
+            &[]).unwrap(), FoundationValue::Range {
+                location: 0, length: 0 });
+        let source = rt.nsstring("return 42");
+        rt.send_message(cls, "initWithSource:", s,
+            &[ov(source)]).unwrap();
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 42");
+        let rich = rt.send_message(cls, "richTextSource",
+            s, &[]).unwrap().as_object().unwrap();
+        let rich_text = rt.send_message(
+            "NSAttributedString", "string", rich, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(rich_text).unwrap(),
+            "return 42");
+        // No OSA component: nothing compiles
+        // or executes.
+        assert_eq!(rt.send_message(cls,
+            "compileAndReturnError:", s, &[iv(0)])
+            .unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isCompiled", s,
+            &[]).unwrap(), FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls,
+            "executeAndReturnError:", s, &[iv(0)])
+            .unwrap(), FoundationValue::Null);
+        let event = rt.alloc_default(
+            "NSAppleEventDescriptor").unwrap();
+        assert_eq!(rt.send_message(cls,
+            "executeAppleEvent:error:", s,
+            &[ov(event), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "executeAppleEvent:error:", s,
+            &[FoundationValue::GuestAddr(0x1234), iv(0)])
+            .unwrap(), FoundationValue::Null);
+        // Guest source held opaque by address.
+        rt.send_message(cls, "initWithSource:", s,
+            &[FoundationValue::GuestAddr(0x2345)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "source", s, &[])
+            .unwrap(), FoundationValue::GuestAddr(0x2345));
+        assert_eq!(rt.send_message(cls, "richTextSource",
+            s, &[]).unwrap(), FoundationValue::Null);
+        // Readable file URL contents held.
+        let path = std::env::temp_dir().join(format!(
+            "gate-applescript-{}.applescript",
+            std::process::id()));
+        std::fs::write(&path, "return 7").unwrap();
+        let url = rt.nsurl(&format!("file://{}",
+            path.display()));
+        rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[ov(url), iv(0)]).unwrap();
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        let _ = std::fs::remove_file(&path);
+        // Unreadable and non-file URLs fail
+        // init with nil, old source staying.
+        let missing = rt.nsurl(
+            "file:///nonexistent/gate.applescript");
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[ov(missing), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        let web = rt.nsurl("https://example.com/a.scpt");
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOf:error:", s,
+            &[ov(web), iv(0)]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls,
+            "initWithContentsOfURL:error:", s,
+            &[FoundationValue::GuestAddr(0x3456), iv(0)])
+            .unwrap(), FoundationValue::Null);
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        // Invalid values raise, old stays.
+        let number = rt.nsstring("not a url");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("initWithSource:",
+                vec![FoundationValue::Null]),
+            ("initWithSource:", vec![ov(url)]),
+            ("initWithContentsOfURL:error:",
+                vec![FoundationValue::Null, iv(0)]),
+            ("initWithContentsOfURL:error:",
+                vec![ov(number), iv(0)]),
+            ("initWithContentsOf:error:",
+                vec![iv(3), iv(0)]),
+            ("executeAppleEvent:error:",
+                vec![FoundationValue::Null, iv(0)]),
+            ("executeAppleEvent:error:",
+                vec![ov(source), iv(0)]),
+            ("initWithCoder:",
+                vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(rt.send_message(cls, sel, s, &args)
+                .is_err(), "{sel}");
+        }
+        let back = rt.send_message(cls, "source", s, &[])
+            .unwrap().as_object().unwrap();
+        assert_eq!(rt.string_value(back).unwrap(),
+            "return 7");
+        rt.send_message(cls, "init", s, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "source", s, &[])
+            .unwrap(), FoundationValue::Null);
+        for sel in ["descriptorType", "currentAppleEvent",
+            "index", "saveOptions", "copy"] {
+            assert!(rt.send_message(cls, sel, s, &[])
+                .is_err(), "{sel}");
+        }
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[ov(s)]).unwrap(), FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_eq!(rt.send_message(cls, "isEqual:", s,
+            &[FoundationValue::Null]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", s, &[])
+            .unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn random_specifier_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSRandomSpecifier";
