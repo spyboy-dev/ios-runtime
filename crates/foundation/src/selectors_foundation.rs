@@ -3504,6 +3504,14 @@ pub(crate) fn wave1_real_class(class: &str) -> bool {
         | "NSUserNotification"
         | "NSUserNotificationAction"
         | "NSUserNotificationCenter"
+        | "NSXPCCoder"
+        | "NSUserScriptTask"
+        | "NSUserUnixTask"
+        | "NSUserAppleScriptTask"
+        | "NSUserAutomatorTask"
+        | "NSSpellServer"
+        | "NSInflectionRule"
+        | "NSInflectionRuleExplicit"
     )
 }
 

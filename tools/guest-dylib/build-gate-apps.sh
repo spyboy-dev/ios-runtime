@@ -242,6 +242,15 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSUserNotification, _OBJC_METACLASS_$_NSUserNotification, "
          "_OBJC_CLASS_$_NSUserNotificationAction, _OBJC_METACLASS_$_NSUserNotificationAction, "
          "_OBJC_CLASS_$_NSUserNotificationCenter, _OBJC_METACLASS_$_NSUserNotificationCenter, "
+         "_OBJC_CLASS_$_NSCoder, _OBJC_METACLASS_$_NSCoder, "
+         "_OBJC_CLASS_$_NSXPCCoder, _OBJC_METACLASS_$_NSXPCCoder, "
+         "_OBJC_CLASS_$_NSUserScriptTask, _OBJC_METACLASS_$_NSUserScriptTask, "
+         "_OBJC_CLASS_$_NSUserUnixTask, _OBJC_METACLASS_$_NSUserUnixTask, "
+         "_OBJC_CLASS_$_NSUserAppleScriptTask, _OBJC_METACLASS_$_NSUserAppleScriptTask, "
+         "_OBJC_CLASS_$_NSUserAutomatorTask, _OBJC_METACLASS_$_NSUserAutomatorTask, "
+         "_OBJC_CLASS_$_NSSpellServer, _OBJC_METACLASS_$_NSSpellServer, "
+         "_OBJC_CLASS_$_NSInflectionRule, _OBJC_METACLASS_$_NSInflectionRule, "
+         "_OBJC_CLASS_$_NSInflectionRuleExplicit, _OBJC_METACLASS_$_NSInflectionRuleExplicit, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -497,3 +506,11 @@ build_one urlhandle GateURLHandleApp com.example.gate.urlhandle
 build_one usernotification GateUserNotificationApp com.example.gate.usernotification
 build_one usernotificationaction GateUserNotificationActionApp com.example.gate.usernotificationaction
 build_one usernotificationcenter GateUserNotificationCenterApp com.example.gate.usernotificationcenter
+build_one xpccoder GateXPCCoderApp com.example.gate.xpccoder
+build_one userscripttask GateUserScriptTaskApp com.example.gate.userscripttask
+build_one userunixtask GateUserUnixTaskApp com.example.gate.userunixtask
+build_one userapplescripttask GateUserAppleScriptTaskApp com.example.gate.userapplescripttask
+build_one userautomatortask GateUserAutomatorTaskApp com.example.gate.userautomatortask
+build_one spellserver GateSpellServerApp com.example.gate.spellserver
+build_one inflectionrule GateInflectionRuleApp com.example.gate.inflectionrule
+build_one inflectionruleexplicit GateInflectionRuleExplicitApp com.example.gate.inflectionruleexplicit

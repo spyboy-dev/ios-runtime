@@ -5564,6 +5564,232 @@ typedef NSInteger NSGrammaticalPronounType;
 - (void)removeAllDeliveredNotifications;
 @end
 
+// NSCoder: NSObject subclass,
+// keyed coding surface used by
+// NSXPCCoder below.
+@interface NSCoder : NSObject
+- (void)encodeObject:(id)object
+              forKey:(NSString *)key;
+- (id)decodeObjectForKey:(NSString *)key;
+- (void)encodeBool:(BOOL)value
+            forKey:(NSString *)key;
+- (BOOL)decodeBoolForKey:(NSString *)key;
+- (void)encodeInteger:(NSInteger)value
+               forKey:(NSString *)key;
+- (NSInteger)decodeIntegerForKey:
+    (NSString *)key;
+- (void)encodeDouble:(double)value
+              forKey:(NSString *)key;
+- (double)decodeDoubleForKey:
+    (NSString *)key;
+- (BOOL)containsValueForKey:
+    (NSString *)key;
+- (NSArray *)allKeys;
+- (BOOL)allowsKeyedCoding;
+- (BOOL)requiresSecureCoding;
+- (void)setRequiresSecureCoding:
+    (BOOL)secure;
+@end
+
+// NSXPCCoder: NSCoder subclass
+// holding userInfo, keyed fields
+// and XPC objects by key as real
+// values in this process (guest
+// objects, keys and XPC objects
+// opaque by address). No XPC
+// service vends a coder here, so
+// connection stays nil and no
+// message is sent or received.
+// Identity equality and hash, no
+// copy.
+@interface NSXPCCoder : NSCoder
+- (id)connection;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:
+    (NSDictionary *)userInfo;
+- (void)encodeXPCObject:(void *)object
+                 forKey:(NSString *)key;
+- (void *)decodeXPCObjectOfType:(void *)type
+                         forKey:(NSString *)key;
+@end
+
+// NSUserScriptTask: NSObject
+// subclass holding scriptURL as a
+// real value (guest URL opaque by
+// address). No user script task
+// service exists here: execute
+// records the attempt and the
+// completion handler, it does not
+// run the script and does not
+// call the handler with an
+// invented result. Identity
+// equality and hash, no copy.
+@interface NSUserScriptTask : NSObject
+- (id)initWithURL:(NSURL *)url;
+- (NSURL *)scriptURL;
+- (void)executeWithCompletionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
+// NSUserUnixTask: NSUserScriptTask
+// subclass holding scriptURL, the
+// standard input/output/error file
+// handles and the last execute
+// arguments as real values (guest
+// objects opaque by address). No
+// user script task service exists
+// here: execute records the
+// attempt, arguments and handler,
+// it does not run the script, read
+// or write the handles, or call
+// the handler with an invented
+// result. Nil handles clear; a
+// wrong-type handle, arguments,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserUnixTask : NSUserScriptTask
+- (NSFileHandle *)standardInput;
+- (void)setStandardInput:
+    (NSFileHandle *)standardInput;
+- (NSFileHandle *)standardOutput;
+- (void)setStandardOutput:
+    (NSFileHandle *)standardOutput;
+- (NSFileHandle *)standardError;
+- (void)setStandardError:
+    (NSFileHandle *)standardError;
+- (void)executeWithArguments:
+    (NSArray *)arguments
+    completionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
+// NSUserAppleScriptTask:
+// NSUserScriptTask subclass
+// holding scriptURL and the last
+// execute Apple event as real
+// values (guest objects opaque by
+// address). No user script task
+// service exists here: execute
+// records the attempt, event and
+// handler, it does not run the
+// script or call the handler with
+// an invented result. A nil event
+// is allowed; a wrong-type event,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserAppleScriptTask : NSUserScriptTask
+- (void)executeWithAppleEvent:
+    (NSAppleEventDescriptor *)event
+    completionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
+// NSUserAutomatorTask:
+// NSUserScriptTask subclass
+// holding scriptURL, the
+// variables dictionary and the
+// last execute input as real
+// values (guest objects opaque
+// by address). No Automator
+// service exists here: the
+// workflow is not read, variables
+// start empty, execute records
+// the attempt, input and handler,
+// it does not run the workflow
+// or call the handler with an
+// invented result. A nil input
+// is allowed; a wrong-type input,
+// URL or handler raises
+// NSInvalidArgumentException with
+// old values staying. Identity
+// equality and hash, no copy.
+@interface NSUserAutomatorTask : NSUserScriptTask
+- (NSDictionary *)variables;
+- (void)executeWithInput:(id)input
+    completionHandler:
+    (void (^)(id result, NSError *error))handler;
+@end
+
+// NSSpellServer: NSObject
+// subclass holding delegate,
+// registered language and vendor
+// and the last user-dictionary
+// check as real values (guest
+// objects opaque by address).
+// No spell server or user
+// dictionary exists here:
+// registerLanguage records the
+// attempt and answers NO, the
+// word check answers NO, run
+// records only and does not
+// serve or block, and no
+// delegate callback is faked.
+// A nil delegate clears; a nil
+// or wrong-type language,
+// vendor or word raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSSpellServer : NSObject
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (BOOL)registerLanguage:(NSString *)language
+    byVendor:(NSString *)vendor;
+- (BOOL)isWordInUserDictionaries:(NSString *)word
+    caseSensitive:(BOOL)caseSensitive;
+- (void)run;
+@end
+
+// NSInflectionRule: NSObject
+// subclass holding automatic
+// flag and the last can-inflect
+// check as real values (guest
+// language opaque by address).
+// No inflection engine exists
+// here: automaticRule is a
+// fresh automatic instance,
+// canInflectLanguage records
+// the check and answers NO, and
+// canInflectPreferredLocalization
+// answers NO; no inflection is
+// faked. A nil, empty or
+// wrong-type language raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSInflectionRule : NSObject
++ (NSInflectionRule *)automaticRule;
+- (BOOL)canInflectLanguage:(NSString *)language;
+- (BOOL)canInflectPreferredLocalization;
+@end
+
+// NSInflectionRuleExplicit:
+// NSInflectionRule subclass
+// holding morphology as a real
+// value (guest morphology
+// opaque by address). No
+// inflection engine exists
+// here: the morphology is held,
+// never applied, and
+// can-inflect checks record and
+// answer NO. A nil or
+// wrong-type morphology or
+// language raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSInflectionRuleExplicit : NSInflectionRule
+- (id)initWithMorphology:(NSMorphology *)morphology;
+- (NSMorphology *)morphology;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
