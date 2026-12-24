@@ -26913,7 +26913,7 @@ fn strptime_guest(
             .map_err(|_| EFAULT)?;
     }
     if let Some(zone) = state.zone {
-        let addr = core.data_alloc(zone.len() as u64 + 1, 1);
+        let addr = core.data_alloc(zone.len() + 1, 1);
         write_cstr(core, addr, &zone, zone.len() + 1);
         core.write_u64(tm_addr + 48, addr);
     }
@@ -43375,7 +43375,7 @@ mod tests {
             call(&mut core, libsys_fn::ACCESS, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
             0
         );
-        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             call(&mut core, libsys_fn::UNLINK, [full, 0, 0, 0, 0, 0, 0, 0, 0]),
             0
@@ -43429,7 +43429,7 @@ mod tests {
         );
         assert_eq!(errno(&cell, &mut core), EBADF);
         assert_eq!(read_cstr_lossy(&core, tmpl), "mksat-bad-XXXXXX");
-        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, libsys_fn::CLOSE, [dirfd as u64, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
 }
