@@ -26451,6 +26451,323 @@ mod tests {
         }
     }
     #[test]
+    fn inflection_rule_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSInflectionRule";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let rule = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", rule, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "canInflectPreferredLocalization",
+                rule,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // Can-inflect records only and
+        // answers NO: no inflection
+        // engine here.
+        let language = rt.nsstring("en");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "canInflectLanguage:",
+                rule,
+                &[ov(language)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("automatic: false"), "{text}");
+        assert!(text.contains("checks: 1"), "{text}");
+        assert!(text.contains("language: en"), "{text}");
+        // automaticRule is a fresh
+        // automatic instance, class
+        // and instance side.
+        let automatic = rt
+            .send_class_message(cls, "automaticRule", &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(automatic, rule);
+        let text = rt
+            .send_message(cls, "description", automatic, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("automatic: true"), "{text}");
+        assert!(text.contains("checks: 0"), "{text}");
+        let automatic2 = rt
+            .send_message(cls, "automaticRule", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(automatic2, automatic);
+        // Guest language opaque.
+        rt.send_message(
+            cls,
+            "canInflectLanguage:",
+            rule,
+            &[FoundationValue::GuestAddr(0x7a00)],
+        )
+        .unwrap();
+        // Nil, empty or wrong types
+        // raise, old values staying.
+        let empty = rt.nsstring("");
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for args in [
+            vec![FoundationValue::Null],
+            vec![ov(empty)],
+            vec![ov(number)],
+            vec![FoundationValue::Int(3)],
+        ] {
+            assert!(
+                rt.send_message(
+                    cls,
+                    "canInflectLanguage:",
+                    rule,
+                    &args,
+                )
+                .is_err(),
+                "{args:?}"
+            );
+        }
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("checks: 2"), "{text}");
+        // Coder init resets; nil coder
+        // raises. Identity, no copy,
+        // other selectors do not leak.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                rule,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(cls, "initWithCoder:", rule, &[ov(coder)])
+            .unwrap();
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("checks: 0"), "{text}");
+        assert!(text.contains("language: none"), "{text}");
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(rule)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "morphology",
+            "initWithMorphology:",
+            "delegate",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, rule, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn inflection_rule_explicit_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSInflectionRuleExplicit";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSInflectionRule")
+        );
+        let rule = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", rule, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "morphology", rule, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Designated init holds the
+        // morphology; can-inflect
+        // records and answers NO, the
+        // morphology is never applied.
+        let morphology =
+            rt.alloc_default("NSMorphology").unwrap();
+        rt.send_message(
+            cls,
+            "initWithMorphology:",
+            rule,
+            &[ov(morphology)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "morphology", rule, &[])
+                .unwrap(),
+            ov(morphology)
+        );
+        let language = rt.nsstring("fr");
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "canInflectLanguage:",
+                rule,
+                &[ov(language)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "canInflectPreferredLocalization",
+                rule,
+                &[],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("morphology: set"), "{text}");
+        assert!(text.contains("checks: 1"), "{text}");
+        assert!(text.contains("language: fr"), "{text}");
+        // Guest morphology and guest
+        // language opaque.
+        rt.send_message(
+            cls,
+            "initWithMorphology:",
+            rule,
+            &[FoundationValue::GuestAddr(0x7b00)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "morphology", rule, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x7b00)
+        );
+        rt.send_message(
+            cls,
+            "canInflectLanguage:",
+            rule,
+            &[FoundationValue::GuestAddr(0x7c00)],
+        )
+        .unwrap();
+        // Nil or wrong types raise, old
+        // values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, args) in [
+            (
+                "initWithMorphology:",
+                vec![FoundationValue::Null],
+            ),
+            ("initWithMorphology:", vec![ov(number)]),
+            (
+                "initWithMorphology:",
+                vec![ov(language)],
+            ),
+            (
+                "canInflectLanguage:",
+                vec![FoundationValue::Null],
+            ),
+            ("canInflectLanguage:", vec![ov(number)]),
+        ] {
+            assert!(
+                rt.send_message(cls, sel, rule, &args)
+                    .is_err(),
+                "{sel}"
+            );
+        }
+        assert_eq!(
+            rt.send_message(cls, "morphology", rule, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x7b00)
+        );
+        let text = rt
+            .send_message(cls, "description", rule, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("checks: 1"), "{text}");
+        // Coder init resets; nil coder
+        // raises. Identity, no copy,
+        // other selectors do not leak.
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                rule,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        let coder = rt.alloc_default("NSCoder").unwrap();
+        rt.send_message(cls, "initWithCoder:", rule, &[ov(coder)])
+            .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "morphology", rule, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(rule)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let fresh = rt.alloc_default(cls).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", rule, &[ov(fresh)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in [
+            "copy",
+            "automaticRule",
+            "delegate",
+            "pronoun",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, rule, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_custom_pronoun_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphologyCustomPronoun";
