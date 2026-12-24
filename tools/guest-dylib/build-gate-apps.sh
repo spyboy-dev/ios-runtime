@@ -534,3 +534,5 @@ build_one acceleration GateAccelerationApp com.example.gate.acceleration
 build_one accelerometer GateAccelerometerApp com.example.gate.accelerometer
 build_one screenmode GateScreenModeApp com.example.gate.screenmode
 build_one dictationphrase GateDictationPhraseApp com.example.gate.dictationphrase
+build_one lexiconentry GateLexiconEntryApp com.example.gate.lexiconentry
+build_one stringdrawingcontext GateStringDrawingContextApp com.example.gate.stringdrawingcontext

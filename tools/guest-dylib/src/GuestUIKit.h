@@ -4164,4 +4164,55 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 194+195: lexicon
+// entry and string drawing
+// context. Real values held in
+// the guest objects; no lexicon
+// is loaded and no text is
+// measured or faked. Invalid
+// arguments raise
+// NSInvalidArgumentException on
+// the host; in the guest the
+// init returns nil or the setter
+// is refused and the old values
+// stay.
+@interface UILexiconEntry : NSObject {
+@public
+    NSString *_userInput;
+    NSString *_documentText;
+}
+- (id)init;
+// Internal construction path a
+// real supplementary lexicon
+// would use; public properties
+// below stay read-only.
+- (id)initWithUserInput:(NSString *)userInput
+           documentText:(NSString *)documentText;
+- (id)initWithCoder:(id)coder;
+- (NSString *)userInput;
+- (NSString *)documentText;
+- (NSString *)description;
+@end
+
+@interface NSStringDrawingContext : NSObject {
+@public
+    double _minimumScaleFactor;
+    double _actualScaleFactor;
+    double _minimumTrackingAdjustment;
+    double _actualTrackingAdjustment;
+    CGRect _totalBounds;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)minimumScaleFactor;
+- (void)setMinimumScaleFactor:(double)factor;
+- (double)actualScaleFactor;
+- (double)minimumTrackingAdjustment;
+- (void)setMinimumTrackingAdjustment:(double)adjustment;
+- (double)actualTrackingAdjustment;
+- (CGRect)totalBounds;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
 #endif

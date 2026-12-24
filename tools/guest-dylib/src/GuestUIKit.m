@@ -15368,3 +15368,129 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// --- Lexicon entry and drawing context (gate widening 194+195) ---
+// Real values held; no lexicon
+// is loaded and no text is
+// measured or faked. Invalid
+// arguments return nil or are
+// refused and the old values
+// stay.
+
+@implementation UILexiconEntry
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _userInput = @"";
+        _documentText = @"";
+    }
+    return self;
+}
+
+- (id)initWithUserInput:(NSString *)userInput
+           documentText:(NSString *)documentText {
+    if (!userInput || !documentText) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _userInput = userInput;
+        _documentText = documentText;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)userInput {
+    return _userInput;
+}
+
+- (NSString *)documentText {
+    return _documentText;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UILexiconEntry: userInput=%@ documentText=%@>",
+        _userInput, _documentText];
+}
+
+@end
+
+@implementation NSStringDrawingContext
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimumScaleFactor = 0;
+        _actualScaleFactor = 1;
+        _minimumTrackingAdjustment = 0;
+        _actualTrackingAdjustment = 0;
+        _totalBounds = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (double)minimumScaleFactor {
+    return _minimumScaleFactor;
+}
+
+- (void)setMinimumScaleFactor:(double)factor {
+    if (!(factor >= 0) || factor > 1) {
+        return;
+    }
+    _minimumScaleFactor = factor;
+}
+
+- (double)actualScaleFactor {
+    return _actualScaleFactor;
+}
+
+- (double)minimumTrackingAdjustment {
+    return _minimumTrackingAdjustment;
+}
+
+- (void)setMinimumTrackingAdjustment:(double)adjustment {
+    if (adjustment != adjustment) {
+        return;
+    }
+    _minimumTrackingAdjustment = adjustment;
+}
+
+- (double)actualTrackingAdjustment {
+    return _actualTrackingAdjustment;
+}
+
+- (CGRect)totalBounds {
+    return _totalBounds;
+}
+
+- (id)copyWithZone:(void *)zone {
+    NSStringDrawingContext *copy =
+        [[NSStringDrawingContext alloc] init];
+    copy->_minimumScaleFactor = _minimumScaleFactor;
+    copy->_actualScaleFactor = _actualScaleFactor;
+    copy->_minimumTrackingAdjustment =
+        _minimumTrackingAdjustment;
+    copy->_actualTrackingAdjustment =
+        _actualTrackingAdjustment;
+    copy->_totalBounds = _totalBounds;
+    return copy;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<NSStringDrawingContext: "
+        @"minimumScaleFactor=%g actualScaleFactor=%g>",
+        _minimumScaleFactor, _actualScaleFactor];
+}
+
+@end
