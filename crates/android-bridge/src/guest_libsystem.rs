@@ -3334,7 +3334,93 @@ pub mod libsys_fn {
     pub const FTRYLOCKFILE: u32 = 1687;
     pub const GETC_UNLOCKED: u32 = 1688;
     pub const PUTC_UNLOCKED: u32 = 1689;
-    pub const LAST: u32 = 1689;
+    // stdio line family past the locking family
+    // so no existing index moves; none had an
+    // alias. getchar_unlocked/putchar_unlocked
+    // are the stdin/stdout byte IO of
+    // getc_unlocked/putc_unlocked without
+    // touching the lock count. getdelim reads
+    // through its delimiter into a caller
+    // buffer it grows (realloc semantics: the
+    // old heap block is freed, *lineptr/*n
+    // updated), NUL-terminates, and answers
+    // the byte count excluding the NUL, or -1
+    // on EOF with no bytes / on error.
+    // fgetln returns a per-FILE internal buffer
+    // plus its length (newline included when
+    // present, no NUL guarantee in the length);
+    // the buffer is reused and overwritten by
+    // the next fgetln on the same FILE and
+    // freed by fclose. Honest limit: other
+    // stdio calls on that FILE do not
+    // invalidate it here, which is stronger
+    // than BSD requires, never weaker.
+    pub const GETCHAR_UNLOCKED: u32 = 1690;
+    pub const PUTCHAR_UNLOCKED: u32 = 1691;
+    pub const GETDELIM: u32 = 1692;
+    pub const FGETLN: u32 = 1693;
+    // mach port info family past the stdio line
+    // family so no existing index moves; all
+    // four were registry symbols only, no alias
+    // or handler in any crate. dnrequest_info
+    // counts armed dead-name requests on the
+    // named receive port; the request table is
+    // modelled exact-fit, so total == used.
+    // space_basic_info writes the 16-word
+    // ipc_info_space_basic: table size is the
+    // in-use count rounded up to a power of two
+    // (minimum 16), table next is one past the
+    // highest live name (names are dense small
+    // integers here), reserved words zero.
+    // peek reports the front queued message's
+    // seqno (the set_seqno value, default 0;
+    // receives do not advance it yet), size and
+    // id without dequeuing; empty queue is
+    // KERN_NOT_WAITING, and only NULL/SEQNO
+    // trailers are filled, other trailer types
+    // KERN_INVALID_ARGUMENT. assert_attributes
+    // compares the caller's words against
+    // get_attributes for the flavor (qlimit
+    // override included); a mismatch, wrong
+    // count or unknown flavor is
+    // KERN_INVALID_ARGUMENT. All four share the
+    // get_srights task checks (null task 4,
+    // non-self 16); dnrequest/peek/assert also
+    // need the receive right (unknown name 15,
+    // no receive 17).
+    pub const MACH_PORT_DNREQUEST_INFO: u32 = 1694;
+    pub const MACH_PORT_SPACE_BASIC_INFO: u32 = 1695;
+    pub const MACH_PORT_PEEK: u32 = 1696;
+    pub const MACH_PORT_ASSERT_ATTRIBUTES: u32 = 1697;
+    // mach voucher family past the port info
+    // family so no existing index moves.
+    // voucher_adopt/voucher_copy were NOOP_ZERO
+    // (adopt dropped the voucher and answered
+    // null, copy always null); the task/thread
+    // get/set/swap spellings had no alias.
+    // One guest thread, so one current voucher
+    // name shared by every spelling: adopt and
+    // swap install the new name and answer the
+    // previous, copy/get answer the current,
+    // set installs. Names are stored as-is
+    // (no refcount traffic, bridge limit); a
+    // non-null name that is not allocated in
+    // this namespace is KERN_INVALID_NAME on
+    // set/swap and leaves adopt unchanged
+    // answering the current voucher, since
+    // adopt has no error channel. Null clears.
+    // Task spellings need the self task (null
+    // 4, other 16), thread spellings the self
+    // thread port likewise, null out 4.
+    pub const VOUCHER_ADOPT: u32 = 1698;
+    pub const VOUCHER_COPY: u32 = 1699;
+    pub const TASK_GET_MACH_VOUCHER: u32 = 1700;
+    pub const TASK_SET_MACH_VOUCHER: u32 = 1701;
+    pub const TASK_SWAP_MACH_VOUCHER: u32 = 1702;
+    pub const THREAD_GET_MACH_VOUCHER: u32 = 1703;
+    pub const THREAD_SET_MACH_VOUCHER: u32 = 1704;
+    pub const THREAD_SWAP_MACH_VOUCHER: u32 = 1705;
+    pub const LAST: u32 = 1705;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4483,10 +4569,25 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_ftrylockfile" => f::FTRYLOCKFILE,
         "_getc_unlocked" => f::GETC_UNLOCKED,
         "_putc_unlocked" => f::PUTC_UNLOCKED,
+        "_getchar_unlocked" => f::GETCHAR_UNLOCKED,
+        "_putchar_unlocked" => f::PUTCHAR_UNLOCKED,
+        "_getdelim" => f::GETDELIM,
+        "_fgetln" => f::FGETLN,
+        "_mach_port_dnrequest_info" => f::MACH_PORT_DNREQUEST_INFO,
+        "_mach_port_space_basic_info" => f::MACH_PORT_SPACE_BASIC_INFO,
+        "_mach_port_peek" => f::MACH_PORT_PEEK,
+        "_mach_port_assert_attributes" => f::MACH_PORT_ASSERT_ATTRIBUTES,
         "_div" => f::DIV_FN,
         "_qos_class_self" => f::QOS_CLASS_SELF,
         "_pthread_getugid_np" => f::PTHREAD_GETUGID_NP,
-        "_voucher_adopt" | "_voucher_copy" => f::NOOP_ZERO,
+        "_voucher_adopt" => f::VOUCHER_ADOPT,
+        "_voucher_copy" => f::VOUCHER_COPY,
+        "_task_get_mach_voucher" => f::TASK_GET_MACH_VOUCHER,
+        "_task_set_mach_voucher" => f::TASK_SET_MACH_VOUCHER,
+        "_task_swap_mach_voucher" => f::TASK_SWAP_MACH_VOUCHER,
+        "_thread_get_mach_voucher" => f::THREAD_GET_MACH_VOUCHER,
+        "_thread_set_mach_voucher" => f::THREAD_SET_MACH_VOUCHER,
+        "_thread_swap_mach_voucher" => f::THREAD_SWAP_MACH_VOUCHER,
         "_vm_copy" | "_mach_vm_copy" => f::VM_COPY,
         "_malloc_create_zone" => f::MALLOC_CREATE_ZONE,
         "_malloc_set_zone_name" => f::NOOP_ZERO,
@@ -5162,6 +5263,11 @@ pub struct LibSysState {
     /// Cleared by fclose so a reused address
     /// never inherits a stale count.
     file_lock_counts: HashMap<u64, u32>,
+    /// fgetln(3) internal buffer per guest FILE
+    /// address: (heap block, capacity). Reused
+    /// across calls on that FILE, grown as
+    /// needed, freed and cleared by fclose.
+    fgetln_buffers: HashMap<u64, (u64, u64)>,
     file_pushback: HashMap<u64, Vec<u8>>,
     file_eof: HashSet<u64>,
     stdout_file: u64,
@@ -5356,6 +5462,10 @@ pub struct LibSysState {
     port_qlimits: HashMap<u32, u32>,
     /// mach_port_set_seqno value by name.
     port_seqnos: HashMap<u32, u32>,
+    /// Current mach voucher name (0 = none),
+    /// shared by the voucher/task/thread
+    /// spellings on the one guest thread.
+    current_voucher: u32,
     /// task/thread suspend counts (one guest
     /// thread: counted, never parked).
     task_suspend_count: u32,
@@ -5593,6 +5703,7 @@ impl LibSysState {
             next_pipe: 1,
             files: HashMap::new(),
             file_lock_counts: HashMap::new(),
+            fgetln_buffers: HashMap::new(),
             file_pushback: HashMap::new(),
             file_eof: HashSet::new(),
             stdout_file: 0,
@@ -5698,6 +5809,7 @@ impl LibSysState {
             port_mscounts: HashMap::new(),
             port_qlimits: HashMap::new(),
             port_seqnos: HashMap::new(),
+            current_voucher: 0,
             task_suspend_count: 0,
             thread_suspend_count: 0,
             thread_states: HashMap::new(),
@@ -23089,8 +23201,24 @@ fn read_file_bytes(
     file: u64,
     out: &mut [u8],
 ) -> i64 {
+    match read_file_bytes_errno(state, file, out) {
+        Ok(n) => n as i64,
+        Err(_) => -1,
+    }
+}
+
+/// read_file_bytes keeping the errno, so line
+/// readers can tell EOF (Ok(0)) from a real
+/// error. Pushback bytes already delivered
+/// win over an error behind them; the next
+/// call surfaces it.
+fn read_file_bytes_errno(
+    state: &mut HleState,
+    file: u64,
+    out: &mut [u8],
+) -> Result<usize, i32> {
     let Some(fd) = file_fd(state, file) else {
-        return -1;
+        return Err(EBADF);
     };
     let mut filled = 0usize;
     if let Some(pushback) = state.libsys.file_pushback.get_mut(&file) {
@@ -23100,16 +23228,45 @@ fn read_file_bytes(
         }
     }
     if filled < out.len() {
-        let n = state.libsys.fd_read(fd, &mut out[filled..]);
-        if n < 0 {
-            return if filled > 0 { filled as i64 } else { -1 };
-        }
-        filled += n as usize;
-        if n == 0 {
-            state.libsys.file_eof.insert(file);
+        match state.libsys.fd_read_errno(fd, &mut out[filled..]) {
+            Ok(n) => {
+                filled += n;
+                if n == 0 {
+                    state.libsys.file_eof.insert(file);
+                }
+            }
+            Err(e) => {
+                if filled == 0 {
+                    return Err(e);
+                }
+            }
         }
     }
-    filled as i64
+    Ok(filled)
+}
+
+/// Read through `delim` inclusive, or to EOF.
+/// Returns the bytes and the read error if one
+/// stopped the line (bytes may be partial).
+fn read_delim_bytes(
+    state: &mut HleState,
+    file: u64,
+    delim: u8,
+) -> (Vec<u8>, Option<i32>) {
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let mut one = [0u8; 1];
+        match read_file_bytes_errno(state, file, &mut one) {
+            Ok(0) => return (line, None),
+            Ok(_) => {
+                line.push(one[0]);
+                if one[0] == delim {
+                    return (line, None);
+                }
+            }
+            Err(e) => return (line, Some(e)),
+        }
+    }
 }
 
 fn write_file_bytes(state: &mut HleState, file: u64, bytes: &[u8]) -> i64 {
@@ -23755,6 +23912,11 @@ fn call_libsys_fn_rest(
             match state.libsys.files.remove(&x[0]) {
                 Some(fd) => {
                     state.libsys.file_lock_counts.remove(&x[0]);
+                    if let Some((buf, _)) =
+                        state.libsys.fgetln_buffers.remove(&x[0])
+                    {
+                        state.libsys.heap_free_block(buf);
+                    }
                     state.libsys.fds.remove(&fd);
                     ret(gate, 0);
                 }
@@ -30047,6 +30209,294 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORT_DNREQUEST_INFO
+        | f::MACH_PORT_SPACE_BASIC_INFO
+        | f::MACH_PORT_PEEK
+        | f::MACH_PORT_ASSERT_ATTRIBUTES => {
+            // dnrequest_info(task, name, &total, &used);
+            // space_basic_info(task, &info);
+            // peek(task, name, trailer_type, &seqno,
+            // &msg_size, &msg_id, trailer, &trailer_cnt);
+            // assert_attributes(task, name, flavor,
+            // info, count).
+            let task = x[0] as u32;
+            let name = x[1] as u32;
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::MACH_PORT_SPACE_BASIC_INFO {
+                if x[1] == 0 {
+                    4 // KERN_INVALID_ARGUMENT, null out
+                } else {
+                    let state = cell.borrow();
+                    let names =
+                        state.libsys.mach_ipc.rights().port_names();
+                    let inuse = names.len() as u32;
+                    let mut words = [0u32; 16];
+                    words[0] = inuse
+                        .next_power_of_two()
+                        .max(16);
+                    words[1] =
+                        names.iter().max().map_or(0, |m| m + 1);
+                    words[2] = inuse;
+                    let mut bytes = Vec::with_capacity(64);
+                    for w in words {
+                        bytes.extend_from_slice(&w.to_le_bytes());
+                    }
+                    put_bytes(core, x[1], &bytes);
+                    0
+                }
+            } else {
+                let state = cell.borrow();
+                match state.libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => {
+                        17 // KERN_INVALID_RIGHT, no receive
+                    }
+                    Ok(_) => match index {
+                        f::MACH_PORT_DNREQUEST_INFO => {
+                            if x[2] == 0 || x[3] == 0 {
+                                4 // null out
+                            } else {
+                                let used = state
+                                    .libsys
+                                    .mach_ipc
+                                    .rights()
+                                    .notifications()
+                                    .iter()
+                                    .filter(|r| {
+                                        r.port == name
+                                            && (r.dn_notify
+                                                || r.notify_type
+                                                    == darwin_kernel::mach_ports::MACH_NOTIFY_DEAD_NAME)
+                                    })
+                                    .count()
+                                    as u32;
+                                put_bytes(
+                                    core, x[2],
+                                    &used.to_le_bytes(),
+                                );
+                                put_bytes(
+                                    core, x[3],
+                                    &used.to_le_bytes(),
+                                );
+                                0
+                            }
+                        }
+                        f::MACH_PORT_PEEK => {
+                            let trailer_type = x[2] as u32;
+                            if x[3] == 0 || x[4] == 0 || x[5] == 0
+                                || trailer_type > 1
+                            {
+                                4 // null out / bad trailer
+                            } else if trailer_type == 1
+                                && (x[6] == 0 || x[7] == 0
+                                    || rd_u32(core, x[7])
+                                        .unwrap_or(0)
+                                        < 3)
+                            {
+                                4 // no room for seqno trailer
+                            } else {
+                                match state
+                                    .libsys
+                                    .mach_ipc
+                                    .peek(name)
+                                {
+                                    None => {
+                                        48 // KERN_NOT_WAITING
+                                    }
+                                    Some((size, id)) => {
+                                        let seqno = state
+                                            .libsys
+                                            .port_seqnos
+                                            .get(&name)
+                                            .copied()
+                                            .unwrap_or(0);
+                                        put_bytes(
+                                            core, x[3],
+                                            &seqno.to_le_bytes(),
+                                        );
+                                        put_bytes(
+                                            core, x[4],
+                                            &size.to_le_bytes(),
+                                        );
+                                        put_bytes(
+                                            core, x[5],
+                                            &id.to_le_bytes(),
+                                        );
+                                        if trailer_type == 1 {
+                                            for (i, w) in
+                                                [1u32, 12, seqno]
+                                                    .iter()
+                                                    .enumerate()
+                                            {
+                                                put_bytes(
+                                                    core,
+                                                    x[6] + i as u64 * 4,
+                                                    &w.to_le_bytes(),
+                                                );
+                                            }
+                                            put_bytes(
+                                                core, x[7],
+                                                &3u32.to_le_bytes(),
+                                            );
+                                        } else if x[7] != 0 {
+                                            put_bytes(
+                                                core, x[7],
+                                                &0u32.to_le_bytes(),
+                                            );
+                                        }
+                                        0
+                                    }
+                                }
+                            }
+                        }
+                        _ => {
+                            // assert_attributes
+                            let flavor = x[2] as u32;
+                            let count = x[4] as u32;
+                            match state
+                                .libsys
+                                .mach_ipc
+                                .get_attributes(name, flavor)
+                            {
+                                Err(kr) => kr,
+                                Ok(mut words) => {
+                                    if let Some(&qlimit) = state
+                                        .libsys
+                                        .port_qlimits
+                                        .get(&name)
+                                    {
+                                        if let Some(first) =
+                                            words.first_mut()
+                                        {
+                                            *first = qlimit;
+                                        }
+                                    }
+                                    if x[3] == 0
+                                        || count as usize
+                                            != words.len()
+                                    {
+                                        4 // null / wrong count
+                                    } else if words
+                                        .iter()
+                                        .enumerate()
+                                        .all(|(i, w)| {
+                                            rd_u32(
+                                                core,
+                                                x[3] + i as u64 * 4,
+                                            ) == Some(*w)
+                                        })
+                                    {
+                                        0
+                                    } else {
+                                        4 // attributes differ
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
+        f::VOUCHER_ADOPT | f::VOUCHER_COPY
+        | f::TASK_GET_MACH_VOUCHER | f::TASK_SET_MACH_VOUCHER
+        | f::TASK_SWAP_MACH_VOUCHER
+        | f::THREAD_GET_MACH_VOUCHER
+        | f::THREAD_SET_MACH_VOUCHER
+        | f::THREAD_SWAP_MACH_VOUCHER => {
+            // voucher_adopt(voucher) -> previous;
+            // voucher_copy() -> current;
+            // task/thread_get(port, &voucher);
+            // task/thread_set(port, voucher);
+            // task/thread_swap(port, new, &old).
+            let is_task = matches!(
+                index,
+                f::TASK_GET_MACH_VOUCHER
+                    | f::TASK_SET_MACH_VOUCHER
+                    | f::TASK_SWAP_MACH_VOUCHER
+            );
+            let is_thread = matches!(
+                index,
+                f::THREAD_GET_MACH_VOUCHER
+                    | f::THREAD_SET_MACH_VOUCHER
+                    | f::THREAD_SWAP_MACH_VOUCHER
+            );
+            let get = matches!(
+                index,
+                f::TASK_GET_MACH_VOUCHER
+                    | f::THREAD_GET_MACH_VOUCHER
+            );
+            let swap = matches!(
+                index,
+                f::TASK_SWAP_MACH_VOUCHER
+                    | f::THREAD_SWAP_MACH_VOUCHER
+            );
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            if index == f::VOUCHER_COPY {
+                ret(gate, u64::from(libsys.current_voucher));
+            } else if index == f::VOUCHER_ADOPT {
+                let new = x[0] as u32;
+                if new == 0
+                    || libsys.mach_ipc.rights().is_allocated(new)
+                {
+                    let old = libsys.current_voucher;
+                    libsys.current_voucher = new;
+                    ret(gate, u64::from(old));
+                } else {
+                    // No error channel: unchanged.
+                    ret(gate, u64::from(libsys.current_voucher));
+                }
+            } else {
+                let want = if is_task {
+                    darwin_kernel::mach_ipc::TASK_SELF_PORT
+                } else {
+                    darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                };
+                let _ = is_thread;
+                let out = if get { x[1] } else { x[2] };
+                let kr: u32 = if x[0] as u32 == 0 {
+                    4 // KERN_INVALID_ARGUMENT
+                } else if x[0] as u32 != want {
+                    16 // KERN_INVALID_TASK
+                } else if (get || swap) && out == 0 {
+                    4 // null out
+                } else if get {
+                    put_bytes(
+                        core, out,
+                        &libsys.current_voucher.to_le_bytes(),
+                    );
+                    0
+                } else {
+                    let new = x[1] as u32;
+                    if new != 0
+                        && !libsys
+                            .mach_ipc
+                            .rights()
+                            .is_allocated(new)
+                    {
+                        15 // KERN_INVALID_NAME
+                    } else {
+                        if swap {
+                            put_bytes(
+                                core, out,
+                                &libsys
+                                    .current_voucher
+                                    .to_le_bytes(),
+                            );
+                        }
+                        libsys.current_voucher = new;
+                        0
+                    }
+                };
+                ret(gate, u64::from(kr));
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -33501,6 +33951,161 @@ fn call_libsys_fn_census(
                 gate,
                 if n < 0 { -1 } else { x[0] as i64 & 0xff },
             );
+        }
+        f::GETCHAR_UNLOCKED => {
+            let mut one = [0u8; 1];
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stdin = state.libsys.stdin_file;
+            let n = read_file_bytes(&mut state, stdin, &mut one);
+            ret_i64(gate, if n <= 0 { -1 } else { one[0] as i64 });
+        }
+        f::PUTCHAR_UNLOCKED => {
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            let stdout = state.libsys.stdout_file;
+            let n = write_file_bytes(&mut state, stdout, &[x[0] as u8]);
+            ret_i64(
+                gate,
+                if n < 0 { -1 } else { x[0] as i64 & 0xff },
+            );
+        }
+        f::GETDELIM => {
+            // getdelim(char **, size_t *, int, FILE *)
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            if !state.libsys.files.contains_key(&x[3]) {
+                state.libsys.set_errno(core, EBADF);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let mut buffer = core.read_u64(x[0]).unwrap_or(0);
+            // *n is ignored when *lineptr is NULL.
+            let mut capacity = if buffer == 0 {
+                0
+            } else {
+                core.read_u64(x[1]).unwrap_or(0)
+            };
+            if buffer != 0 && capacity == 0 {
+                // Buffer claimed with no size: EINVAL
+                // before consuming anything.
+                state.libsys.set_errno(core, EINVAL);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let (mut line, read_err) =
+                read_delim_bytes(&mut state, x[3], x[2] as u8);
+            if line.is_empty() {
+                // EOF with no bytes leaves *lineptr
+                // and *n untouched; an error sets
+                // errno. Both answer -1.
+                if let Some(e) = read_err {
+                    state.libsys.set_errno(core, e);
+                }
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let need = line.len() as u64 + 1;
+            if buffer == 0 || capacity < need {
+                let grown = need
+                    .max(capacity.saturating_mul(2))
+                    .max(128)
+                    .next_power_of_two();
+                let fresh = state.libsys.heap_alloc(core, grown, 16);
+                if fresh == 0 {
+                    state.libsys.set_errno(core, ENOMEM);
+                    ret_i64(gate, -1);
+                    return Ok(());
+                }
+                if buffer != 0 {
+                    // realloc semantics for a heap
+                    // block; a non-heap caller buffer
+                    // is simply left behind.
+                    state.libsys.heap_free_block(buffer);
+                }
+                buffer = fresh;
+                capacity = grown;
+                core.write_u64(x[0], buffer);
+                core.write_u64(x[1], capacity);
+            }
+            let count = line.len() as i64;
+            line.push(0);
+            put_bytes(core, buffer, &line);
+            if let Some(e) = read_err {
+                // Partial line stored and
+                // NUL-terminated, call still
+                // reports the error.
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, -1);
+            } else {
+                ret_i64(gate, count);
+            }
+        }
+        f::FGETLN => {
+            // fgetln(FILE *, size_t *): internal
+            // per-FILE buffer, length includes the
+            // newline when present. NULL lenp is
+            // EINVAL here instead of a crash.
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            if !state.libsys.files.contains_key(&x[0]) {
+                core.write_u64(x[1], 0);
+                state.libsys.set_errno(core, EBADF);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let (mut line, read_err) =
+                read_delim_bytes(&mut state, x[0], b'\n');
+            if line.is_empty() || read_err.is_some() {
+                core.write_u64(x[1], 0);
+                if let Some(e) = read_err {
+                    state.libsys.set_errno(core, e);
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
+            let need = line.len() as u64 + 1;
+            let (mut buffer, mut capacity) = state
+                .libsys
+                .fgetln_buffers
+                .get(&x[0])
+                .copied()
+                .unwrap_or((0, 0));
+            if buffer == 0 || capacity < need {
+                let grown = need
+                    .max(capacity.saturating_mul(2))
+                    .max(128)
+                    .next_power_of_two();
+                let fresh = state.libsys.heap_alloc(core, grown, 16);
+                if fresh == 0 {
+                    core.write_u64(x[1], 0);
+                    state.libsys.set_errno(core, ENOMEM);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                if buffer != 0 {
+                    state.libsys.heap_free_block(buffer);
+                }
+                buffer = fresh;
+                capacity = grown;
+                state
+                    .libsys
+                    .fgetln_buffers
+                    .insert(x[0], (buffer, capacity));
+            }
+            let count = line.len() as u64;
+            line.push(0);
+            put_bytes(core, buffer, &line);
+            core.write_u64(x[1], count);
+            ret(gate, buffer);
         }
         f::HCREATE => {
             let mut state = cell.borrow_mut();
@@ -53403,7 +54008,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::PUTC_UNLOCKED);
+        assert!(libsys_fn::PUTC_UNLOCKED <= libsys_fn::LAST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -53526,5 +54131,509 @@ mod tests {
             0
         );
         let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn stdio_line_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_getchar_unlocked", libsys_fn::GETCHAR_UNLOCKED),
+            ("_putchar_unlocked", libsys_fn::PUTCHAR_UNLOCKED),
+            ("_getdelim", libsys_fn::GETDELIM),
+            ("_fgetln", libsys_fn::FGETLN),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert!(libsys_fn::FGETLN <= libsys_fn::LAST);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x,
+                _pad: 0,
+                v: [0; 8],
+                sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let make_file = |core: &mut BridgeCore,
+                         tag: &str,
+                         fd: i32,
+                         content: &[u8]|
+         -> (std::path::PathBuf, u64) {
+            let path = std::env::temp_dir().join(format!(
+                "ios-runtime-stdio-line-{tag}-{}",
+                std::process::id()
+            ));
+            let mut host = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .unwrap();
+            host.write_all(content).unwrap();
+            host.seek(SeekFrom::Start(0)).unwrap();
+            cell.borrow_mut().libsys.fds.insert(fd, Fd::File(host));
+            let file = cell.borrow_mut().libsys.file_for_fd(core, fd);
+            (path, file)
+        };
+
+        // putchar_unlocked: real stdout byte IO.
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTCHAR_UNLOCKED, [b'Q' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'Q' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::PUTCHAR_UNLOCKED, [b'\n' as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+            b'\n' as i64
+        );
+        assert!(cell.borrow().log_lines.iter().any(|l| l == "Q"));
+
+        // getchar_unlocked: real stdin byte IO,
+        // lock count untouched, EOF at end.
+        let (stdin_path, stdin_file) =
+            make_file(&mut core, "stdin", 0, b"Hi");
+        assert_eq!(stdin_file, cell.borrow().libsys.stdin_file);
+        call(&mut core, libsys_fn::FLOCKFILE, [stdin_file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]),
+            b'H' as i64
+        );
+        assert_eq!(
+            call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]),
+            b'i' as i64
+        );
+        assert_eq!(call(&mut core, libsys_fn::GETCHAR_UNLOCKED, [0; 9]), -1);
+        assert_eq!(
+            cell.borrow()
+                .libsys
+                .file_lock_counts
+                .get(&stdin_file)
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+        call(&mut core, libsys_fn::FUNLOCKFILE, [stdin_file, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // getdelim errors consume nothing.
+        let mut content = b"ab:cd\n".to_vec();
+        content.extend(std::iter::repeat(b'x').take(200));
+        content.extend(b":tail-no-newline");
+        let (path, file) = make_file(&mut core, "delim", 42, &content);
+        let lineptr = core.data_alloc(8, 8);
+        let n_slot = core.data_alloc(8, 8);
+        core.write_u64(lineptr, 0);
+        core.write_u64(n_slot, 999);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [0, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, 0, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, 0xdead, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EBADF);
+        core.write_u64(lineptr, 0x1234);
+        core.write_u64(n_slot, 0);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+
+        // NULL buffer allocates (*n ignored),
+        // delimiter included, NUL terminated.
+        core.write_u64(lineptr, 0);
+        core.write_u64(n_slot, 999);
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            3
+        );
+        let buf1 = core.read_u64(lineptr).unwrap();
+        let cap1 = core.read_u64(n_slot).unwrap();
+        assert_ne!(buf1, 0);
+        assert_eq!(cap1, 128);
+        assert_eq!(core.read_bytes(buf1, 4).unwrap(), b"ab:\0");
+        // Fitting line reuses buffer and capacity.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            3
+        );
+        assert_eq!(core.read_u64(lineptr).unwrap(), buf1);
+        assert_eq!(core.read_u64(n_slot).unwrap(), cap1);
+        assert_eq!(core.read_bytes(buf1, 4).unwrap(), b"cd\n\0");
+        // Long line grows the guest buffer.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b':' as u64, file, 0, 0, 0, 0, 0]),
+            201
+        );
+        let buf2 = core.read_u64(lineptr).unwrap();
+        assert_ne!(buf2, buf1);
+        assert!(core.read_u64(n_slot).unwrap() >= 202);
+        let bytes = core.read_bytes(buf2, 202).unwrap();
+        assert!(bytes[..200].iter().all(|&b| b == b'x'));
+        assert_eq!(&bytes[200..], b":\0");
+        // Partial final line at EOF, then EOF -1
+        // with buffer/capacity untouched.
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            15
+        );
+        assert_eq!(
+            core.read_bytes(buf2, 16).unwrap(),
+            b"tail-no-newline\0"
+        );
+        let cap2 = core.read_u64(n_slot).unwrap();
+        assert_eq!(
+            call(&mut core, libsys_fn::GETDELIM, [lineptr, n_slot, b'\n' as u64, file, 0, 0, 0, 0, 0]),
+            -1
+        );
+        assert_eq!(core.read_u64(lineptr).unwrap(), buf2);
+        assert_eq!(core.read_u64(n_slot).unwrap(), cap2);
+
+        // fgetln: pointer+length, newline counted,
+        // internal buffer reused/grown, partial
+        // last line, EOF NULL/len 0.
+        let mut content2 = b"one\n".to_vec();
+        content2.extend(std::iter::repeat(b'y').take(200));
+        content2.extend(b"\nlast");
+        let (path2, file2) = make_file(&mut core, "fgetln", 43, &content2);
+        let len_slot = core.data_alloc(8, 8);
+        core.write_u64(len_slot, 777);
+        let ptr1 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(ptr1, 0);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 4);
+        assert_eq!(core.read_bytes(ptr1, 4).unwrap(), b"one\n");
+        let ptr2 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_ne!(ptr2, 0);
+        assert_ne!(ptr2, ptr1);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 201);
+        let bytes = core.read_bytes(ptr2, 201).unwrap();
+        assert!(bytes[..200].iter().all(|&b| b == b'y'));
+        assert_eq!(bytes[200], b'\n');
+        let ptr3 = call(
+            &mut core,
+            libsys_fn::FGETLN,
+            [file2, len_slot, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert_eq!(ptr3, ptr2);
+        assert_eq!(core.read_u64(len_slot).unwrap(), 4);
+        assert_eq!(core.read_bytes(ptr3, 4).unwrap(), b"last");
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [file2, len_slot, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(len_slot).unwrap(), 0);
+        // Errors: unknown FILE EBADF/len 0,
+        // NULL lenp EINVAL.
+        core.write_u64(len_slot, 777);
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [0xdead, len_slot, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(core.read_u64(len_slot).unwrap(), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        assert_eq!(
+            call(&mut core, libsys_fn::FGETLN, [file2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(errno(&mut core), EINVAL);
+        // fclose frees/clears the internal buffer.
+        assert!(cell.borrow().libsys.fgetln_buffers.contains_key(&file2));
+        assert_eq!(
+            call(&mut core, libsys_fn::FCLOSE, [file2, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert!(!cell.borrow().libsys.fgetln_buffers.contains_key(&file2));
+        let _ = std::fs::remove_file(&stdin_path);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&path2);
+    }
+
+    #[test]
+    fn mach_port_info_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_mach_port_dnrequest_info",
+             libsys_fn::MACH_PORT_DNREQUEST_INFO),
+            ("_mach_port_space_basic_info",
+             libsys_fn::MACH_PORT_SPACE_BASIC_INFO),
+            ("_mach_port_peek", libsys_fn::MACH_PORT_PEEK),
+            ("_mach_port_assert_attributes",
+             libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert!(
+            libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES <= libsys_fn::LAST
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // Fresh receive port plus send right.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = rd32(&core, out) as u64;
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                         [1, port, 0, 0, 0, 0, 0, 0, 0]), 0);
+
+        // dnrequest_info: none armed, then dead-name
+        // and send-possible (sync 0) requests count.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_DNREQUEST_INFO,
+                         [1, port, out + 8, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 0);
+        assert_eq!(rd32(&core, out + 16), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_REQUEST_NOTIFICATION,
+                         [1, port, 72, 0, port, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_REQUEST_NOTIFICATION,
+                         [1, port, 66, 0, port, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_DNREQUEST_INFO,
+                         [1, port, out + 8, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 2);
+        assert_eq!(rd32(&core, out + 16), 2);
+
+        // space_basic_info: inuse counts live names,
+        // size is its power of two (min 16), next is
+        // past the highest name, reserved zero.
+        let names = cell.borrow().libsys.mach_ipc.rights().port_names();
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+                         [1, out + 64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 64 + 8), names.len() as u32);
+        assert_eq!(rd32(&core, out + 64),
+                   (names.len() as u32).next_power_of_two().max(16));
+        assert_eq!(rd32(&core, out + 64 + 4),
+                   names.iter().max().unwrap() + 1);
+        for i in 3..16u64 {
+            assert_eq!(rd32(&core, out + 64 + i * 4), 0);
+        }
+
+        // peek: empty queue KERN_NOT_WAITING, then a
+        // sent message reports seqno/size/id and
+        // stays queued.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 0, out + 8, out + 16, out + 24,
+                          0, 0, 0]), 48);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_SEQNO,
+                         [1, port, 77, 0, 0, 0, 0, 0, 0]), 0);
+        let msg = core.data_alloc(64, 8);
+        let mut header = [0u8; 32];
+        header[4..8].copy_from_slice(&32u32.to_le_bytes());
+        header[8..12].copy_from_slice(&(port as u32).to_le_bytes());
+        header[20..24].copy_from_slice(&4242i32.to_le_bytes());
+        put_bytes(&mut core, msg, &header);
+        assert_eq!(call(&mut core, libsys_fn::MACH_MSG_SEND,
+                         [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 40, &3u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 1, out + 8, out + 16, out + 24,
+                          out + 128, out + 40, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 77);
+        assert_eq!(rd32(&core, out + 16), 32);
+        assert_eq!(rd32(&core, out + 24) as i32, 4242);
+        assert_eq!(rd32(&core, out + 128), 1);
+        assert_eq!(rd32(&core, out + 132), 12);
+        assert_eq!(rd32(&core, out + 136), 77);
+        assert_eq!(rd32(&core, out + 40), 3);
+        assert_eq!(cell.borrow().libsys.mach_ipc.queued(port as u32), 1);
+        // NULL trailer zeroes the count.
+        put_bytes(&mut core, out + 40, &9u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 0, out + 8, out + 16, out + 24,
+                          0, out + 40, 0]), 0);
+        assert_eq!(rd32(&core, out + 40), 0);
+
+        // assert_attributes: limits flavor matches
+        // the set qlimit, differs after a change;
+        // receive status carries queue depth 1.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_QLIMIT,
+                         [1, port, 9, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 192, &9u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 0, out + 192, 1, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 192, &5u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 0, out + 192, 1, 0, 0, 0, 0]), 4);
+        for (i, w) in [9u32, 1, 0].iter().enumerate() {
+            put_bytes(&mut core, out + 192 + i as u64 * 4,
+                      &w.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 1, out + 192, 3, 0, 0, 0, 0]), 0);
+
+        // Errors: port set has no receive right,
+        // unknown name, null outs, bad trailer,
+        // wrong count/flavor, task checks.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 3, out + 32, 0, 0, 0, 0, 0, 0]), 0);
+        let set = rd32(&core, out + 32) as u64;
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, set, out + 8, out + 16, 0, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_PEEK,
+             [1, set, 0, out + 8, out + 16, out + 24, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, set, 0, out + 192, 1, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, 9999, out + 8, out + 16, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, port, 0, out + 16, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_PEEK,
+             [1, port, 7, out + 8, out + 16, out + 24, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, port, 0, out + 192, 2, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, port, 99, out + 192, 1, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+             [0, out + 64, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_PEEK,
+             [9999, port, 0, out + 8, out + 16, out + 24, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
+
+    #[test]
+    fn mach_voucher_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_voucher_adopt", libsys_fn::VOUCHER_ADOPT),
+            ("_voucher_copy", libsys_fn::VOUCHER_COPY),
+            ("_task_get_mach_voucher",
+             libsys_fn::TASK_GET_MACH_VOUCHER),
+            ("_task_set_mach_voucher",
+             libsys_fn::TASK_SET_MACH_VOUCHER),
+            ("_task_swap_mach_voucher",
+             libsys_fn::TASK_SWAP_MACH_VOUCHER),
+            ("_thread_get_mach_voucher",
+             libsys_fn::THREAD_GET_MACH_VOUCHER),
+            ("_thread_set_mach_voucher",
+             libsys_fn::THREAD_SET_MACH_VOUCHER),
+            ("_thread_swap_mach_voucher",
+             libsys_fn::THREAD_SWAP_MACH_VOUCHER),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::THREAD_SWAP_MACH_VOUCHER
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(256, 8);
+        // Two allocated names stand in as vouchers.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let v1 = rd32(&core, out) as u64;
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        let v2 = rd32(&core, out + 8) as u64;
+        // Nothing adopted yet.
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TASK_GET_MACH_VOUCHER,
+                         [1, out + 16, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16), 0);
+        // Adopt answers the previous voucher.
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [v1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [v2, 0, 0, 0, 0, 0, 0, 0, 0]), v1 as i64);
+        // Every spelling sees the same current name.
+        assert_eq!(call(&mut core, libsys_fn::THREAD_GET_MACH_VOUCHER,
+                         [2, out + 16, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::TASK_SWAP_MACH_VOUCHER,
+                         [1, v1, out + 16, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SET_MACH_VOUCHER,
+                         [2, v2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SWAP_MACH_VOUCHER,
+                         [2, 0, out + 16, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TASK_SET_MACH_VOUCHER,
+                         [1, v1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Unknown name: set/swap KERN_INVALID_NAME
+        // and current stays; adopt unchanged.
+        assert_eq!(call(&mut core, libsys_fn::TASK_SET_MACH_VOUCHER,
+                         [1, 9999, 0, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SWAP_MACH_VOUCHER,
+                         [2, 9999, out + 16, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [9999, 0, 0, 0, 0, 0, 0, 0, 0]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        // Port checks: null 4, wrong port 16,
+        // null out 4.
+        for (index, x, want) in [
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [0, out + 16, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [2, out + 16, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_GET_MACH_VOUCHER,
+             [1, out + 16, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SWAP_MACH_VOUCHER,
+             [1, v2, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
     }
 }
