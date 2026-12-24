@@ -5564,6 +5564,73 @@ typedef NSInteger NSGrammaticalPronounType;
 - (void)removeAllDeliveredNotifications;
 @end
 
+// NSCoder: NSObject subclass,
+// keyed coding surface used by
+// NSXPCCoder below.
+@interface NSCoder : NSObject
+- (void)encodeObject:(id)object
+              forKey:(NSString *)key;
+- (id)decodeObjectForKey:(NSString *)key;
+- (void)encodeBool:(BOOL)value
+            forKey:(NSString *)key;
+- (BOOL)decodeBoolForKey:(NSString *)key;
+- (void)encodeInteger:(NSInteger)value
+               forKey:(NSString *)key;
+- (NSInteger)decodeIntegerForKey:
+    (NSString *)key;
+- (void)encodeDouble:(double)value
+              forKey:(NSString *)key;
+- (double)decodeDoubleForKey:
+    (NSString *)key;
+- (BOOL)containsValueForKey:
+    (NSString *)key;
+- (NSArray *)allKeys;
+- (BOOL)allowsKeyedCoding;
+- (BOOL)requiresSecureCoding;
+- (void)setRequiresSecureCoding:
+    (BOOL)secure;
+@end
+
+// NSXPCCoder: NSCoder subclass
+// holding userInfo, keyed fields
+// and XPC objects by key as real
+// values in this process (guest
+// objects, keys and XPC objects
+// opaque by address). No XPC
+// service vends a coder here, so
+// connection stays nil and no
+// message is sent or received.
+// Identity equality and hash, no
+// copy.
+@interface NSXPCCoder : NSCoder
+- (id)connection;
+- (NSDictionary *)userInfo;
+- (void)setUserInfo:
+    (NSDictionary *)userInfo;
+- (void)encodeXPCObject:(void *)object
+                 forKey:(NSString *)key;
+- (void *)decodeXPCObjectOfType:(void *)type
+                         forKey:(NSString *)key;
+@end
+
+// NSUserScriptTask: NSObject
+// subclass holding scriptURL as a
+// real value (guest URL opaque by
+// address). No user script task
+// service exists here: execute
+// records the attempt and the
+// completion handler, it does not
+// run the script and does not
+// call the handler with an
+// invented result. Identity
+// equality and hash, no copy.
+@interface NSUserScriptTask : NSObject
+- (id)initWithURL:(NSURL *)url;
+- (NSURL *)scriptURL;
+- (void)executeWithCompletionHandler:
+    (void (^)(NSError *error))handler;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
