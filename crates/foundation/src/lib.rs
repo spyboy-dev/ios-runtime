@@ -20326,6 +20326,171 @@ mod tests {
                 .unwrap());
     }
     #[test]
+    fn quit_command_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSQuitCommand";
+        let ov = FoundationValue::Object;
+        let cmd = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        for sel in ["commandDescription", "arguments",
+            "directParameter", "receiversSpecifier",
+            "appleEvent"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        // Default saveOptions is Ask (2).
+        assert_eq!(rt.send_message(cls, "saveOptions",
+            cmd, &[]).unwrap(),
+            FoundationValue::Int(2));
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(false));
+        for sel in ["executeCommand", "execute",
+            "performDefaultImplementation"] {
+            assert_eq!(rt.send_message(cls, sel, cmd,
+                &[]).unwrap(), FoundationValue::Null);
+        }
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        let desc = rt.string_value(desc).unwrap();
+        assert!(desc.contains("NSQuitCommand"));
+        assert!(desc.contains("quit: ask"));
+        // SaveOptions argument held for
+        // real: Yes 0, then No 1, then
+        // absent back to Ask.
+        for want in [0, 1, 2] {
+            let key = rt.nsstring("SaveOptions");
+            let val = rt.nsnumber_int(want);
+            let args = rt.nsdictionary(&[(key, val)])
+                .unwrap();
+            rt.send_message(cls, "setArguments:",
+                cmd, &[ov(args)]).unwrap();
+            assert_eq!(rt.send_message(cls,
+                "arguments", cmd, &[]).unwrap(),
+                ov(args));
+            assert_eq!(rt.send_message(cls,
+                "saveOptions", cmd, &[]).unwrap(),
+                FoundationValue::Int(want));
+        }
+        let empty = rt.nsdictionary(&[]).unwrap();
+        rt.send_message(cls, "setArguments:", cmd,
+            &[ov(empty)]).unwrap();
+        assert_eq!(rt.send_message(cls, "saveOptions",
+            cmd, &[]).unwrap(),
+            FoundationValue::Int(2));
+        // Guest arguments held opaque,
+        // saveOptions stays Ask.
+        rt.send_message(cls, "setArguments:", cmd,
+            &[FoundationValue::GuestAddr(0x1234)])
+            .unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1234));
+        assert_eq!(rt.send_message(cls, "saveOptions",
+            cmd, &[]).unwrap(),
+            FoundationValue::Int(2));
+        rt.send_message(cls, "setArguments:", cmd,
+            &[FoundationValue::Null]).unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(),
+            FoundationValue::Null);
+        // Held Yes again for invalid
+        // checks: old values stay.
+        let key = rt.nsstring("SaveOptions");
+        let yes = rt.nsnumber_int(0);
+        let good = rt.nsdictionary(&[(key, yes)])
+            .unwrap();
+        rt.send_message(cls, "setArguments:", cmd,
+            &[ov(good)]).unwrap();
+        let cmd_desc = rt.alloc_default(
+            "NSScriptCommandDescription").unwrap();
+        rt.send_message("NSScriptCommandDescription",
+            "init", cmd_desc, &[]).unwrap();
+        rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[ov(cmd_desc)]).unwrap();
+        assert_eq!(rt.send_message(cls,
+            "commandDescription", cmd, &[]).unwrap(),
+            ov(cmd_desc));
+        assert_eq!(rt.send_message(cls, "isWellFormed",
+            cmd, &[]).unwrap(),
+            FoundationValue::Bool(true));
+        rt.send_message(cls, "setScriptErrorNumber:",
+            cmd, &[FoundationValue::Int(7)]).unwrap();
+        assert!(rt.send_message(cls,
+            "initWithCommandDescription:", cmd,
+            &[FoundationValue::Null]).is_err());
+        // Out-of-range, non-number and
+        // non-dictionary arguments raise.
+        let key = rt.nsstring("SaveOptions");
+        let bad_val = rt.nsnumber_int(3);
+        let bad = rt.nsdictionary(&[(key, bad_val)])
+            .unwrap();
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(bad)]).is_err());
+        let key = rt.nsstring("SaveOptions");
+        let text = rt.nsstring("yes");
+        let bad = rt.nsdictionary(&[(key, text)])
+            .unwrap();
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(bad)]).is_err());
+        assert!(rt.send_message(cls, "setArguments:",
+            cmd, &[ov(cmd_desc)]).is_err());
+        assert!(rt.send_message(cls,
+            "setReceiversSpecifier:", cmd,
+            &[FoundationValue::Int(3)]).is_err());
+        assert!(rt.send_message(cls,
+            "setScriptErrorNumber:", cmd,
+            &[ov(cmd_desc)]).is_err());
+        assert!(rt.send_message(cls, "initWithCoder:",
+            cmd, &[FoundationValue::Null]).is_err());
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(), ov(good));
+        assert_eq!(rt.send_message(cls, "saveOptions",
+            cmd, &[]).unwrap(),
+            FoundationValue::Int(0));
+        assert_eq!(rt.send_message(cls,
+            "scriptErrorNumber", cmd, &[]).unwrap(),
+            FoundationValue::Int(7));
+        let desc = rt.send_message(cls, "description",
+            cmd, &[]).unwrap().as_object().unwrap();
+        assert!(rt.string_value(desc).unwrap()
+            .contains("quit: yes"));
+        rt.send_message(cls, "init", cmd, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "arguments",
+            cmd, &[]).unwrap(),
+            FoundationValue::Null);
+        assert_eq!(rt.send_message(cls, "saveOptions",
+            cmd, &[]).unwrap(),
+            FoundationValue::Int(2));
+        for sel in ["keySpecifier",
+            "createClassDescription",
+            "resolvedKeyDictionary", "intValue"] {
+            assert!(rt.send_message(cls, sel, cmd,
+                &[]).is_err());
+        }
+        // saveOptions does not leak onto
+        // the base command.
+        let base = rt.alloc_default(
+            "NSScriptCommand").unwrap();
+        rt.send_message("NSScriptCommand", "init",
+            base, &[]).unwrap();
+        assert!(rt.send_message("NSScriptCommand",
+            "saveOptions", base, &[]).is_err());
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[]).unwrap();
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(cmd)]).unwrap(),
+            FoundationValue::Bool(true));
+        assert_eq!(rt.send_message(cls, "isEqual:",
+            cmd, &[ov(other)]).unwrap(),
+            FoundationValue::Bool(false));
+        assert_ne!(rt.send_message(cls, "hash", cmd,
+            &[]).unwrap(),
+            rt.send_message(cls, "hash", other, &[])
+                .unwrap());
+    }
+    #[test]
     fn close_command_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSCloseCommand";
