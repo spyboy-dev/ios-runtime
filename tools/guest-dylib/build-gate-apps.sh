@@ -229,6 +229,7 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSRandomSpecifier, _OBJC_METACLASS_$_NSRandomSpecifier, "
          "_OBJC_CLASS_$_NSAppleEventDescriptor, _OBJC_METACLASS_$_NSAppleEventDescriptor, "
          "_OBJC_CLASS_$_NSAppleEventManager, _OBJC_METACLASS_$_NSAppleEventManager, "
+         "_OBJC_CLASS_$_NSAppleScript, _OBJC_METACLASS_$_NSAppleScript, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -471,3 +472,4 @@ build_one quitcommand GateQuitCommandApp com.example.gate.quitcommand
 build_one randomspecifier GateRandomSpecifierApp com.example.gate.randomspecifier
 build_one appleeventdescriptor GateAppleEventDescriptorApp com.example.gate.appleeventdescriptor
 build_one appleeventmanager GateAppleEventManagerApp com.example.gate.appleeventmanager
+build_one applescript GateAppleScriptApp com.example.gate.applescript

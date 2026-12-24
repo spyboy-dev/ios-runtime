@@ -5053,6 +5053,60 @@ typedef NSInteger
     (NSAppleEventManagerSuspensionID)suspensionID;
 @end
 
+// NSAppleScript: NSObject subclass
+// holding source text (guest
+// source opaque by address) and
+// contents URL text as real values
+// in-process. initWithContentsOf
+// URL reads a readable file URL's
+// contents as the held source;
+// unreadable, non-file or guest
+// URL answers nil with old values
+// staying and no error dictionary
+// written. richTextSource is an
+// NSAttributedString of the held
+// host source. No OSA component:
+// isCompiled stays NO, compile
+// answers NO, execute answers
+// nil, nothing is compiled or
+// executed and no Apple Event is
+// built or sent. Error info holds
+// no error. Nil or wrong-type
+// source, URL, coder or event
+// descriptor raise
+// NSInvalidArgumentException with
+// old values staying. Re-init
+// clears held values. Equality
+// and hash are by identity; no
+// copy.
+@interface NSAppleScript : NSObject
+- (instancetype)initWithSource:
+    (NSString *)source;
+- (instancetype)initWithContentsOfURL:
+        (NSURL *)url
+    error:(NSDictionary **)error;
+- (instancetype)initWithContentsOf:
+        (NSURL *)url
+    error:(NSDictionary **)error;
+- (NSString *)source;
+- (NSAttributedString *)richTextSource;
+- (BOOL)isCompiled;
+- (BOOL)compileAndReturnError:
+    (NSDictionary **)error;
+- (NSAppleEventDescriptor *)
+    executeAndReturnError:
+    (NSDictionary **)error;
+- (NSAppleEventDescriptor *)
+    executeAppleEvent:
+        (NSAppleEventDescriptor *)event
+    error:(NSDictionary **)error;
+- (NSString *)errorAppName;
+- (NSString *)errorBriefMessage;
+- (NSString *)errorMessage;
+- (NSInteger)errorNumber;
+- (NSRange)errorRange;
+@end
+
 // NSPositionalSpecifier: NSObject
 // subclass, not an
 // NSScriptObjectSpecifier. Held
