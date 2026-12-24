@@ -5790,6 +5790,57 @@ typedef NSInteger NSGrammaticalPronounType;
 - (NSMorphology *)morphology;
 @end
 
+// NSTermOfAddress: NSObject
+// subclass holding kind,
+// language identifier and
+// pronouns as real values
+// (guest language and pronouns
+// opaque by address). Plain
+// and coder init clear. The
+// class kinds are fresh
+// instances with nil language
+// and pronouns; there is no
+// user profile here, so
+// currentUser invents none, and
+// no localization engine
+// applies the localized factory
+// values. A nil, empty or
+// wrong-type language,
+// pronouns or coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// Identity equality and hash,
+// no copy.
+@interface NSTermOfAddress : NSObject
++ (NSTermOfAddress *)feminine;
++ (NSTermOfAddress *)masculine;
++ (NSTermOfAddress *)neutral;
++ (NSTermOfAddress *)currentUser;
++ (NSTermOfAddress *)
+    localizedForLanguageIdentifier:(NSString *)language
+    withPronouns:(NSMorphologyPronoun *)pronouns;
+- (NSString *)languageIdentifier;
+- (NSMorphologyPronoun *)pronouns;
+@end
+
+// NSLocalizedNumberFormatRule:
+// NSObject subclass holding the
+// automatic flag as a real
+// value. Plain and coder init
+// clear; automatic is a fresh
+// automatic instance. A nil or
+// wrong-type coder raises
+// NSInvalidArgumentException
+// with old values staying.
+// There is no localized
+// number-format engine here, so
+// no localized format is faked.
+// Identity equality and hash,
+// no copy.
+@interface NSLocalizedNumberFormatRule : NSObject
++ (NSLocalizedNumberFormatRule *)automatic;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the

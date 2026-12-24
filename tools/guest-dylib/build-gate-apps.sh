@@ -251,6 +251,8 @@ extra = ("_OBJC_CLASS_$_NSURLRequest, _OBJC_METACLASS_$_NSURLRequest, "
          "_OBJC_CLASS_$_NSSpellServer, _OBJC_METACLASS_$_NSSpellServer, "
          "_OBJC_CLASS_$_NSInflectionRule, _OBJC_METACLASS_$_NSInflectionRule, "
          "_OBJC_CLASS_$_NSInflectionRuleExplicit, _OBJC_METACLASS_$_NSInflectionRuleExplicit, "
+         "_OBJC_CLASS_$_NSTermOfAddress, _OBJC_METACLASS_$_NSTermOfAddress, "
+         "_OBJC_CLASS_$_NSLocalizedNumberFormatRule, _OBJC_METACLASS_$_NSLocalizedNumberFormatRule, "
          "_OBJC_CLASS_$_NSSocketPortNameServer, _OBJC_METACLASS_$_NSSocketPortNameServer, "
          "_OBJC_CLASS_$_NSBundle, _OBJC_METACLASS_$_NSBundle, "
          "_OBJC_CLASS_$_NSPort, _OBJC_METACLASS_$_NSPort, "
@@ -514,3 +516,5 @@ build_one userautomatortask GateUserAutomatorTaskApp com.example.gate.userautoma
 build_one spellserver GateSpellServerApp com.example.gate.spellserver
 build_one inflectionrule GateInflectionRuleApp com.example.gate.inflectionrule
 build_one inflectionruleexplicit GateInflectionRuleExplicitApp com.example.gate.inflectionruleexplicit
+build_one termofaddress GateTermOfAddressApp com.example.gate.termofaddress
+build_one localizednumberformatrule GateLocalizedNumberFormatRuleApp com.example.gate.localizednumberformatrule
