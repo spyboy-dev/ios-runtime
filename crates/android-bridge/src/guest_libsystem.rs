@@ -13325,10 +13325,16 @@ fn fts_guest(
                     // postorder visit of a directory
                     // already returned preorder.
                     if st.nodes[idx].returned {
-                        st.queue.retain(|&(q, post)| {
-                            !(q == idx && post)
-                                && !is_descendant(st, q, idx)
-                        });
+                        let keep: VecDeque<(usize, bool)> = st
+                            .queue
+                            .iter()
+                            .copied()
+                            .filter(|&(q, post)| {
+                                !(q == idx && post)
+                                    && !is_descendant(st, q, idx)
+                            })
+                            .collect();
+                        st.queue = keep;
                     }
                     Ok(0)
                 }
@@ -13338,9 +13344,15 @@ fn fts_guest(
                     if !st.nodes[idx].returned {
                         return Err(EINVAL);
                     }
-                    st.queue.retain(|&(q, _)| {
-                        q != idx && !is_descendant(st, q, idx)
-                    });
+                    let keep: VecDeque<(usize, bool)> = st
+                        .queue
+                        .iter()
+                        .copied()
+                        .filter(|&(q, _)| {
+                            q != idx && !is_descendant(st, q, idx)
+                        })
+                        .collect();
+                    st.queue = keep;
                     let node = &mut st.nodes[idx];
                     node.instr = INSTR_NOINSTR;
                     node.expanded = false;
