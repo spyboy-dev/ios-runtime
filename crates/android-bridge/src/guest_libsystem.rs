@@ -2788,7 +2788,42 @@ pub mod libsys_fn {
     pub const ASCTIME_R: u32 = 1599;
     pub const CTIME: u32 = 1600;
     pub const CTIME_R: u32 = 1601;
-    pub const LAST: u32 = 1601;
+    // cf* termios struct family past ctime_r so
+    // no existing index moves: none had a symbol
+    // alias and all answered ENOSYS (registry
+    // symbols only), while tcgetattr/tcsetattr
+    // are wired at 1294-1295 over the no-terminal
+    // model (open fd ENOTTY, buffer untouched).
+    // These six never touch an fd: they read and
+    // write the caller's own struct termios in
+    // guest memory (Darwin layout, 72 bytes:
+    // four 8-byte tcflag_t, c_cc[20] at 32,
+    // 8-byte c_ispeed at 56, c_ospeed at 64), so
+    // they are exact without inventing a tty.
+    // Speeds are the Darwin B* values (the baud
+    // rate itself); a speed outside that table is
+    // EINVAL with the struct untouched, as POSIX
+    // allows, instead of storing a rate no Darwin
+    // terminal accepts. cfsetispeed with speed 0
+    // copies c_ospeed (the BSD rule: input speed
+    // 0 means same as output); cfsetospeed and
+    // cfsetspeed store 0 as B0. cfmakeraw applies
+    // the Darwin raw-mode flag clearing and sets
+    // c_cc[VMIN]=1, c_cc[VTIME]=0, leaving the
+    // speeds and every other c_cc byte alone. A
+    // NULL or unreadable struct is EFAULT
+    // (getters answer 0, setters -1, cfmakeraw
+    // writes nothing). Limit: a raw termios built
+    // here still cannot be applied, tcsetattr
+    // keeps answering ENOTTY; nothing pretends a
+    // terminal exists.
+    pub const CFGETISPEED: u32 = 1602;
+    pub const CFGETOSPEED: u32 = 1603;
+    pub const CFSETISPEED: u32 = 1604;
+    pub const CFSETOSPEED: u32 = 1605;
+    pub const CFSETSPEED: u32 = 1606;
+    pub const CFMAKERAW: u32 = 1607;
+    pub const LAST: u32 = 1607;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -3014,6 +3049,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_asctime_r" => f::ASCTIME_R,
         "_ctime" => f::CTIME,
         "_ctime_r" => f::CTIME_R,
+        "_cfgetispeed" => f::CFGETISPEED,
+        "_cfgetospeed" => f::CFGETOSPEED,
+        "_cfsetispeed" => f::CFSETISPEED,
+        "_cfsetospeed" => f::CFSETOSPEED,
+        "_cfsetspeed" => f::CFSETSPEED,
+        "_cfmakeraw" => f::CFMAKERAW,
         "_getdtablesize" => f::GETDTABLESIZE,
         "_pathconf" => f::PATHCONF,
         "_fpathconf" => f::FPATHCONF,
@@ -11365,6 +11406,89 @@ fn tc_tty_guest(
         Err(ENOTTY)
     } else {
         Err(EBADF)
+    }
+}
+
+/// cf* termios struct accessors over the caller's
+/// own guest struct termios; see the CFGETISPEED
+/// index comment for the layout and limits.
+/// Returns the speed for the getters, 0 for the
+/// setters and cfmakeraw, or a Darwin errno with
+/// the struct untouched.
+fn termios_cf_guest(
+    core: &mut BridgeCore,
+    index: u32,
+    x: &[u64],
+) -> Result<u64, i32> {
+    use libsys_fn as f;
+    // Darwin B* speeds: the baud rate itself.
+    const SPEEDS: [u64; 32] = [
+        0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400,
+        4800, 9600, 19200, 38400, 57600, 76800, 115200, 230400,
+        460800, 500000, 576000, 921600, 1000000, 1152000, 1500000,
+        2000000, 2500000, 3000000, 3500000, 4000000,
+    ];
+    let addr = x[0];
+    if addr == 0 {
+        return Err(EFAULT);
+    }
+    let read = |core: &BridgeCore, off: u64| {
+        core.read_u64(addr + off).map_err(|_| EFAULT)
+    };
+    match index {
+        f::CFGETISPEED => read(core, 56),
+        f::CFGETOSPEED => read(core, 64),
+        f::CFSETISPEED | f::CFSETOSPEED | f::CFSETSPEED => {
+            let speed = x[1];
+            if !SPEEDS.contains(&speed) {
+                return Err(EINVAL);
+            }
+            // Validate readability before any write
+            // so a bad struct stays untouched.
+            let ospeed = read(core, 64)?;
+            read(core, 56)?;
+            if index != f::CFSETOSPEED {
+                // Input speed 0 means same as output.
+                let ispeed = if speed == 0 && index == f::CFSETISPEED {
+                    ospeed
+                } else {
+                    speed
+                };
+                core.write_u64(addr + 56, ispeed);
+            }
+            if index != f::CFSETISPEED {
+                core.write_u64(addr + 64, speed);
+            }
+            Ok(0)
+        }
+        _ => {
+            // cfmakeraw: Darwin flag values.
+            let iflag = read(core, 0)?;
+            let oflag = read(core, 8)?;
+            let cflag = read(core, 16)?;
+            let lflag = read(core, 24)?;
+            // IGNBRK|BRKINT|PARMRK|ISTRIP|INLCR|
+            // IGNCR|ICRNL|IXON|IMAXBEL
+            let iflag = iflag
+                & !(0x0001 | 0x0002 | 0x0008 | 0x0020 | 0x0040
+                    | 0x0080 | 0x0100 | 0x0200 | 0x2000);
+            // OPOST
+            let oflag = oflag & !0x0001;
+            // CSIZE|PARENB cleared, CS8 set.
+            let cflag = (cflag & !(0x0300 | 0x1000)) | 0x0300;
+            // ECHO|ECHONL|ICANON|ISIG|IEXTEN
+            let lflag = lflag
+                & !(0x0008 | 0x0010 | 0x0100 | 0x0080 | 0x0400);
+            core.write_u64(addr, iflag);
+            core.write_u64(addr + 8, oflag);
+            core.write_u64(addr + 16, cflag);
+            core.write_u64(addr + 24, lflag);
+            // c_cc[VMIN]=1, c_cc[VTIME]=0; c_cc at
+            // 32, VMIN 16, VTIME 17.
+            put_bytes(core, addr + 48, &[1]);
+            put_bytes(core, addr + 49, &[0]);
+            Ok(0)
+        }
     }
 }
 
@@ -20825,6 +20949,28 @@ fn call_libsys_fn_tail(
                 let buf = state.libsys.asctime_addr;
                 write_cstr(core, buf, &text, 64);
                 ret(gate, buf);
+            }
+        }
+        f::CFGETISPEED | f::CFGETOSPEED | f::CFSETISPEED
+        | f::CFSETOSPEED | f::CFSETSPEED | f::CFMAKERAW => {
+            // See the CFGETISPEED index comment.
+            // Getters answer the speed (0 on
+            // failure), setters 0/-1, cfmakeraw
+            // void; errno carries the failure.
+            match termios_cf_guest(core, index, &x) {
+                Ok(value) => ret(gate, value),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, e);
+                    if matches!(
+                        index,
+                        f::CFSETISPEED | f::CFSETOSPEED | f::CFSETSPEED
+                    ) {
+                        ret_i64(gate, -1);
+                    } else {
+                        ret(gate, 0);
+                    }
+                }
             }
         }
         // --- sockets (network-egress slice) ---
@@ -39940,7 +40086,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40128,7 +40274,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40232,7 +40378,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40421,7 +40567,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40560,7 +40706,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -40866,7 +41012,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41078,7 +41224,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41193,7 +41339,7 @@ mod tests {
         );
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::GETHOSTUUID));
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41302,7 +41448,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let root = std::env::temp_dir().join(format!(
             "ios-runtime-mkfifo-test-{}",
             std::process::id()
@@ -41459,7 +41605,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41546,7 +41692,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -41659,7 +41805,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(name), Some(index), "{name}");
             assert!((libsys_fn::FIRST..=libsys_fn::LAST).contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::CTIME_R);
+        assert_eq!(libsys_fn::LAST, libsys_fn::CFMAKERAW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
