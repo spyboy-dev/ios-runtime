@@ -22823,6 +22823,391 @@ mod tests {
         }
     }
     #[test]
+    fn morphology_custom_pronoun_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphologyCustomPronoun";
+        let ov = FoundationValue::Object;
+        let cp = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", cp, &[]).unwrap();
+        for sel in [
+            "subjectForm",
+            "objectForm",
+            "possessiveForm",
+            "possessiveAdjectiveForm",
+            "reflexiveForm",
+        ] {
+            assert_eq!(
+                rt.send_message(cls, sel, cp, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Supported languages and
+        // required keys.
+        let english = rt.nsstring("en-US");
+        let japanese = rt.nsstring("ja");
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[ov(english)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[ov(japanese)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        let keys = rt
+            .send_class_message(
+                cls,
+                "requiredKeysForLanguage:",
+                &[ov(english)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSSet", "count", keys, &[])
+                .unwrap(),
+            FoundationValue::Int(5)
+        );
+        let no_keys = rt
+            .send_class_message(
+                cls,
+                "requiredKeysForLanguage:",
+                &[ov(japanese)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            rt.send_message("NSSet", "count", no_keys, &[])
+                .unwrap(),
+            FoundationValue::Int(0)
+        );
+        // Held forms.
+        for (set, get, text) in [
+            ("setSubjectForm:", "subjectForm", "xe"),
+            ("setObjectForm:", "objectForm", "xem"),
+            ("setPossessiveForm:", "possessiveForm", "xyrs"),
+            (
+                "setPossessiveAdjectiveForm:",
+                "possessiveAdjectiveForm",
+                "xyr",
+            ),
+            ("setReflexiveForm:", "reflexiveForm", "xemself"),
+        ] {
+            let value = rt.nsstring(text);
+            rt.send_message(cls, set, cp, &[ov(value)])
+                .unwrap();
+            let back = rt
+                .send_message(cls, get, cp, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            assert_eq!(rt.string_value(back).unwrap(), text);
+        }
+        let text = rt
+            .send_message(cls, "description", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("subject: xe"), "{text}");
+        assert!(text.contains("reflexive: xemself"), "{text}");
+        // Copy equal, value equality.
+        let copy = rt
+            .send_message(cls, "copy", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, cp);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", cp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", cp, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Guest form opaque; nil
+        // setter clears.
+        rt.send_message(
+            cls,
+            "setSubjectForm:",
+            cp,
+            &[FoundationValue::GuestAddr(0x2345)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "subjectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2345)
+        );
+        rt.send_message(
+            cls,
+            "setSubjectForm:",
+            cp,
+            &[FoundationValue::Null],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "subjectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Invalid values raise, old
+        // stays.
+        let empty = rt.nsstring("");
+        let bad: Vec<(&str, Vec<FoundationValue>)> = vec![
+            ("setObjectForm:", vec![ov(empty)]),
+            (
+                "setObjectForm:",
+                vec![FoundationValue::Int(3)],
+            ),
+            ("initWithCoder:", vec![FoundationValue::Null]),
+        ];
+        for (sel, args) in bad {
+            assert!(
+                rt.send_message(cls, sel, cp, &args).is_err(),
+                "{sel}"
+            );
+        }
+        assert!(
+            rt.send_class_message(
+                cls,
+                "isSupportedForLanguage:",
+                &[FoundationValue::Null],
+            )
+            .is_err()
+        );
+        let back = rt
+            .send_message(cls, "objectForm", cp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "xem");
+        // Re-init clears.
+        rt.send_message(cls, "init", cp, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "objectForm", cp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", cp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                cp,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["pronoun", "grammaticalGender", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, cp, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn morphology_pronoun_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSMorphologyPronoun";
+        let ov = FoundationValue::Object;
+        let mp = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", mp, &[]).unwrap();
+        for sel in ["pronoun", "morphology", "dependentMorphology"] {
+            assert_eq!(
+                rt.send_message(cls, sel, mp, &[]).unwrap(),
+                FoundationValue::Null,
+                "{sel}"
+            );
+        }
+        // Designated init holds
+        // pronoun and morphologies.
+        let pronoun = rt.nsstring("xe");
+        let morphology =
+            rt.alloc_default("NSMorphology").unwrap();
+        rt.send_message(
+            "NSMorphology",
+            "init",
+            morphology,
+            &[],
+        )
+        .unwrap();
+        let dependent =
+            rt.alloc_default("NSMorphology").unwrap();
+        rt.send_message(
+            "NSMorphology",
+            "init",
+            dependent,
+            &[],
+        )
+        .unwrap();
+        rt.send_message(
+            cls,
+            "initWithPronoun:morphology:dependentMorphology:",
+            mp,
+            &[ov(pronoun), ov(morphology), ov(dependent)],
+        )
+        .unwrap();
+        let back = rt
+            .send_message(cls, "pronoun", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(rt.string_value(back).unwrap(), "xe");
+        assert_eq!(
+            rt.send_message(cls, "morphology", mp, &[])
+                .unwrap(),
+            ov(morphology)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dependentMorphology", mp, &[])
+                .unwrap(),
+            ov(dependent)
+        );
+        let text = rt
+            .send_message(cls, "description", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        let text = rt.string_value(text).unwrap();
+        assert!(text.contains("pronoun: xe"), "{text}");
+        // Copy equal, value equality.
+        let copy = rt
+            .send_message(cls, "copy", mp, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copy, mp);
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", mp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(cls, "hash", mp, &[]).unwrap(),
+            rt.send_message(cls, "hash", copy, &[]).unwrap()
+        );
+        // Nil dependent and guest
+        // values opaque.
+        rt.send_message(
+            cls,
+            "initWithPronoun:morphology:dependentMorphology:",
+            mp,
+            &[
+                FoundationValue::GuestAddr(0x1111),
+                FoundationValue::GuestAddr(0x2222),
+                FoundationValue::Null,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        assert_eq!(
+            rt.send_message(cls, "morphology", mp, &[])
+                .unwrap(),
+            FoundationValue::GuestAddr(0x2222)
+        );
+        assert_eq!(
+            rt.send_message(cls, "dependentMorphology", mp, &[])
+                .unwrap(),
+            FoundationValue::Null
+        );
+        // Invalid values raise, old
+        // stays.
+        let empty = rt.nsstring("");
+        let bad: Vec<Vec<FoundationValue>> = vec![
+            vec![
+                ov(empty),
+                ov(morphology),
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                FoundationValue::Null,
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                ov(pronoun),
+                FoundationValue::Null,
+            ],
+            vec![
+                ov(pronoun),
+                ov(morphology),
+                ov(pronoun),
+            ],
+        ];
+        for args in bad {
+            assert!(rt
+                .send_message(
+                    cls,
+                    "initWithPronoun:morphology:dependentMorphology:",
+                    mp,
+                    &args,
+                )
+                .is_err());
+        }
+        assert!(rt
+            .send_message(
+                cls,
+                "initWithCoder:",
+                mp,
+                &[FoundationValue::Null],
+            )
+            .is_err());
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::GuestAddr(0x1111)
+        );
+        // Re-init clears.
+        rt.send_message(cls, "init", mp, &[]).unwrap();
+        assert_eq!(
+            rt.send_message(cls, "pronoun", mp, &[]).unwrap(),
+            FoundationValue::Null
+        );
+        assert_eq!(
+            rt.send_message(cls, "isEqual:", mp, &[ov(copy)])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                mp,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        for sel in ["subjectForm", "grammaticalGender", "isEnabled"] {
+            assert!(
+                rt.send_message(cls, sel, mp, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn morphology_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSMorphology";

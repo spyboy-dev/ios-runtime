@@ -60526,7 +60526,14 @@ impl FoundationRuntime {
                 None => FoundationValue::Null,
             }),
             "copy" | "copyWithZone:" => Ok(FoundationValue::Object(
-                self.alloc(make(&state)),
+                self.alloc(make(&(
+                    pronoun.clone(),
+                    pronoun_addr,
+                    morphology,
+                    morphology_addr,
+                    dependent,
+                    dependent_addr,
+                ))),
             )),
             "isEqual:" => {
                 let equal = match a_opt_obj(args, 0) {
