@@ -3488,6 +3488,7 @@ impl FoundationRuntime {
             | "NSGetCommand"
             | "NSCloneCommand"
             | "NSDeleteCommand"
+            | "NSMoveCommand"
         ) {
             return None;
         }
@@ -3626,6 +3627,7 @@ impl FoundationRuntime {
             | "NSGetCommand"
             | "NSCloneCommand"
             | "NSDeleteCommand"
+            | "NSMoveCommand"
         ) {
             return None;
         }

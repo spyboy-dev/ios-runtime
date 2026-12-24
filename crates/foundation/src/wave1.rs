@@ -4452,6 +4452,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSMoveCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("keySpecifier", "@@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -23234,6 +23268,32 @@ impl FoundationRuntime {
                     command_kind: 5,
                 }
             }
+            "NSMoveCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 6,
+                }
+            }
             "NSScriptCommandDescription" => {
                 FoundationObject::ScriptCommandDescription {
                     suite_name: None,
@@ -23973,7 +24033,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" => {
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -52840,6 +52900,7 @@ impl FoundationRuntime {
             3 => "NSGetCommand",
             4 => "NSCloneCommand",
             5 => "NSDeleteCommand",
+            6 => "NSMoveCommand",
             _ => "NSScriptCommand",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -52955,6 +53016,7 @@ impl FoundationRuntime {
             "keySpecifier" => {
                 if command_kind != 4
                     && command_kind != 5
+                    && command_kind != 6
                 {
                     return Err(no_method(
                         class_name, selector));
@@ -53021,7 +53083,8 @@ impl FoundationRuntime {
                 let split = if selector
                     == "setReceiversSpecifier:"
                     && (command_kind == 4
-                        || command_kind == 5)
+                        || command_kind == 5
+                        || command_kind == 6)
                 {
                     let receivers = match id {
                         Some(spec) => match self
@@ -53186,6 +53249,7 @@ impl FoundationRuntime {
                     ))
                 } else if command_kind == 4
                     || command_kind == 5
+                    || command_kind == 6
                 {
                     // NSCloneCommand and
                     // NSDeleteCommand have no
@@ -53313,7 +53377,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {} }}",
                     class_name,
                     receiver.0,
                     if command_description.is_some()
@@ -53395,13 +53459,15 @@ impl FoundationRuntime {
                         "n/a"
                     },
                     if (command_kind == 4
-                        || command_kind == 5)
+                        || command_kind == 5
+                        || command_kind == 6)
                         && (key_specifier.is_some()
                             || key_specifier_addr != 0)
                     {
                         "held"
                     } else if command_kind == 4
                         || command_kind == 5
+                        || command_kind == 6
                     {
                         "none"
                     } else {
@@ -53423,6 +53489,16 @@ impl FoundationRuntime {
                     {
                         "held"
                     } else if command_kind == 5 {
+                        "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 6
+                        && (key_specifier.is_some()
+                            || key_specifier_addr != 0)
+                    {
+                        "held"
+                    } else if command_kind == 6 {
                         "none"
                     } else {
                         "n/a"
