@@ -16,7 +16,12 @@ use crate::{
     numbers_equal, number_string, plist, AttrRun, FoundationError, FoundationObject,
     FoundationRuntime, FoundationValue, NumberValue, ObjectId, OptObj, OptText,
     ParagraphFields, UrlHandleState, UserNotificationActionState,
-    UserNotificationCenterState, UserNotificationState, ValuePayload,
+    UserNotificationCenterState, UserNotificationState,
+    InflectionRuleExplicitState, InflectionRuleState,
+    SpellServerState, UserAppleScriptTaskState,
+    UserAutomatorTaskState, UserScriptTaskState,
+    UserUnixTaskState, ValuePayload, XpcCoderField,
+    XpcCoderState,
 };
 use objc_runtime::ObjCClass;
 use std::path::{Path, PathBuf};
@@ -5762,6 +5767,137 @@ fn service_classes() -> Vec<ObjCClass> {
             ("removeScheduledNotification:", "v@:@"),
             ("removeDeliveredNotification:", "v@:@"),
             ("removeAllDeliveredNotifications", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSXPCCoder", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("connection", "@@:"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("encodeXPCObject:forKey:", "v@:^^v@"),
+            ("decodeXPCObjectOfType:forKey:", "^^v@:^^v@"),
+            ("encodeObject:forKey:", "v@:@ @"),
+            ("encodeConditionalObject:forKey:", "v@:@ @"),
+            ("encodeBool:forKey:", "v@:c@"),
+            ("encodeInt:forKey:", "v@:i@"),
+            ("encodeInt32:forKey:", "v@:i@"),
+            ("encodeInt64:forKey:", "v@:q@"),
+            ("encodeInteger:forKey:", "v@:q@"),
+            ("encodeFloat:forKey:", "v@:f@"),
+            ("encodeDouble:forKey:", "v@:d@"),
+            ("decodeObjectForKey:", "@@:@"),
+            ("decodeObjectOfClass:forKey:", "@@:#@"),
+            ("decodeBoolForKey:", "c@:@"),
+            ("decodeIntForKey:", "i@:@"),
+            ("decodeInt32ForKey:", "i@:@"),
+            ("decodeInt64ForKey:", "q@:@"),
+            ("decodeIntegerForKey:", "q@:@"),
+            ("decodeFloatForKey:", "f@:@"),
+            ("decodeDoubleForKey:", "d@:@"),
+            ("containsValueForKey:", "c@:@"),
+            ("allKeys", "@@:"),
+            ("allowsKeyedCoding", "c@:"),
+            ("requiresSecureCoding", "c@:"),
+            ("setRequiresSecureCoding:", "v@:c"),
+            ("finishEncoding", "v@:"),
+            ("finishDecoding", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserScriptTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserUnixTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("standardInput", "@@:"),
+            ("setStandardInput:", "v@:@"),
+            ("standardOutput", "@@:"),
+            ("setStandardOutput:", "v@:@"),
+            ("standardError", "@@:"),
+            ("setStandardError:", "v@:@"),
+            ("executeWithArguments:completionHandler:", "v@:@@?"),
+            ("executeArguments:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserAppleScriptTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("executeWithAppleEvent:completionHandler:", "v@:@@?"),
+            ("executeAppleEvent:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSUserAutomatorTask", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("scriptURL", "@@:"),
+            ("variables", "@@:"),
+            ("executeWithCompletionHandler:", "v@:@?"),
+            ("executeCompletionHandler:", "v@:@?"),
+            ("executeWithInput:completionHandler:", "v@:@@?"),
+            ("executeInput:completionHandler:", "v@:@@?"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSSpellServer", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("registerLanguage:byVendor:", "c@:@@"),
+            ("isWordInUserDictionaries:caseSensitive:", "c@:@c"),
+            ("run", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSInflectionRule", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automaticRule", "@@:"),
+            ("canInflectLanguage:", "c@:@"),
+            ("canInflectPreferredLocalization", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSInflectionRuleExplicit", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithMorphology:", "@@:@"),
+            ("morphology", "@@:"),
+            ("canInflectLanguage:", "c@:@"),
+            ("canInflectPreferredLocalization", "c@:"),
             ("isEqual:", "c@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
@@ -24924,6 +25060,28 @@ impl FoundationRuntime {
             "NSUserNotificationCenter" => {
                 Self::user_notification_center_state()
             }
+            "NSXPCCoder" => Self::xpc_coder_state(),
+            "NSUserScriptTask" => {
+                Self::user_script_task_state()
+            }
+            "NSUserUnixTask" => {
+                Self::user_unix_task_state()
+            }
+            "NSUserAppleScriptTask" => {
+                Self::user_applescript_task_state()
+            }
+            "NSUserAutomatorTask" => {
+                Self::user_automator_task_state()
+            }
+            "NSSpellServer" => {
+                Self::spell_server_state()
+            }
+            "NSInflectionRule" => {
+                Self::inflection_rule_state()
+            }
+            "NSInflectionRuleExplicit" => {
+                Self::inflection_rule_explicit_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25397,6 +25555,37 @@ impl FoundationRuntime {
                 self.user_notification_center_send(
                     selector, receiver, args)
             }
+            "NSXPCCoder" => {
+                self.xpc_coder_send(selector, receiver, args)
+            }
+            "NSUserScriptTask" => {
+                self.user_script_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserUnixTask" => {
+                self.user_unix_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserAppleScriptTask" => {
+                self.user_applescript_task_send(
+                    selector, receiver, args)
+            }
+            "NSUserAutomatorTask" => {
+                self.user_automator_task_send(
+                    selector, receiver, args)
+            }
+            "NSSpellServer" => {
+                self.spell_server_send(
+                    selector, receiver, args)
+            }
+            "NSInflectionRule" => {
+                self.inflection_rule_send(
+                    selector, receiver, args)
+            }
+            "NSInflectionRuleExplicit" => {
+                self.inflection_rule_explicit_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25445,6 +25634,21 @@ impl FoundationRuntime {
                         matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
                     },
                 ))),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSInflectionRule" => match selector {
+                // +automaticRule is a fresh
+                // automatic instance; no
+                // inflection engine here
+                // applies it.
+                "automaticRule" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::InflectionRule(
+                        InflectionRuleState {
+                            automatic: true,
+                            ..InflectionRuleState::default()
+                        },
+                    )),
+                )),
                 _ => Err(no_method(class, selector)),
             },
             "NSNotificationCenter" => match selector {
@@ -63364,6 +63568,1846 @@ impl FoundationRuntime {
                 "NSUserNotificationCenter",
                 selector,
             )),
+        }
+    }
+
+    fn xpc_coder_state() -> FoundationObject {
+        FoundationObject::XpcCoder(XpcCoderState::default())
+    }
+
+    fn xpc_coder_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 173. NSCoder subclass holding
+        // userInfo, keyed fields and XPC objects by key
+        // as real values in this process (guest objects,
+        // keys and XPC objects opaque by address). No
+        // XPC service vends a coder here, so connection
+        // stays nil and no message is sent or received.
+        // A nil or wrong-type key, userInfo or XPC object
+        // raises NSInvalidArgumentException with old
+        // values staying. Identity equality and hash, no
+        // copy. Other objects' selectors do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::XpcCoder(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSXPCCoder")),
+        };
+        let save = |rt: &mut Self, next: XpcCoderState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::XpcCoder(next);
+            }
+        };
+        let key_arg = |rt: &Self,
+                       index: usize|
+         -> Result<OptText, FoundationError> {
+            match args.get(index) {
+                Some(FoundationValue::Object(id))
+                    if id.0 != 0 =>
+                {
+                    match rt.string_value(*id) {
+                        Some(text) => Ok(OptText {
+                            text: Some(text),
+                            addr: 0,
+                        }),
+                        None => Err(provider_invalid(
+                            "NSXPCCoder key must be an NSString",
+                        )),
+                    }
+                }
+                Some(FoundationValue::GuestAddr(a))
+                    if *a != 0 =>
+                {
+                    Ok(OptText {
+                        text: None,
+                        addr: *a,
+                    })
+                }
+                Some(FoundationValue::String(text)) => {
+                    Ok(OptText {
+                        text: Some(text.clone()),
+                        addr: 0,
+                    })
+                }
+                _ => Err(provider_invalid(
+                    "NSXPCCoder key must be an NSString",
+                )),
+            }
+        };
+        let same_key = |a: &OptText, b: &OptText| {
+            (a.text.is_some() && a.text == b.text)
+                || (a.addr != 0 && a.addr == b.addr)
+        };
+        let obj_value = |held: &OptObj| match held.id {
+            Some(id) => FoundationValue::Object(id),
+            None if held.addr != 0 => {
+                FoundationValue::GuestAddr(held.addr)
+            }
+            None => FoundationValue::Null,
+        };
+        match selector {
+            "init" => {
+                save(self, XpcCoderState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0
+                            && self.extension_item_is_a(
+                                *id, "NSCoder",
+                            ) => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder coder must be an NSCoder",
+                        ))
+                    }
+                }
+                save(self, XpcCoderState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "connection" => Ok(obj_value(&state.connection)),
+            "userInfo" => Ok(obj_value(&state.user_info)),
+            "setUserInfo:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        if matches!(
+                            self.objects.get(id),
+                            Some(
+                                FoundationObject::Dictionary {
+                                    ..
+                                }
+                            )
+                        ) {
+                            OptObj {
+                                id: Some(*id),
+                                addr: 0,
+                            }
+                        } else {
+                            return Err(provider_invalid(
+                                "NSXPCCoder userInfo must be an NSDictionary",
+                            ));
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder userInfo must be an NSDictionary",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.user_info = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeXPCObject:forKey:" => {
+                let object = match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        *a
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder XPC object must be a non-null xpc_object_t",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                match next
+                    .xpc_objects
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = object,
+                    None => next.xpc_objects.push((key, object)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "decodeXPCObjectOfType:forKey:" => {
+                match args.first() {
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder XPC type must be a non-null xpc_type_t",
+                        ))
+                    }
+                }
+                let key = key_arg(self, 1)?;
+                Ok(match state
+                    .xpc_objects
+                    .iter()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some((_, object)) => {
+                        FoundationValue::GuestAddr(*object)
+                    }
+                    None => FoundationValue::Null,
+                })
+            }
+            "encodeObject:forKey:"
+            | "encodeConditionalObject:forKey:" => {
+                let value = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be an object",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Object(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeBool:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be a BOOL",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Bool(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeInt:forKey:" | "encodeInt32:forKey:"
+            | "encodeInt64:forKey:"
+            | "encodeInteger:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Int(v)) => *v,
+                    Some(FoundationValue::Bool(v)) => *v as i64,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be an integer",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Int(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "encodeFloat:forKey:" | "encodeDouble:forKey:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Double(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v as f64,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder encoded value must be a double",
+                        ))
+                    }
+                };
+                let key = key_arg(self, 1)?;
+                let mut next = state;
+                let field = XpcCoderField::Double(value);
+                match next
+                    .fields
+                    .iter_mut()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some(slot) => slot.1 = field,
+                    None => next.fields.push((key, field)),
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "decodeObjectForKey:"
+            | "decodeObjectOfClass:forKey:" => {
+                let index =
+                    if selector == "decodeObjectForKey:" {
+                        0
+                    } else {
+                        1
+                    };
+                let key = key_arg(self, index)?;
+                Ok(match state
+                    .fields
+                    .iter()
+                    .find(|(held, _)| same_key(held, &key))
+                {
+                    Some((_, XpcCoderField::Object(held))) => {
+                        obj_value(held)
+                    }
+                    _ => FoundationValue::Null,
+                })
+            }
+            "decodeBoolForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Bool(matches!(
+                    state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key)),
+                    Some((_, XpcCoderField::Bool(true)))
+                )))
+            }
+            "decodeIntForKey:" | "decodeInt32ForKey:"
+            | "decodeInt64ForKey:"
+            | "decodeIntegerForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Int(
+                    match state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key))
+                    {
+                        Some((_, XpcCoderField::Int(v))) => *v,
+                        Some((_, XpcCoderField::Bool(v))) => {
+                            *v as i64
+                        }
+                        _ => 0,
+                    },
+                ))
+            }
+            "decodeFloatForKey:" | "decodeDoubleForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Double(
+                    match state
+                        .fields
+                        .iter()
+                        .find(|(held, _)| same_key(held, &key))
+                    {
+                        Some((_, XpcCoderField::Double(v))) => *v,
+                        Some((_, XpcCoderField::Int(v))) => {
+                            *v as f64
+                        }
+                        _ => 0.0,
+                    },
+                ))
+            }
+            "containsValueForKey:" => {
+                let key = key_arg(self, 0)?;
+                Ok(FoundationValue::Bool(
+                    state
+                        .fields
+                        .iter()
+                        .any(|(held, _)| same_key(held, &key))
+                        || state
+                            .xpc_objects
+                            .iter()
+                            .any(|(held, _)| same_key(held, &key)),
+                ))
+            }
+            "allKeys" => {
+                let mut ids = Vec::new();
+                for (held, _) in state
+                    .fields
+                    .iter()
+                    .map(|(k, _)| (k, ()))
+                    .chain(
+                        state
+                            .xpc_objects
+                            .iter()
+                            .map(|(k, _)| (k, ())),
+                    )
+                {
+                    if let Some(text) = &held.text {
+                        ids.push(self.nsstring(text));
+                    }
+                }
+                Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::Array(ids)),
+                ))
+            }
+            "allowsKeyedCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "requiresSecureCoding" => {
+                Ok(FoundationValue::Bool(state.secure))
+            }
+            "setRequiresSecureCoding:" => {
+                let value = match args.first() {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSXPCCoder requiresSecureCoding must be a BOOL",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.secure = value;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "finishEncoding" | "finishDecoding" => {
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSXPCCoder: {:#x}> {{ connection: {}, userInfo: {}, fields: {}, xpcObjects: {} }}",
+                    receiver.0,
+                    if state.connection.id.is_some()
+                        || state.connection.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.user_info.id.is_some()
+                        || state.user_info.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state.fields.len(),
+                    state.xpc_objects.len(),
+                )),
+            )),
+            _ => Err(no_method("NSXPCCoder", selector)),
+        }
+    }
+
+    fn user_script_task_state() -> FoundationObject {
+        FoundationObject::UserScriptTask(
+            UserScriptTaskState::default(),
+        )
+    }
+
+    fn user_script_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 174. Script URL held as a real
+        // value (guest URL opaque by address); plain
+        // init leaves it nil and the designated init
+        // requires an NSURL. There is no user script
+        // task service here: execute records the attempt
+        // and the completion handler, it does not run
+        // the script and does not call the handler with
+        // an invented result. A nil or wrong-type URL
+        // or handler raises NSInvalidArgumentException
+        // with old values staying. Identity equality
+        // and hash, no copy. Other objects' selectors
+        // do not leak.
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserScriptTask(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing("NSUserScriptTask")),
+        };
+        let save = |rt: &mut Self,
+                    next: UserScriptTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserScriptTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UserScriptTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0
+                            && self.extension_item_is_a(
+                                *id, "NSCoder",
+                            ) => {}
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 => {}
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask coder must be an NSCoder",
+                        ))
+                    }
+                }
+                save(self, UserScriptTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(FoundationObject::Url(
+                                parts,
+                            )) => (
+                                OptObj {
+                                    id: Some(*id),
+                                    addr: 0,
+                                },
+                                Some(parts.string.clone()),
+                            ),
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSUserScriptTask scriptURL must be an NSURL",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        (
+                            OptObj {
+                                id: None,
+                                addr: *a,
+                            },
+                            None,
+                        )
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask scriptURL must be an NSURL",
+                        ))
+                    }
+                };
+                save(
+                    self,
+                    UserScriptTaskState {
+                        script_url: url,
+                        script_url_text: text,
+                        executes: 0,
+                        handler: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(match state.script_url.id {
+                Some(id) => FoundationValue::Object(id),
+                None if state.script_url.addr != 0 => {
+                    FoundationValue::GuestAddr(
+                        state.script_url.addr,
+                    )
+                }
+                None => FoundationValue::Null,
+            }),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserScriptTask completion handler must be a block",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.executes += 1;
+                next.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserScriptTask: {:#x}> {{ scriptURL: {}, executes: {} }}",
+                    receiver.0,
+                    state
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.executes,
+                )),
+            )),
+            _ => Err(no_method(
+                "NSUserScriptTask",
+                selector,
+            )),
+        }
+    }
+
+    fn script_task_coder_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<(), FoundationError> {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0
+                    && self.extension_item_is_a(
+                        *id, "NSCoder",
+                    ) =>
+            {
+                Ok(())
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(())
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} coder must be an NSCoder"
+            ))),
+        }
+    }
+
+    fn script_task_url_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<
+        (OptObj, Option<String>),
+        FoundationError,
+    > {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(FoundationObject::Url(
+                        parts,
+                    )) => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(parts.string.clone()),
+                    )),
+                    _ => Err(provider_invalid(
+                        &format!(
+                            "{class} scriptURL must be an NSURL"
+                        ),
+                    )),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} scriptURL must be an NSURL"
+            ))),
+        }
+    }
+
+    fn script_task_handler_arg(
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<OptObj, FoundationError> {
+        match arg {
+            None | Some(FoundationValue::Null) => {
+                Ok(OptObj::default())
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                Ok(OptObj {
+                    id: Some(*id),
+                    addr: 0,
+                })
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(OptObj {
+                    id: None,
+                    addr: *a,
+                })
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} completion handler must be a block"
+            ))),
+        }
+    }
+
+    fn script_task_typed_opt_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        want: &str,
+        message: &str,
+    ) -> Result<OptObj, FoundationError> {
+        match arg {
+            None | Some(FoundationValue::Null) => {
+                Ok(OptObj::default())
+            }
+            Some(FoundationValue::Object(id))
+                if id.0 != 0
+                    && self
+                        .extension_item_is_a(*id, want) =>
+            {
+                Ok(OptObj {
+                    id: Some(*id),
+                    addr: 0,
+                })
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok(OptObj {
+                    id: None,
+                    addr: *a,
+                })
+            }
+            _ => Err(provider_invalid(message)),
+        }
+    }
+
+    fn opt_obj_value(value: &OptObj) -> FoundationValue {
+        match value.id {
+            Some(id) => FoundationValue::Object(id),
+            None if value.addr != 0 => {
+                FoundationValue::GuestAddr(value.addr)
+            }
+            None => FoundationValue::Null,
+        }
+    }
+
+    fn user_unix_task_state() -> FoundationObject {
+        FoundationObject::UserUnixTask(
+            UserUnixTaskState::default(),
+        )
+    }
+
+    fn user_unix_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 175. NSUserScriptTask
+        // subclass holding scriptURL, the standard
+        // input/output/error file handles and the
+        // last execute arguments as real values
+        // (guest objects opaque by address). Plain
+        // and coder init clear; the designated init
+        // requires an NSURL. Handles and arguments
+        // may be nil; a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no user script
+        // task service here: execute records the
+        // attempt, arguments and handler, it does
+        // not run the script, read or write the
+        // handles, or call the handler with an
+        // invented result. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSUserUnixTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserUnixTask(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserUnixTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::UserUnixTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, UserUnixTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, UserUnixTaskState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                save(
+                    self,
+                    UserUnixTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        ..Default::default()
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "standardInput" => Ok(Self::opt_obj_value(
+                &state.standard_input,
+            )),
+            "standardOutput" => Ok(Self::opt_obj_value(
+                &state.standard_output,
+            )),
+            "standardError" => Ok(Self::opt_obj_value(
+                &state.standard_error,
+            )),
+            "setStandardInput:"
+            | "setStandardOutput:"
+            | "setStandardError:" => {
+                let handle = self.script_task_typed_opt_arg(
+                    args.first(),
+                    "NSFileHandle",
+                    "NSUserUnixTask standard handle must be an NSFileHandle",
+                )?;
+                let mut next = state;
+                match selector {
+                    "setStandardInput:" => {
+                        next.standard_input = handle;
+                    }
+                    "setStandardOutput:" => {
+                        next.standard_output = handle;
+                    }
+                    _ => {
+                        next.standard_error = handle;
+                    }
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithArguments:completionHandler:"
+            | "executeArguments:completionHandler:" => {
+                let arguments = self
+                    .script_task_typed_opt_arg(
+                        args.first(),
+                        "NSArray",
+                        "NSUserUnixTask arguments must be an NSArray",
+                    )?;
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let count = match arguments.id {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Array(
+                            items,
+                        )) => Some(items.len() as i64),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_arguments = arguments;
+                next.last_arguments_count = count;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserUnixTask: {:#x}> {{ scriptURL: {}, executes: {}, standardInput: {}, standardOutput: {}, standardError: {}, arguments: {} }}",
+                    receiver.0,
+                    state
+                        .base
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.base.executes,
+                    if state.standard_input.id.is_some()
+                        || state.standard_input.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.standard_output.id.is_some()
+                        || state.standard_output.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    if state.standard_error.id.is_some()
+                        || state.standard_error.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    match state.last_arguments_count {
+                        Some(count) => count.to_string(),
+                        None if state
+                            .last_arguments
+                            .addr
+                            != 0 =>
+                        {
+                            "set".to_string()
+                        }
+                        None => "none".to_string(),
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn user_applescript_task_state() -> FoundationObject {
+        FoundationObject::UserAppleScriptTask(
+            UserAppleScriptTaskState::default(),
+        )
+    }
+
+    fn user_applescript_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 176. NSUserScriptTask
+        // subclass holding scriptURL and the last
+        // execute Apple event as real values (guest
+        // objects opaque by address). Plain and
+        // coder init clear; the designated init
+        // requires an NSURL. The event may be nil;
+        // a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no user script
+        // task service here: execute records the
+        // attempt, event and handler, it does not
+        // run the script or call the handler with
+        // an invented result. Identity equality
+        // and hash, no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSUserAppleScriptTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserAppleScriptTask(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserAppleScriptTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserAppleScriptTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserAppleScriptTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    UserAppleScriptTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                save(
+                    self,
+                    UserAppleScriptTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        last_event: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithAppleEvent:completionHandler:"
+            | "executeAppleEvent:completionHandler:" => {
+                let event = self.script_task_typed_opt_arg(
+                    args.first(),
+                    "NSAppleEventDescriptor",
+                    "NSUserAppleScriptTask event must be an NSAppleEventDescriptor",
+                )?;
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_event = event;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSUserAppleScriptTask: {:#x}> {{ scriptURL: {}, executes: {}, event: {} }}",
+                    receiver.0,
+                    state
+                        .base
+                        .script_url_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.base.executes,
+                    if state.last_event.id.is_some()
+                        || state.last_event.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn user_automator_task_state() -> FoundationObject {
+        FoundationObject::UserAutomatorTask(
+            UserAutomatorTaskState::default(),
+        )
+    }
+
+    fn user_automator_task_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 177. NSUserScriptTask
+        // subclass holding scriptURL, the variables
+        // dictionary and the last execute input as
+        // real values (guest objects opaque by
+        // address). Plain and coder init clear; the
+        // designated init requires an NSURL and
+        // starts variables as an empty mutable
+        // dictionary held in-process. The input may
+        // be nil or any object; a wrong type raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no Automator or
+        // user script task service here: the
+        // workflow is not read, execute records the
+        // attempt, input and handler, it does not
+        // run the workflow or call the handler with
+        // an invented result. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSUserAutomatorTask";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::UserAutomatorTask(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: UserAutomatorTaskState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::UserAutomatorTask(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    UserAutomatorTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    UserAutomatorTaskState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithURL:" | "initWithUrl:" => {
+                let (url, text) = self
+                    .script_task_url_arg(args.first(), class)?;
+                let variables = self.alloc(
+                    FoundationObject::Dictionary {
+                        entries: Vec::new(),
+                        mutable: true,
+                    },
+                );
+                save(
+                    self,
+                    UserAutomatorTaskState {
+                        base: UserScriptTaskState {
+                            script_url: url,
+                            script_url_text: text,
+                            executes: 0,
+                            handler: OptObj::default(),
+                        },
+                        variables: OptObj {
+                            id: Some(variables),
+                            addr: 0,
+                        },
+                        last_input: OptObj::default(),
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "scriptURL" => Ok(Self::opt_obj_value(
+                &state.base.script_url,
+            )),
+            "variables" => Ok(Self::opt_obj_value(
+                &state.variables,
+            )),
+            "executeWithCompletionHandler:"
+            | "executeCompletionHandler:" => {
+                let handler = Self::script_task_handler_arg(
+                    args.first(),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "executeWithInput:completionHandler:"
+            | "executeInput:completionHandler:" => {
+                let input = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSUserAutomatorTask input must be an object",
+                        ))
+                    }
+                };
+                let handler = Self::script_task_handler_arg(
+                    args.get(1),
+                    class,
+                )?;
+                let mut next = state;
+                next.base.executes += 1;
+                next.base.handler = handler;
+                next.last_input = input;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => {
+                let variables = match state.variables.id {
+                    Some(id) => match self.objects.get(&id) {
+                        Some(FoundationObject::Dictionary {
+                            entries,
+                            ..
+                        }) => entries.len().to_string(),
+                        _ => "set".to_string(),
+                    },
+                    None if state.variables.addr != 0 => {
+                        "set".to_string()
+                    }
+                    None => "none".to_string(),
+                };
+                Ok(FoundationValue::Object(
+                    self.nsstring(&format!(
+                        "<NSUserAutomatorTask: {:#x}> {{ scriptURL: {}, executes: {}, variables: {}, input: {} }}",
+                        receiver.0,
+                        state
+                            .base
+                            .script_url_text
+                            .as_deref()
+                            .unwrap_or("none"),
+                        state.base.executes,
+                        variables,
+                        if state.last_input.id.is_some()
+                            || state.last_input.addr != 0
+                        {
+                            "set"
+                        } else {
+                            "none"
+                        },
+                    )),
+                ))
+            }
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn spell_server_state() -> FoundationObject {
+        FoundationObject::SpellServer(
+            SpellServerState::default(),
+        )
+    }
+
+    fn spell_server_string_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        message: &str,
+    ) -> Result<(OptObj, Option<String>), FoundationError>
+    {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(text),
+                    )),
+                    None => {
+                        Err(provider_invalid(message))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            _ => Err(provider_invalid(message)),
+        }
+    }
+
+    fn spell_server_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 178. Delegate, registered
+        // language and vendor and the last
+        // user-dictionary check held as real values
+        // (guest objects opaque by address). Plain
+        // and coder init clear; a nil delegate
+        // clears. A nil or wrong-type language,
+        // vendor, word, case flag or coder raises
+        // NSInvalidArgumentException with old
+        // values staying. There is no spell server
+        // or user dictionary here: register records
+        // the attempt and answers NO, the word
+        // check answers NO, run records only and
+        // does not serve or block, and no delegate
+        // callback is faked. Identity equality and
+        // hash, no copy. Other objects' selectors
+        // do not leak.
+        let class = "NSSpellServer";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::SpellServer(state)) => {
+                state.clone()
+            }
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: SpellServerState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::SpellServer(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, SpellServerState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, SpellServerState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "delegate" => Ok(Self::opt_obj_value(
+                &state.delegate,
+            )),
+            "setDelegate:" => {
+                let delegate = match args.first() {
+                    None | Some(FoundationValue::Null) => {
+                        OptObj::default()
+                    }
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpellServer delegate must be an object",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.delegate = delegate;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "registerLanguage:byVendor:" => {
+                let (language, language_text) = self
+                    .spell_server_string_arg(
+                        args.first(),
+                        "NSSpellServer language must be an NSString",
+                    )?;
+                let (vendor, vendor_text) = self
+                    .spell_server_string_arg(
+                        args.get(1),
+                        "NSSpellServer vendor must be an NSString",
+                    )?;
+                let mut next = state;
+                next.language = language;
+                next.language_text = language_text;
+                next.vendor = vendor;
+                next.vendor_text = vendor_text;
+                next.registrations += 1;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "isWordInUserDictionaries:caseSensitive:" => {
+                let (_word, word_text) = self
+                    .spell_server_string_arg(
+                        args.first(),
+                        "NSSpellServer word must be an NSString",
+                    )?;
+                let case_sensitive = match args.get(1) {
+                    Some(FoundationValue::Bool(v)) => *v,
+                    Some(FoundationValue::Int(v)) => *v != 0,
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSSpellServer caseSensitive must be a BOOL",
+                        ))
+                    }
+                };
+                let mut next = state;
+                next.checks += 1;
+                next.last_word_text = word_text;
+                next.last_case_sensitive = case_sensitive;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "run" => {
+                let mut next = state;
+                next.runs += 1;
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSSpellServer: {:#x}> {{ delegate: {}, language: {}, vendor: {}, registrations: {}, runs: {}, checks: {}, word: {}, caseSensitive: {} }}",
+                    receiver.0,
+                    if state.delegate.id.is_some()
+                        || state.delegate.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state
+                        .language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state
+                        .vendor_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.registrations,
+                    state.runs,
+                    state.checks,
+                    state
+                        .last_word_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    state.last_case_sensitive,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn inflection_rule_state() -> FoundationObject {
+        FoundationObject::InflectionRule(
+            InflectionRuleState::default(),
+        )
+    }
+
+    fn inflection_language_arg(
+        &self,
+        arg: Option<&FoundationValue>,
+        class: &str,
+    ) -> Result<(OptObj, Option<String>), FoundationError>
+    {
+        match arg {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.string_value(*id) {
+                    Some(text) if !text.is_empty() => Ok((
+                        OptObj {
+                            id: Some(*id),
+                            addr: 0,
+                        },
+                        Some(text),
+                    )),
+                    _ => Err(provider_invalid(&format!(
+                        "{class} language must be an NSString"
+                    ))),
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                Ok((
+                    OptObj {
+                        id: None,
+                        addr: *a,
+                    },
+                    None,
+                ))
+            }
+            Some(FoundationValue::String(text))
+                if !text.is_empty() =>
+            {
+                Ok((OptObj::default(), Some(text.clone())))
+            }
+            _ => Err(provider_invalid(&format!(
+                "{class} language must be an NSString"
+            ))),
+        }
+    }
+
+    fn inflection_rule_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 179. Automatic
+        // flag and the last can-inflect
+        // check held as real values
+        // (guest language opaque by
+        // address). Plain and coder
+        // init clear; automaticRule is
+        // a fresh automatic instance.
+        // A nil, empty or wrong-type
+        // language or coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no inflection
+        // engine here: canInflect
+        // checks record and answer NO,
+        // no inflection is faked.
+        // Identity equality and hash,
+        // no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSInflectionRule";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::InflectionRule(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: InflectionRuleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::InflectionRule(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, InflectionRuleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, InflectionRuleState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "automaticRule" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::InflectionRule(
+                    InflectionRuleState {
+                        automatic: true,
+                        ..InflectionRuleState::default()
+                    },
+                )),
+            )),
+            "canInflectLanguage:" => {
+                let (language, language_text) = self
+                    .inflection_language_arg(
+                        args.first(),
+                        class,
+                    )?;
+                let mut next = state;
+                next.checks += 1;
+                next.last_language = language;
+                next.last_language_text = language_text;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "canInflectPreferredLocalization" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSInflectionRule: {:#x}> {{ automatic: {}, checks: {}, language: {} }}",
+                    receiver.0,
+                    state.automatic,
+                    state.checks,
+                    state
+                        .last_language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn inflection_rule_explicit_state(
+    ) -> FoundationObject {
+        FoundationObject::InflectionRuleExplicit(
+            InflectionRuleExplicitState::default(),
+        )
+    }
+
+    fn inflection_rule_explicit_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 180.
+        // NSInflectionRule subclass
+        // holding the morphology as a
+        // real value (guest morphology
+        // opaque by address). Plain
+        // and coder init clear; the
+        // designated init requires an
+        // NSMorphology. A nil or
+        // wrong-type morphology,
+        // language or coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no inflection
+        // engine here: the morphology
+        // is held, never applied, and
+        // can-inflect checks record
+        // and answer NO. Identity
+        // equality and hash, no copy.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSInflectionRuleExplicit";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::InflectionRuleExplicit(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: InflectionRuleExplicitState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot = FoundationObject::InflectionRuleExplicit(
+                    next,
+                );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    InflectionRuleExplicitState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    InflectionRuleExplicitState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithMorphology:" => {
+                let morphology = match args.first() {
+                    Some(FoundationValue::Object(id))
+                        if id.0 != 0 =>
+                    {
+                        match self.objects.get(id) {
+                            Some(
+                                FoundationObject::Morphology {
+                                    ..
+                                },
+                            ) => OptObj {
+                                id: Some(*id),
+                                addr: 0,
+                            },
+                            _ => {
+                                return Err(provider_invalid(
+                                    "NSInflectionRuleExplicit morphology must be an NSMorphology",
+                                ))
+                            }
+                        }
+                    }
+                    Some(FoundationValue::GuestAddr(a))
+                        if *a != 0 =>
+                    {
+                        OptObj {
+                            id: None,
+                            addr: *a,
+                        }
+                    }
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSInflectionRuleExplicit morphology must be an NSMorphology",
+                        ))
+                    }
+                };
+                save(
+                    self,
+                    InflectionRuleExplicitState {
+                        base: InflectionRuleState::default(),
+                        morphology,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "morphology" => Ok(Self::opt_obj_value(
+                &state.morphology,
+            )),
+            "canInflectLanguage:" => {
+                let (language, language_text) = self
+                    .inflection_language_arg(
+                        args.first(),
+                        class,
+                    )?;
+                let mut next = state;
+                next.base.checks += 1;
+                next.base.last_language = language;
+                next.base.last_language_text =
+                    language_text;
+                save(self, next);
+                Ok(FoundationValue::Bool(false))
+            }
+            "canInflectPreferredLocalization" => {
+                Ok(FoundationValue::Bool(false))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSInflectionRuleExplicit: {:#x}> {{ morphology: {}, checks: {}, language: {} }}",
+                    receiver.0,
+                    if state.morphology.id.is_some()
+                        || state.morphology.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                    state.base.checks,
+                    state
+                        .base
+                        .last_language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
         }
     }
 
