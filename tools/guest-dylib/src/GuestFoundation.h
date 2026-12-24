@@ -5168,6 +5168,60 @@ typedef NSInteger NSComparisonResult;
     locale:(NSLocale *)locale;
 @end
 
+// NSMorphology: NSObject
+// subclass holding grammatical
+// gender, number and part of
+// speech as real enum values
+// in-process, plus one custom
+// pronoun held by language
+// (guest pronoun and language
+// opaque by address).
+// Definiteness, determination,
+// grammatical case, grammatical
+// person and pronoun type
+// answer notSet: no pronoun or
+// user profile here derives
+// them, and userMorphology is a
+// fresh unspecified instance.
+// Enum values outside the known
+// cases, a nil or wrong-type
+// language or pronoun, and a
+// nil or wrong-type coder raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Value equality and hash; copy
+// makes an equal instance.
+typedef NSInteger NSGrammaticalGender;
+typedef NSInteger NSGrammaticalNumber;
+typedef NSInteger NSGrammaticalPartOfSpeech;
+typedef NSInteger NSGrammaticalDefiniteness;
+typedef NSInteger NSGrammaticalDetermination;
+typedef NSInteger NSGrammaticalCase;
+typedef NSInteger NSGrammaticalPerson;
+typedef NSInteger NSGrammaticalPronounType;
+@interface NSMorphology : NSObject
++ (NSMorphology *)userMorphology;
+- (NSGrammaticalGender)grammaticalGender;
+- (void)setGrammaticalGender:
+    (NSGrammaticalGender)gender;
+- (NSGrammaticalNumber)number;
+- (void)setNumber:(NSGrammaticalNumber)number;
+- (NSGrammaticalPartOfSpeech)partOfSpeech;
+- (void)setPartOfSpeech:
+    (NSGrammaticalPartOfSpeech)partOfSpeech;
+- (NSGrammaticalDefiniteness)definiteness;
+- (NSGrammaticalDetermination)determination;
+- (NSGrammaticalCase)grammaticalCase;
+- (NSGrammaticalPerson)grammaticalPerson;
+- (NSGrammaticalPronounType)pronounType;
+- (BOOL)isUnspecified;
+- (id)customPronounForLanguage:(NSString *)language;
+- (BOOL)setCustomPronoun:(id)pronoun
+    forLanguage:(NSString *)language
+    error:(NSError **)error;
+@end
+
 // NSGarbageCollector: NSObject
 // subclass holding the enabled
 // flag, collect counts and the
