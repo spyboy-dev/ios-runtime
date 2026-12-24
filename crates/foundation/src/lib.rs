@@ -27266,6 +27266,345 @@ mod tests {
         }
     }
     #[test]
+    fn key_value_shared_observers_snapshot_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSKeyValueSharedObserversSnapshot";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSObject")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        // Alloc alone is not
+        // initialized; plain init
+        // holds an empty snapshot.
+        // No observer is invented.
+        let snapshot = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, snapshot);
+        assert!(
+            text.contains("initialized: false"),
+            "{text}"
+        );
+        assert!(text.contains("observers: 0"), "{text}");
+        rt.send_message(cls, "init", snapshot, &[])
+            .unwrap();
+        let text = desc(&mut rt, snapshot);
+        assert!(
+            text.contains("initialized: true"),
+            "{text}"
+        );
+        assert!(text.contains("observers: 0"), "{text}");
+        // Re-init holds empty again;
+        // a second snapshot is
+        // independent, identity only.
+        rt.send_message(cls, "init", snapshot, &[])
+            .unwrap();
+        let other = rt.alloc_default(cls).unwrap();
+        rt.send_message(cls, "init", other, &[])
+            .unwrap();
+        assert_ne!(other, snapshot);
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[ov(snapshot)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[ov(other)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            rt.send_message(
+                cls,
+                "isEqual:",
+                snapshot,
+                &[FoundationValue::Null],
+            )
+            .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // No copy, other selectors
+        // do not leak.
+        for sel in [
+            "copy",
+            "invalidate",
+            "snapshot",
+            "count",
+            "observers",
+            "supportsSecureCoding",
+            "delegate",
+        ] {
+            assert!(
+                rt.send_message(cls, sel, snapshot, &[])
+                    .is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
+    fn purgeable_data_holds_real_values() {
+        let mut rt = FoundationRuntime::new();
+        let cls = "NSPurgeableData";
+        let ov = FoundationValue::Object;
+        assert_eq!(
+            foundation_superclass(cls),
+            Some("NSMutableData")
+        );
+        let desc = |rt: &mut FoundationRuntime, id| {
+            let text = rt
+                .send_message(cls, "description", id, &[])
+                .unwrap()
+                .as_object()
+                .unwrap();
+            rt.string_value(text).unwrap()
+        };
+        let send = |rt: &mut FoundationRuntime,
+                    sel: &str,
+                    id,
+                    args: &[FoundationValue]| {
+            rt.send_message(cls, sel, id, args)
+        };
+        // Alloc alone: empty, not
+        // accessed, not discarded.
+        // initWithLength: starts
+        // accessed at count one.
+        let data = rt.alloc_default(cls).unwrap();
+        let text = desc(&mut rt, data);
+        assert!(text.contains("length: 0"), "{text}");
+        assert!(text.contains("accessCount: 0"), "{text}");
+        assert!(text.contains("discarded: false"), "{text}");
+        send(
+            &mut rt,
+            "initWithLength:",
+            data,
+            &[FoundationValue::Int(4)],
+        )
+        .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(4)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 1"), "{text}");
+        // Append real bytes, compare
+        // and copy while accessed.
+        let extra =
+            rt.alloc(FoundationObject::Data(vec![1, 2]));
+        send(&mut rt, "appendData:", data, &[ov(extra)])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(6)
+        );
+        let expected = rt.alloc(FoundationObject::Data(
+            vec![0, 0, 0, 0, 1, 2],
+        ));
+        assert_eq!(
+            send(
+                &mut rt,
+                "isEqualToData:",
+                data,
+                &[ov(expected)],
+            )
+            .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        assert_eq!(
+            send(&mut rt, "isEqual:", data, &[ov(expected)])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let copied = send(&mut rt, "copy", data, &[])
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_ne!(copied, data);
+        assert_eq!(
+            rt.data_value(copied),
+            Some(vec![0, 0, 0, 0, 1, 2])
+        );
+        // Discard while accessed does
+        // nothing; begin/end balance.
+        send(&mut rt, "discardContentIfPossible", data, &[])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert_eq!(
+            send(&mut rt, "beginContentAccess", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 2"), "{text}");
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        // At zero access byte reads
+        // raise; discard then drops
+        // the bytes for real.
+        assert!(send(&mut rt, "length", data, &[]).is_err());
+        assert!(send(&mut rt, "copy", data, &[]).is_err());
+        send(&mut rt, "discardContentIfPossible", data, &[])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(true)
+        );
+        let text = desc(&mut rt, data);
+        assert!(text.contains("length: 0"), "{text}");
+        assert!(text.contains("discarded: true"), "{text}");
+        assert_eq!(
+            send(&mut rt, "beginContentAccess", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        // endContentAccess floors at
+        // zero, never negative.
+        send(&mut rt, "endContentAccess", data, &[])
+            .unwrap();
+        let text = desc(&mut rt, data);
+        assert!(text.contains("accessCount: 0"), "{text}");
+        // Invalid arguments raise with
+        // old values staying.
+        let number = rt.alloc(FoundationObject::Number(
+            NumberValue::Int(3),
+        ));
+        for (sel, args) in [
+            (
+                "initWithData:",
+                vec![FoundationValue::Null],
+            ),
+            ("initWithData:", vec![ov(number)]),
+            (
+                "initWithLength:",
+                vec![FoundationValue::Int(-1)],
+            ),
+        ] {
+            assert!(
+                send(&mut rt, sel, data, &args).is_err(),
+                "{sel} {args:?}"
+            );
+        }
+        let text = desc(&mut rt, data);
+        assert!(text.contains("discarded: true"), "{text}");
+        // Re-init with real data
+        // revives, accessed again.
+        let seed =
+            rt.alloc(FoundationObject::Data(vec![9, 8, 7]));
+        send(&mut rt, "initWithData:", data, &[ov(seed)])
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, "isContentDiscarded", data, &[])
+                .unwrap(),
+            FoundationValue::Bool(false)
+        );
+        assert!(
+            send(
+                &mut rt,
+                "appendData:",
+                data,
+                &[FoundationValue::Null],
+            )
+            .is_err()
+        );
+        assert_eq!(
+            send(&mut rt, "length", data, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        // setLength:/increaseLengthBy:
+        // hold real zero-filled bytes.
+        send(
+            &mut rt,
+            "increaseLengthBy:",
+            data,
+            &[FoundationValue::Int(2)],
+        )
+        .unwrap();
+        assert_eq!(
+            rt.data_value(data),
+            Some(vec![9, 8, 7, 0, 0])
+        );
+        send(
+            &mut rt,
+            "setLength:",
+            data,
+            &[FoundationValue::Int(1)],
+        )
+        .unwrap();
+        assert_eq!(rt.data_value(data), Some(vec![9]));
+        // Class constructors keep the
+        // purgeable class, accessed.
+        let made = rt
+            .send_class_message(
+                cls,
+                "dataWithLength:",
+                &[FoundationValue::Int(3)],
+            )
+            .unwrap()
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            send(&mut rt, "length", made, &[]).unwrap(),
+            FoundationValue::Int(3)
+        );
+        let text = desc(&mut rt, made);
+        assert!(text.contains("accessCount: 1"), "{text}");
+        // Same bytes hash equal; other
+        // selectors do not leak.
+        let twin = rt.alloc_default(cls).unwrap();
+        send(&mut rt, "initWithData:", twin, &[ov(seed)])
+            .unwrap();
+        send(
+            &mut rt,
+            "setData:",
+            data,
+            &[ov(seed)],
+        )
+        .unwrap();
+        assert_eq!(
+            send(&mut rt, "hash", data, &[]).unwrap(),
+            send(&mut rt, "hash", twin, &[]).unwrap()
+        );
+        for sel in [
+            "invalidate",
+            "automatic",
+            "delegate",
+            "snapshot",
+            "supportsSecureCoding",
+        ] {
+            assert!(
+                send(&mut rt, sel, data, &[]).is_err(),
+                "{sel}"
+            );
+        }
+    }
+    #[test]
     fn file_security_holds_real_values() {
         let mut rt = FoundationRuntime::new();
         let cls = "NSFileSecurity";
