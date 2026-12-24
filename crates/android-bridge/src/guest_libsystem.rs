@@ -30403,6 +30403,100 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::VOUCHER_ADOPT | f::VOUCHER_COPY
+        | f::TASK_GET_MACH_VOUCHER | f::TASK_SET_MACH_VOUCHER
+        | f::TASK_SWAP_MACH_VOUCHER
+        | f::THREAD_GET_MACH_VOUCHER
+        | f::THREAD_SET_MACH_VOUCHER
+        | f::THREAD_SWAP_MACH_VOUCHER => {
+            // voucher_adopt(voucher) -> previous;
+            // voucher_copy() -> current;
+            // task/thread_get(port, &voucher);
+            // task/thread_set(port, voucher);
+            // task/thread_swap(port, new, &old).
+            let is_task = matches!(
+                index,
+                f::TASK_GET_MACH_VOUCHER
+                    | f::TASK_SET_MACH_VOUCHER
+                    | f::TASK_SWAP_MACH_VOUCHER
+            );
+            let is_thread = matches!(
+                index,
+                f::THREAD_GET_MACH_VOUCHER
+                    | f::THREAD_SET_MACH_VOUCHER
+                    | f::THREAD_SWAP_MACH_VOUCHER
+            );
+            let get = matches!(
+                index,
+                f::TASK_GET_MACH_VOUCHER
+                    | f::THREAD_GET_MACH_VOUCHER
+            );
+            let swap = matches!(
+                index,
+                f::TASK_SWAP_MACH_VOUCHER
+                    | f::THREAD_SWAP_MACH_VOUCHER
+            );
+            let mut state = cell.borrow_mut();
+            let libsys = &mut state.libsys;
+            if index == f::VOUCHER_COPY {
+                ret(gate, u64::from(libsys.current_voucher));
+            } else if index == f::VOUCHER_ADOPT {
+                let new = x[0] as u32;
+                if new == 0
+                    || libsys.mach_ipc.rights().is_allocated(new)
+                {
+                    let old = libsys.current_voucher;
+                    libsys.current_voucher = new;
+                    ret(gate, u64::from(old));
+                } else {
+                    // No error channel: unchanged.
+                    ret(gate, u64::from(libsys.current_voucher));
+                }
+            } else {
+                let want = if is_task {
+                    darwin_kernel::mach_ipc::TASK_SELF_PORT
+                } else {
+                    darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                };
+                let _ = is_thread;
+                let out = if get { x[1] } else { x[2] };
+                let kr: u32 = if x[0] as u32 == 0 {
+                    4 // KERN_INVALID_ARGUMENT
+                } else if x[0] as u32 != want {
+                    16 // KERN_INVALID_TASK
+                } else if (get || swap) && out == 0 {
+                    4 // null out
+                } else if get {
+                    put_bytes(
+                        core, out,
+                        &libsys.current_voucher.to_le_bytes(),
+                    );
+                    0
+                } else {
+                    let new = x[1] as u32;
+                    if new != 0
+                        && !libsys
+                            .mach_ipc
+                            .rights()
+                            .is_allocated(new)
+                    {
+                        15 // KERN_INVALID_NAME
+                    } else {
+                        if swap {
+                            put_bytes(
+                                core, out,
+                                &libsys
+                                    .current_voucher
+                                    .to_le_bytes(),
+                            );
+                        }
+                        libsys.current_voucher = new;
+                        0
+                    }
+                };
+                ret(gate, u64::from(kr));
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -54300,9 +54394,8 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(
-            libsys_fn::LAST,
-            libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES
+        assert!(
+            libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES <= libsys_fn::LAST
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -54439,5 +54532,113 @@ mod tests {
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
+    }
+
+    #[test]
+    fn mach_voucher_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_voucher_adopt", libsys_fn::VOUCHER_ADOPT),
+            ("_voucher_copy", libsys_fn::VOUCHER_COPY),
+            ("_task_get_mach_voucher",
+             libsys_fn::TASK_GET_MACH_VOUCHER),
+            ("_task_set_mach_voucher",
+             libsys_fn::TASK_SET_MACH_VOUCHER),
+            ("_task_swap_mach_voucher",
+             libsys_fn::TASK_SWAP_MACH_VOUCHER),
+            ("_thread_get_mach_voucher",
+             libsys_fn::THREAD_GET_MACH_VOUCHER),
+            ("_thread_set_mach_voucher",
+             libsys_fn::THREAD_SET_MACH_VOUCHER),
+            ("_thread_swap_mach_voucher",
+             libsys_fn::THREAD_SWAP_MACH_VOUCHER),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::THREAD_SWAP_MACH_VOUCHER
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(256, 8);
+        // Two allocated names stand in as vouchers.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let v1 = rd32(&core, out) as u64;
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out + 8, 0, 0, 0, 0, 0, 0]), 0);
+        let v2 = rd32(&core, out + 8) as u64;
+        // Nothing adopted yet.
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TASK_GET_MACH_VOUCHER,
+                         [1, out + 16, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16), 0);
+        // Adopt answers the previous voucher.
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [v1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [v2, 0, 0, 0, 0, 0, 0, 0, 0]), v1 as i64);
+        // Every spelling sees the same current name.
+        assert_eq!(call(&mut core, libsys_fn::THREAD_GET_MACH_VOUCHER,
+                         [2, out + 16, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::TASK_SWAP_MACH_VOUCHER,
+                         [1, v1, out + 16, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SET_MACH_VOUCHER,
+                         [2, v2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SWAP_MACH_VOUCHER,
+                         [2, 0, out + 16, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 16) as u64, v2);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), 0);
+        assert_eq!(call(&mut core, libsys_fn::TASK_SET_MACH_VOUCHER,
+                         [1, v1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Unknown name: set/swap KERN_INVALID_NAME
+        // and current stays; adopt unchanged.
+        assert_eq!(call(&mut core, libsys_fn::TASK_SET_MACH_VOUCHER,
+                         [1, 9999, 0, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::THREAD_SWAP_MACH_VOUCHER,
+                         [2, 9999, out + 16, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [9999, 0, 0, 0, 0, 0, 0, 0, 0]), v1 as i64);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
+        // Port checks: null 4, wrong port 16,
+        // null out 4.
+        for (index, x, want) in [
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [0, out + 16, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [2, out + 16, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::THREAD_GET_MACH_VOUCHER,
+             [1, out + 16, 0, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::TASK_GET_MACH_VOUCHER,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_SWAP_MACH_VOUCHER,
+             [1, v2, 0, 0, 0, 0, 0, 0, 0], 4),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), v1 as i64);
     }
 }
