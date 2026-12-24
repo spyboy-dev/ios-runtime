@@ -18,6 +18,10 @@ use crate::{
     ParagraphFields, UrlHandleState, UserNotificationActionState,
     UserNotificationCenterState, UserNotificationState,
     InflectionRuleExplicitState, InflectionRuleState,
+    LocalizedNumberFormatRuleState, TermOfAddressState,
+    FileSecurityState, KeyValueObservationState,
+    KeyValueSharedObserversSnapshotState,
+    PurgeableDataState, XpcListenerEndpointState,
     SpellServerState, UserAppleScriptTaskState,
     UserAutomatorTaskState, UserScriptTaskState,
     UserUnixTaskState, ValuePayload, XpcCoderField,
@@ -5902,6 +5906,83 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSTermOfAddress", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("feminine", "@@:"),
+            ("masculine", "@@:"),
+            ("neutral", "@@:"),
+            ("currentUser", "@@:"),
+            ("localizedForLanguageIdentifier:withPronouns:", "@@:@@"),
+            ("languageIdentifier", "@@:"),
+            ("pronouns", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSLocalizedNumberFormatRule", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automatic", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSFileSecurity", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("supportsSecureCoding", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSKeyValueObservation", &[
+            ("init", "@@:"),
+            ("invalidate", "v@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSKeyValueSharedObserversSnapshot", &[
+            ("init", "@@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSPurgeableData", &[
+            ("init", "@@:"),
+            ("initWithLength:", "@@:Q"),
+            ("initWithCapacity:", "@@:Q"),
+            ("initWithData:", "@@:@"),
+            ("data", "@@:"),
+            ("dataWithLength:", "@@:Q"),
+            ("dataWithData:", "@@:@"),
+            ("length", "Q@:"),
+            ("appendData:", "v@:@"),
+            ("setData:", "v@:@"),
+            ("setLength:", "v@:Q"),
+            ("increaseLengthBy:", "v@:Q"),
+            ("isEqualToData:", "c@:@"),
+            ("beginContentAccess", "c@:"),
+            ("endContentAccess", "v@:"),
+            ("discardContentIfPossible", "v@:"),
+            ("isContentDiscarded", "c@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:^^v"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
+        cls("NSXPCListenerEndpoint", &[
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("supportsSecureCoding", "c@:"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSPositionalSpecifier", &[
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
@@ -9144,6 +9225,14 @@ impl FoundationRuntime {
         match self.objects.get(&id) {
             Some(FoundationObject::Data(b)) => Some(b.clone()),
             Some(FoundationObject::MutableData(b)) => Some(b.clone()),
+            // Purgeable bytes are only
+            // readable while accessed and
+            // not discarded.
+            Some(FoundationObject::PurgeableData(state))
+                if !state.discarded && state.access_count > 0 =>
+            {
+                Some(state.bytes.clone())
+            }
             _ => None,
         }
     }
@@ -15150,6 +15239,10 @@ impl FoundationRuntime {
             match slot {
                 FoundationObject::Data(b) => *b = bytes,
                 FoundationObject::MutableData(b) => *b = bytes,
+                FoundationObject::PurgeableData(state) => {
+                    state.bytes = bytes;
+                    state.discarded = false;
+                }
                 _ => *slot = FoundationObject::Data(bytes),
             }
         }
@@ -25082,6 +25175,27 @@ impl FoundationRuntime {
             "NSInflectionRuleExplicit" => {
                 Self::inflection_rule_explicit_state()
             }
+            "NSTermOfAddress" => {
+                Self::term_of_address_state()
+            }
+            "NSLocalizedNumberFormatRule" => {
+                Self::localized_number_format_rule_state()
+            }
+            "NSFileSecurity" => {
+                Self::file_security_state()
+            }
+            "NSKeyValueObservation" => {
+                Self::key_value_observation_state()
+            }
+            "NSKeyValueSharedObserversSnapshot" => {
+                Self::key_value_shared_observers_snapshot_state()
+            }
+            "NSPurgeableData" => {
+                Self::purgeable_data_state()
+            }
+            "NSXPCListenerEndpoint" => {
+                Self::xpc_listener_endpoint_state()
+            }
             "NSPositionalSpecifier" => {
                 FoundationObject::PositionalSpecifier {
                     position: 0,
@@ -25586,6 +25700,34 @@ impl FoundationRuntime {
                 self.inflection_rule_explicit_send(
                     selector, receiver, args)
             }
+            "NSTermOfAddress" => {
+                self.term_of_address_send(
+                    selector, receiver, args)
+            }
+            "NSLocalizedNumberFormatRule" => {
+                self.localized_number_format_rule_send(
+                    selector, receiver, args)
+            }
+            "NSFileSecurity" => {
+                self.file_security_send(
+                    selector, receiver, args)
+            }
+            "NSKeyValueObservation" => {
+                self.key_value_observation_send(
+                    selector, receiver, args)
+            }
+            "NSKeyValueSharedObserversSnapshot" => {
+                self.key_value_shared_observers_snapshot_send(
+                    selector, receiver, args)
+            }
+            "NSPurgeableData" => {
+                self.purgeable_data_send(
+                    selector, receiver, args)
+            }
+            "NSXPCListenerEndpoint" => {
+                self.xpc_listener_endpoint_send(
+                    selector, receiver, args)
+            }
             "NSFileAccessIntent" => self.file_access_intent_send(selector, receiver, args),
             "NSFileCoordinator" => self.file_coordinator_send(selector, receiver, args),
             "NSFileProviderDomain" => {
@@ -25651,6 +25793,64 @@ impl FoundationRuntime {
                 )),
                 _ => Err(no_method(class, selector)),
             },
+            "NSTermOfAddress" => match selector {
+                // Class kinds are fresh
+                // instances; no user
+                // profile or localization
+                // engine here invents
+                // language or pronouns.
+                "feminine" | "masculine" | "neutral"
+                | "currentUser" => Ok(FoundationValue::Object(
+                    self.alloc(FoundationObject::TermOfAddress(
+                        TermOfAddressState {
+                            kind: Some(selector.to_string()),
+                            ..TermOfAddressState::default()
+                        },
+                    )),
+                )),
+                "localizedForLanguageIdentifier:withPronouns:" => {
+                    self.term_of_address_localized(args)
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSLocalizedNumberFormatRule" => match selector {
+                // +automatic is a fresh
+                // automatic instance; no
+                // localized number format
+                // engine here applies it.
+                "automatic" => Ok(FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::LocalizedNumberFormatRule(
+                            LocalizedNumberFormatRuleState {
+                                automatic: true,
+                            },
+                        ),
+                    ),
+                )),
+                _ => Err(no_method(class, selector)),
+            },
+            "NSFileSecurity" => match selector {
+                // NSSecureCoding class
+                // fact; no ACL contents
+                // are exposed or invented.
+                "supportsSecureCoding" => {
+                    Ok(FoundationValue::Bool(true))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSXPCListenerEndpoint" => match selector {
+                // NSSecureCoding class
+                // fact; no endpoint
+                // contents are exposed
+                // or invented.
+                "supportsSecureCoding" => {
+                    Ok(FoundationValue::Bool(true))
+                }
+                _ => Err(no_method(class, selector)),
+            },
+            "NSPurgeableData" => {
+                self.purgeable_data_class(selector, args)
+            }
             "NSNotificationCenter" => match selector {
                 "defaultCenter" => Ok(FoundationValue::Object(self.get_or_make_singleton(
                     "notificationCenter",
@@ -65415,6 +65615,945 @@ impl FoundationRuntime {
                         .last_language_text
                         .as_deref()
                         .unwrap_or("none"),
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+
+    fn term_of_address_state() -> FoundationObject {
+        FoundationObject::TermOfAddress(
+            TermOfAddressState::default(),
+        )
+    }
+
+    fn term_of_address_localized(
+        &mut self,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Shared by the class and
+        // instance factory. Language
+        // must be a non-empty
+        // NSString and pronouns an
+        // NSMorphologyPronoun (guest
+        // values opaque by address);
+        // nil or wrong types raise
+        // NSInvalidArgumentException.
+        // The values are held, never
+        // localized or applied.
+        let class = "NSTermOfAddress";
+        let (language, language_text) = self
+            .inflection_language_arg(args.first(), class)?;
+        let pronouns = match args.get(1) {
+            Some(FoundationValue::Object(id))
+                if id.0 != 0 =>
+            {
+                match self.objects.get(id) {
+                    Some(
+                        FoundationObject::MorphologyPronoun {
+                            ..
+                        },
+                    ) => OptObj {
+                        id: Some(*id),
+                        addr: 0,
+                    },
+                    _ => {
+                        return Err(provider_invalid(
+                            "NSTermOfAddress pronouns must be an NSMorphologyPronoun",
+                        ))
+                    }
+                }
+            }
+            Some(FoundationValue::GuestAddr(a))
+                if *a != 0 =>
+            {
+                OptObj {
+                    id: None,
+                    addr: *a,
+                }
+            }
+            _ => {
+                return Err(provider_invalid(
+                    "NSTermOfAddress pronouns must be an NSMorphologyPronoun",
+                ))
+            }
+        };
+        Ok(FoundationValue::Object(self.alloc(
+            FoundationObject::TermOfAddress(
+                TermOfAddressState {
+                    kind: Some("localized".to_string()),
+                    language,
+                    language_text,
+                    pronouns,
+                },
+            ),
+        )))
+    }
+
+    fn term_of_address_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 181. Kind,
+        // language identifier and
+        // pronouns held as real
+        // values (guest language and
+        // pronouns opaque by
+        // address). Plain and coder
+        // init clear. The class
+        // kinds are fresh instances
+        // with nil language and
+        // pronouns; there is no user
+        // profile here, so
+        // currentUser invents none,
+        // and no localization engine
+        // applies the localized
+        // factory values. A nil,
+        // empty or wrong-type
+        // language, pronouns or coder
+        // raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and hash,
+        // no copy. Other objects'
+        // selectors do not leak.
+        let class = "NSTermOfAddress";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::TermOfAddress(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: TermOfAddressState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::TermOfAddress(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(self, TermOfAddressState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(self, TermOfAddressState::default());
+                Ok(FoundationValue::Object(receiver))
+            }
+            "feminine" | "masculine" | "neutral"
+            | "currentUser" => Ok(FoundationValue::Object(
+                self.alloc(FoundationObject::TermOfAddress(
+                    TermOfAddressState {
+                        kind: Some(selector.to_string()),
+                        ..TermOfAddressState::default()
+                    },
+                )),
+            )),
+            "localizedForLanguageIdentifier:withPronouns:" => {
+                self.term_of_address_localized(args)
+            }
+            "languageIdentifier" => Ok(
+                match Self::opt_obj_value(&state.language) {
+                    FoundationValue::Null => {
+                        match &state.language_text {
+                            Some(text) => FoundationValue::Object(
+                                self.nsstring(text),
+                            ),
+                            None => FoundationValue::Null,
+                        }
+                    }
+                    value => value,
+                },
+            ),
+            "pronouns" => Ok(Self::opt_obj_value(
+                &state.pronouns,
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSTermOfAddress: {:#x}> {{ kind: {}, language: {}, pronouns: {} }}",
+                    receiver.0,
+                    state.kind.as_deref().unwrap_or("none"),
+                    state
+                        .language_text
+                        .as_deref()
+                        .unwrap_or("none"),
+                    if state.pronouns.id.is_some()
+                        || state.pronouns.addr != 0
+                    {
+                        "set"
+                    } else {
+                        "none"
+                    },
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn localized_number_format_rule_state(
+    ) -> FoundationObject {
+        FoundationObject::LocalizedNumberFormatRule(
+            LocalizedNumberFormatRuleState::default(),
+        )
+    }
+
+    fn localized_number_format_rule_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 182.
+        // Automatic flag held as a
+        // real value. Plain and
+        // coder init clear;
+        // automatic is a fresh
+        // automatic instance. A nil
+        // or wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // There is no localized
+        // number-format engine here,
+        // so no localized format is
+        // faked. Identity equality
+        // and hash, no copy. Other
+        // objects' selectors do not
+        // leak.
+        let class = "NSLocalizedNumberFormatRule";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::LocalizedNumberFormatRule(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: LocalizedNumberFormatRuleState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::LocalizedNumberFormatRule(
+                        next,
+                    );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    LocalizedNumberFormatRuleState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    LocalizedNumberFormatRuleState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "automatic" => Ok(FoundationValue::Object(
+                self.alloc(
+                    FoundationObject::LocalizedNumberFormatRule(
+                        LocalizedNumberFormatRuleState {
+                            automatic: true,
+                        },
+                    ),
+                ),
+            )),
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSLocalizedNumberFormatRule: {:#x}> {{ automatic: {} }}",
+                    receiver.0, state.automatic,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+
+    fn file_security_state() -> FoundationObject {
+        FoundationObject::FileSecurity(
+            FileSecurityState::default(),
+        )
+    }
+
+    fn file_security_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 183. Opaque
+        // file security descriptor:
+        // Apple exposes no public
+        // accessors for its ACL
+        // contents and none is
+        // invented here. The
+        // initialized flag is held
+        // as a real value: plain
+        // and coder init set it,
+        // copy and copyWithZone:
+        // make a fresh instance
+        // carrying it, and
+        // supportsSecureCoding
+        // answers true. A nil or
+        // wrong-type coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and
+        // hash. Other objects'
+        // selectors do not leak.
+        let class = "NSFileSecurity";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::FileSecurity(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: FileSecurityState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::FileSecurity(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    FileSecurityState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    FileSecurityState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "copy" | "copyWithZone:" => {
+                Ok(FoundationValue::Object(
+                    self.alloc(
+                        FoundationObject::FileSecurity(
+                            state.clone(),
+                        ),
+                    ),
+                ))
+            }
+            "supportsSecureCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSFileSecurity: {:#x}> {{ initialized: {} }}",
+                    receiver.0, state.initialized,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn key_value_observation_state(
+    ) -> FoundationObject {
+        FoundationObject::KeyValueObservation(
+            KeyValueObservationState::default(),
+        )
+    }
+
+    fn key_value_observation_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 184. Valid
+        // flag and invalidation
+        // count held as real
+        // values. Plain init resets
+        // to valid with no
+        // invalidations. invalidate
+        // is idempotent: the first
+        // call flips valid to false
+        // and counts once, later
+        // calls change nothing. No
+        // observed object is held
+        // here, so no KVO callback
+        // is faked. Identity
+        // equality and hash, no
+        // copy. Other objects'
+        // selectors do not leak.
+        let class = "NSKeyValueObservation";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::KeyValueObservation(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: KeyValueObservationState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::KeyValueObservation(
+                        next,
+                    );
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    KeyValueObservationState::default(),
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "invalidate" => {
+                if state.valid {
+                    save(
+                        self,
+                        KeyValueObservationState {
+                            valid: false,
+                            invalidations: state
+                                .invalidations
+                                .saturating_add(1),
+                        },
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSKeyValueObservation: {:#x}> {{ valid: {}, invalidations: {} }}",
+                    receiver.0,
+                    state.valid,
+                    state.invalidations,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn key_value_shared_observers_snapshot_state(
+    ) -> FoundationObject {
+        FoundationObject::KeyValueSharedObserversSnapshot(
+            KeyValueSharedObserversSnapshotState::default(),
+        )
+    }
+
+    fn key_value_shared_observers_snapshot_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 185. Opaque
+        // snapshot of shared KVO
+        // observers: Apple exposes no
+        // public accessors for its
+        // contents and no observer is
+        // invented here. Initialized
+        // flag and observer count are
+        // held as real values; plain
+        // init holds an empty snapshot,
+        // as no shared observers are
+        // registered through a snapshot
+        // in this process. Identity
+        // equality and hash, no copy.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSKeyValueSharedObserversSnapshot";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::KeyValueSharedObserversSnapshot(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        match selector {
+            "init" => {
+                if let Some(slot) =
+                    self.objects.get_mut(&receiver)
+                {
+                    *slot = FoundationObject::KeyValueSharedObserversSnapshot(
+                        KeyValueSharedObserversSnapshotState {
+                            initialized: true,
+                            observers: 0,
+                        },
+                    );
+                }
+                Ok(FoundationValue::Object(receiver))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSKeyValueSharedObserversSnapshot: {:#x}> {{ initialized: {}, observers: {} }}",
+                    receiver.0,
+                    state.initialized,
+                    state.observers,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn purgeable_data_state() -> FoundationObject {
+        FoundationObject::PurgeableData(
+            PurgeableDataState::default(),
+        )
+    }
+
+    fn purgeable_data_class(
+        &mut self,
+        selector: &str,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Inherited data constructors
+        // keep the purgeable class and
+        // start accessed, count one.
+        let class = "NSPurgeableData";
+        let bytes = match selector {
+            "data" => Vec::new(),
+            "dataWithLength:" => {
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(FoundationError::Cocoa {
+                        domain:
+                            "NSInvalidArgumentException"
+                                .to_string(),
+                        code: 0,
+                        description: format!(
+                            "{class} {selector} length {length}"
+                        ),
+                    });
+                }
+                vec![0u8; length as usize]
+            }
+            "dataWithData:" => {
+                let id = a_obj(args, 0, selector)?;
+                match self.data_value(id) {
+                    Some(bytes) => bytes,
+                    None => {
+                        return Err(FoundationError::Cocoa {
+                            domain:
+                                "NSInvalidArgumentException"
+                                    .to_string(),
+                            code: 0,
+                            description: format!(
+                                "{class} {selector} needs NSData"
+                            ),
+                        })
+                    }
+                }
+            }
+            _ => return Err(no_method(class, selector)),
+        };
+        Ok(FoundationValue::Object(self.alloc(
+            FoundationObject::PurgeableData(
+                PurgeableDataState {
+                    bytes,
+                    access_count: 1,
+                    discarded: false,
+                },
+            ),
+        )))
+    }
+
+    fn purgeable_data_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 186.
+        // NSMutableData subclass
+        // adopting NSDiscardableContent:
+        // real bytes, access count and
+        // discarded flag held as real
+        // values. Fresh init starts
+        // accessed at count one.
+        // beginContentAccess counts up
+        // and answers true, or answers
+        // false once discarded.
+        // endContentAccess counts down
+        // to zero. discardContentIfPossible
+        // drops the bytes only at zero
+        // access. Byte access (length,
+        // mutation, equality, hash,
+        // copy) while not accessed
+        // raises NSInvalidArgumentException
+        // with old values staying, as
+        // Apple documents. Nil or
+        // wrong-type data and negative
+        // lengths raise the same way.
+        // Other objects' selectors do
+        // not leak.
+        let class = "NSPurgeableData";
+        let state = match self.objects.get(&receiver) {
+            Some(FoundationObject::PurgeableData(
+                state,
+            )) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let invalid = |what: &str| {
+            FoundationError::Cocoa {
+                domain: "NSInvalidArgumentException"
+                    .to_string(),
+                code: 0,
+                description: format!(
+                    "{class} {selector} {what}"
+                ),
+            }
+        };
+        let save = |rt: &mut Self,
+                    next: PurgeableDataState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::PurgeableData(next);
+            }
+        };
+        let accessed = !state.discarded
+            && state.access_count > 0;
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes: Vec::new(),
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithLength:" | "initWithCapacity:" => {
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(invalid("bad length"));
+                }
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes: if selector
+                            == "initWithLength:"
+                        {
+                            vec![0u8; length as usize]
+                        } else {
+                            Vec::new()
+                        },
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithData:" => {
+                let id = a_obj(args, 0, selector)
+                    .map_err(|_| invalid("needs NSData"))?;
+                let bytes = self
+                    .data_value(id)
+                    .ok_or_else(|| invalid("needs NSData"))?;
+                save(
+                    self,
+                    PurgeableDataState {
+                        bytes,
+                        access_count: 1,
+                        discarded: false,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "beginContentAccess" => {
+                if state.discarded {
+                    Ok(FoundationValue::Bool(false))
+                } else {
+                    let mut next = state.clone();
+                    next.access_count =
+                        next.access_count.saturating_add(1);
+                    save(self, next);
+                    Ok(FoundationValue::Bool(true))
+                }
+            }
+            "endContentAccess" => {
+                let mut next = state.clone();
+                next.access_count =
+                    next.access_count.saturating_sub(1);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "discardContentIfPossible" => {
+                if state.access_count == 0
+                    && !state.discarded
+                {
+                    save(
+                        self,
+                        PurgeableDataState {
+                            bytes: Vec::new(),
+                            access_count: 0,
+                            discarded: true,
+                        },
+                    );
+                }
+                Ok(FoundationValue::Void)
+            }
+            "isContentDiscarded" => {
+                Ok(FoundationValue::Bool(state.discarded))
+            }
+            "length" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                Ok(FoundationValue::Int(
+                    state.bytes.len() as i64,
+                ))
+            }
+            "appendData:" | "setData:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let id = a_obj(args, 0, selector)
+                    .map_err(|_| invalid("needs NSData"))?;
+                let other = self
+                    .data_value(id)
+                    .ok_or_else(|| invalid("needs NSData"))?;
+                let mut next = state.clone();
+                if selector == "appendData:" {
+                    next.bytes.extend(other);
+                } else {
+                    next.bytes = other;
+                }
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "setLength:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let length = a_int(args, 0, selector)?;
+                if length < 0 || length > 64 * 1024 * 1024 {
+                    return Err(invalid("bad length"));
+                }
+                let mut next = state.clone();
+                next.bytes.resize(length as usize, 0);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "increaseLengthBy:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let extra = a_int(args, 0, selector)?;
+                if extra < 0
+                    || state.bytes.len() as i64 + extra
+                        > 64 * 1024 * 1024
+                {
+                    return Err(invalid("bad length"));
+                }
+                let mut next = state.clone();
+                let target =
+                    next.bytes.len() + extra as usize;
+                next.bytes.resize(target, 0);
+                save(self, next);
+                Ok(FoundationValue::Void)
+            }
+            "isEqualToData:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                let other = a_opt_obj(args, 0)
+                    .and_then(|id| self.data_value(id));
+                Ok(FoundationValue::Bool(
+                    other.is_some_and(|o| state.bytes == o),
+                ))
+            }
+            "isEqual:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                if a_opt_obj(args, 0) == Some(receiver) {
+                    return Ok(FoundationValue::Bool(true));
+                }
+                let other = a_opt_obj(args, 0)
+                    .and_then(|id| self.data_value(id));
+                Ok(FoundationValue::Bool(
+                    other.is_some_and(|o| state.bytes == o),
+                ))
+            }
+            "hash" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                // Same FNV-1a shape the
+                // NSData hash path uses.
+                let mut hash: u64 =
+                    0xcbf29ce484222325;
+                for byte in &state.bytes {
+                    hash ^= *byte as u64;
+                    hash = hash
+                        .wrapping_mul(0x100000001b3);
+                }
+                Ok(FoundationValue::Int(hash as i64))
+            }
+            "copy" | "copyWithZone:" => {
+                if !accessed {
+                    return Err(invalid("not accessed"));
+                }
+                Ok(FoundationValue::Object(self.alloc(
+                    FoundationObject::Data(
+                        state.bytes.clone(),
+                    ),
+                )))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSPurgeableData: {:#x}> {{ length: {}, accessCount: {}, discarded: {} }}",
+                    receiver.0,
+                    state.bytes.len(),
+                    state.access_count,
+                    state.discarded,
+                )),
+            )),
+            _ => Err(no_method(class, selector)),
+        }
+    }
+
+    fn xpc_listener_endpoint_state() -> FoundationObject {
+        FoundationObject::XpcListenerEndpoint(
+            XpcListenerEndpointState::default(),
+        )
+    }
+
+    fn xpc_listener_endpoint_send(
+        &mut self,
+        selector: &str,
+        receiver: ObjectId,
+        args: &[FoundationValue],
+    ) -> FResult {
+        // Gate widening 187. Opaque
+        // endpoint token: Apple
+        // exposes no public
+        // accessors for its contents
+        // and none is invented here.
+        // The initialized flag is
+        // held as a real value:
+        // plain and coder init set
+        // it, and supportsSecureCoding
+        // answers true. No listener
+        // is vended and no XPC
+        // connection is faked by
+        // this token; connecting
+        // stays the XPC bridge's
+        // job. A nil or wrong-type
+        // coder raises
+        // NSInvalidArgumentException
+        // with old values staying.
+        // Identity equality and
+        // hash, no copy. Other
+        // objects' selectors do
+        // not leak.
+        let class = "NSXPCListenerEndpoint";
+        let state = match self.objects.get(&receiver) {
+            Some(
+                FoundationObject::XpcListenerEndpoint(
+                    state,
+                ),
+            ) => state.clone(),
+            _ => return Err(missing(class)),
+        };
+        let save = |rt: &mut Self,
+                    next: XpcListenerEndpointState| {
+            if let Some(slot) = rt.objects.get_mut(&receiver) {
+                *slot =
+                    FoundationObject::XpcListenerEndpoint(next);
+            }
+        };
+        match selector {
+            "init" => {
+                save(
+                    self,
+                    XpcListenerEndpointState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "initWithCoder:" => {
+                self.script_task_coder_arg(
+                    args.first(),
+                    class,
+                )?;
+                save(
+                    self,
+                    XpcListenerEndpointState {
+                        initialized: true,
+                    },
+                );
+                Ok(FoundationValue::Object(receiver))
+            }
+            "supportsSecureCoding" => {
+                Ok(FoundationValue::Bool(true))
+            }
+            "isEqual:" => Ok(FoundationValue::Bool(
+                a_opt_obj(args, 0) == Some(receiver),
+            )),
+            "hash" => {
+                Ok(FoundationValue::Int(receiver.0 as i64))
+            }
+            "description" => Ok(FoundationValue::Object(
+                self.nsstring(&format!(
+                    "<NSXPCListenerEndpoint: {:#x}> {{ initialized: {} }}",
+                    receiver.0, state.initialized,
                 )),
             )),
             _ => Err(no_method(class, selector)),

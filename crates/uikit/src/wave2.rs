@@ -244,6 +244,8 @@ pub struct Wave2State {
     pub print_formatters: HashMap<u64, FormatterState>,
     pub doc_interactions: HashMap<u64, DocInteractionState>,
     pub shortcut_items: HashMap<u64, ShortcutItemState>,
+    pub cubic_timings: HashMap<u64, CubicTimingState>,
+    pub spring_timings: HashMap<u64, SpringTimingState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1680,6 +1682,65 @@ pub struct ShortcutItemState {
     pub title: String,
     pub subtitle: String,
     pub icon: u64,
+}
+
+/// A UICubicTimingParameters (gate
+/// widening 188). Real values only:
+/// the named animation curve and
+/// its two Bezier control points.
+/// No animation is run or faked
+/// by holding these parameters.
+#[derive(Debug, Clone)]
+pub struct CubicTimingState {
+    pub curve: i64,
+    pub control_point1: (f64, f64),
+    pub control_point2: (f64, f64),
+}
+
+impl Default for CubicTimingState {
+    fn default() -> Self {
+        // Plain init is the default
+        // ease-in-out curve.
+        Self {
+            curve: 0,
+            control_point1: (0.42, 0.0),
+            control_point2: (0.58, 1.0),
+        }
+    }
+}
+
+/// A UISpringTimingParameters (gate
+/// widening 189). Real values only:
+/// damping ratio, mass, stiffness,
+/// damping and initial velocity as
+/// given. Only initialVelocity is
+/// a public property on iOS; the
+/// rest stay internal state for a
+/// future animator, and no spring
+/// motion is faked here.
+#[derive(Debug, Clone)]
+pub struct SpringTimingState {
+    pub damping_ratio: f64,
+    pub mass: f64,
+    pub stiffness: f64,
+    pub damping: f64,
+    pub duration: f64,
+    pub bounce: f64,
+    pub initial_velocity: (f64, f64),
+}
+
+impl Default for SpringTimingState {
+    fn default() -> Self {
+        Self {
+            damping_ratio: 1.0,
+            mass: 1.0,
+            stiffness: 100.0,
+            damping: 20.0,
+            duration: 0.0,
+            bounce: 0.0,
+            initial_velocity: (0.0, 0.0),
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7147,6 +7208,10 @@ impl UIKitRuntime {
                 2 => "UIViewPrintFormatter",
                 _ => "UISimpleTextPrintFormatter",
             })
+        } else if w.cubic_timings.contains_key(&handle) {
+            Some("UICubicTimingParameters")
+        } else if w.spring_timings.contains_key(&handle) {
+            Some("UISpringTimingParameters")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

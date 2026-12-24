@@ -3978,4 +3978,86 @@ extern UIPasteboardName const UIPasteboardNameGeneral;
 - (UILayoutGuide *)safeAreaLayoutGuide;
 @end
 
+
+// Gate widening 188+189: timing
+// parameters. Real values held in
+// the guest objects; no animation
+// or spring motion is faked.
+typedef struct CGVector {
+    CGFloat dx;
+    CGFloat dy;
+} CGVector;
+
+static inline CGVector CGVectorMake(CGFloat dx, CGFloat dy) {
+    CGVector vector = {dx, dy};
+    return vector;
+}
+
+typedef NSInteger UIViewAnimationCurve;
+enum {
+    UIViewAnimationCurveEaseInOut = 0,
+    UIViewAnimationCurveEaseIn = 1,
+    UIViewAnimationCurveEaseOut = 2,
+    UIViewAnimationCurveLinear = 3,
+};
+
+typedef NSInteger UITimingCurveType;
+enum {
+    UITimingCurveTypeCubic = 0,
+    UITimingCurveTypeSpring = 1,
+};
+
+@interface UICubicTimingParameters : NSObject {
+@public
+    NSInteger _curve;
+    CGPoint _controlPoint1;
+    CGPoint _controlPoint2;
+}
+- (id)init;
+- (id)initWithAnimationCurve:(UIViewAnimationCurve)curve;
+- (id)initWithControlPoint1:(CGPoint)point1
+              controlPoint2:(CGPoint)point2;
+- (id)initWithCoder:(id)coder;
+- (UIViewAnimationCurve)animationCurve;
+- (CGPoint)controlPoint1;
+- (CGPoint)controlPoint2;
+- (UITimingCurveType)timingCurveType;
+- (UICubicTimingParameters *)cubicTimingParameters;
+- (id)springTimingParameters;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
+@interface UISpringTimingParameters : NSObject {
+@public
+    CGFloat _dampingRatio;
+    CGFloat _mass;
+    CGFloat _stiffness;
+    CGFloat _damping;
+    CGFloat _duration;
+    CGFloat _bounce;
+    CGVector _initialVelocity;
+}
+- (id)init;
+- (id)initWithDampingRatio:(CGFloat)ratio;
+- (id)initWithDampingRatio:(CGFloat)ratio
+           initialVelocity:(CGVector)velocity;
+- (id)initWithMass:(CGFloat)mass
+         stiffness:(CGFloat)stiffness
+           damping:(CGFloat)damping
+   initialVelocity:(CGVector)velocity;
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce;
+- (id)initWithDuration:(CGFloat)duration
+                bounce:(CGFloat)bounce
+       initialVelocity:(CGVector)velocity;
+- (id)initWithCoder:(id)coder;
+- (CGVector)initialVelocity;
+- (UITimingCurveType)timingCurveType;
+- (id)cubicTimingParameters;
+- (UISpringTimingParameters *)springTimingParameters;
+- (id)copyWithZone:(void *)zone;
+- (NSString *)description;
+@end
+
 #endif

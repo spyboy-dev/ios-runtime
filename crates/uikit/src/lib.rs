@@ -3746,6 +3746,8 @@ impl UIKitRuntime {
             ("ChartView", Some("UIView")),
             ("MKMapView", Some("UIView")),
             ("ContentUnavailableView", Some("UIView")),
+            ("UICubicTimingParameters", Some("NSObject")),
+            ("UISpringTimingParameters", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -10839,6 +10841,204 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cubic_and_spring_timing_parameters_hold_real_values() {
+        // Gate widening 188+189.
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let point = |v: DispatchValue| match v {
+            DispatchValue::Point(p) => (p.x, p.y),
+            other => panic!("point: {other:?}"),
+        };
+
+        // Cubic plain init: default
+        // ease-in-out curve and points.
+        let cubic = alloc(&mut rt, "UICubicTimingParameters");
+        send(&mut rt, "UICubicTimingParameters", "init", cubic, &[]);
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "animationCurve", cubic, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", cubic, &[])),
+            (0.42, 0.0)
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", cubic, &[])),
+            (0.58, 1.0)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "timingCurveType", cubic, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "cubicTimingParameters", cubic, &[]),
+            DispatchValue::Object(cubic)
+        );
+        assert_eq!(
+            send(&mut rt, "UICubicTimingParameters", "springTimingParameters", cubic, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Named curves hold their
+        // real control points.
+        for (curve, p1, p2) in [
+            (1i64, (0.42f32, 0.0f32), (1.0f32, 1.0f32)),
+            (2, (0.0, 0.0), (0.58, 1.0)),
+            (3, (0.0, 0.0), (1.0, 1.0)),
+        ] {
+            let obj = alloc(&mut rt, "UICubicTimingParameters");
+            send(
+                &mut rt,
+                "UICubicTimingParameters",
+                "initWithAnimationCurve:",
+                obj,
+                &[DispatchArg::Int(curve)],
+            );
+            assert_eq!(
+                send(&mut rt, "UICubicTimingParameters", "animationCurve", obj, &[]),
+                DispatchValue::Int(curve as u64)
+            );
+            assert_eq!(
+                point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", obj, &[])),
+                p1
+            );
+            assert_eq!(
+                point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", obj, &[])),
+                p2
+            );
+        }
+
+        // Custom points are held as
+        // given, independent per
+        // object; copy clones them.
+        let custom = alloc(&mut rt, "UICubicTimingParameters");
+        send(
+            &mut rt,
+            "UICubicTimingParameters",
+            "initWithControlPoint1:controlPoint2:",
+            custom,
+            &[
+                DispatchArg::Point(CGPoint::new(0.25, 0.1)),
+                DispatchArg::Point(CGPoint::new(0.75, 0.9)),
+            ],
+        );
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint1", custom, &[])),
+            (0.25, 0.1)
+        );
+        let copy = match send(
+            &mut rt,
+            "UICubicTimingParameters",
+            "copyWithZone:",
+            custom,
+            &[DispatchArg::Guest(0)],
+        ) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, custom);
+        assert_eq!(
+            point(send(&mut rt, "UICubicTimingParameters", "controlPoint2", copy, &[])),
+            (0.75, 0.9)
+        );
+        // Other objects' selectors do
+        // not leak onto cubic.
+        assert!(rt
+            .dispatch_value("UICubicTimingParameters", "initialVelocity", custom, &[])
+            .is_err());
+
+        // Spring: damping ratio and
+        // velocity held; only
+        // initialVelocity is public.
+        let spring = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithDampingRatio:initialVelocity:",
+            spring,
+            &[
+                DispatchArg::Number(0.7),
+                DispatchArg::Point(CGPoint::new(0.5, -0.25)),
+            ],
+        );
+        assert_eq!(
+            point(send(&mut rt, "UISpringTimingParameters", "initialVelocity", spring, &[])),
+            (0.5, -0.25)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "timingCurveType", spring, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "springTimingParameters", spring, &[]),
+            DispatchValue::Object(spring)
+        );
+        assert_eq!(
+            send(&mut rt, "UISpringTimingParameters", "cubicTimingParameters", spring, &[]),
+            DispatchValue::Object(0)
+        );
+        let state = &rt.wave2.spring_timings[&spring];
+        assert_eq!(state.damping_ratio, 0.7);
+        assert!((state.damping - 14.0).abs() < 1e-9);
+
+        // Mass/stiffness/damping init
+        // derives the ratio.
+        let physics = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithMass:stiffness:damping:initialVelocity:",
+            physics,
+            &[
+                DispatchArg::Number(2.0),
+                DispatchArg::Number(50.0),
+                DispatchArg::Number(10.0),
+                DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+            ],
+        );
+        let state = &rt.wave2.spring_timings[&physics];
+        assert_eq!((state.mass, state.stiffness, state.damping), (2.0, 50.0, 10.0));
+        assert!((state.damping_ratio - 0.5).abs() < 1e-9);
+
+        // Duration/bounce init holds
+        // both and derives ratio
+        // 1 - bounce.
+        let bouncy = alloc(&mut rt, "UISpringTimingParameters");
+        send(
+            &mut rt,
+            "UISpringTimingParameters",
+            "initWithDuration:bounce:",
+            bouncy,
+            &[DispatchArg::Number(0.5), DispatchArg::Number(0.3)],
+        );
+        let state = &rt.wave2.spring_timings[&bouncy];
+        assert_eq!((state.duration, state.bounce), (0.5, 0.3));
+        assert!((state.damping_ratio - 0.7).abs() < 1e-9);
+        assert_eq!(
+            point(send(&mut rt, "UISpringTimingParameters", "initialVelocity", bouncy, &[])),
+            (0.0, 0.0)
+        );
+        // Cubic selectors do not leak
+        // onto spring.
+        assert!(rt
+            .dispatch_value("UISpringTimingParameters", "controlPoint1", spring, &[])
+            .is_err());
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
@@ -11042,6 +11242,7 @@ mod integration {
         let ret = enter_guest(&mut state).expect("guest code runs");
         assert_eq!(ret, 42);
     }
+
 
 
 }
