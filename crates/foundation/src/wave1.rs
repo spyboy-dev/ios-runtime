@@ -4589,6 +4589,40 @@ fn service_classes() -> Vec<ObjCClass> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ]),
+        cls("NSQuitCommand", &[
+            ("init", "@@:"),
+            ("initWithCommandDescription:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("commandDescription", "@@:"),
+            ("appleEvent", "@@:"),
+            ("setAppleEvent:", "v@:@"),
+            ("arguments", "@@:"),
+            ("setArguments:", "v@:@"),
+            ("directParameter", "@@:"),
+            ("setDirectParameter:", "v@:@"),
+            ("receiversSpecifier", "@@:"),
+            ("saveOptions", "Q@:"),
+            ("setReceiversSpecifier:", "v@:@"),
+            ("evaluatedArguments", "@@:"),
+            ("evaluatedReceivers", "@@:"),
+            ("isWellFormed", "c@:"),
+            ("executeCommand", "@@:"),
+            ("execute", "@@:"),
+            ("performDefaultImplementation", "@@:"),
+            ("suspendExecution", "c@:"),
+            ("resumeExecutionWithResult:", "v@:@"),
+            ("scriptErrorNumber", "q@:"),
+            ("setScriptErrorNumber:", "v@:q"),
+            ("scriptErrorString", "@@:"),
+            ("setScriptErrorString:", "v@:@"),
+            ("scriptErrorOffendingObjectDescriptor", "@@:"),
+            ("setScriptErrorOffendingObjectDescriptor:", "v@:@"),
+            ("scriptErrorExpectedTypeDescriptor", "@@:"),
+            ("setScriptErrorExpectedTypeDescriptor:", "v@:@"),
+            ("isEqual:", "c@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ]),
         cls("NSScriptCommandDescription", &[
             ("init", "@@:"),
             ("initWithSuiteName:commandName:dictionary:", "@@:@@@"),
@@ -23475,6 +23509,32 @@ impl FoundationRuntime {
                     command_kind: 9,
                 }
             }
+            "NSQuitCommand" => {
+                FoundationObject::ScriptCommand {
+                    command_description: None,
+                    command_description_addr: 0,
+                    arguments: None,
+                    arguments_addr: 0,
+                    direct_parameter: None,
+                    direct_parameter_addr: 0,
+                    receivers_specifier: None,
+                    receivers_specifier_addr: 0,
+                    key_specifier: None,
+                    key_specifier_addr: 0,
+                    apple_event: None,
+                    apple_event_addr: 0,
+                    script_error_number: 0,
+                    script_error_string: None,
+                    offending_descriptor: None,
+                    offending_descriptor_addr: 0,
+                    expected_type_descriptor: None,
+                    expected_type_descriptor_addr: 0,
+                    suspended: false,
+                    result: None,
+                    result_addr: 0,
+                    command_kind: 10,
+                }
+            }
             "NSScriptCommandDescription" => {
                 FoundationObject::ScriptCommandDescription {
                     suite_name: None,
@@ -24214,7 +24274,7 @@ impl FoundationRuntime {
                 self.script_coercion_handler_send(
                     selector, receiver, args)
             }
-            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" | "NSSetCommand" | "NSCloseCommand" | "NSCreateCommand" => {
+            "NSScriptCommand" | "NSCountCommand" | "NSExistsCommand" | "NSGetCommand" | "NSCloneCommand" | "NSDeleteCommand" | "NSMoveCommand" | "NSSetCommand" | "NSCloseCommand" | "NSCreateCommand" | "NSQuitCommand" => {
                 self.script_command_send(
                     selector, receiver, args)
             }
@@ -53085,6 +53145,7 @@ impl FoundationRuntime {
             7 => "NSSetCommand",
             8 => "NSCloseCommand",
             9 => "NSCreateCommand",
+            10 => "NSQuitCommand",
             _ => "NSScriptCommand",
         };
         let held = |id: Option<ObjectId>, addr: u64| {
@@ -53120,7 +53181,8 @@ impl FoundationRuntime {
                 _ => Err(provider_invalid(what)),
             }
         };
-        // NSCloseCommand (154) own
+        // NSCloseCommand (154) and
+        // NSQuitCommand (156) own
         // saveOptions derives for real
         // from the held arguments
         // dictionary SaveOptions entry
@@ -53307,7 +53369,9 @@ impl FoundationRuntime {
                 ))
             }
             "saveOptions" => {
-                if command_kind != 8 {
+                if command_kind != 8
+                    && command_kind != 10
+                {
                     return Err(no_method(
                         class_name, selector));
                 }
@@ -53388,7 +53452,8 @@ impl FoundationRuntime {
                 let (id, addr) =
                     object_arg(args, false, what)?;
                 if selector == "setArguments:"
-                    && command_kind == 8
+                    && (command_kind == 8
+                        || command_kind == 10)
                 {
                     if let Some(dict) = id {
                         let entries = match self
@@ -53401,7 +53466,11 @@ impl FoundationRuntime {
                             }) => entries.clone(),
                             _ => {
                                 return Err(provider_invalid(
-                                    "NSCloseCommand arguments must be an NSDictionary",
+                                    if command_kind == 10 {
+                                        "NSQuitCommand arguments must be an NSDictionary"
+                                    } else {
+                                        "NSCloseCommand arguments must be an NSDictionary"
+                                    },
                                 ))
                             }
                         };
@@ -53430,7 +53499,11 @@ impl FoundationRuntime {
                                 );
                                 if !valid {
                                     return Err(provider_invalid(
-                                        "NSCloseCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk",
+                                        if command_kind == 10 {
+                                            "NSQuitCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk"
+                                        } else {
+                                            "NSCloseCommand SaveOptions must be NSSaveOptionsYes, NSSaveOptionsNo or NSSaveOptionsAsk"
+                                        },
                                     ));
                                 }
                             }
@@ -53677,6 +53750,7 @@ impl FoundationRuntime {
                     || command_kind == 7
                     || command_kind == 8
                     || command_kind == 9
+                    || command_kind == 10
                 {
                     // NSCloneCommand and
                     // NSDeleteCommand have no
@@ -53804,7 +53878,7 @@ impl FoundationRuntime {
             )),
             "description" => Ok(FoundationValue::Object(
                 self.nsstring(&format!(
-                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {}, set: {}, close: {}, create: {} }}",
+                    "<{}: {:#x}> {{ commandDescription: {}, arguments: {}, directParameter: {}, receiversSpecifier: {}, appleEvent: {}, scriptErrorNumber: {}, scriptErrorString: {}, suspended: {}, result: {}, count: {}, exists: {}, get: {}, keySpecifier: {}, clone: {}, delete: {}, move: {}, set: {}, close: {}, create: {}, quit: {} }}",
                     class_name,
                     receiver.0,
                     if command_description.is_some()
@@ -53958,6 +54032,15 @@ impl FoundationRuntime {
                         "held"
                     } else if command_kind == 9 {
                         "none"
+                    } else {
+                        "n/a"
+                    },
+                    if command_kind == 10 {
+                        match save_options(self) {
+                            0 => "yes",
+                            1 => "no",
+                            _ => "ask",
+                        }
                     } else {
                         "n/a"
                     },

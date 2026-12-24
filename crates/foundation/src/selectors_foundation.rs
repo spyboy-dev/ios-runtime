@@ -3492,6 +3492,7 @@ impl FoundationRuntime {
             | "NSSetCommand"
             | "NSCloseCommand"
             | "NSCreateCommand"
+            | "NSQuitCommand"
         ) {
             return None;
         }
@@ -3634,6 +3635,7 @@ impl FoundationRuntime {
             | "NSSetCommand"
             | "NSCloseCommand"
             | "NSCreateCommand"
+            | "NSQuitCommand"
         ) {
             return None;
         }
