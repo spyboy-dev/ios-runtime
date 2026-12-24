@@ -30169,6 +30169,200 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_PORT_DNREQUEST_INFO
+        | f::MACH_PORT_SPACE_BASIC_INFO
+        | f::MACH_PORT_PEEK
+        | f::MACH_PORT_ASSERT_ATTRIBUTES => {
+            // dnrequest_info(task, name, &total, &used);
+            // space_basic_info(task, &info);
+            // peek(task, name, trailer_type, &seqno,
+            // &msg_size, &msg_id, trailer, &trailer_cnt);
+            // assert_attributes(task, name, flavor,
+            // info, count).
+            let task = x[0] as u32;
+            let name = x[1] as u32;
+            let kr: u32 = if task == 0 {
+                4 // KERN_INVALID_ARGUMENT
+            } else if task
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::MACH_PORT_SPACE_BASIC_INFO {
+                if x[1] == 0 {
+                    4 // KERN_INVALID_ARGUMENT, null out
+                } else {
+                    let state = cell.borrow();
+                    let names =
+                        state.libsys.mach_ipc.rights().port_names();
+                    let inuse = names.len() as u32;
+                    let mut words = [0u32; 16];
+                    words[0] = inuse
+                        .next_power_of_two()
+                        .max(16);
+                    words[1] =
+                        names.iter().max().map_or(0, |m| m + 1);
+                    words[2] = inuse;
+                    let mut bytes = Vec::with_capacity(64);
+                    for w in words {
+                        bytes.extend_from_slice(&w.to_le_bytes());
+                    }
+                    put_bytes(core, x[1], &bytes);
+                    0
+                }
+            } else {
+                let state = cell.borrow();
+                match state.libsys.mach_ipc.port_type(name) {
+                    Err(kr) => kr,
+                    Ok(ty) if ty & 0x0002_0000 == 0 => {
+                        17 // KERN_INVALID_RIGHT, no receive
+                    }
+                    Ok(_) => match index {
+                        f::MACH_PORT_DNREQUEST_INFO => {
+                            if x[2] == 0 || x[3] == 0 {
+                                4 // null out
+                            } else {
+                                let used = state
+                                    .libsys
+                                    .mach_ipc
+                                    .rights()
+                                    .notifications()
+                                    .iter()
+                                    .filter(|r| {
+                                        r.port == name
+                                            && (r.dn_notify
+                                                || r.notify_type
+                                                    == darwin_kernel::mach_ports::MACH_NOTIFY_DEAD_NAME)
+                                    })
+                                    .count()
+                                    as u32;
+                                put_bytes(
+                                    core, x[2],
+                                    &used.to_le_bytes(),
+                                );
+                                put_bytes(
+                                    core, x[3],
+                                    &used.to_le_bytes(),
+                                );
+                                0
+                            }
+                        }
+                        f::MACH_PORT_PEEK => {
+                            let trailer_type = x[2] as u32;
+                            if x[3] == 0 || x[4] == 0 || x[5] == 0
+                                || trailer_type > 1
+                            {
+                                4 // null out / bad trailer
+                            } else if trailer_type == 1
+                                && (x[6] == 0 || x[7] == 0
+                                    || rd_u32(core, x[7])
+                                        .unwrap_or(0)
+                                        < 3)
+                            {
+                                4 // no room for seqno trailer
+                            } else {
+                                match state
+                                    .libsys
+                                    .mach_ipc
+                                    .peek(name)
+                                {
+                                    None => {
+                                        48 // KERN_NOT_WAITING
+                                    }
+                                    Some((size, id)) => {
+                                        let seqno = state
+                                            .libsys
+                                            .port_seqnos
+                                            .get(&name)
+                                            .copied()
+                                            .unwrap_or(0);
+                                        put_bytes(
+                                            core, x[3],
+                                            &seqno.to_le_bytes(),
+                                        );
+                                        put_bytes(
+                                            core, x[4],
+                                            &size.to_le_bytes(),
+                                        );
+                                        put_bytes(
+                                            core, x[5],
+                                            &id.to_le_bytes(),
+                                        );
+                                        if trailer_type == 1 {
+                                            for (i, w) in
+                                                [1u32, 12, seqno]
+                                                    .iter()
+                                                    .enumerate()
+                                            {
+                                                put_bytes(
+                                                    core,
+                                                    x[6] + i as u64 * 4,
+                                                    &w.to_le_bytes(),
+                                                );
+                                            }
+                                            put_bytes(
+                                                core, x[7],
+                                                &3u32.to_le_bytes(),
+                                            );
+                                        } else if x[7] != 0 {
+                                            put_bytes(
+                                                core, x[7],
+                                                &0u32.to_le_bytes(),
+                                            );
+                                        }
+                                        0
+                                    }
+                                }
+                            }
+                        }
+                        _ => {
+                            // assert_attributes
+                            let flavor = x[2] as u32;
+                            let count = x[4] as u32;
+                            match state
+                                .libsys
+                                .mach_ipc
+                                .get_attributes(name, flavor)
+                            {
+                                Err(kr) => kr,
+                                Ok(mut words) => {
+                                    if let Some(&qlimit) = state
+                                        .libsys
+                                        .port_qlimits
+                                        .get(&name)
+                                    {
+                                        if let Some(first) =
+                                            words.first_mut()
+                                        {
+                                            *first = qlimit;
+                                        }
+                                    }
+                                    if x[3] == 0
+                                        || count as usize
+                                            != words.len()
+                                    {
+                                        4 // null / wrong count
+                                    } else if words
+                                        .iter()
+                                        .enumerate()
+                                        .all(|(i, w)| {
+                                            rd_u32(
+                                                core,
+                                                x[3] + i as u64 * 4,
+                                            ) == Some(*w)
+                                        })
+                                    {
+                                        0
+                                    } else {
+                                        4 // attributes differ
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            };
+            ret(gate, u64::from(kr));
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -53822,7 +54016,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::FGETLN);
+        assert!(libsys_fn::FGETLN <= libsys_fn::LAST);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -54050,4 +54244,160 @@ mod tests {
         let _ = std::fs::remove_file(&path2);
     }
 
+    #[test]
+    fn mach_port_info_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_mach_port_dnrequest_info",
+             libsys_fn::MACH_PORT_DNREQUEST_INFO),
+            ("_mach_port_space_basic_info",
+             libsys_fn::MACH_PORT_SPACE_BASIC_INFO),
+            ("_mach_port_peek", libsys_fn::MACH_PORT_PEEK),
+            ("_mach_port_assert_attributes",
+             libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!(
+                (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
+            );
+        }
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(1024, 8);
+        // Fresh receive port plus send right.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let port = rd32(&core, out) as u64;
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                         [1, port, 0, 0, 0, 0, 0, 0, 0]), 0);
+
+        // dnrequest_info: none armed, then dead-name
+        // and send-possible (sync 0) requests count.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_DNREQUEST_INFO,
+                         [1, port, out + 8, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 0);
+        assert_eq!(rd32(&core, out + 16), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_REQUEST_NOTIFICATION,
+                         [1, port, 72, 0, port, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_REQUEST_NOTIFICATION,
+                         [1, port, 66, 0, port, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_DNREQUEST_INFO,
+                         [1, port, out + 8, out + 16, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 2);
+        assert_eq!(rd32(&core, out + 16), 2);
+
+        // space_basic_info: inuse counts live names,
+        // size is its power of two (min 16), next is
+        // past the highest name, reserved zero.
+        let names = cell.borrow().libsys.mach_ipc.rights().port_names();
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+                         [1, out + 64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(rd32(&core, out + 64 + 8), names.len() as u32);
+        assert_eq!(rd32(&core, out + 64),
+                   (names.len() as u32).next_power_of_two().max(16));
+        assert_eq!(rd32(&core, out + 64 + 4),
+                   names.iter().max().unwrap() + 1);
+        for i in 3..16u64 {
+            assert_eq!(rd32(&core, out + 64 + i * 4), 0);
+        }
+
+        // peek: empty queue KERN_NOT_WAITING, then a
+        // sent message reports seqno/size/id and
+        // stays queued.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 0, out + 8, out + 16, out + 24,
+                          0, 0, 0]), 48);
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_SEQNO,
+                         [1, port, 77, 0, 0, 0, 0, 0, 0]), 0);
+        let msg = core.data_alloc(64, 8);
+        let mut header = [0u8; 32];
+        header[4..8].copy_from_slice(&32u32.to_le_bytes());
+        header[8..12].copy_from_slice(&(port as u32).to_le_bytes());
+        header[20..24].copy_from_slice(&4242i32.to_le_bytes());
+        put_bytes(&mut core, msg, &header);
+        assert_eq!(call(&mut core, libsys_fn::MACH_MSG_SEND,
+                         [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 40, &3u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 1, out + 8, out + 16, out + 24,
+                          out + 128, out + 40, 0]), 0);
+        assert_eq!(rd32(&core, out + 8), 77);
+        assert_eq!(rd32(&core, out + 16), 32);
+        assert_eq!(rd32(&core, out + 24) as i32, 4242);
+        assert_eq!(rd32(&core, out + 128), 1);
+        assert_eq!(rd32(&core, out + 132), 12);
+        assert_eq!(rd32(&core, out + 136), 77);
+        assert_eq!(rd32(&core, out + 40), 3);
+        assert_eq!(cell.borrow().libsys.mach_ipc.queued(port as u32), 1);
+        // NULL trailer zeroes the count.
+        put_bytes(&mut core, out + 40, &9u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_PEEK,
+                         [1, port, 0, out + 8, out + 16, out + 24,
+                          0, out + 40, 0]), 0);
+        assert_eq!(rd32(&core, out + 40), 0);
+
+        // assert_attributes: limits flavor matches
+        // the set qlimit, differs after a change;
+        // receive status carries queue depth 1.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_SET_QLIMIT,
+                         [1, port, 9, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 192, &9u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 0, out + 192, 1, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, out + 192, &5u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 0, out + 192, 1, 0, 0, 0, 0]), 4);
+        for (i, w) in [9u32, 1, 0].iter().enumerate() {
+            put_bytes(&mut core, out + 192 + i as u64 * 4,
+                      &w.to_le_bytes());
+        }
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+                         [1, port, 1, out + 192, 3, 0, 0, 0, 0]), 0);
+
+        // Errors: port set has no receive right,
+        // unknown name, null outs, bad trailer,
+        // wrong count/flavor, task checks.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 3, out + 32, 0, 0, 0, 0, 0, 0]), 0);
+        let set = rd32(&core, out + 32) as u64;
+        for (index, x, want) in [
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, set, out + 8, out + 16, 0, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_PEEK,
+             [1, set, 0, out + 8, out + 16, out + 24, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, set, 0, out + 192, 1, 0, 0, 0, 0], 17),
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, 9999, out + 8, out + 16, 0, 0, 0, 0, 0], 15),
+            (libsys_fn::MACH_PORT_DNREQUEST_INFO,
+             [1, port, 0, out + 16, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_PEEK,
+             [1, port, 7, out + 8, out + 16, out + 24, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, port, 0, out + 192, 2, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_ASSERT_ATTRIBUTES,
+             [1, port, 99, out + 192, 1, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_SPACE_BASIC_INFO,
+             [0, out + 64, 0, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::MACH_PORT_PEEK,
+             [9999, port, 0, out + 8, out + 16, out + 24, 0, 0, 0], 16),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
+    }
 }
