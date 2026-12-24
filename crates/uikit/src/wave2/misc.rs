@@ -4882,6 +4882,167 @@ fn dictation_phrase_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str,
     Some(Ok(result))
 }
 
+fn lexicon_entry_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 194. Real user
+    // input and document text held
+    // as given; no lexicon is
+    // loaded or invented. The value
+    // init is the internal
+    // construction path a real
+    // supplementary lexicon would
+    // use; public properties stay
+    // read-only. Nil input or
+    // document text raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .lexicon_entries
+                .insert(handle, LexiconEntryState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithUserInput:documentText:" => {
+            let (Some(DispatchArg::Text(user_input)), Some(DispatchArg::Text(document_text))) =
+                (args.first(), args.get(1))
+            else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UILexiconEntry userInput and documentText must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.lexicon_entries.insert(
+                handle,
+                LexiconEntryState {
+                    user_input: user_input.clone(),
+                    document_text: document_text.clone(),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "userInput" => DispatchValue::Text(
+            rt.wave2
+                .lexicon_entries
+                .get(&handle)
+                .map(|s| s.user_input.clone())
+                .unwrap_or_default(),
+        ),
+        "documentText" => DispatchValue::Text(
+            rt.wave2
+                .lexicon_entries
+                .get(&handle)
+                .map(|s| s.document_text.clone())
+                .unwrap_or_default(),
+        ),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            let state = rt
+                .wave2
+                .lexicon_entries
+                .get(&handle)
+                .cloned()
+                .unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UILexiconEntry: userInput={:?} documentText={:?}>",
+                state.user_input, state.document_text
+            ))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn drawing_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 195. Real
+    // minimum scale factor and
+    // tracking adjustment held as
+    // set; actuals and total bounds
+    // stay at untouched defaults
+    // because no text is measured
+    // or drawn here. Invalid scale
+    // factor or tracking adjustment
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Copy clones the held values.
+    let state = rt
+        .wave2
+        .drawing_contexts
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .drawing_contexts
+                .insert(handle, DrawingContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimumScaleFactor" => {
+            DispatchValue::Double(state.minimum_scale_factor)
+        }
+        "setMinimumScaleFactor:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSStringDrawingContext minimumScaleFactor must be between 0 and 1"
+                        .to_string(),
+                )));
+            }
+            rt.wave2
+                .drawing_contexts
+                .entry(handle)
+                .or_insert_with(DrawingContextState::default)
+                .minimum_scale_factor = value;
+            DispatchValue::Void
+        }
+        "actualScaleFactor" => {
+            DispatchValue::Double(state.actual_scale_factor)
+        }
+        "minimumTrackingAdjustment" => {
+            DispatchValue::Double(state.minimum_tracking_adjustment)
+        }
+        "setMinimumTrackingAdjustment:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSStringDrawingContext minimumTrackingAdjustment must be finite"
+                        .to_string(),
+                )));
+            }
+            rt.wave2
+                .drawing_contexts
+                .entry(handle)
+                .or_insert_with(DrawingContextState::default)
+                .minimum_tracking_adjustment = value;
+            DispatchValue::Void
+        }
+        "actualTrackingAdjustment" => {
+            DispatchValue::Double(state.actual_tracking_adjustment)
+        }
+        "totalBounds" => DispatchValue::Rect(CGRect::new(
+            state.total_bounds.0 as f32,
+            state.total_bounds.1 as f32,
+            state.total_bounds.2 as f32,
+            state.total_bounds.3 as f32,
+        )),
+        "copyWithZone:" => {
+            let copy = rt.alloc_aux("NSStringDrawingContext");
+            rt.wave2.drawing_contexts.insert(copy, state);
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<NSStringDrawingContext: minimumScaleFactor={} actualScaleFactor={}>",
+            state.minimum_scale_factor, state.actual_scale_factor
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6338,6 +6499,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DictationPhraseState::default);
     }
+    if rt.class_inherits(class_name, "UILexiconEntry") {
+        rt.wave2
+            .lexicon_entries
+            .entry(handle)
+            .or_insert_with(LexiconEntryState::default);
+    }
+    if rt.class_inherits(class_name, "NSStringDrawingContext") {
+        rt.wave2
+            .drawing_contexts
+            .entry(handle)
+            .or_insert_with(DrawingContextState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7326,6 +7499,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.dictation_phrases.contains_key(&object) {
         return dictation_phrase_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.lexicon_entries.contains_key(&object) {
+        return lexicon_entry_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.drawing_contexts.contains_key(&object) {
+        return drawing_context_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -8364,6 +8543,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("initWithCoder:", "@@:@"),
             ("text", "@@:"),
             ("alternativeInterpretations", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UILexiconEntry" => vec![
+            ("init", "@@:"),
+            ("initWithUserInput:documentText:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("userInput", "@@:"),
+            ("documentText", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "NSStringDrawingContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimumScaleFactor", "d@:"),
+            ("setMinimumScaleFactor:", "v@:d"),
+            ("actualScaleFactor", "d@:"),
+            ("minimumTrackingAdjustment", "d@:"),
+            ("setMinimumTrackingAdjustment:", "v@:d"),
+            ("actualTrackingAdjustment", "d@:"),
+            ("totalBounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("copyWithZone:", "@@:^v"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

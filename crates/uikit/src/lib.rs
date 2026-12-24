@@ -3755,6 +3755,8 @@ impl UIKitRuntime {
             ("UIAccelerometer", Some("NSObject")),
             ("UIScreenMode", Some("NSObject")),
             ("UIDictationPhrase", Some("NSObject")),
+            ("UILexiconEntry", Some("NSObject")),
+            ("NSStringDrawingContext", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);

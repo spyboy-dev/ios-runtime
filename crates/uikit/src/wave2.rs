@@ -250,6 +250,8 @@ pub struct Wave2State {
     pub accelerometers: HashMap<u64, AccelerometerState>,
     pub screen_modes: HashMap<u64, ScreenModeState>,
     pub dictation_phrases: HashMap<u64, DictationPhraseState>,
+    pub lexicon_entries: HashMap<u64, LexiconEntryState>,
+    pub drawing_contexts: HashMap<u64, DrawingContextState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1807,6 +1809,49 @@ impl Default for ScreenModeState {
 pub struct DictationPhraseState {
     pub text: String,
     pub alternatives: Vec<String>,
+}
+
+/// A UILexiconEntry (gate
+/// widening 194). Real values
+/// only: the user input and the
+/// document text it maps to, as
+/// given. No lexicon is loaded
+/// or invented here.
+#[derive(Debug, Clone, Default)]
+pub struct LexiconEntryState {
+    pub user_input: String,
+    pub document_text: String,
+}
+
+/// An NSStringDrawingContext
+/// (gate widening 195). Real
+/// values only: minimum scale
+/// factor and tracking adjustment
+/// as set, actual scale factor
+/// and tracking adjustment and
+/// total bounds as held. No text
+/// is measured or drawn here, so
+/// the actuals stay at their
+/// untouched defaults.
+#[derive(Debug, Clone)]
+pub struct DrawingContextState {
+    pub minimum_scale_factor: f64,
+    pub actual_scale_factor: f64,
+    pub minimum_tracking_adjustment: f64,
+    pub actual_tracking_adjustment: f64,
+    pub total_bounds: (f64, f64, f64, f64),
+}
+
+impl Default for DrawingContextState {
+    fn default() -> Self {
+        Self {
+            minimum_scale_factor: 0.0,
+            actual_scale_factor: 1.0,
+            minimum_tracking_adjustment: 0.0,
+            actual_tracking_adjustment: 0.0,
+            total_bounds: (0.0, 0.0, 0.0, 0.0),
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7280,6 +7325,10 @@ impl UIKitRuntime {
             Some("UIScreenMode")
         } else if w.dictation_phrases.contains_key(&handle) {
             Some("UIDictationPhrase")
+        } else if w.lexicon_entries.contains_key(&handle) {
+            Some("UILexiconEntry")
+        } else if w.drawing_contexts.contains_key(&handle) {
+            Some("NSStringDrawingContext")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
