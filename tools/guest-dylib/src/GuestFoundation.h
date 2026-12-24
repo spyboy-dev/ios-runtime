@@ -3916,6 +3916,41 @@ enum {
 @interface NSExistsCommand : NSScriptCommand
 @end
 
+// NSGetCommand: subclass of
+// NSScriptCommand with no extra
+// selectors of its own. Held
+// command description, arguments,
+// direct parameter, receivers
+// specifier, Apple event, error
+// and suspension state as real
+// values in-process; a guest
+// receivers specifier is held
+// opaque by address. Plain init
+// holds none and get answers an
+// empty array. executeCommand,
+// execute and
+// performDefaultImplementation
+// answer the held receivers
+// specifier entry as
+// evaluatedReceivers answers it
+// (one-entry array held host,
+// empty none or guest opaque);
+// no object graph is evaluated
+// and no Apple Event is built or
+// sent. Nil or non-object
+// command description or coder,
+// non-object setters or
+// non-integer error number raise
+// NSInvalidArgumentException
+// with old values staying.
+// Re-init clears held values.
+// Key, save-options and other
+// objects' selectors do not leak
+// onto it. Equality and hash are
+// by identity; no copy.
+@interface NSGetCommand : NSScriptCommand
+@end
+
 // NSScriptCommandDescription: suite
 // name, command name and suite
 // dictionary held as real values
