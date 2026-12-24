@@ -62,7 +62,11 @@ public class AudioOutput {
     private AudioTrack track;
     private Thread writer;
     private volatile boolean running;
-    private AudioManager audioManager;
+    // Written by start/stopVolumeSync, read by the writer
+    // thread and volume callbacks: volatile so a stop
+    // nulling it is seen promptly; readers snapshot it
+    // into a local before use (see maxStep/applyStep).
+    private volatile AudioManager audioManager;
     private final AudioStreamPolicy policy =
             new AudioStreamPolicy(IDLE_WINDOW_PULLS, MAX_DRAIN_POLLS);
     private final AudioStreamPolicy.FrameRetainer retainer =
@@ -160,7 +164,7 @@ public class AudioOutput {
         // System stream volume is the single application
         // point; the track itself stays at unity gain.
         track.setVolume(1.0f);
-        applyStep(sync.initialStep(bridge.nativeAudioVolumeMilli(), maxStep()));
+        applyStep(audioManager, sync.initialStep(bridge.nativeAudioVolumeMilli(), maxStep(audioManager)));
 
         Handler handler = new Handler(Looper.getMainLooper());
         volumeObserver = new ContentObserver(handler) {
@@ -206,7 +210,7 @@ public class AudioOutput {
             return;
         }
         int step = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        int milli = sync.onHostStep(step, maxStep());
+        int milli = sync.onHostStep(step, maxStep(am));
         if (milli >= 0) {
             bridge.nativeSetHostVolumeMilli(milli);
         }
@@ -214,19 +218,24 @@ public class AudioOutput {
 
     /** Output route changed: the guest volume applies again. */
     private void reapplyGuestVolume() {
-        if (!running || audioManager == null) {
+        AudioManager am = audioManager;
+        if (!running || am == null) {
             return;
         }
-        applyStep(sync.reapplyStep(bridge.nativeAudioVolumeMilli(), maxStep()));
+        applyStep(am, sync.reapplyStep(bridge.nativeAudioVolumeMilli(), maxStep(am)));
     }
 
-    private int maxStep() {
-        return audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    // Both take the caller's snapshot: stopVolumeSync nulls
+    // the field while the writer thread is mid-iteration,
+    // and re-reading it here NPE'd the audio thread
+    // (v0.241.0 tester FATAL at maxStep from writeLoop).
+    private int maxStep(AudioManager am) {
+        return am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
     }
 
-    private void applyStep(int step) {
+    private void applyStep(AudioManager am, int step) {
         // No FLAG_SHOW_UI: the volume HUD is the guest's.
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0);
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0);
     }
 
     /**
@@ -293,9 +302,9 @@ public class AudioOutput {
                 int step = sync.onGuestMilli(
                         volumeMilli,
                         am.getStreamVolume(AudioManager.STREAM_MUSIC),
-                        maxStep());
+                        maxStep(am));
                 if (step >= 0) {
-                    applyStep(step);
+                    applyStep(am, step);
                 }
             } else if (volumeMilli != lastVolumeMilli) {
                 // No system sync: legacy track-gain path.

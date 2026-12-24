@@ -30710,8 +30710,10 @@ impl RealAppSession {
         }
         let due = {
             let state = self.state.borrow();
-            let links_active = state.display_links.values().any(|paused| !paused);
-            state.pacer.decide(state.now_ns(), links_active)
+            let now_ns = state.now_ns();
+            let links_active = state.display_links.values().any(|paused| !paused)
+                || state.pacer.touch_window_active(now_ns);
+            state.pacer.decide(now_ns, links_active)
                 == crate::frame_pacer::Decision::FireNow
         };
         if due {
@@ -31037,8 +31039,21 @@ impl RealAppSession {
         run_layout_cycle(&self.state, &mut self.bridge.core, self.window_handle);
         if self.diag_turns > 0 {
             self.diag_turns -= 1;
+            // Display-link count names whether guest
+            // animation (Button press opacity) has a tick
+            // source: v0.241.0 tester lost the Increment
+            // label after tap with layout slot intact,
+            // the signature of an animated opacity item
+            // dropped from the display list.
+            let (links, links_active) = {
+                let state = self.state.borrow();
+                (
+                    state.display_links.len(),
+                    state.display_links.values().filter(|p| !**p).count(),
+                )
+            };
             tap_diag(format!(
-                "run_loop_turn drained={drained_first}+{drained_second} touch_active={} frames_rendered={}",
+                "run_loop_turn drained={drained_first}+{drained_second} touch_active={} frames_rendered={} display_links={links} active={links_active}",
                 self.state.borrow().touch_state.is_some(),
                 self.frames_rendered
             ));
