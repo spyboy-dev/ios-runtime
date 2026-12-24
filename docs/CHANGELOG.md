@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.245.0 (2026-12-24)
+
+SwiftUI Increment label, third half: slow renders starved the post-touch present window, so the press animation never completed and the label was removed and never reinserted; the window now guarantees 18 presents by count and guest time ticks 32ms per touch-window frame (verify/swiftui-label-drop3 at 1c87b3b9). Also merged verify/app-gate-widen98 at fd1bf2fb (gate widening through 172: NSAppleEventDescriptor, NSAppleEventManager, NSAppleScript, NSCalendarDate, NSExtensionContext, NSGarbageCollector, NSMorphology family, NSPresentationIntent, NSProxy, NSURLHandle, NSUserNotification family; 15 new gate fixtures with probe rows; the new classes joined wave1_real_class) and verify/kernel-grouplist at 93ae4d19 (guest libSystem handlers through 1637, LAST 1637: mkostemp/strptime/dprotected/utimens/mkpath/clonefile/renamex/shm/remove/creat/lchown/utime/lockf families plus stat64 aliases). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.244.0 (2026-12-24)
 
 Merged the two long branch-only stacks into main: verify/app-gate-widen98 at 516b70ce (Foundation scripting classes real in wave1: NSScriptCommand and the Get/Clone/Delete/Move/Set/Close/Create/Quit/Count/Exists commands, NSScriptObjectSpecifier family, NSScriptClassDescription, NSScriptCoercionHandler, NSScriptSuiteRegistry, NSScriptExecutionContext, specifier tests; 30 new gate fixtures with probe rows; batch-shadow exclusion moved into wave1_real_class) and verify/kernel-grouplist at 4af759c8 (guest libSystem handlers 1518-1607, LAST 1607: passwd/group, umask/usershell, asctime/ctime, cf termios speed family and the rest of the grouplist stack; stale LAST asserts updated to 1607/CFMAKERAW). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
