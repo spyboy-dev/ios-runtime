@@ -3813,7 +3813,22 @@ pub mod libsys_fn {
     pub const INET_NETA: u32 = 1830;
     pub const INET_NET_NTOP: u32 = 1831;
     pub const INET_NET_PTON: u32 = 1832;
-    pub const LAST: u32 = 1832;
+    // sbrk/brk (<unistd.h>): the guest break is
+    // the malloc bump high-water mark
+    // (heap_base + heap_next), the same shape
+    // guest-memory/darwin-kernel model: sbrk(0)
+    // reads it, sbrk(n) returns the old break
+    // and reserves n bytes malloc will not hand
+    // out, negative shrinks. brk(addr) sets it,
+    // 0 on success. Growing past the 256 MiB
+    // heap cap, shrinking below the heap base
+    // or into a live malloc block, and a brk
+    // address outside the heap are -1/ENOMEM
+    // with the break unchanged; free blocks in
+    // a shrunk-away span are truncated/dropped.
+    pub const SBRK: u32 = 1833;
+    pub const BRK: u32 = 1834;
+    pub const LAST: u32 = 1834;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4885,6 +4900,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_inet_neta" => f::INET_NETA,
         "_inet_net_ntop" => f::INET_NET_NTOP,
         "_inet_net_pton" => f::INET_NET_PTON,
+        "_sbrk" => f::SBRK,
+        "_brk" => f::BRK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6742,6 +6759,38 @@ impl LibSysState {
             }
             self.heap_free = merged;
         }
+    }
+
+    /// Move the guest break (heap_next offset).
+    /// Refuses past the heap cap and shrinking
+    /// into a live block; free blocks in the
+    /// shrunk-away span are truncated/dropped.
+    fn heap_set_break(&mut self, core: &BridgeCore,
+                      new_next: u64) -> bool {
+        if new_next > 256 * 1024 * 1024 {
+            return false;
+        }
+        if new_next < self.heap_next {
+            let floor = self.heap_used.values()
+                .map(|(_, base, total)| {
+                    (base + total).saturating_sub(core.heap_base)
+                })
+                .max().unwrap_or(0);
+            if new_next < floor {
+                return false;
+            }
+            let limit = core.heap_base + new_next;
+            self.heap_free.retain_mut(|(addr, size)| {
+                if *addr >= limit {
+                    false
+                } else {
+                    *size = (*size).min(limit - *addr);
+                    *size > 0
+                }
+            });
+        }
+        self.heap_next = new_next;
+        true
     }
 
     fn heap_size_of(&self, addr: u64) -> u64 {
@@ -21651,6 +21700,34 @@ pub fn call_libsys_fn(
                     }
                     _ => fail(core, &mut state, gate, ENOENT),
                 }
+            }
+        }
+        f::SBRK => {
+            // sbrk(increment): old break, or
+            // (void *)-1/ENOMEM, break unchanged.
+            let mut state = cell.borrow_mut();
+            let old_next = state.libsys.heap_next;
+            let moved = old_next
+                .checked_add_signed(x[0] as i64)
+                .is_some_and(|n| {
+                    state.libsys.heap_set_break(core, n)
+                });
+            if moved {
+                ret(gate, core.heap_base + old_next);
+            } else {
+                fail(core, &mut state, gate, ENOMEM);
+            }
+        }
+        f::BRK => {
+            // brk(addr): 0, or -1/ENOMEM.
+            let mut state = cell.borrow_mut();
+            let moved = x[0] >= core.heap_base
+                && state.libsys.heap_set_break(
+                    core, x[0] - core.heap_base);
+            if moved {
+                ret(gate, 0);
+            } else {
+                fail(core, &mut state, gate, ENOMEM);
             }
         }
         f::INDEX | f::RINDEX => {
