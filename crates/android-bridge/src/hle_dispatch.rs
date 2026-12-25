@@ -1370,18 +1370,13 @@ impl HleState {
                     }
                 }
             } else if tagged != 0 && tagged != addr {
-                // Pressed Button label form (v0.251.0
-                // tester): on touchesBegan the label
-                // re-resolves with font/color attributes
-                // and the string arrives as length word 0,
-                // an untagged backing pointer at +24
-                // (0x580b4ee98, SwiftUI image) and 3 at
-                // +32. The inline decoder answers "", the
-                // label measures empty, and the guest
-                // removes its CGDrawingView for good
-                // (Count 1, Increment gone, later taps
-                // dead). Decode the backing storage the
-                // pointer names instead of answering empty.
+                // Zero length with an untagged +24 word:
+                // decode the storage it names if it really
+                // holds text. (The v0.251.0 pressed-label
+                // instance was our own cf_make_string("")
+                // with stale heap words at +24/+32, fixed
+                // in the bridge decode paths; this branch
+                // stays as a validated fallback.)
                 if let Some(value) = backing_string_value(core, tagged) {
                     if !value.is_empty() {
                         return Some(value);
@@ -1395,6 +1390,22 @@ impl HleState {
             }
         }
         if let Some(value) = swift_string_layout(core, addr) {
+            if !value.is_empty() {
+                return Some(value);
+            }
+            // An empty layout decode must not shadow a
+            // bridge NSString that holds the real text.
+            if let Some((class, handle)) = core.lookup_object(addr) {
+                if class == "NSString" || class == "NSMutableString" {
+                    if let Some(text) =
+                        self.foundation.nsstring_value(ObjectId(handle))
+                    {
+                        if !text.is_empty() {
+                            return Some(text);
+                        }
+                    }
+                }
+            }
             return Some(value);
         }
         let (class, handle) = core.lookup_object(addr)?;
