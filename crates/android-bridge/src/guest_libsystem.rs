@@ -3631,7 +3631,27 @@ pub mod libsys_fn {
     pub const WCSTOULL: u32 = 1787;
     pub const WCSTOIMAX: u32 = 1788;
     pub const WCSTOUMAX: u32 = 1789;
-    pub const LAST: u32 = 1789;
+    // Locale objects: only the C/POSIX
+    // locale exists (no faked locale
+    // data; unknown names fail ENOENT).
+    // localeconv fills the exact C
+    // lconv; querylocale answers "C"
+    // for a single category mask.
+    pub const LOCALECONV: u32 = 1790;
+    pub const LOCALECONV_L: u32 = 1791;
+    pub const NEWLOCALE: u32 = 1792;
+    pub const FREELOCALE: u32 = 1793;
+    pub const DUPLOCALE: u32 = 1794;
+    pub const QUERYLOCALE: u32 = 1795;
+    // Restartable wide conversion over
+    // the runtime UTF-8 encoding, with
+    // real *src advancement: NULL on
+    // completion, next unconverted unit
+    // on a full dst, the bad unit plus
+    // EILSEQ on invalid input.
+    pub const MBSRTOWCS: u32 = 1796;
+    pub const WCSRTOMBS: u32 = 1797;
+    pub const LAST: u32 = 1797;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4660,6 +4680,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wcstoull" => f::WCSTOULL,
         "_wcstoimax" => f::WCSTOIMAX,
         "_wcstoumax" => f::WCSTOUMAX,
+        "_localeconv" => f::LOCALECONV,
+        "_localeconv_l" => f::LOCALECONV_L,
+        "_newlocale" => f::NEWLOCALE,
+        "_freelocale" => f::FREELOCALE,
+        "_duplocale" => f::DUPLOCALE,
+        "_querylocale" => f::QUERYLOCALE,
+        "_mbsrtowcs" => f::MBSRTOWCS,
+        "_wcsrtombs" => f::WCSRTOMBS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -31761,6 +31789,282 @@ fn call_libsys_fn_tail(
                 state.libsys.set_errno(core, errno);
             }
         }
+
+        f::LOCALECONV | f::LOCALECONV_L
+        | f::NEWLOCALE | f::FREELOCALE
+        | f::DUPLOCALE | f::QUERYLOCALE => {
+            // Opaque locale_t: magic + category
+            // mask in a 16-byte guest object.
+            // LC_GLOBAL_LOCALE is (locale_t)-1.
+            const LOC_MAGIC: &[u8; 8] = b"ioslocC\0";
+            const LC_ALL_MASK: u64 = 0x3f;
+            let valid_loc = |core: &BridgeCore, loc: u64| {
+                loc != 0 && loc != u64::MAX
+                    && guest_bytes(core, loc, 8) == LOC_MAGIC
+            };
+            let mut errno = 0;
+            let out: u64 = match index {
+                f::LOCALECONV | f::LOCALECONV_L => {
+                    if index == f::LOCALECONV_L
+                        && x[0] != u64::MAX
+                        && !valid_loc(core, x[0])
+                    {
+                        errno = EINVAL;
+                        0
+                    } else {
+                        // Exact C-locale struct lconv:
+                        // decimal_point ".", every
+                        // other string empty, all 14
+                        // char fields CHAR_MAX.
+                        let dot = core.data_alloc(2, 1);
+                        write_cstr(core, dot, ".", 2);
+                        let empty = core.data_alloc(1, 1);
+                        write_cstr(core, empty, "", 1);
+                        let lconv = core.data_alloc(96, 8);
+                        core.write_u64(lconv, dot);
+                        for i in 1..10u64 {
+                            core.write_u64(lconv + i * 8, empty);
+                        }
+                        let mut tail = [127u8; 16];
+                        tail[14] = 0;
+                        tail[15] = 0;
+                        put_bytes(core, lconv + 80, &tail);
+                        lconv
+                    }
+                }
+                f::NEWLOCALE => {
+                    let name = if x[1] == 0 {
+                        None
+                    } else {
+                        Some(read_cstr_lossy(core, x[1]))
+                    };
+                    if x[0] & !LC_ALL_MASK != 0 {
+                        errno = EINVAL;
+                        0
+                    } else if !matches!(
+                        name.as_deref(),
+                        Some("C" | "POSIX" | "")
+                    ) {
+                        // No locale data beyond C:
+                        // unknown names fail honestly
+                        // instead of faking a locale.
+                        errno = if name.is_none() {
+                            EINVAL
+                        } else {
+                            ENOENT
+                        };
+                        0
+                    } else if x[2] != 0 {
+                        if valid_loc(core, x[2]) {
+                            let old = core
+                                .read_u64(x[2] + 8)
+                                .unwrap_or(0);
+                            core.write_u64(
+                                x[2] + 8,
+                                old | x[0],
+                            );
+                            x[2]
+                        } else {
+                            errno = EINVAL;
+                            0
+                        }
+                    } else {
+                        let loc = core.data_alloc(16, 8);
+                        put_bytes(core, loc, LOC_MAGIC);
+                        core.write_u64(loc + 8, x[0]);
+                        loc
+                    }
+                }
+                f::FREELOCALE => {
+                    if valid_loc(core, x[0]) {
+                        put_bytes(core, x[0], &[0; 8]);
+                    }
+                    0
+                }
+                f::DUPLOCALE => {
+                    if x[0] == u64::MAX
+                        || valid_loc(core, x[0])
+                    {
+                        let mask = if x[0] == u64::MAX {
+                            LC_ALL_MASK
+                        } else {
+                            core.read_u64(x[0] + 8)
+                                .unwrap_or(0)
+                        };
+                        let loc = core.data_alloc(16, 8);
+                        put_bytes(core, loc, LOC_MAGIC);
+                        core.write_u64(loc + 8, mask);
+                        loc
+                    } else {
+                        errno = EINVAL;
+                        0
+                    }
+                }
+                _ => {
+                    // querylocale(mask, locale)
+                    let single = x[0] != 0
+                        && x[0] & (x[0] - 1) == 0
+                        && x[0] & !LC_ALL_MASK == 0;
+                    if single
+                        && (x[1] == u64::MAX
+                            || valid_loc(core, x[1]))
+                    {
+                        let addr = core.data_alloc(2, 1);
+                        write_cstr(core, addr, "C", 2);
+                        addr
+                    } else {
+                        errno = EINVAL;
+                        0
+                    }
+                }
+            };
+            if errno != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+            }
+            ret(gate, out);
+        }
+        f::MBSRTOWCS | f::WCSRTOMBS => {
+            let mut errno = 0;
+            let out: i64 = if x[1] == 0 {
+                errno = EINVAL;
+                -1
+            } else if index == f::MBSRTOWCS {
+                let src = core.read_u64(x[1]).unwrap_or(0);
+                let bytes =
+                    read_cstr_bytes(core, src, 1 << 20);
+                let (mut off, mut count) = (0usize, 0usize);
+                let mut result: Option<i64> = None;
+                loop {
+                    if off >= bytes.len() {
+                        // Terminating NUL reached.
+                        if x[0] == 0 || count < x[2] as usize {
+                            if x[0] != 0 {
+                                put_bytes(
+                                    core,
+                                    x[0] + count as u64 * 4,
+                                    &0u32.to_le_bytes(),
+                                );
+                            }
+                            core.write_u64(x[1], 0);
+                        } else {
+                            core.write_u64(
+                                x[1],
+                                src + off as u64,
+                            );
+                        }
+                        result = Some(count as i64);
+                        break;
+                    }
+                    match mb_first(&bytes[off..]) {
+                        MbFirst::Char(c, len) => {
+                            if x[0] != 0
+                                && count >= x[2] as usize
+                            {
+                                core.write_u64(
+                                    x[1],
+                                    src + off as u64,
+                                );
+                                result = Some(count as i64);
+                                break;
+                            }
+                            if x[0] != 0 {
+                                put_bytes(
+                                    core,
+                                    x[0] + count as u64 * 4,
+                                    &(c as u32).to_le_bytes(),
+                                );
+                            }
+                            count += 1;
+                            off += len;
+                        }
+                        _ => {
+                            errno = EILSEQ;
+                            core.write_u64(
+                                x[1],
+                                src + off as u64,
+                            );
+                            result = Some(-1);
+                            break;
+                        }
+                    }
+                }
+                result.unwrap_or(-1)
+            } else {
+                let src = core.read_u64(x[1]).unwrap_or(0);
+                let wide = read_wide_string(core, src);
+                let mut written = 0usize;
+                let mut result: Option<i64> = None;
+                for (i, &wc) in wide.iter().enumerate() {
+                    if x[0] != 0 && written >= x[2] as usize {
+                        core.write_u64(
+                            x[1],
+                            src + i as u64 * 4,
+                        );
+                        result = Some(written as i64);
+                        break;
+                    }
+                    let Some(c) =
+                        u32::try_from(wc).ok().and_then(char::from_u32)
+                    else {
+                        errno = EILSEQ;
+                        core.write_u64(
+                            x[1],
+                            src + i as u64 * 4,
+                        );
+                        result = Some(-1);
+                        break;
+                    };
+                    let mut buf = [0u8; 4];
+                    let enc = c.encode_utf8(&mut buf);
+                    if x[0] != 0
+                        && written + enc.len() > x[2] as usize
+                    {
+                        // Never split a character.
+                        core.write_u64(
+                            x[1],
+                            src + i as u64 * 4,
+                        );
+                        result = Some(written as i64);
+                        break;
+                    }
+                    if x[0] != 0 {
+                        put_bytes(
+                            core,
+                            x[0] + written as u64,
+                            enc.as_bytes(),
+                        );
+                    }
+                    written += enc.len();
+                }
+                match result {
+                    Some(v) => v,
+                    None => {
+                        if x[0] == 0 || written < x[2] as usize {
+                            if x[0] != 0 {
+                                put_bytes(
+                                    core,
+                                    x[0] + written as u64,
+                                    &[0],
+                                );
+                            }
+                            core.write_u64(x[1], 0);
+                        } else {
+                            core.write_u64(
+                                x[1],
+                                src + wide.len() as u64 * 4,
+                            );
+                        }
+                        written as i64
+                    }
+                }
+            };
+            if errno != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+            }
+            ret_i64(gate, out);
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -56039,7 +56343,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56106,7 +56410,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56187,7 +56491,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56335,7 +56639,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56441,7 +56745,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
@@ -56524,7 +56828,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56654,7 +56958,7 @@ mod tests {
             assert!((libsys_fn::FIRST..=libsys_fn::LAST)
                 .contains(&index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
