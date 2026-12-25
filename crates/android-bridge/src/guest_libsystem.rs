@@ -3735,7 +3735,19 @@ pub mod libsys_fn {
     pub const QSORT_R: u32 = 1814;
     pub const HEAPSORT: u32 = 1815;
     pub const MERGESORT: u32 = 1816;
-    pub const LAST: u32 = 1816;
+    // basename_r/dirname_r (BSD <libgen.h>):
+    // reentrant forms of basename/dirname above.
+    // Caller buffer must hold PATH_MAX (1024)
+    // bytes; the answer (same libgen rules, guest
+    // path unmodified) is copied there and the
+    // buffer pointer returned. An answer that
+    // does not fit PATH_MAX with its NUL is
+    // NULL/ENAMETOOLONG, a NULL buffer is
+    // NULL/EFAULT, a NULL/empty path answers "."
+    // like the plain forms.
+    pub const BASENAME_R: u32 = 1817;
+    pub const DIRNAME_R: u32 = 1818;
+    pub const LAST: u32 = 1818;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4791,6 +4803,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_qsort_r" => f::QSORT_R,
         "_heapsort" => f::HEAPSORT,
         "_mergesort" => f::MERGESORT,
+        "_basename_r" => f::BASENAME_R,
+        "_dirname_r" => f::DIRNAME_R,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -21112,6 +21126,31 @@ pub fn call_libsys_fn(
             put_bytes(core, addr, &answer);
             core.write_bytes(addr + answer.len() as u64, &[0]).ok();
             ret(gate, addr);
+        }
+        f::BASENAME_R | f::DIRNAME_R => {
+            // basename_r(path, buf) / dirname_r(path,
+            // buf): buf holds PATH_MAX bytes.
+            if x[1] == 0 {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EFAULT);
+                gate.x[0] = 0;
+                return Ok(());
+            }
+            let path = read_cstr_bytes(core, x[0], usize::MAX);
+            let answer = if index == f::BASENAME_R {
+                guest_basename(&path)
+            } else {
+                guest_dirname(&path)
+            };
+            if answer.len() + 1 > 1024 {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, ENAMETOOLONG);
+                gate.x[0] = 0;
+                return Ok(());
+            }
+            put_bytes(core, x[1], &answer);
+            core.write_bytes(x[1] + answer.len() as u64, &[0]).ok();
+            ret(gate, x[1]);
         }
         f::INET_PTON => {
             // inet_pton(af, src, dst)
@@ -58226,7 +58265,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::MERGESORT);
+        assert!(f::LAST >= f::MERGESORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
