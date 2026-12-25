@@ -3783,6 +3783,8 @@ impl UIKitRuntime {
             ("UICollectionViewDiffableDataSourceSectionSnapshotHandlers", Some("NSObject")),
             ("UICollectionViewPlaceholder", Some("NSObject")),
             ("UICollectionViewSupplementaryRegistration", Some("NSObject")),
+            ("UICollectionViewUpdateItem", Some("NSObject")),
+            ("UICollectionViewDropPlaceholder", Some("UICollectionViewPlaceholder")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14601,6 +14603,84 @@ mod tests {
         assert!(rt.dispatch_value(ph, "copyWithZone:", placeholder, &[]).is_err());
         assert_eq!(send(&mut rt, ph, "isEqual:", placeholder, &[DispatchArg::Object(placeholder)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, sr, "hash", by_class, &[]), DispatchValue::Int(by_class));
+    }
+
+    #[test]
+    fn update_item_and_drop_placeholder_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ui = "UICollectionViewUpdateItem";
+        let dp = "UICollectionViewDropPlaceholder";
+        let init_ui = "initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:";
+
+        let item = alloc(&mut rt, ui);
+        send(&mut rt, ui, "init", item, &[]);
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(4));
+        assert_eq!(send(&mut rt, ui, "indexPathBeforeUpdate", item, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ui, "indexPathAfterUpdate", item, &[]), DispatchValue::Object(0));
+        // Move holds both paths as given.
+        send(&mut rt, ui, init_ui, item,
+            &[DispatchArg::Int(3), DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, ui, "indexPathBeforeUpdate", item, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ui, "indexPathAfterUpdate", item, &[]), DispatchValue::Object(222));
+        // Insert needs after, delete/reload need before, unknown action raises; old stays.
+        for args in [
+            vec![DispatchArg::Int(0), DispatchArg::Object(111), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(1), DispatchArg::Object(0), DispatchArg::Object(222)],
+            vec![DispatchArg::Int(2), DispatchArg::Object(0), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(3), DispatchArg::Object(111), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(9), DispatchArg::Object(111), DispatchArg::Object(222)],
+            vec![DispatchArg::Int(-1), DispatchArg::Object(111), DispatchArg::Object(222)],
+        ] {
+            let err = rt.dispatch_value(ui, init_ui, item, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(3));
+        match send(&mut rt, ui, "description", item, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("updateAction=3"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let drop = alloc(&mut rt, dp);
+        send(&mut rt, dp, "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", drop,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".to_string()), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(333));
+        // Inherited placeholder behavior works on the subclass.
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "setCellUpdateHandler:", drop, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(444));
+        send(&mut rt, dp, "setPreviewParametersProvider:", drop, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "setPreviewParametersProvider:", drop, &[DispatchArg::Object(555)]);
+        // Nil index path or empty reuse raises, old values stay.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("cell".to_string()), DispatchArg::Object(999)],
+            vec![DispatchArg::Object(111), DispatchArg::Text(String::new()), DispatchArg::Object(999)],
+        ] {
+            let err = rt.dispatch_value(dp, "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", drop, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(555));
+        match send(&mut rt, dp, "description", drop, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UICollectionViewDropPlaceholder") && t.contains("reuseIdentifier=cell"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears both states, identity, no leak between forms.
+        send(&mut rt, dp, "init", drop, &[]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(ui, "previewParametersProvider", item, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "updateAction", drop, &[]).is_err());
+        assert!(rt.dispatch_value(ui, "copyWithZone:", item, &[]).is_err());
+        assert_eq!(send(&mut rt, ui, "isEqual:", item, &[DispatchArg::Object(item)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "hash", drop, &[]), DispatchValue::Int(drop));
     }
 
 }

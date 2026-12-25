@@ -7008,6 +7008,118 @@ fn collection_view_supplementary_registration_dispatch(rt: &mut UIKitRuntime, ha
     Some(Ok(result))
 }
 
+fn collection_view_update_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 222. Real
+    // update action and
+    // before/after index paths
+    // held as given. Action
+    // must be insert/delete/
+    // reload/move/none (0-4)
+    // with the index path that
+    // action needs, else
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // layout update performed.
+    let state = rt.wave2.collection_view_update_items.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_update_items.insert(handle, CollectionViewUpdateItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:" => {
+            let action = int_arg(args, 0);
+            let before = object_arg(args, 1);
+            let after = object_arg(args, 2);
+            let shape_ok = match action {
+                0 => after != 0,
+                1 | 2 => before != 0,
+                3 => before != 0 && after != 0,
+                4 => true,
+                _ => false,
+            };
+            if !shape_ok {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewUpdateItem action must be 0-4 with the index path that action needs".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_update_items.insert(handle, CollectionViewUpdateItemState {
+                update_action: action,
+                index_path_before_update: before,
+                index_path_after_update: after,
+            });
+            DispatchValue::Object(handle)
+        }
+        "updateAction" => dv_int(state.update_action),
+        "indexPathBeforeUpdate" => DispatchValue::Object(state.index_path_before_update),
+        "indexPathAfterUpdate" => DispatchValue::Object(state.index_path_after_update),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewUpdateItem: updateAction={} indexPathBeforeUpdate={} indexPathAfterUpdate={}>",
+            state.update_action, state.index_path_before_update, state.index_path_after_update
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 223. Real
+    // preview parameters
+    // provider held as given,
+    // settable back to nil,
+    // never invoked. Nil index
+    // path or empty reuse
+    // identifier in the
+    // designated init raises
+    // NSInvalidArgumentException
+    // and old values stay;
+    // inherited placeholder
+    // selectors delegate to the
+    // placeholder dispatch.
+    let state = rt.wave2.collection_view_drop_placeholders.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_drop_placeholders.insert(handle, CollectionViewDropPlaceholderState::default());
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:" => {
+            let index_path = object_arg(args, 0);
+            let reuse = text_arg(args, 1);
+            let provider = object_arg(args, 2);
+            if index_path == 0 || reuse.is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewDropPlaceholder insertion index path and reuse identifier must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState {
+                insertion_index_path: index_path,
+                reuse_identifier: reuse,
+                cell_update_handler: 0,
+            });
+            rt.wave2.collection_view_drop_placeholders.insert(handle, CollectionViewDropPlaceholderState {
+                preview_parameters_provider: provider,
+            });
+            DispatchValue::Object(handle)
+        }
+        "previewParametersProvider" => DispatchValue::Object(state.preview_parameters_provider),
+        "setPreviewParametersProvider:" => {
+            rt.wave2.collection_view_drop_placeholders.entry(handle).or_default().preview_parameters_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "description" => {
+            let ph = rt.wave2.collection_view_placeholders.get(&handle).cloned().unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UICollectionViewDropPlaceholder: insertionIndexPath={} reuseIdentifier={} previewParametersProvider={}>",
+                ph.insertion_index_path, ph.reuse_identifier, state.preview_parameters_provider
+            ))
+        }
+        _ => return collection_view_placeholder_dispatch(rt, handle, selector, args),
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8631,6 +8743,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CollectionViewSupplementaryRegistrationState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewUpdateItem") {
+        rt.wave2
+            .collection_view_update_items
+            .entry(handle)
+            .or_insert_with(CollectionViewUpdateItemState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDropPlaceholder") {
+        rt.wave2
+            .collection_view_drop_placeholders
+            .entry(handle)
+            .or_insert_with(CollectionViewDropPlaceholderState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -9865,6 +9989,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.diffable_section_snapshot_handlers.contains_key(&object) {
         return diffable_handlers_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
+        return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_update_items.contains_key(&object) {
+        return collection_view_update_item_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_placeholders.contains_key(&object) {
         return collection_view_placeholder_dispatch(rt, object, selector, args);
@@ -11408,6 +11538,30 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("supplementaryNib", "@@:"),
             ("elementKind", "@@:"),
             ("configurationHandler", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewUpdateItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:", "@@:q@@"),
+            ("updateAction", "q@:"),
+            ("indexPathBeforeUpdate", "@@:"),
+            ("indexPathAfterUpdate", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDropPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:", "@@:@@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", "@@:@@@"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("previewParametersProvider", "@@:"),
+            ("setPreviewParametersProvider:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

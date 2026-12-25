@@ -278,6 +278,8 @@ pub struct Wave2State {
     pub diffable_section_snapshot_handlers: HashMap<u64, SectionSnapshotHandlersState>,
     pub collection_view_placeholders: HashMap<u64, CollectionViewPlaceholderState>,
     pub collection_view_supplementary_registrations: HashMap<u64, CollectionViewSupplementaryRegistrationState>,
+    pub collection_view_update_items: HashMap<u64, CollectionViewUpdateItemState>,
+    pub collection_view_drop_placeholders: HashMap<u64, CollectionViewDropPlaceholderState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2360,6 +2362,43 @@ pub struct CollectionViewSupplementaryRegistrationState {
     pub supplementary_nib: u64,
     pub element_kind: String,
     pub configuration_handler: u64,
+}
+
+/// A UICollectionViewUpdateItem
+/// (gate widening 222). Real
+/// update action (insert 0,
+/// delete 1, reload 2, move 3,
+/// none 4) and before/after
+/// index paths held as given;
+/// no layout update is
+/// performed or faked here.
+#[derive(Debug, Clone)]
+pub struct CollectionViewUpdateItemState {
+    pub update_action: i64,
+    pub index_path_before_update: u64,
+    pub index_path_after_update: u64,
+}
+impl Default for CollectionViewUpdateItemState {
+    fn default() -> Self { Self { update_action: 4, index_path_before_update: 0, index_path_after_update: 0 } }
+}
+
+/// A
+/// UICollectionViewDropPlaceholder
+/// (gate widening 223), a
+/// UICollectionViewPlaceholder
+/// subclass. Real preview
+/// parameters provider held as
+/// given, settable back to nil;
+/// insertion index path, reuse
+/// identifier and cell update
+/// handler live in the
+/// placeholder state. No drop
+/// is committed, no preview
+/// parameters requested and no
+/// provider invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewDropPlaceholderState {
+    pub preview_parameters_provider: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7885,6 +7924,10 @@ impl UIKitRuntime {
             Some("UICollectionViewDiffableDataSourceReorderingHandlers")
         } else if w.diffable_section_snapshot_handlers.contains_key(&handle) {
             Some("UICollectionViewDiffableDataSourceSectionSnapshotHandlers")
+        } else if w.collection_view_drop_placeholders.contains_key(&handle) {
+            Some("UICollectionViewDropPlaceholder")
+        } else if w.collection_view_update_items.contains_key(&handle) {
+            Some("UICollectionViewUpdateItem")
         } else if w.collection_view_placeholders.contains_key(&handle) {
             Some("UICollectionViewPlaceholder")
         } else if w.collection_view_supplementary_registrations.contains_key(&handle) {
