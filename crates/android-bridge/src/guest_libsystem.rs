@@ -30637,6 +30637,136 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_MSG_DESTROY => {
+            // mach_msg_destroy(msg): void. Drop
+            // each right the message carries.
+            let hdr = guest_bytes(core, x[0], 24);
+            if hdr.len() == 24 {
+                let w = |b: &[u8], o: usize| {
+                    u32::from_le_bytes(
+                        b[o..o + 4].try_into().unwrap(),
+                    )
+                };
+                let bits = w(&hdr, 0);
+                let size = w(&hdr, 4) as u64;
+                let mut carried: Vec<(u32, u32)> = vec![
+                    (w(&hdr, 8), bits & 0xff),
+                    (w(&hdr, 12), (bits >> 8) & 0xff),
+                ];
+                if (bits >> 16) & 0xff != 0 {
+                    carried.push((
+                        w(&hdr, 16),
+                        (bits >> 16) & 0xff,
+                    ));
+                }
+                let mut frees: Vec<u64> = Vec::new();
+                if bits & 0x8000_0000 != 0 && size >= 28 {
+                    let count = guest_bytes(core, x[0] + 24, 4);
+                    let count = if count.len() == 4 {
+                        w(&count, 0).min(1024)
+                    } else {
+                        0
+                    };
+                    let mut off = 28u64;
+                    for _ in 0..count {
+                        if off + 12 > size {
+                            break;
+                        }
+                        let d =
+                            guest_bytes(core, x[0] + off, 16);
+                        if d.len() < 12 {
+                            break;
+                        }
+                        match d[11] {
+                            0 => {
+                                carried
+                                    .push((w(&d, 0), d[10] as u32));
+                                off += 12;
+                            }
+                            1 | 3 => {
+                                if off + 16 > size
+                                    || d.len() < 16
+                                {
+                                    break;
+                                }
+                                if d[8] != 0 {
+                                    frees.push(
+                                        u64::from_le_bytes(
+                                            d[0..8]
+                                                .try_into()
+                                                .unwrap(),
+                                        ),
+                                    );
+                                }
+                                off += 16;
+                            }
+                            2 => {
+                                if off + 16 > size
+                                    || d.len() < 16
+                                {
+                                    break;
+                                }
+                                let addr =
+                                    u64::from_le_bytes(
+                                        d[0..8].try_into().unwrap(),
+                                    );
+                                let n =
+                                    w(&d, 12).min(4096) as usize;
+                                let names = guest_bytes(
+                                    core,
+                                    addr,
+                                    n * 4,
+                                );
+                                for i in 0..n {
+                                    if names.len() >= i * 4 + 4 {
+                                        carried.push((
+                                            w(&names, i * 4),
+                                            d[10] as u32,
+                                        ));
+                                    }
+                                }
+                                if d[8] != 0 {
+                                    frees.push(addr);
+                                }
+                                off += 16;
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                let mut state = cell.borrow_mut();
+                for (port, disp) in carried {
+                    if port == 0 || port == u32::MAX {
+                        continue;
+                    }
+                    // Dispositions (message.h):
+                    // receive 16/24 destroys the
+                    // name, send 17/19/20/25 and
+                    // send-once 18/21/26 drop one
+                    // ref, anything else (incl.
+                    // unspecified 0) deallocates
+                    // the name outright.
+                    let _ = match disp {
+                        17 | 19 | 20 | 25 => state
+                            .libsys
+                            .mach_ipc
+                            .mod_refs(port, 0, -1),
+                        18 | 21 | 26 => state
+                            .libsys
+                            .mach_ipc
+                            .mod_refs(port, 2, -1),
+                        _ => state
+                            .libsys
+                            .mach_ipc
+                            .deallocate(port),
+                    };
+                }
+                for addr in frees {
+                    state.libsys.heap_free_block(addr);
+                }
+            }
+            ret(gate, 0);
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -54793,9 +54923,9 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        assert_eq!(
-            libsys_fn::LAST,
+        assert!(
             libsys_fn::MACH_PORT_ALLOCATE_FULL
+                <= libsys_fn::LAST
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -54867,4 +54997,85 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn mach_msg_destroy_guest_round_trip() {
+        assert_eq!(
+            libsys_fn_for_symbol("_mach_msg_destroy"),
+            Some(libsys_fn::MACH_MSG_DESTROY)
+        );
+        assert_eq!(
+            libsys_fn::LAST,
+            libsys_fn::MACH_MSG_DESTROY
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let rd32 = |core: &BridgeCore, a: u64| u32::from_le_bytes(
+            guest_bytes(core, a, 4).try_into().unwrap());
+        let out = core.data_alloc(512, 8);
+        // Three live names, each receive + send.
+        let mut ports = [0u32; 3];
+        for (i, slot) in ports.iter_mut().enumerate() {
+            assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                             [1, 1, out + (i as u64) * 8, 0, 0, 0, 0, 0, 0]), 0);
+            *slot = rd32(&core, out + (i as u64) * 8);
+            assert_eq!(call(&mut core, libsys_fn::MACH_PORT_INSERT_RIGHT,
+                             [1, *slot as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        let refs = |core: &mut BridgeCore, port: u32, right: u64| -> (i64, u32) {
+            let kr = call(core, libsys_fn::MACH_PORT_GET_REFS,
+                          [1, port as u64, right, out + 200, 0, 0, 0, 0, 0]);
+            (kr, rd32(core, out + 200))
+        };
+        // Complex message: remote COPY_SEND (19),
+        // local MOVE_SEND_ONCE (18, no such right:
+        // ignored), one port descriptor carrying
+        // ports[1] MOVE_RECEIVE (16), one OOL
+        // descriptor flagged deallocate.
+        let msg = out + 64;
+        let bits: u32 = 0x8000_0000 | (18 << 8) | 19;
+        put_bytes(&mut core, msg, &bits.to_le_bytes());
+        put_bytes(&mut core, msg + 4, &56u32.to_le_bytes());
+        put_bytes(&mut core, msg + 8, &ports[0].to_le_bytes());
+        put_bytes(&mut core, msg + 12, &ports[2].to_le_bytes());
+        put_bytes(&mut core, msg + 24, &2u32.to_le_bytes());
+        // Port descriptor at +28 (12 bytes).
+        put_bytes(&mut core, msg + 28, &ports[1].to_le_bytes());
+        put_bytes(&mut core, msg + 28 + 10, &[16u8, 0]);
+        // OOL descriptor at +40 (16 bytes).
+        put_bytes(&mut core, msg + 40, &(out + 300).to_le_bytes());
+        put_bytes(&mut core, msg + 40 + 8, &[1u8, 0, 0, 1]);
+        put_bytes(&mut core, msg + 40 + 12, &64u32.to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_MSG_DESTROY,
+                         [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Remote send ref dropped, receive kept.
+        assert_eq!(refs(&mut core, ports[0], 0), (0, 0));
+        assert_eq!(refs(&mut core, ports[0], 1), (0, 1));
+        // Descriptor receive right destroyed the name.
+        assert_eq!(refs(&mut core, ports[1], 1).0, 15);
+        // Local send-once drop on a name with no
+        // send-once right changed nothing.
+        assert_eq!(refs(&mut core, ports[2], 0), (0, 1));
+        // Null message is a no-op; a plain header
+        // with unspecified dispositions deallocates
+        // both names outright.
+        assert_eq!(call(&mut core, libsys_fn::MACH_MSG_DESTROY,
+                         [0; 9]), 0);
+        put_bytes(&mut core, msg, &[0u8; 24]);
+        put_bytes(&mut core, msg + 4, &24u32.to_le_bytes());
+        put_bytes(&mut core, msg + 8, &ports[0].to_le_bytes());
+        put_bytes(&mut core, msg + 12, &ports[2].to_le_bytes());
+        assert_eq!(call(&mut core, libsys_fn::MACH_MSG_DESTROY,
+                         [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(refs(&mut core, ports[0], 1).0, 15);
+        assert_eq!(refs(&mut core, ports[2], 1).0, 15);
+    }
 }
