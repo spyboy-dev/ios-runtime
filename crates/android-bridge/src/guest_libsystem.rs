@@ -59902,4 +59902,173 @@ mod tests {
         assert_eq!(read_cstr_lossy(&core, name_addr),
                    "MyApp");
     }
+    #[test]
+    fn getsubopt_radixsort_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getsubopt", f::GETSUBOPT),
+            ("_radixsort", f::RADIXSORT),
+            ("_sradixsort", f::SRADIXSORT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::SRADIXSORT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // getsubopt: matched with value, matched
+        // bare, unmatched whole segment, then the
+        // final NUL.
+        let tokens = core.data_alloc(32, 8);
+        for (i, tok) in ["ro", "hard", "intr"]
+            .iter().enumerate()
+        {
+            let addr = write_cstr(&mut core, tok);
+            core.write_u64(tokens + i as u64 * 8, addr);
+        }
+        core.write_u64(tokens + 24, 0);
+        let opts = write_cstr(
+            &mut core, "hard=3,ro,bogus=x,intr");
+        let optionp = core.data_alloc(8, 8);
+        let valuep = core.data_alloc(8, 8);
+        core.write_u64(optionp, opts);
+        let sub = |core: &mut BridgeCore| -> i64 {
+            call(core, f::GETSUBOPT,
+                 [optionp, tokens, valuep,
+                  0, 0, 0, 0, 0, 0])
+        };
+        assert_eq!(sub(&mut core), 1);
+        assert_eq!(read_cstr_lossy(
+            &core, core.read_u64(valuep).unwrap()), "3");
+        assert_eq!(read_cstr_lossy(
+            &core, core.read_u64(optionp).unwrap()),
+            "ro,bogus=x,intr");
+        assert_eq!(sub(&mut core), 0);
+        assert_eq!(core.read_u64(valuep).unwrap(), 0);
+        assert_eq!(sub(&mut core), -1);
+        assert_eq!(read_cstr_lossy(
+            &core, core.read_u64(valuep).unwrap()),
+            "bogus=x");
+        assert_eq!(sub(&mut core), 2);
+        assert_eq!(core.read_u64(valuep).unwrap(), 0);
+        // *optionp now sits on the final NUL.
+        let rest = core.read_u64(optionp).unwrap();
+        assert_eq!(read_cstr_lossy(&core, rest), "");
+        assert_eq!(sub(&mut core), -1);
+        assert_eq!(core.read_u64(optionp).unwrap(), rest);
+        // NULL pointers: -1/EFAULT.
+        assert_eq!(call(&mut core, f::GETSUBOPT,
+                        [0, tokens, valuep,
+                         0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // radixsort, NULL table, endbyte 0:
+        // natural byte order, prefix first.
+        let words = ["pear", "app", "apple", "app",
+                     "banana"];
+        let base = core.data_alloc(40, 8);
+        let mut ptrs = Vec::new();
+        for (i, w) in words.iter().enumerate() {
+            let addr = write_cstr(&mut core, w);
+            ptrs.push(addr);
+            core.write_u64(base + i as u64 * 8, addr);
+        }
+        assert_eq!(call(&mut core, f::SRADIXSORT,
+                        [base, 5, 0, 0,
+                         0, 0, 0, 0, 0]), 0);
+        let sorted: Vec<String> = (0..5u64)
+            .map(|i| read_cstr_lossy(
+                &core,
+                core.read_u64(base + i * 8).unwrap()))
+            .collect();
+        assert_eq!(sorted,
+                   ["app", "app", "apple", "banana",
+                    "pear"]);
+        // Stable: the two "app" pointers keep
+        // their original relative order.
+        assert_eq!(core.read_u64(base).unwrap(), ptrs[1]);
+        assert_eq!(core.read_u64(base + 8).unwrap(),
+                   ptrs[3]);
+        // Custom table: case-insensitive weights,
+        // endbyte 0 weighted 0.
+        let table = core.data_alloc(256, 1);
+        let mut weights: Vec<u8> =
+            (0..=255u8).collect();
+        for c in b'A'..=b'Z' {
+            weights[c as usize] = c + 32;
+        }
+        core.write_bytes(table, &weights).unwrap();
+        let base2 = core.data_alloc(24, 8);
+        for (i, w) in ["banana", "Apple", "cherry"]
+            .iter().enumerate()
+        {
+            let addr = write_cstr(&mut core, w);
+            core.write_u64(base2 + i as u64 * 8, addr);
+        }
+        assert_eq!(call(&mut core, f::RADIXSORT,
+                        [base2, 3, table, 0,
+                         0, 0, 0, 0, 0]), 0);
+        let sorted: Vec<String> = (0..3u64)
+            .map(|i| read_cstr_lossy(
+                &core,
+                core.read_u64(base2 + i * 8).unwrap()))
+            .collect();
+        assert_eq!(sorted,
+                   ["Apple", "banana", "cherry"]);
+        // End weight neither 0 nor 255: EINVAL,
+        // array untouched.
+        weights[0] = 7;
+        core.write_bytes(table, &weights).unwrap();
+        let before = core.read_u64(base2).unwrap();
+        assert_eq!(call(&mut core, f::RADIXSORT,
+                        [base2, 3, table, 0,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(core.read_u64(base2).unwrap(), before);
+        // Non-zero endbyte with NULL table: 'x'
+        // ends each string and sorts lightest.
+        let base3 = core.data_alloc(24, 8);
+        for (i, w) in ["bx", "ax", "aax"]
+            .iter().enumerate()
+        {
+            let addr = write_cstr(&mut core, w);
+            core.write_u64(base3 + i as u64 * 8, addr);
+        }
+        assert_eq!(call(&mut core, f::SRADIXSORT,
+                        [base3, 3, 0, b'x' as u64,
+                         0, 0, 0, 0, 0]), 0);
+        let sorted: Vec<String> = (0..3u64)
+            .map(|i| read_cstr_lossy(
+                &core,
+                core.read_u64(base3 + i * 8).unwrap()))
+            .collect();
+        assert_eq!(sorted, ["ax", "aax", "bx"]);
+        // Bad inputs: negative nmemb EINVAL,
+        // NULL base with members EFAULT, zero
+        // members fine even with NULL base.
+        assert_eq!(call(&mut core, f::RADIXSORT,
+                        [base3, u64::MAX, 0, 0,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::RADIXSORT,
+                        [0, 2, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::RADIXSORT,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+    }
 }
