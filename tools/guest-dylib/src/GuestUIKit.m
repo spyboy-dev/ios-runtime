@@ -17216,3 +17216,88 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         _collectionView, _snapshot];
 }
 @end
+
+// Gate widening 218+219:
+// diffable handlers.
+// Handles held as given,
+// nil allowed; nothing
+// invoked or faked.
+
+@implementation UICollectionViewDiffableDataSourceReorderingHandlers
+- (id)init {
+    self = [super init];
+    if (self) {
+        _canReorderItemHandler = nil;
+        _willReorderHandler = nil;
+        _didReorderHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)canReorderItemHandler { return _canReorderItemHandler; }
+- (void)setCanReorderItemHandler:(id)handler {
+    _canReorderItemHandler = handler;
+}
+- (id)willReorderHandler { return _willReorderHandler; }
+- (void)setWillReorderHandler:(id)handler {
+    _willReorderHandler = handler;
+}
+- (id)didReorderHandler { return _didReorderHandler; }
+- (void)setDidReorderHandler:(id)handler {
+    _didReorderHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceReorderingHandlers: can=%@ will=%@ did=%@>",
+        _canReorderItemHandler, _willReorderHandler,
+        _didReorderHandler];
+}
+@end
+
+@implementation UICollectionViewDiffableDataSourceSectionSnapshotHandlers
+- (id)init {
+    self = [super init];
+    if (self) {
+        _shouldExpandItemHandler = nil;
+        _shouldCollapseItemHandler = nil;
+        _snapshotForExpandingParentItemHandler = nil;
+        _willExpandItemHandler = nil;
+        _willCollapseItemHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)shouldExpandItemHandler {
+    return _shouldExpandItemHandler;
+}
+- (void)setShouldExpandItemHandler:(id)handler {
+    _shouldExpandItemHandler = handler;
+}
+- (id)shouldCollapseItemHandler {
+    return _shouldCollapseItemHandler;
+}
+- (void)setShouldCollapseItemHandler:(id)handler {
+    _shouldCollapseItemHandler = handler;
+}
+- (id)snapshotForExpandingParentItemHandler {
+    return _snapshotForExpandingParentItemHandler;
+}
+- (void)setSnapshotForExpandingParentItemHandler:(id)handler {
+    _snapshotForExpandingParentItemHandler = handler;
+}
+- (id)willExpandItemHandler { return _willExpandItemHandler; }
+- (void)setWillExpandItemHandler:(id)handler {
+    _willExpandItemHandler = handler;
+}
+- (id)willCollapseItemHandler {
+    return _willCollapseItemHandler;
+}
+- (void)setWillCollapseItemHandler:(id)handler {
+    _willCollapseItemHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceSectionSnapshotHandlers: expand=%@ collapse=%@>",
+        _shouldExpandItemHandler, _shouldCollapseItemHandler];
+}
+@end

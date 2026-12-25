@@ -4871,4 +4871,51 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 218+219:
+// diffable handlers.
+// Handler block handles
+// held as given, settable
+// back to nil; no handler
+// invoked, no reorder,
+// expand or collapse faked.
+@interface UICollectionViewDiffableDataSourceReorderingHandlers : NSObject {
+@public
+    id _canReorderItemHandler;
+    id _willReorderHandler;
+    id _didReorderHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)canReorderItemHandler;
+- (void)setCanReorderItemHandler:(id)handler;
+- (id)willReorderHandler;
+- (void)setWillReorderHandler:(id)handler;
+- (id)didReorderHandler;
+- (void)setDidReorderHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDiffableDataSourceSectionSnapshotHandlers : NSObject {
+@public
+    id _shouldExpandItemHandler;
+    id _shouldCollapseItemHandler;
+    id _snapshotForExpandingParentItemHandler;
+    id _willExpandItemHandler;
+    id _willCollapseItemHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)shouldExpandItemHandler;
+- (void)setShouldExpandItemHandler:(id)handler;
+- (id)shouldCollapseItemHandler;
+- (void)setShouldCollapseItemHandler:(id)handler;
+- (id)snapshotForExpandingParentItemHandler;
+- (void)setSnapshotForExpandingParentItemHandler:(id)handler;
+- (id)willExpandItemHandler;
+- (void)setWillExpandItemHandler:(id)handler;
+- (id)willCollapseItemHandler;
+- (void)setWillCollapseItemHandler:(id)handler;
+- (NSString *)description;
+@end
+
 #endif
