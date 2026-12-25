@@ -3607,7 +3607,31 @@ pub mod libsys_fn {
     pub const TOWCTRANS: u32 = 1773;
     pub const WCWIDTH: u32 = 1774;
     pub const WCSWIDTH: u32 = 1775;
-    pub const LAST: u32 = 1775;
+    // memset_pattern4/8 repeat a 4/8-byte
+    // pattern like the wired pattern16;
+    // memset_s is Annex K (EINVAL on null
+    // or n > smax); strpbrk scans for the
+    // first byte in the accept set.
+    pub const MEMSET_PATTERN4: u32 = 1776;
+    pub const MEMSET_PATTERN8: u32 = 1777;
+    pub const MEMSET_S: u32 = 1778;
+    pub const STRPBRK: u32 = 1779;
+    // intmax/quad and wide strto family:
+    // signed clamp to i64, unsigned wrap
+    // negatives and clamp to u64, ERANGE
+    // on overflow, endptr past the digits
+    // (wide: 4 bytes per wchar_t).
+    pub const STRTOIMAX: u32 = 1780;
+    pub const STRTOUMAX: u32 = 1781;
+    pub const STRTOQ: u32 = 1782;
+    pub const STRTOUQ: u32 = 1783;
+    pub const WCSTOL: u32 = 1784;
+    pub const WCSTOLL: u32 = 1785;
+    pub const WCSTOUL: u32 = 1786;
+    pub const WCSTOULL: u32 = 1787;
+    pub const WCSTOIMAX: u32 = 1788;
+    pub const WCSTOUMAX: u32 = 1789;
+    pub const LAST: u32 = 1789;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4622,6 +4646,20 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_towctrans" => f::TOWCTRANS,
         "_wcwidth" => f::WCWIDTH,
         "_wcswidth" => f::WCSWIDTH,
+        "_memset_pattern4" => f::MEMSET_PATTERN4,
+        "_memset_pattern8" => f::MEMSET_PATTERN8,
+        "_memset_s" => f::MEMSET_S,
+        "_strpbrk" => f::STRPBRK,
+        "_strtoimax" => f::STRTOIMAX,
+        "_strtoumax" => f::STRTOUMAX,
+        "_strtoq" => f::STRTOQ,
+        "_strtouq" => f::STRTOUQ,
+        "_wcstol" => f::WCSTOL,
+        "_wcstoll" => f::WCSTOLL,
+        "_wcstoul" => f::WCSTOUL,
+        "_wcstoull" => f::WCSTOULL,
+        "_wcstoimax" => f::WCSTOIMAX,
+        "_wcstoumax" => f::WCSTOUMAX,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -31601,6 +31639,128 @@ fn call_libsys_fn_tail(
             };
             ret_i64(gate, out);
         }
+        f::MEMSET_PATTERN4 | f::MEMSET_PATTERN8
+        | f::MEMSET_S | f::STRPBRK => {
+            let out: u64 = match index {
+                f::MEMSET_PATTERN4 | f::MEMSET_PATTERN8 => {
+                    let plen = if index == f::MEMSET_PATTERN4 {
+                        4
+                    } else {
+                        8
+                    };
+                    let pattern = guest_bytes(core, x[1], plen);
+                    let len = x[2] as usize;
+                    if x[0] != 0 && pattern.len() == plen {
+                        let mut buf = Vec::with_capacity(len);
+                        while buf.len() < len {
+                            buf.extend_from_slice(&pattern);
+                        }
+                        buf.truncate(len);
+                        put_bytes(core, x[0], &buf);
+                    }
+                    0
+                }
+                f::MEMSET_S => {
+                    // memset_s(s, smax, c, n)
+                    if x[0] == 0 {
+                        EINVAL as u64
+                    } else if x[3] > x[1] {
+                        let buf = vec![x[2] as u8; x[1] as usize];
+                        put_bytes(core, x[0], &buf);
+                        EINVAL as u64
+                    } else {
+                        let buf = vec![x[2] as u8; x[3] as usize];
+                        put_bytes(core, x[0], &buf);
+                        0
+                    }
+                }
+                _ => {
+                    // strpbrk(s, accept)
+                    if x[0] == 0 || x[1] == 0 {
+                        0
+                    } else {
+                        let text = read_cstr_bytes(core, x[0], 1 << 20);
+                        let accept =
+                            read_cstr_bytes(core, x[1], 1 << 16);
+                        match text.iter().position(|b| {
+                            accept.contains(b)
+                        }) {
+                            Some(pos) => x[0] + pos as u64,
+                            None => 0,
+                        }
+                    }
+                }
+            };
+            if index == f::MEMSET_S && out != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EINVAL);
+            }
+            ret(gate, out);
+        }
+        f::STRTOIMAX | f::STRTOUMAX | f::STRTOQ
+        | f::STRTOUQ | f::WCSTOL | f::WCSTOLL
+        | f::WCSTOUL | f::WCSTOULL | f::WCSTOIMAX
+        | f::WCSTOUMAX => {
+            let wide = index >= f::WCSTOL;
+            let text: String = if wide {
+                read_wide_string(core, x[0]).iter()
+                    .map(|&c| {
+                        if (0..128).contains(&c) {
+                            c as u8 as char
+                        } else {
+                            '\u{fffd}'
+                        }
+                    })
+                    .collect()
+            } else {
+                read_cstr_lossy(core, x[0])
+            };
+            let (value, consumed, any) =
+                parse_int_prefix(&text, x[2] as u32);
+            if x[1] != 0 {
+                let step = if wide { 4 } else { 1 };
+                core.write_u64(
+                    x[1],
+                    x[0] + consumed as u64 * step,
+                );
+            }
+            let unsigned = matches!(
+                index,
+                f::STRTOUMAX | f::STRTOUQ | f::WCSTOUL
+                    | f::WCSTOULL | f::WCSTOUMAX
+            );
+            let mut errno = 0;
+            if unsigned {
+                let out = if value > u64::MAX as i128 {
+                    errno = ERANGE;
+                    u64::MAX
+                } else {
+                    // Negatives wrap modulo 2^64.
+                    value as u64
+                };
+                ret(gate, out);
+            } else {
+                if value > i64::MAX as i128
+                    || value < i64::MIN as i128
+                {
+                    errno = ERANGE;
+                }
+                ret_i64(
+                    gate,
+                    value.clamp(
+                        i64::MIN as i128,
+                        i64::MAX as i128,
+                    ) as i64,
+                );
+            }
+            if !any {
+                errno = EINVAL;
+            }
+            if errno != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -55879,7 +56039,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55946,7 +56106,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56027,7 +56187,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56175,7 +56335,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56281,7 +56441,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
@@ -56364,7 +56524,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
