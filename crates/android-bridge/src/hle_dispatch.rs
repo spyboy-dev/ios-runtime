@@ -1982,6 +1982,24 @@ impl DirectDispatcher for HleDispatcher {
     }
 }
 
+/// Integer-argument slot (x2-based, doubles travel in v
+/// registers) holding the block for the NSTimer factories
+/// and initializer that store one. `None` for every other
+/// send, including the target/selector timer forms.
+fn timer_block_int_index(class: &str, selector: &str) -> Option<usize> {
+    if class != "NSTimer" {
+        return None;
+    }
+    match selector {
+        // (interval: Double, repeats: Bool, block)
+        "timerWithTimeInterval:repeats:block:"
+        | "scheduledTimerWithTimeInterval:repeats:block:" => Some(1),
+        // (fireDate, interval: Double, repeats: Bool, block)
+        "initWithFireDate:interval:repeats:block:" => Some(2),
+        _ => None,
+    }
+}
+
 /// Dispatch one message. The state borrow is taken per chain
 /// step and released around guest IMP calls, so guest code
 /// that sends messages reenters dispatch safely. Chain order
@@ -2003,6 +2021,49 @@ pub(crate) fn dispatch_call(
         return Err(BridgeError::Dispatch(
             "life line closed: parent gone, guest session stopping".into(),
         ));
+    }
+    // NSTimer copies its block (real Foundation semantics):
+    // the caller may _Block_release its own reference as
+    // soon as scheduling returns. OpenSwiftUI's withDelay
+    // does exactly that (SwiftUI+0x767478), so storing the
+    // raw argument left the timer pointing at a disposed
+    // block whose captured closure box was freed and
+    // reused; the v0.255.0 post-tap firing then branched
+    // through the reused box word into heap data
+    // (pc 0xf100313f0 from SwiftUI+0x767510). Copy the
+    // block here (malloc blocks retain in place, stack
+    // blocks move to the guest-object arena and run their
+    // copy helper, retaining captures) and hand Foundation
+    // the copied address. The copy is deliberately not
+    // released after firing, matching run_block: the
+    // guest-object arena is bump-allocated and never
+    // reclaimed, so a release would only run the dispose
+    // helper early against a timer record that may still
+    // be re-fired or invalidated later.
+    if let Some(index) = timer_block_int_index(&call.class, &call.selector) {
+        let block = call.args.ints[index];
+        if block != 0 {
+            let copied = core.copy_block(block)?;
+            if copied != block {
+                let mut ints = call.args.ints;
+                ints[index] = copied;
+                let owned = MsgCall {
+                    class: call.class.clone(),
+                    is_class_method: call.is_class_method,
+                    object: call.object,
+                    object_addr: call.object_addr,
+                    selector: call.selector.clone(),
+                    args: objc_runtime::bridge::MsgSendArgs {
+                        ints,
+                        floats: call.args.floats,
+                        stack: call.args.stack,
+                    },
+                    super_class: call.super_class.clone(),
+                    stret_dest: call.stret_dest,
+                };
+                return dispatch_call(cell, core, &owned);
+            }
+        }
     }
     // XPC proxy messages cross the channel to the service
     // process; NSObject basics stay on the normal chain.
@@ -32205,6 +32266,84 @@ mod tests {
             super_class: None,
             stret_dest: 0,
         }
+    }
+
+    #[test]
+    fn timer_block_is_copied_before_foundation_stores_it() {
+        // v0.255.0 SwiftUI tap crash: withDelay releases
+        // its heap block right after scheduling, and the
+        // timer later fired through the disposed block's
+        // freed capture box. The block argument slot map
+        // and the stack-to-heap copy are the fix surface.
+        assert_eq!(
+            timer_block_int_index(
+                "NSTimer",
+                "scheduledTimerWithTimeInterval:repeats:block:"
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            timer_block_int_index(
+                "NSTimer",
+                "initWithFireDate:interval:repeats:block:"
+            ),
+            Some(2)
+        );
+        assert_eq!(
+            timer_block_int_index(
+                "NSTimer",
+                "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"
+            ),
+            None
+        );
+        assert_eq!(
+            timer_block_int_index(
+                "NSDate",
+                "scheduledTimerWithTimeInterval:repeats:block:"
+            ),
+            None
+        );
+        let (mut bridge, cell) = test_bridge();
+        // A stack block: unknown isa, no copy/dispose
+        // helper, 48-byte descriptor, one capture word.
+        let (host_block, _) = bridge.core.make_host_block();
+        let invoke = bridge.core.read_u64(host_block + 16).unwrap();
+        let descriptor = bridge.core.data_alloc(32, 8);
+        bridge.core.write_u64(descriptor + 8, 48);
+        let stack_block = bridge.core.data_alloc(48, 8);
+        bridge.core.write_u64(stack_block, 0x5354_4143_4b00);
+        bridge.core.write_u64(stack_block + 8, 0);
+        bridge.core.write_u64(stack_block + 16, invoke);
+        bridge.core.write_u64(stack_block + 24, descriptor);
+        bridge.core.write_u64(stack_block + 32, 0xcafe_f00d);
+        let result = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSTimer",
+                true,
+                None,
+                0,
+                "scheduledTimerWithTimeInterval:repeats:block:",
+                [0, stack_block, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        assert!(matches!(result, MsgSendResult::Object { .. } | MsgSendResult::Value(_)));
+        let timers = {
+            let mut state = cell.borrow_mut();
+            let now = state.foundation.now_reference();
+            state.foundation.advance_run_loop(now + 1.0);
+            state.foundation.take_pending_timers()
+        };
+        assert_eq!(timers.len(), 1);
+        assert_ne!(timers[0].block, stack_block, "timer must store the heap copy");
+        assert_eq!(bridge.core.read_u64(timers[0].block + 16).unwrap(), invoke);
+        assert_eq!(
+            bridge.core.read_u64(timers[0].block + 32).unwrap(),
+            0xcafe_f00d,
+            "capture word survives the copy"
+        );
     }
 
     #[test]
