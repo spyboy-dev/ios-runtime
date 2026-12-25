@@ -6331,6 +6331,220 @@ fn cell_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, a
     Some(Ok(result))
 }
 
+fn collection_layout_list_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 212. Real
+    // appearance, separators,
+    // color and separator
+    // handles, header and
+    // footer modes, header top
+    // padding and swipe and
+    // separator handler handles
+    // held as given; an unknown
+    // appearance or mode or an
+    // invalid padding raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Handles may be nil. No
+    // list is laid out or
+    // faked.
+    let state = rt
+        .wave2
+        .collection_layout_list_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            rt.wave2
+                .collection_layout_list_configurations
+                .entry(handle)
+                .or_insert_with(CollectionLayoutListConfigurationState::default)
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .collection_layout_list_configurations
+                .insert(handle, CollectionLayoutListConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAppearance:" => {
+            let value = int_arg(args, 0);
+            if !(0..=4).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration appearance is unknown".to_string(),
+                )));
+            }
+            let mut fresh = CollectionLayoutListConfigurationState::default();
+            fresh.appearance = value;
+            rt.wave2
+                .collection_layout_list_configurations
+                .insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "appearance" => dv_int(state.appearance),
+        "showsSeparators" => dv_int(i64::from(state.shows_separators)),
+        "setShowsSeparators:" => {
+            entry!().shows_separators = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            entry!().background_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "separatorConfiguration" => DispatchValue::Object(state.separator_configuration),
+        "setSeparatorConfiguration:" => {
+            entry!().separator_configuration = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "headerMode" => dv_int(state.header_mode),
+        "setHeaderMode:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration headerMode is unknown".to_string(),
+                )));
+            }
+            entry!().header_mode = value;
+            DispatchValue::Void
+        }
+        "footerMode" => dv_int(state.footer_mode),
+        "setFooterMode:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration footerMode is unknown".to_string(),
+                )));
+            }
+            entry!().footer_mode = value;
+            DispatchValue::Void
+        }
+        "headerTopPadding" => DispatchValue::Double(state.header_top_padding),
+        "setHeaderTopPadding:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || value < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration headerTopPadding is invalid".to_string(),
+                )));
+            }
+            entry!().header_top_padding = value;
+            DispatchValue::Void
+        }
+        "leadingSwipeActionsConfigurationProvider" => {
+            DispatchValue::Object(state.leading_swipe_provider)
+        }
+        "setLeadingSwipeActionsConfigurationProvider:" => {
+            entry!().leading_swipe_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "trailingSwipeActionsConfigurationProvider" => {
+            DispatchValue::Object(state.trailing_swipe_provider)
+        }
+        "setTrailingSwipeActionsConfigurationProvider:" => {
+            entry!().trailing_swipe_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "itemSeparatorHandler" => DispatchValue::Object(state.item_separator_handler),
+        "setItemSeparatorHandler:" => {
+            entry!().item_separator_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionLayoutListConfiguration: appearance={} showsSeparators={} backgroundColor={} separatorConfiguration={} headerMode={} footerMode={} headerTopPadding={} leadingSwipeProvider={} trailingSwipeProvider={} itemSeparatorHandler={}>",
+            state.appearance, i64::from(state.shows_separators), state.background_color,
+            state.separator_configuration, state.header_mode, state.footer_mode,
+            state.header_top_padding, state.leading_swipe_provider,
+            state.trailing_swipe_provider, state.item_separator_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn orthogonal_scrolling_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 213. Real
+    // bounce and deceleration
+    // rate held as given; an
+    // unknown bounce or rate
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No section is scrolled
+    // or faked.
+    let state = rt
+        .wave2
+        .orthogonal_scrolling_properties
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .insert(handle, OrthogonalScrollingPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithBounce:decelerationRate:" => {
+            let bounce = int_arg(args, 0);
+            let rate = int_arg(args, 1);
+            if !(0..=2).contains(&bounce) || !(0..=2).contains(&rate) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties bounce or decelerationRate is unknown".to_string(),
+                )));
+            }
+            rt.wave2.orthogonal_scrolling_properties.insert(
+                handle,
+                OrthogonalScrollingPropertiesState {
+                    bounce,
+                    deceleration_rate: rate,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "bounce" => dv_int(state.bounce),
+        "setBounce:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties bounce is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .entry(handle)
+                .or_insert_with(OrthogonalScrollingPropertiesState::default)
+                .bounce = value;
+            DispatchValue::Void
+        }
+        "decelerationRate" => dv_int(state.deceleration_rate),
+        "setDecelerationRate:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties decelerationRate is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .entry(handle)
+                .or_insert_with(OrthogonalScrollingPropertiesState::default)
+                .deceleration_rate = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionLayoutSectionOrthogonalScrollingProperties: bounce={} decelerationRate={}>",
+            state.bounce, state.deceleration_rate
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7895,6 +8109,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CellAccessoryState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionLayoutListConfiguration") {
+        rt.wave2
+            .collection_layout_list_configurations
+            .entry(handle)
+            .or_insert_with(CollectionLayoutListConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionLayoutSectionOrthogonalScrollingProperties") {
+        rt.wave2
+            .orthogonal_scrolling_properties
+            .entry(handle)
+            .or_insert_with(OrthogonalScrollingPropertiesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -9025,6 +9251,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.cell_accessories.contains_key(&object) {
         return cell_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_layout_list_configurations.contains_key(&object) {
+        return collection_layout_list_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.orthogonal_scrolling_properties.contains_key(&object) {
+        return orthogonal_scrolling_properties_dispatch(rt, object, selector, args);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -10392,6 +10624,45 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setReservedLayoutWidth:", "v@:d"),
             ("tintColor", "@@:"),
             ("setTintColor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionLayoutListConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithAppearance:", "@@:q"),
+            ("initWithCoder:", "@@:@"),
+            ("appearance", "q@:"),
+            ("showsSeparators", "B@:"),
+            ("setShowsSeparators:", "v@:B"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("separatorConfiguration", "@@:"),
+            ("setSeparatorConfiguration:", "v@:@"),
+            ("headerMode", "q@:"),
+            ("setHeaderMode:", "v@:q"),
+            ("footerMode", "q@:"),
+            ("setFooterMode:", "v@:q"),
+            ("headerTopPadding", "d@:"),
+            ("setHeaderTopPadding:", "v@:d"),
+            ("leadingSwipeActionsConfigurationProvider", "@@:"),
+            ("setLeadingSwipeActionsConfigurationProvider:", "v@:@"),
+            ("trailingSwipeActionsConfigurationProvider", "@@:"),
+            ("setTrailingSwipeActionsConfigurationProvider:", "v@:@"),
+            ("itemSeparatorHandler", "@@:"),
+            ("setItemSeparatorHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionLayoutSectionOrthogonalScrollingProperties" => vec![
+            ("init", "@@:"),
+            ("initWithBounce:decelerationRate:", "@@:qq"),
+            ("initWithCoder:", "@@:@"),
+            ("bounce", "q@:"),
+            ("setBounce:", "v@:q"),
+            ("decelerationRate", "q@:"),
+            ("setDecelerationRate:", "v@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

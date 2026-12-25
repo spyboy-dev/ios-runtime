@@ -268,6 +268,8 @@ pub struct Wave2State {
     pub calendar_view_decorations: HashMap<u64, CalendarViewDecorationState>,
     pub canvas_feedback_generators: HashMap<u64, CanvasFeedbackGeneratorState>,
     pub cell_accessories: HashMap<u64, CellAccessoryState>,
+    pub collection_layout_list_configurations: HashMap<u64, CollectionLayoutListConfigurationState>,
+    pub orthogonal_scrolling_properties: HashMap<u64, OrthogonalScrollingPropertiesState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2158,6 +2160,72 @@ impl Default for CellAccessoryState {
             tint_color: 0,
         }
     }
+}
+
+/// A
+/// UICollectionLayoutListConfiguration
+/// (gate widening 212). Real
+/// values only: appearance
+/// (plain 0, grouped 1,
+/// inset grouped 2, sidebar
+/// 3, sidebar plain 4),
+/// shows separators,
+/// background color and
+/// separator configuration
+/// handles, header and
+/// footer modes (none 0,
+/// supplementary 1, first
+/// item in section 2),
+/// header top padding, and
+/// swipe and separator
+/// handler handles as given.
+/// No list is laid out or
+/// faked here.
+#[derive(Debug, Clone)]
+pub struct CollectionLayoutListConfigurationState {
+    pub appearance: i64,
+    pub shows_separators: bool,
+    pub background_color: u64,
+    pub separator_configuration: u64,
+    pub header_mode: i64,
+    pub footer_mode: i64,
+    pub header_top_padding: f64,
+    pub leading_swipe_provider: u64,
+    pub trailing_swipe_provider: u64,
+    pub item_separator_handler: u64,
+}
+
+impl Default for CollectionLayoutListConfigurationState {
+    fn default() -> Self {
+        Self {
+            appearance: 0,
+            shows_separators: true,
+            background_color: 0,
+            separator_configuration: 0,
+            header_mode: 0,
+            footer_mode: 0,
+            header_top_padding: 0.0,
+            leading_swipe_provider: 0,
+            trailing_swipe_provider: 0,
+            item_separator_handler: 0,
+        }
+    }
+}
+
+/// A
+/// UICollectionLayoutSectionOrthogonalScrollingProperties
+/// (gate widening 213). Real
+/// values only: bounce
+/// (automatic 0, always 1,
+/// never 2) and deceleration
+/// rate (automatic 0, normal
+/// 1, fast 2) as given. No
+/// section is scrolled or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct OrthogonalScrollingPropertiesState {
+    pub bounce: i64,
+    pub deceleration_rate: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7667,6 +7735,10 @@ impl UIKitRuntime {
             Some("UICanvasFeedbackGenerator")
         } else if w.cell_accessories.contains_key(&handle) {
             Some("UICellAccessory")
+        } else if w.collection_layout_list_configurations.contains_key(&handle) {
+            Some("UICollectionLayoutListConfiguration")
+        } else if w.orthogonal_scrolling_properties.contains_key(&handle) {
+            Some("UICollectionLayoutSectionOrthogonalScrollingProperties")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

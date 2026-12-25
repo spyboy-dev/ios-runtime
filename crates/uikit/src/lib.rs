@@ -3773,6 +3773,8 @@ impl UIKitRuntime {
             ("UICalendarViewDecoration", Some("NSObject")),
             ("UICanvasFeedbackGenerator", Some("UIFeedbackGenerator")),
             ("UICellAccessory", Some("NSObject")),
+            ("UICollectionLayoutListConfiguration", Some("NSObject")),
+            ("UICollectionLayoutSectionOrthogonalScrollingProperties", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -13794,6 +13796,302 @@ mod tests {
         assert_eq!(
             send(&mut rt, accessory_cls, "hash", accessory, &[]),
             DispatchValue::Int(accessory)
+        );
+    }
+
+    #[test]
+    fn list_configuration_and_orthogonal_scrolling_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let list_cls = "UICollectionLayoutListConfiguration";
+        let ortho_cls = "UICollectionLayoutSectionOrthogonalScrollingProperties";
+
+        // Plain list config: plain
+        // appearance, separators
+        // shown, no handles, no
+        // header or footer mode,
+        // zero top padding.
+        let list = alloc(&mut rt, list_cls);
+        send(&mut rt, list_cls, "init", list, &[]);
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", list, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", list, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", list, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", list, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", list, &[]),
+            DispatchValue::Double(0.0)
+        );
+
+        // Appearance init and
+        // setters hold values as
+        // given; handles may go
+        // nil again.
+        let grouped = alloc(&mut rt, list_cls);
+        send(
+            &mut rt,
+            list_cls,
+            "initWithAppearance:",
+            grouped,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        for (sel, arg) in [
+            ("setShowsSeparators:", DispatchArg::Bool(false)),
+            ("setBackgroundColor:", DispatchArg::Object(777)),
+            ("setSeparatorConfiguration:", DispatchArg::Object(888)),
+            ("setHeaderMode:", DispatchArg::Int(1)),
+            ("setFooterMode:", DispatchArg::Int(2)),
+            ("setHeaderTopPadding:", DispatchArg::Number(12.5)),
+            (
+                "setLeadingSwipeActionsConfigurationProvider:",
+                DispatchArg::Object(901),
+            ),
+            (
+                "setTrailingSwipeActionsConfigurationProvider:",
+                DispatchArg::Object(902),
+            ),
+            ("setItemSeparatorHandler:", DispatchArg::Object(903)),
+        ] {
+            send(&mut rt, list_cls, sel, grouped, &[arg]);
+        }
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", grouped, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", grouped, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "separatorConfiguration", grouped, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "footerMode", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", grouped, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "leadingSwipeActionsConfigurationProvider",
+                grouped,
+                &[]
+            ),
+            DispatchValue::Object(901)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "trailingSwipeActionsConfigurationProvider",
+                grouped,
+                &[]
+            ),
+            DispatchValue::Object(902)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "itemSeparatorHandler", grouped, &[]),
+            DispatchValue::Object(903)
+        );
+        send(
+            &mut rt,
+            list_cls,
+            "setBackgroundColor:",
+            grouped,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", grouped, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Unknown appearance and
+        // modes and invalid
+        // padding raise; the old
+        // values stay.
+        for (sel, arg) in [
+            ("initWithAppearance:", DispatchArg::Int(5)),
+            ("initWithAppearance:", DispatchArg::Int(-1)),
+            ("setHeaderMode:", DispatchArg::Int(3)),
+            ("setFooterMode:", DispatchArg::Int(-1)),
+            ("setHeaderTopPadding:", DispatchArg::Number(-1.0)),
+            ("setHeaderTopPadding:", DispatchArg::Number(f64::NAN)),
+            (
+                "setHeaderTopPadding:",
+                DispatchArg::Number(f64::INFINITY),
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(list_cls, sel, grouped, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", grouped, &[]),
+            DispatchValue::Double(12.5)
+        );
+
+        // Plain orthogonal
+        // properties: automatic
+        // bounce and rate.
+        let ortho = alloc(&mut rt, ortho_cls);
+        send(&mut rt, ortho_cls, "init", ortho, &[]);
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", ortho, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", ortho, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Bounce and rate init and
+        // setters hold values.
+        let fast = alloc(&mut rt, ortho_cls);
+        send(
+            &mut rt,
+            ortho_cls,
+            "initWithBounce:decelerationRate:",
+            fast,
+            &[DispatchArg::Int(1), DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        send(
+            &mut rt,
+            ortho_cls,
+            "setBounce:",
+            fast,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            ortho_cls,
+            "setDecelerationRate:",
+            fast,
+            &[DispatchArg::Int(1)],
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Unknown bounce and rate
+        // raise; the old values
+        // stay.
+        for (sel, args) in [
+            ("setBounce:", vec![DispatchArg::Int(3)]),
+            ("setBounce:", vec![DispatchArg::Int(-1)]),
+            ("setDecelerationRate:", vec![DispatchArg::Int(3)]),
+            (
+                "initWithBounce:decelerationRate:",
+                vec![DispatchArg::Int(1), DispatchArg::Int(9)],
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(ortho_cls, sel, fast, &args)
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(list_cls, "copyWithZone:", grouped, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(list_cls, "setBounce:", grouped, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(ortho_cls, "setHeaderMode:", fast, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "isEqual:",
+                grouped,
+                &[DispatchArg::Object(grouped)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "hash", fast, &[]),
+            DispatchValue::Int(fast)
         );
     }
 
