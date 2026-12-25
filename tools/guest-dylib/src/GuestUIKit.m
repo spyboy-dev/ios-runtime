@@ -18288,3 +18288,219 @@ static double gu_atan2(double y, double x) {
         (unsigned long)_modifierFlags];
 }
 @end
+
+@implementation UIContentUnavailableButtonProperties
+- (void)gu_buttonPropertiesReset {
+    _enabled = YES;
+    _menu = nil;
+    _primaryAction = nil;
+    _role = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_buttonPropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isEnabled { return _enabled; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)menu { return _menu; }
+- (void)setMenu:(id)menu { _menu = menu; }
+- (id)primaryAction { return _primaryAction; }
+- (void)setPrimaryAction:(id)action {
+    _primaryAction = action;
+}
+- (id)role { return _role; }
+- (void)setRole:(id)role {
+    if (role != nil &&
+        ![role isKindOfClass:[NSNumber class]]) return;
+    if (role != nil &&
+        ([role integerValue] < 0 ||
+         [role integerValue] > 4)) return;
+    _role = role;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableButtonProperties: enabled=%ld>",
+        (long)_enabled];
+}
+@end
+
+@implementation UIContentUnavailableConfiguration
+- (void)gu_configurationReset {
+    _kind = nil;
+    _image = nil;
+    _imageProperties = nil;
+    _text = nil;
+    _attributedText = nil;
+    _textProperties = nil;
+    _secondaryText = nil;
+    _secondaryAttributedText = nil;
+    _secondaryTextProperties = nil;
+    _button = nil;
+    _buttonProperties = nil;
+    _secondaryButton = nil;
+    _secondaryButtonProperties = nil;
+    _background = nil;
+    _alignment = 0;
+    _axes = 0;
+    _margins = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
+    _imageToTextPadding = 0;
+    _textToSecondaryTextPadding = 0;
+    _textToButtonPadding = 0;
+    _buttonToSecondaryButtonPadding = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_configurationReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)emptyConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"empty";
+    return c;
+}
++ (id)loadingConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"loading";
+    return c;
+}
++ (id)searchConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"search";
+    return c;
+}
+- (id)image { return _image; }
+- (void)setImage:(id)image {
+    if (image != nil &&
+        ![image isKindOfClass:[UIImage class]]) return;
+    _image = image;
+}
+- (id)imageProperties { return _imageProperties; }
+- (void)setImageProperties:(id)properties {
+    _imageProperties = properties;
+}
+- (id)text { return _text; }
+- (void)setText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _text = text;
+}
+- (id)attributedText { return _attributedText; }
+- (void)setAttributedText:(id)text {
+    _attributedText = text;
+}
+- (id)textProperties { return _textProperties; }
+- (void)setTextProperties:(id)properties {
+    _textProperties = properties;
+}
+- (id)secondaryText { return _secondaryText; }
+- (void)setSecondaryText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _secondaryText = text;
+}
+- (id)secondaryAttributedText {
+    return _secondaryAttributedText;
+}
+- (void)setSecondaryAttributedText:(id)text {
+    _secondaryAttributedText = text;
+}
+- (id)secondaryTextProperties {
+    return _secondaryTextProperties;
+}
+- (void)setSecondaryTextProperties:(id)properties {
+    _secondaryTextProperties = properties;
+}
+- (id)button { return _button; }
+- (void)setButton:(id)button { _button = button; }
+- (id)buttonProperties { return _buttonProperties; }
+- (void)setButtonProperties:(id)properties {
+    if (properties != nil &&
+        ![properties isKindOfClass:
+            [UIContentUnavailableButtonProperties class]])
+        return;
+    _buttonProperties = properties;
+}
+- (id)secondaryButton { return _secondaryButton; }
+- (void)setSecondaryButton:(id)button {
+    _secondaryButton = button;
+}
+- (id)secondaryButtonProperties {
+    return _secondaryButtonProperties;
+}
+- (void)setSecondaryButtonProperties:(id)properties {
+    if (properties != nil &&
+        ![properties isKindOfClass:
+            [UIContentUnavailableButtonProperties class]])
+        return;
+    _secondaryButtonProperties = properties;
+}
+- (id)background { return _background; }
+- (void)setBackground:(id)background {
+    _background = background;
+}
+- (NSInteger)alignment { return _alignment; }
+- (void)setAlignment:(NSInteger)alignment {
+    if (alignment < 0 || alignment > 1) return;
+    _alignment = alignment;
+}
+- (NSUInteger)axesPreservingSuperviewLayoutMargins {
+    return _axes;
+}
+- (void)setAxesPreservingSuperviewLayoutMargins:(NSUInteger)axes {
+    if (axes > 3) return;
+    _axes = axes;
+}
+- (NSDirectionalEdgeInsets)directionalLayoutMargins {
+    return _margins;
+}
+- (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins {
+    if (!(margins.top > -1e308 && margins.top < 1e308)) return;
+    if (!(margins.leading > -1e308 &&
+          margins.leading < 1e308)) return;
+    if (!(margins.bottom > -1e308 &&
+          margins.bottom < 1e308)) return;
+    if (!(margins.trailing > -1e308 &&
+          margins.trailing < 1e308)) return;
+    _margins = margins;
+}
+- (CGFloat)imageToTextPadding {
+    return _imageToTextPadding;
+}
+- (void)setImageToTextPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _imageToTextPadding = padding;
+}
+- (CGFloat)textToSecondaryTextPadding {
+    return _textToSecondaryTextPadding;
+}
+- (void)setTextToSecondaryTextPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _textToSecondaryTextPadding = padding;
+}
+- (CGFloat)textToButtonPadding {
+    return _textToButtonPadding;
+}
+- (void)setTextToButtonPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _textToButtonPadding = padding;
+}
+- (CGFloat)buttonToSecondaryButtonPadding {
+    return _buttonToSecondaryButtonPadding;
+}
+- (void)setButtonToSecondaryButtonPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _buttonToSecondaryButtonPadding = padding;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableConfiguration: kind=%@ alignment=%ld>",
+        _kind, (long)_alignment];
+}
+@end

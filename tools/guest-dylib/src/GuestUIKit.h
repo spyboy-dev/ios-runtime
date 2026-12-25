@@ -5347,4 +5347,103 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 236+237: content
+// unavailable button properties
+// and configuration. Values held
+// as given, invalid parts refused;
+// no unavailable view or button
+// shown or performed or faked.
+@interface UIContentUnavailableButtonProperties : NSObject {
+@public
+    BOOL _enabled;
+    id _menu;
+    id _primaryAction;
+    id _role;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)menu;
+- (void)setMenu:(id)menu;
+- (id)primaryAction;
+- (void)setPrimaryAction:(id)action;
+- (id)role;
+- (void)setRole:(id)role;
+- (NSString *)description;
+@end
+
+@interface UIContentUnavailableConfiguration : NSObject {
+@public
+    id _kind;
+    id _image;
+    id _imageProperties;
+    id _text;
+    id _attributedText;
+    id _textProperties;
+    id _secondaryText;
+    id _secondaryAttributedText;
+    id _secondaryTextProperties;
+    id _button;
+    id _buttonProperties;
+    id _secondaryButton;
+    id _secondaryButtonProperties;
+    id _background;
+    NSInteger _alignment;
+    NSUInteger _axes;
+    NSDirectionalEdgeInsets _margins;
+    CGFloat _imageToTextPadding;
+    CGFloat _textToSecondaryTextPadding;
+    CGFloat _textToButtonPadding;
+    CGFloat _buttonToSecondaryButtonPadding;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)emptyConfiguration;
++ (id)loadingConfiguration;
++ (id)searchConfiguration;
+- (id)image;
+- (void)setImage:(id)image;
+- (id)imageProperties;
+- (void)setImageProperties:(id)properties;
+- (id)text;
+- (void)setText:(id)text;
+- (id)attributedText;
+- (void)setAttributedText:(id)text;
+- (id)textProperties;
+- (void)setTextProperties:(id)properties;
+- (id)secondaryText;
+- (void)setSecondaryText:(id)text;
+- (id)secondaryAttributedText;
+- (void)setSecondaryAttributedText:(id)text;
+- (id)secondaryTextProperties;
+- (void)setSecondaryTextProperties:(id)properties;
+- (id)button;
+- (void)setButton:(id)button;
+- (id)buttonProperties;
+- (void)setButtonProperties:(id)properties;
+- (id)secondaryButton;
+- (void)setSecondaryButton:(id)button;
+- (id)secondaryButtonProperties;
+- (void)setSecondaryButtonProperties:(id)properties;
+- (id)background;
+- (void)setBackground:(id)background;
+- (NSInteger)alignment;
+- (void)setAlignment:(NSInteger)alignment;
+- (NSUInteger)axesPreservingSuperviewLayoutMargins;
+- (void)setAxesPreservingSuperviewLayoutMargins:(NSUInteger)axes;
+- (NSDirectionalEdgeInsets)directionalLayoutMargins;
+- (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins;
+- (CGFloat)imageToTextPadding;
+- (void)setImageToTextPadding:(CGFloat)padding;
+- (CGFloat)textToSecondaryTextPadding;
+- (void)setTextToSecondaryTextPadding:(CGFloat)padding;
+- (CGFloat)textToButtonPadding;
+- (void)setTextToButtonPadding:(CGFloat)padding;
+- (CGFloat)buttonToSecondaryButtonPadding;
+- (void)setButtonToSecondaryButtonPadding:(CGFloat)padding;
+- (NSString *)description;
+@end
+
 #endif
