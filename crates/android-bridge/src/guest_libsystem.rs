@@ -58451,4 +58451,63 @@ mod tests {
                         [addr, buf, 0, 0, 0, 0, 0, 0, 0]), buf);
         assert_eq!(core.read_cstr(buf).unwrap(), fits);
     }
+
+    #[test]
+    fn makedev_family_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_major", f::MAJOR),
+            ("_minor", f::MINOR),
+            ("_makedev", f::MAKEDEV),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::MAKEDEV);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        // makedev(14, 5) = 14<<24 | 5; split back.
+        let dev = call(&mut core, f::MAKEDEV,
+                       [14, 5, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(dev, (14 << 24) | 5);
+        assert_eq!(call(&mut core, f::MAJOR,
+                        [dev, 0, 0, 0, 0, 0, 0, 0, 0]), 14);
+        assert_eq!(call(&mut core, f::MINOR,
+                        [dev, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        // Full-width fields and masking of overflow.
+        let dev = call(&mut core, f::MAKEDEV,
+                       [0xff, 0xff_ffff, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(dev, u32::MAX as i32 as i64 as u64);
+        assert_eq!(call(&mut core, f::MAJOR,
+                        [dev, 0, 0, 0, 0, 0, 0, 0, 0]), 0xff);
+        assert_eq!(call(&mut core, f::MINOR,
+                        [dev, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0xff_ffff);
+        let masked = call(&mut core, f::MAKEDEV,
+                          [0x1ff, 0x1ff_ffff, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(masked, dev);
+        // Round trip identity on arbitrary dev_t.
+        for d in [0u64, 1, 0x0102_0304, 0x8000_0000,
+                  0xdead_beef] {
+            let maj = call(&mut core, f::MAJOR,
+                           [d, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let min = call(&mut core, f::MINOR,
+                           [d, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let back = call(&mut core, f::MAKEDEV,
+                            [maj, min, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(back, d as u32 as i32 as i64 as u64,
+                       "{d:#x}");
+        }
+    }
 }
