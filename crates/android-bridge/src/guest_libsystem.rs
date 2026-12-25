@@ -28729,22 +28729,12 @@ fn call_libsys_fn_tail(
             };
             let mut state = cell.borrow_mut();
             state.libsys.ensure_files(core);
-            let err_fd = if state.libsys.err_file != 0 {
-                state
-                    .libsys
-                    .files
-                    .get(&state.libsys.err_file)
-                    .copied()
-                    .unwrap_or(2)
-            } else {
-                2
-            };
             {
                 let HleState { libsys, log_lines, .. } =
                     &mut *state;
                 libsys.fd_write(
                     log_lines,
-                    err_fd,
+                    2,
                     line.as_bytes(),
                 );
             }
@@ -33584,14 +33574,25 @@ fn call_libsys_fn_tail(
             line.push('\n');
             // Std fds exist only after ensure_files;
             // without it fd 2 is EBADF and the line
-            // is lost on a fresh state.
+            // is lost on a fresh state. err_set_file
+            // redirects to that FILE's fd.
             state.libsys.ensure_files(core);
+            let err_fd = if state.libsys.err_file != 0 {
+                state
+                    .libsys
+                    .files
+                    .get(&state.libsys.err_file)
+                    .copied()
+                    .unwrap_or(2)
+            } else {
+                2
+            };
             {
                 let HleState { libsys, log_lines, .. } =
                     &mut *state;
                 libsys.fd_write(
                     log_lines,
-                    2,
+                    err_fd,
                     line.as_bytes(),
                 );
             }
@@ -60266,5 +60267,129 @@ mod tests {
             "mytool: count=42: Input/output error",
             "mytool: count=42: Bad file descriptor",
         ]);
+    }
+
+    #[test]
+    fn err_set_exit_file_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_err_set_exit", f::ERR_SET_EXIT),
+            ("_err_set_exit_b", f::ERR_SET_EXIT_B),
+            ("_err_set_file", f::ERR_SET_FILE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ERR_SET_FILE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let prog = write_cstr(&mut core, "mytool");
+        call(&mut core, f::SETPROGNAME,
+             [prog, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Capture cell plus guest hooks that store
+        // their eval argument there: fn form
+        // str x0,[x1], block invoke str x1,[x2],
+        // address loaded by movz/movk.
+        let capture = core.data_alloc(8, 8);
+        core.write_u64(capture, 0);
+        let load = |reg: u32| -> [u32; 4] {
+            [0xd280_0000 | ((capture & 0xffff) as u32) << 5 | reg,
+             0xf2a0_0000
+                 | (((capture >> 16) & 0xffff) as u32) << 5 | reg,
+             0xf2c0_0000
+                 | (((capture >> 32) & 0xffff) as u32) << 5 | reg,
+             0xf2e0_0000
+                 | (((capture >> 48) & 0xffff) as u32) << 5 | reg]
+        };
+        let mk = |core: &mut BridgeCore, words: &[u32]| {
+            let addr = core.data_alloc(64, 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(addr + (i * 4) as u64,
+                                 &w.to_le_bytes()).unwrap();
+            }
+            addr
+        };
+        let mut fn_words = load(1).to_vec();
+        fn_words.extend([0xf900_0020, 0xd65f_03c0]);
+        let exit_fn = mk(&mut core, &fn_words);
+        let mut blk_words = load(2).to_vec();
+        blk_words.extend([0xf900_0041, 0xd65f_03c0]);
+        let invoke = mk(&mut core, &blk_words);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, invoke);
+        // Probe guest execution the way the sort
+        // test does; capture asserts only count
+        // when the hook really ran.
+        let guest_runs = core
+            .call_guest_fn(exit_fn, &[77], &[])
+            .is_ok()
+            && core.read_u64(capture).unwrap() == 77;
+        core.write_u64(capture, 0);
+        let boom = write_cstr(&mut core, "boom");
+        call(&mut core, f::ERR_SET_EXIT,
+             [exit_fn, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ERRX,
+             [9, boom, 0, 0, 0, 0, 0, 0, 0]);
+        if guest_runs {
+            assert_eq!(core.read_u64(capture).unwrap(), 9);
+        }
+        assert_eq!(cell.borrow().libsys.exit_code, Some(9));
+        // NULL restores the default: no hook call.
+        core.write_u64(capture, 0);
+        call(&mut core, f::ERR_SET_EXIT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ERRX,
+             [3, boom, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(capture).unwrap(), 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(3));
+        // Block form: invoke(block, eval & 0xff).
+        call(&mut core, f::ERR_SET_EXIT_B,
+             [block, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ERRX,
+             [0x107, boom, 0, 0, 0, 0, 0, 0, 0]);
+        if guest_runs {
+            assert_eq!(core.read_u64(capture).unwrap(), 7);
+        }
+        assert_eq!(cell.borrow().libsys.exit_code, Some(7));
+        assert_eq!(cell.borrow().log_lines, vec![
+            "mytool: boom",
+            "mytool: boom",
+            "mytool: boom",
+        ]);
+        // err_set_file(stdout) with fd 2 closed:
+        // the warn line lands via fd 1; NULL
+        // restores stderr and the line is lost.
+        let slot = data_symbol(
+            &mut core,
+            &mut cell.borrow_mut(),
+            "___stdoutp",
+        )
+        .unwrap();
+        let stdout_file = core.read_u64(slot).unwrap();
+        call(&mut core, f::CLOSE,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let via = write_cstr(&mut core, "via stdout");
+        call(&mut core, f::ERR_SET_FILE,
+             [stdout_file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::WARNX,
+             [via, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ERR_SET_FILE,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::WARNX,
+             [via, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().log_lines.len(), 4);
+        assert_eq!(cell.borrow().log_lines[3],
+                   "mytool: via stdout");
     }
 }
