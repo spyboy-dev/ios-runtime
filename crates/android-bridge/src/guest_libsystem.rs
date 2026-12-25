@@ -3928,7 +3928,32 @@ pub mod libsys_fn {
     pub const ERR_SET_EXIT: u32 = 1851;
     pub const ERR_SET_EXIT_B: u32 = 1852;
     pub const ERR_SET_FILE: u32 = 1853;
-    pub const LAST: u32 = 1853;
+    // vis/unvis family (<vis.h>): vis(dst, c, flag,
+    // nextc) writes one visual encoding plus NUL
+    // and returns dst+len; strvis(dst, src, flag)
+    // encodes a whole string and returns its
+    // length; strnvis(dst, dlen, src, flag) is the
+    // bounded form, -1/ENOSPC when dlen cannot
+    // hold the encoding plus NUL. unvis(cp, c,
+    // &state, flag) is the streaming decoder
+    // (UNVIS_VALID/VALIDPUSH/NOCHAR/SYNBAD, flag
+    // UNVIS_END); strunvis(dst, src) decodes a
+    // string, -1/EINVAL on a bad escape;
+    // strnunvis(dst, dlen, src) bounds it the
+    // same way strnvis does. Flags: VIS_OCTAL 1,
+    // VIS_CSTYLE 2, VIS_SP 4, VIS_TAB 8, VIS_NL
+    // 16, VIS_WHITE = SP|TAB|NL, VIS_SAFE 32,
+    // VIS_NOSLASH 64, VIS_HTTPSTYLE 128 (%xx),
+    // VIS_MIMESTYLE 256 (=XX); other bits ignored.
+    // NULL pointers are -1/EFAULT (real libSystem
+    // dereferences them).
+    pub const VIS: u32 = 1854;
+    pub const STRVIS: u32 = 1855;
+    pub const STRNVIS: u32 = 1856;
+    pub const UNVIS: u32 = 1857;
+    pub const STRUNVIS: u32 = 1858;
+    pub const STRNUNVIS: u32 = 1859;
+    pub const LAST: u32 = 1859;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5023,6 +5048,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_err_set_exit" => f::ERR_SET_EXIT,
         "_err_set_exit_b" => f::ERR_SET_EXIT_B,
         "_err_set_file" => f::ERR_SET_FILE,
+        "_vis" => f::VIS,
+        "_strvis" => f::STRVIS,
+        "_strnvis" => f::STRNVIS,
+        "_unvis" => f::UNVIS,
+        "_strunvis" => f::STRUNVIS,
+        "_strnunvis" => f::STRNUNVIS,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -10449,6 +10480,229 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// One vis(3) encoding, C-locale graphic set.
+/// See VIS for the flag values.
+fn vis_encode(c: u8, flag: i32, nextc: u8) -> Vec<u8> {
+    const OCTAL: i32 = 1;
+    const CSTYLE: i32 = 2;
+    const SP: i32 = 4;
+    const TAB: i32 = 8;
+    const NL: i32 = 16;
+    const SAFE: i32 = 32;
+    const NOSLASH: i32 = 64;
+    const HTTP: i32 = 128;
+    const MIME: i32 = 256;
+    if flag & HTTP != 0 {
+        if c.is_ascii_alphanumeric()
+            || b"!$'()*+,-._".contains(&c)
+        {
+            return vec![c];
+        }
+        return format!("%{c:02x}").into_bytes();
+    }
+    if flag & MIME != 0 {
+        if (0x21..=0x7e).contains(&c) && c != b'='
+            || c == b' ' || c == b'\t'
+        {
+            return vec![c];
+        }
+        return format!("={c:02X}").into_bytes();
+    }
+    if c == b'\\' && flag & NOSLASH == 0 {
+        return b"\\\\".to_vec();
+    }
+    let graph = (0x21..=0x7e).contains(&c);
+    if graph
+        || (c == b' ' && flag & SP == 0)
+        || (c == b'\t' && flag & TAB == 0)
+        || (c == b'\n' && flag & NL == 0)
+        || (flag & SAFE != 0
+            && matches!(c, b' ' | b'\t' | b'\n'
+                        | 7 | 8 | b'\r'))
+    {
+        return vec![c];
+    }
+    if flag & CSTYLE != 0 {
+        let esc = match c {
+            7 => Some(b'a'),
+            8 => Some(b'b'),
+            b'\t' => Some(b't'),
+            b'\n' => Some(b'n'),
+            11 => Some(b'v'),
+            12 => Some(b'f'),
+            b'\r' => Some(b'r'),
+            b' ' => Some(b's'),
+            _ => None,
+        };
+        if let Some(e) = esc {
+            return vec![b'\\', e];
+        }
+        if c == 0 {
+            // \0 unless an octal digit follows.
+            return if (b'0'..=b'7').contains(&nextc) {
+                b"\\000".to_vec()
+            } else {
+                b"\\0".to_vec()
+            };
+        }
+    } else if flag & (SP | TAB | NL) != 0
+        && matches!(c, b' ' | b'\t' | b'\n' | b'\r')
+    {
+        let e = match c {
+            b' ' => b's',
+            b'\t' => b't',
+            b'\n' => b'n',
+            _ => b'r',
+        };
+        return vec![b'\\', e];
+    }
+    let mut out = Vec::new();
+    if flag & NOSLASH == 0 {
+        out.push(b'\\');
+    }
+    if flag & OCTAL != 0 {
+        out.extend(format!("{c:03o}").bytes());
+        return out;
+    }
+    let mut c = c;
+    if c & 0x80 != 0 {
+        out.extend(b"M-");
+        c &= 0x7f;
+        if (0x20..=0x7e).contains(&c) {
+            out.push(c);
+            return out;
+        }
+        // Meta-control drops the dash: \M^C.
+        out.pop();
+    }
+    out.push(b'^');
+    out.push(if c == 0x7f { b'?' } else { c ^ 0x40 });
+    out
+}
+
+fn vis_encode_str(src: &[u8], flag: i32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, &c) in src.iter().enumerate() {
+        let nextc = src.get(i + 1).copied().unwrap_or(0);
+        out.extend(vis_encode(c, flag, nextc));
+    }
+    out
+}
+
+/// One unvis(3) step: (return code, *cp, state).
+/// Codes: UNVIS_VALID 1, UNVIS_VALIDPUSH 2,
+/// UNVIS_NOCHAR 3, UNVIS_SYNBAD -1. State values
+/// follow the BSD decoder (0 start, 1 escape,
+/// 2 \M, 3 \M-, 4 caret, 5/6 octal, 7/8 hex)
+/// and the partial value rides in *cp. Flag
+/// UNVIS_END 1 flushes; VIS_NOESCAPE 0x800 keeps
+/// backslashes literal. HTTP/MIME decoding is
+/// strunvisx territory and not honored here.
+fn unvis_step(
+    cp: u8,
+    state: i32,
+    c: u8,
+    flag: i32,
+) -> (i64, u8, i32) {
+    const VALID: i64 = 1;
+    const VALIDPUSH: i64 = 2;
+    const NOCHAR: i64 = 3;
+    const SYNBAD: i64 = -1;
+    if flag & 1 != 0 {
+        // UNVIS_END flush.
+        return match state {
+            0 => (VALID, 0, 0),
+            5 | 6 | 8 => (VALIDPUSH, cp, 0),
+            _ => (SYNBAD, cp, 0),
+        };
+    }
+    match state {
+        0 => {
+            if c == b'\\' && flag & 0x800 == 0 {
+                (NOCHAR, cp, 1)
+            } else {
+                (VALID, c, 0)
+            }
+        }
+        1 => match c {
+            b'n' => (VALID, b'\n', 0),
+            b'r' => (VALID, b'\r', 0),
+            b't' => (VALID, b'\t', 0),
+            b'b' => (VALID, 8, 0),
+            b'a' => (VALID, 7, 0),
+            b'v' => (VALID, 11, 0),
+            b'f' => (VALID, 12, 0),
+            b's' => (VALID, b' ', 0),
+            b'M' => (NOCHAR, 0x80, 2),
+            b'^' => (NOCHAR, 0, 4),
+            b'0'..=b'7' => (NOCHAR, c - b'0', 5),
+            b'x' => (NOCHAR, 0, 7),
+            _ => (VALID, c, 0),
+        },
+        2 => match c {
+            b'-' => (NOCHAR, cp, 3),
+            b'^' => (NOCHAR, cp, 4),
+            _ => (SYNBAD, cp, 0),
+        },
+        3 => (VALID, cp | c, 0),
+        4 => (VALID, cp | (c ^ 0x40), 0),
+        5 | 6 => {
+            if (b'0'..=b'7').contains(&c) {
+                let v = cp.wrapping_mul(8) + (c - b'0');
+                if state == 5 {
+                    (NOCHAR, v, 6)
+                } else {
+                    (VALID, v, 0)
+                }
+            } else {
+                (VALIDPUSH, cp, 0)
+            }
+        }
+        7 | 8 => {
+            let digit = (c as char).to_digit(16);
+            match digit {
+                Some(d) if state == 7 => {
+                    (NOCHAR, d as u8, 8)
+                }
+                Some(d) => {
+                    (VALID, cp * 16 + d as u8, 0)
+                }
+                None if state == 7 => (SYNBAD, cp, 0),
+                None => (VALIDPUSH, cp, 0),
+            }
+        }
+        _ => (SYNBAD, cp, 0),
+    }
+}
+
+/// Whole-string decode for strunvis/strnunvis:
+/// Err(()) on a bad escape mid-string; a
+/// trailing incomplete escape is dropped.
+fn vis_decode(src: &[u8]) -> Result<Vec<u8>, ()> {
+    let mut out = Vec::new();
+    let (mut cp, mut state) = (0u8, 0i32);
+    for &c in src {
+        let mut again = true;
+        while again {
+            let (code, ncp, nstate) =
+                unvis_step(cp, state, c, 0);
+            cp = ncp;
+            state = nstate;
+            again = code == 2;
+            match code {
+                1 | 2 => out.push(cp),
+                3 => {}
+                _ => return Err(()),
+            }
+        }
+    }
+    let (code, ncp, _) = unvis_step(cp, state, 0, 1);
+    if code == 2 {
+        out.push(ncp);
+    }
+    Ok(out)
 }
 
 /// DNS-SD TXTRecord state inside the opaque
@@ -33655,6 +33909,136 @@ fn call_libsys_fn_tail(
                 _ => state.libsys.err_file = x[0],
             }
             ret(gate, 0);
+        }
+        f::VIS | f::STRVIS | f::STRNVIS | f::UNVIS
+        | f::STRUNVIS | f::STRNUNVIS => {
+            // See VIS. Bounded forms write the
+            // truncated NUL-terminated prefix and
+            // answer -1/ENOSPC when it cannot fit.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::VIS => {
+                    if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        let enc = vis_encode(
+                            x[1] as u8,
+                            x[2] as i32,
+                            x[3] as u8,
+                        );
+                        put_bytes(core, x[0], &enc);
+                        put_bytes(
+                            core,
+                            x[0] + enc.len() as u64,
+                            &[0],
+                        );
+                        ret(gate,
+                            x[0] + enc.len() as u64);
+                    }
+                }
+                f::UNVIS => {
+                    if x[0] == 0 || x[2] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        let cp = guest_byte(core, x[0]);
+                        let raw = guest_bytes(core, x[2], 4);
+                        let mut buf = [0u8; 4];
+                        buf[..raw.len()]
+                            .copy_from_slice(&raw);
+                        let st = i32::from_le_bytes(buf);
+                        let (code, ncp, nst) = unvis_step(
+                            cp,
+                            st,
+                            x[1] as u8,
+                            x[3] as i32,
+                        );
+                        put_bytes(core, x[0], &[ncp]);
+                        put_bytes(
+                            core,
+                            x[2],
+                            &nst.to_le_bytes(),
+                        );
+                        ret_i64(gate, code);
+                    }
+                }
+                _ => {
+                    // String forms: (dst, src, flag),
+                    // (dst, dlen, src, flag) and
+                    // (dst, dlen, src).
+                    let bounded = matches!(
+                        index,
+                        f::STRNVIS | f::STRNUNVIS
+                    );
+                    let (dst, dlen, src, flag) =
+                        if bounded {
+                            (x[0], x[1] as usize, x[2],
+                             x[3] as i32)
+                        } else {
+                            (x[0], usize::MAX, x[1],
+                             x[2] as i32)
+                        };
+                    if src == 0
+                        || (dst == 0 && dlen > 0)
+                    {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        let raw = read_cstr_bytes(
+                            core, src, 1 << 20);
+                        let decoded =
+                            if matches!(
+                                index,
+                                f::STRUNVIS
+                                    | f::STRNUNVIS
+                            ) {
+                                vis_decode(&raw)
+                            } else {
+                                Ok(vis_encode_str(
+                                    &raw, flag))
+                            };
+                        match decoded {
+                            Err(()) => fail(
+                                core, &mut state, gate,
+                                EINVAL),
+                            Ok(bytes)
+                                if bytes.len() + 1
+                                    > dlen =>
+                            {
+                                if dlen > 0 {
+                                    put_bytes(
+                                        core, dst,
+                                        &bytes[..dlen - 1],
+                                    );
+                                    put_bytes(
+                                        core,
+                                        dst + (dlen - 1)
+                                            as u64,
+                                        &[0],
+                                    );
+                                }
+                                fail(core, &mut state,
+                                     gate, ENOSPC);
+                            }
+                            Ok(bytes) => {
+                                put_bytes(
+                                    core, dst, &bytes);
+                                put_bytes(
+                                    core,
+                                    dst + bytes.len()
+                                        as u64,
+                                    &[0],
+                                );
+                                ret_i64(
+                                    gate,
+                                    bytes.len() as i64,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         f::QSORT_R | f::HEAPSORT | f::MERGESORT => {
             // See QSORT_R: thunk only for qsort_r,
@@ -60281,7 +60665,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ERR_SET_FILE);
+        assert!(f::LAST >= f::ERR_SET_FILE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
