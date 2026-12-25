@@ -5300,4 +5300,51 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 234+235: color
+// well and command alternate.
+// Values held as given, invalid
+// parts refused; no picking UI
+// or command performed or faked.
+@interface UIColorWell : UIControl {
+@public
+    id _title;
+    id _selectedColor;
+    BOOL _supportsAlpha;
+    BOOL _supportsEyedropper;
+    CGFloat _maximumLinearExposure;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (id)title;
+- (void)setTitle:(id)title;
+- (id)selectedColor;
+- (void)setSelectedColor:(id)color;
+- (BOOL)supportsAlpha;
+- (void)setSupportsAlpha:(BOOL)supports;
+- (BOOL)supportsEyedropper;
+- (CGFloat)maximumLinearExposure;
+- (NSString *)description;
+@end
+
+@interface UICommandAlternate : NSObject {
+@public
+    id _title;
+    SEL _action;
+    NSUInteger _modifierFlags;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title
+             action:(SEL)action
+      modifierFlags:(NSUInteger)modifierFlags;
++ (id)alternateWithTitle:(id)title
+                  action:(SEL)action
+           modifierFlags:(NSUInteger)modifierFlags;
+- (id)title;
+- (SEL)action;
+- (NSUInteger)modifierFlags;
+- (NSString *)description;
+@end
+
 #endif

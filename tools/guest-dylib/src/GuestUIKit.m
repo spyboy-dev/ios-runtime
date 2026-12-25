@@ -18205,3 +18205,86 @@ static double gu_atan2(double y, double x) {
         (long)_mode];
 }
 @end
+
+@implementation UIColorWell
+- (void)gu_colorWellReset {
+    _title = nil;
+    _selectedColor = nil;
+    _supportsAlpha = YES;
+    _supportsEyedropper = YES;
+    _maximumLinearExposure = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_colorWellReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_colorWellReset];
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)title { _title = title; }
+- (id)selectedColor { return _selectedColor; }
+- (void)setSelectedColor:(id)color {
+    _selectedColor = color;
+}
+- (BOOL)supportsAlpha { return _supportsAlpha; }
+- (void)setSupportsAlpha:(BOOL)supports {
+    _supportsAlpha = supports;
+}
+- (BOOL)supportsEyedropper { return _supportsEyedropper; }
+- (CGFloat)maximumLinearExposure {
+    return _maximumLinearExposure;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorWell: supportsAlpha=%ld>",
+        (long)_supportsAlpha];
+}
+@end
+
+@implementation UICommandAlternate
+- (void)gu_commandAlternateReset {
+    _title = nil;
+    _action = 0;
+    _modifierFlags = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_commandAlternateReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title
+             action:(SEL)action
+      modifierFlags:(NSUInteger)modifierFlags {
+    if (title == nil || action == 0) return self;
+    if (modifierFlags & ~0xff0000) return self;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _action = action;
+        _modifierFlags = modifierFlags;
+    }
+    return self;
+}
++ (id)alternateWithTitle:(id)title
+                  action:(SEL)action
+           modifierFlags:(NSUInteger)modifierFlags {
+    return [[UICommandAlternate alloc]
+        initWithTitle:title
+               action:action
+        modifierFlags:modifierFlags];
+}
+- (id)title { return _title; }
+- (SEL)action { return _action; }
+- (NSUInteger)modifierFlags { return _modifierFlags; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICommandAlternate: modifierFlags=%lu>",
+        (unsigned long)_modifierFlags];
+}
+@end

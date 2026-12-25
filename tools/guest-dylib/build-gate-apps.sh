@@ -574,3 +574,5 @@ build_one coloreffect GateColorEffectApp com.example.gate.coloreffect
 build_one colorpicker GateColorPickerApp com.example.gate.colorpicker
 build_one gravitybehavior GateGravityBehaviorApp com.example.gate.gravitybehavior
 build_one pushbehavior GatePushBehaviorApp com.example.gate.pushbehavior
+build_one colorwell GateColorWellApp com.example.gate.colorwell
+build_one commandalternate GateCommandAlternateApp com.example.gate.commandalternate
