@@ -56631,4 +56631,123 @@ mod tests {
         assert_eq!(call(&mut core, f::WCSWIDTH,
                         [0, 3, 0, 0, 0, 0, 0, 0, 0]), -1);
     }
+
+    #[test]
+    fn memset_pattern_strpbrk_strtoimax_wcsto_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_memset_pattern4", libsys_fn::MEMSET_PATTERN4),
+            ("_memset_pattern8", libsys_fn::MEMSET_PATTERN8),
+            ("_memset_s", libsys_fn::MEMSET_S),
+            ("_strpbrk", libsys_fn::STRPBRK),
+            ("_strtoimax", libsys_fn::STRTOIMAX),
+            ("_strtoumax", libsys_fn::STRTOUMAX),
+            ("_strtoq", libsys_fn::STRTOQ),
+            ("_strtouq", libsys_fn::STRTOUQ),
+            ("_wcstol", libsys_fn::WCSTOL),
+            ("_wcstoll", libsys_fn::WCSTOLL),
+            ("_wcstoul", libsys_fn::WCSTOUL),
+            ("_wcstoull", libsys_fn::WCSTOULL),
+            ("_wcstoimax", libsys_fn::WCSTOIMAX),
+            ("_wcstoumax", libsys_fn::WCSTOUMAX),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOUMAX);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        let buf = core.data_alloc(4096, 8);
+        let (dst, pat, slot) = (buf, buf + 512, buf + 1024);
+        // pattern4 repeats, truncates mid-pattern.
+        core.write_bytes(pat, b"abcd").unwrap();
+        call(&mut core, f::MEMSET_PATTERN4,
+             [dst, pat, 10, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 10).unwrap(), b"abcdabcdab");
+        // pattern8.
+        core.write_bytes(pat, b"12345678").unwrap();
+        call(&mut core, f::MEMSET_PATTERN8,
+             [dst, pat, 18, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_bytes(dst, 18).unwrap(),
+                   b"123456781234567812");
+        // memset_s ok, n > smax, null.
+        assert_eq!(call(&mut core, f::MEMSET_S,
+                        [dst, 16, b'Z' as u64, 5, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_bytes(dst, 5).unwrap(), b"ZZZZZ");
+        assert_eq!(call(&mut core, f::MEMSET_S,
+                        [dst, 4, b'Y' as u64, 9, 0, 0, 0, 0, 0]), 22);
+        assert_eq!(core.read_bytes(dst, 4).unwrap(), b"YYYY");
+        assert_eq!(call(&mut core, f::MEMSET_S,
+                        [0, 4, b'Y' as u64, 1, 0, 0, 0, 0, 0]), 22);
+        // strpbrk hit, miss, empty accept.
+        let text = buf + 1536;
+        core.write_bytes(text, b"hello\0").unwrap();
+        core.write_bytes(pat, b"ol\0").unwrap();
+        assert_eq!(call(&mut core, f::STRPBRK,
+                        [text, pat, 0, 0, 0, 0, 0, 0, 0]) as u64,
+                   text + 2);
+        core.write_bytes(pat, b"xyz\0").unwrap();
+        assert_eq!(call(&mut core, f::STRPBRK,
+                        [text, pat, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_bytes(pat, b"\0").unwrap();
+        assert_eq!(call(&mut core, f::STRPBRK,
+                        [text, pat, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // strtoimax/q signed, hex, endptr, clamp.
+        let num = buf + 2048;
+        core.write_bytes(num, b"  -0x1Fzz\0").unwrap();
+        assert_eq!(call(&mut core, f::STRTOIMAX,
+                        [num, slot, 0, 0, 0, 0, 0, 0, 0]), -31);
+        assert_eq!(core.read_u64(slot).unwrap(), num + 7);
+        core.write_bytes(num, b"99999999999999999999\0").unwrap();
+        assert_eq!(call(&mut core, f::STRTOQ,
+                        [num, 0, 10, 0, 0, 0, 0, 0, 0]), i64::MAX);
+        // strtoumax/uq: negative wraps, overflow clamps.
+        core.write_bytes(num, b"-1\0").unwrap();
+        assert_eq!(call(&mut core, f::STRTOUMAX,
+                        [num, slot, 10, 0, 0, 0, 0, 0, 0]) as u64,
+                   u64::MAX);
+        assert_eq!(core.read_u64(slot).unwrap(), num + 2);
+        core.write_bytes(num, b"99999999999999999999999\0").unwrap();
+        assert_eq!(call(&mut core, f::STRTOUQ,
+                        [num, 0, 10, 0, 0, 0, 0, 0, 0]) as u64,
+                   u64::MAX);
+        // No digits: 0, endptr at start.
+        core.write_bytes(num, b"abc\0").unwrap();
+        assert_eq!(call(&mut core, f::STRTOIMAX,
+                        [num, slot, 10, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(slot).unwrap(), num);
+        // Wide family: value, endptr steps 4/wchar.
+        let wide = buf + 2560;
+        let wtext: Vec<i32> = " -42xy".chars()
+            .map(|c| c as i32).chain([0]).collect();
+        write_wide_values(&mut core, wide, &wtext);
+        for idx in [f::WCSTOL, f::WCSTOLL, f::WCSTOIMAX] {
+            assert_eq!(call(&mut core, idx,
+                            [wide, slot, 10, 0, 0, 0, 0, 0, 0]), -42);
+            assert_eq!(core.read_u64(slot).unwrap(), wide + 16);
+        }
+        let wtext: Vec<i32> = "0xFF!".chars()
+            .map(|c| c as i32).chain([0]).collect();
+        write_wide_values(&mut core, wide, &wtext);
+        for idx in [f::WCSTOUL, f::WCSTOULL, f::WCSTOUMAX] {
+            assert_eq!(call(&mut core, idx,
+                            [wide, slot, 0, 0, 0, 0, 0, 0, 0]), 255);
+            assert_eq!(core.read_u64(slot).unwrap(), wide + 16);
+        }
+        let wtext: Vec<i32> = "-2".chars()
+            .map(|c| c as i32).chain([0]).collect();
+        write_wide_values(&mut core, wide, &wtext);
+        assert_eq!(call(&mut core, f::WCSTOULL,
+                        [wide, 0, 10, 0, 0, 0, 0, 0, 0]) as u64,
+                   u64::MAX - 1);
+    }
 }
