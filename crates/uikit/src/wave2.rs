@@ -258,6 +258,8 @@ pub struct Wave2State {
     pub bar_button_groups: HashMap<u64, BarButtonGroupState>,
     pub rotor_item_results: HashMap<u64, RotorItemResultState>,
     pub rotor_search_predicates: HashMap<u64, RotorSearchPredicateState>,
+    pub location_descriptors: HashMap<u64, LocationDescriptorState>,
+    pub bar_minimizations: HashMap<u64, BarMinimizationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1946,6 +1948,46 @@ pub struct RotorItemResultState {
 pub struct RotorSearchPredicateState {
     pub current_item: u64,
     pub search_direction: i64,
+}
+
+/// A UIAccessibilityLocationDescriptor
+/// (gate widening 202). Real
+/// values only: name and
+/// attributed name text, point
+/// and view handle as given.
+/// No accessibility location is
+/// announced or faked here.
+#[derive(Debug, Clone)]
+pub struct LocationDescriptorState {
+    pub name: String,
+    pub attributed_name: String,
+    pub point: CGPoint,
+    pub view: u64,
+}
+
+impl Default for LocationDescriptorState {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            attributed_name: String::new(),
+            point: CGPoint::new(0.0, 0.0),
+            view: 0,
+        }
+    }
+}
+
+/// A UIBarMinimization
+/// (gate widening 203). Real
+/// values only: minimization,
+/// restoration and safe area
+/// behaviors as given (0
+/// automatic). No bar is
+/// minimized or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct BarMinimizationState {
+    pub minimization_behavior: i64,
+    pub restoration_behavior: i64,
+    pub safe_area_adjustment: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7435,6 +7477,10 @@ impl UIKitRuntime {
             Some("UIAccessibilityCustomRotorItemResult")
         } else if w.rotor_search_predicates.contains_key(&handle) {
             Some("UIAccessibilityCustomRotorSearchPredicate")
+        } else if w.location_descriptors.contains_key(&handle) {
+            Some("UIAccessibilityLocationDescriptor")
+        } else if w.bar_minimizations.contains_key(&handle) {
+            Some("UIBarMinimization")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

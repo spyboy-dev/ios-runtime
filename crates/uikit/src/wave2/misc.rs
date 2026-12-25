@@ -5566,6 +5566,187 @@ fn rotor_search_predicate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector:
     Some(Ok(result))
 }
 
+fn location_descriptor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 202. Real
+    // name, attributed name,
+    // point and view handle held
+    // as given; nil name or nil
+    // attributed name raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No accessibility location
+    // is announced or faked.
+    let state = rt
+        .wave2
+        .location_descriptors
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIAccessibilityLocationDescriptor {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .location_descriptors
+                .insert(handle, LocationDescriptorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:point:inView:" | "initWithName:point:in:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    point: point_arg(args, 1),
+                    view: object_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributedName:point:inView:"
+        | "initWithAttributedName:point:in:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: name.clone(),
+                    point: point_arg(args, 1),
+                    view: object_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithName:view:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    point: CGPoint::new(0.0, 0.0),
+                    view: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => {
+            if state.name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.name.clone())
+            }
+        }
+        "attributedName" => {
+            if state.attributed_name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.attributed_name.clone())
+            }
+        }
+        "point" => DispatchValue::Point(state.point),
+        "view" => DispatchValue::Object(state.view),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityLocationDescriptor: name={:?} point=({}, {})>",
+            state.name, state.point.x, state.point.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_minimization_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 203. Real
+    // minimization, restoration
+    // and safe area behaviors
+    // held as given; an unknown
+    // behavior raises
+    // NSInvalidArgumentException
+    // and the old value stays.
+    // No bar is minimized or
+    // faked.
+    let state = rt
+        .wave2
+        .bar_minimizations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIBarMinimization {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_minimizations
+                .insert(handle, BarMinimizationState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimizationBehavior" => dv_int(state.minimization_behavior),
+        "setMinimizationBehavior:" => {
+            let behavior = int_arg(args, 0);
+            if !(0..=3).contains(&behavior) {
+                return invalid("minimization behavior is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .minimization_behavior = behavior;
+            DispatchValue::Void
+        }
+        "restorationBehavior" => dv_int(state.restoration_behavior),
+        "setRestorationBehavior:" => {
+            let behavior = int_arg(args, 0);
+            if !(0..=1).contains(&behavior) {
+                return invalid("restoration behavior is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .restoration_behavior = behavior;
+            DispatchValue::Void
+        }
+        "safeAreaAdjustment" => dv_int(state.safe_area_adjustment),
+        "setSafeAreaAdjustment:" => {
+            let adjustment = int_arg(args, 0);
+            if !(0..=2).contains(&adjustment) {
+                return invalid("safe area adjustment is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .safe_area_adjustment = adjustment;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarMinimization: minimizationBehavior={} restorationBehavior={} safeAreaAdjustment={}>",
+            state.minimization_behavior,
+            state.restoration_behavior,
+            state.safe_area_adjustment
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7070,6 +7251,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(RotorSearchPredicateState::default);
     }
+    if rt.class_inherits(class_name, "UIAccessibilityLocationDescriptor") {
+        rt.wave2
+            .location_descriptors
+            .entry(handle)
+            .or_insert_with(LocationDescriptorState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarMinimization") {
+        rt.wave2
+            .bar_minimizations
+            .entry(handle)
+            .or_insert_with(BarMinimizationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -8082,6 +8275,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.rotor_search_predicates.contains_key(&object) {
         return rotor_search_predicate_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.location_descriptors.contains_key(&object) {
+        return location_descriptor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_minimizations.contains_key(&object) {
+        return bar_minimization_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -9232,6 +9431,33 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setCurrentItem:", "v@:@"),
             ("searchDirection", "q@:"),
             ("setSearchDirection:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityLocationDescriptor" => vec![
+            ("init", "@@:"),
+            ("initWithName:point:inView:", "@@:@{CGPoint}@"),
+            ("initWithAttributedName:point:inView:", "@@:@{CGPoint}@"),
+            ("initWithName:view:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("attributedName", "@@:"),
+            ("point", "{CGPoint}@:"),
+            ("view", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarMinimization" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimizationBehavior", "q@:"),
+            ("setMinimizationBehavior:", "v@:q"),
+            ("restorationBehavior", "q@:"),
+            ("setRestorationBehavior:", "v@:q"),
+            ("safeAreaAdjustment", "q@:"),
+            ("setSafeAreaAdjustment:", "v@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

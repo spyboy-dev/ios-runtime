@@ -3763,6 +3763,8 @@ impl UIKitRuntime {
             ("UIBarButtonItemGroup", Some("NSObject")),
             ("UIAccessibilityCustomRotorItemResult", Some("NSObject")),
             ("UIAccessibilityCustomRotorSearchPredicate", Some("NSObject")),
+            ("UIAccessibilityLocationDescriptor", Some("NSObject")),
+            ("UIBarMinimization", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -12537,6 +12539,253 @@ mod tests {
         assert_eq!(
             send(&mut rt, predicate_cls, "hash", predicate, &[]),
             DispatchValue::Int(predicate)
+        );
+    }
+    #[test]
+    fn location_descriptor_and_bar_minimization_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let descriptor_cls = "UIAccessibilityLocationDescriptor";
+        let minimization_cls = "UIBarMinimization";
+
+        // Plain descriptor: no name,
+        // no attributed name, zero
+        // point, no view.
+        let descriptor = alloc(&mut rt, descriptor_cls);
+        send(&mut rt, descriptor_cls, "init", descriptor, &[]);
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "attributedName", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", descriptor, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name, point and view held
+        // exactly.
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithName:point:inView:",
+            descriptor,
+            &[
+                DispatchArg::Text("Checkout".to_string()),
+                DispatchArg::Point(CGPoint::new(12.5, 40.0)),
+                DispatchArg::Object(777),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Text("Checkout".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", descriptor, &[]),
+            DispatchValue::Point(CGPoint::new(12.5, 40.0))
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Attributed name held, name
+        // follows it.
+        let attributed = alloc(&mut rt, descriptor_cls);
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithAttributedName:point:inView:",
+            attributed,
+            &[
+                DispatchArg::Text("Cart".to_string()),
+                DispatchArg::Point(CGPoint::new(1.0, 2.0)),
+                DispatchArg::Object(0),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "attributedName", attributed, &[]),
+            DispatchValue::Text("Cart".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", attributed, &[]),
+            DispatchValue::Text("Cart".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", attributed, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name and view held, point
+        // stays zero, nothing
+        // invented.
+        let named_view = alloc(&mut rt, descriptor_cls);
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithName:view:",
+            named_view,
+            &[DispatchArg::Text("Header".to_string()), DispatchArg::Object(888)],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", named_view, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", named_view, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        );
+
+        // Nil name raises and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                descriptor_cls,
+                "initWithName:point:inView:",
+                descriptor,
+                &[
+                    DispatchArg::Object(0),
+                    DispatchArg::Point(CGPoint::new(9.0, 9.0)),
+                    DispatchArg::Object(999),
+                ],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Text("Checkout".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Plain minimization: all
+        // behaviors automatic.
+        let minimization = alloc(&mut rt, minimization_cls);
+        send(&mut rt, minimization_cls, "init", minimization, &[]);
+        for sel in [
+            "minimizationBehavior",
+            "restorationBehavior",
+            "safeAreaAdjustment",
+        ] {
+            assert_eq!(
+                send(&mut rt, minimization_cls, sel, minimization, &[]),
+                DispatchValue::Int(0)
+            );
+        }
+
+        // Behaviors held exactly.
+        send(
+            &mut rt,
+            minimization_cls,
+            "setMinimizationBehavior:",
+            minimization,
+            &[DispatchArg::Int(3)],
+        );
+        send(
+            &mut rt,
+            minimization_cls,
+            "setRestorationBehavior:",
+            minimization,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            minimization_cls,
+            "setSafeAreaAdjustment:",
+            minimization,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "minimizationBehavior", minimization, &[]),
+            DispatchValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "restorationBehavior", minimization, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "safeAreaAdjustment", minimization, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Unknown behaviors raise
+        // and the old values stay.
+        for (sel, bad) in [
+            ("setMinimizationBehavior:", 4),
+            ("setMinimizationBehavior:", -1),
+            ("setRestorationBehavior:", 2),
+            ("setSafeAreaAdjustment:", 3),
+        ] {
+            let err = rt
+                .dispatch_value(minimization_cls, sel, minimization, &[DispatchArg::Int(bad)])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, minimization_cls, "minimizationBehavior", minimization, &[]),
+            DispatchValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "restorationBehavior", minimization, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "safeAreaAdjustment", minimization, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(descriptor_cls, "copyWithZone:", descriptor, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(descriptor_cls, "minimizationBehavior", descriptor, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(minimization_cls, "point", minimization, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                descriptor_cls,
+                "isEqual:",
+                descriptor,
+                &[DispatchArg::Object(descriptor)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "hash", minimization, &[]),
+            DispatchValue::Int(minimization)
         );
     }
 
