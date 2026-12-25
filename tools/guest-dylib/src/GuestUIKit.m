@@ -17396,3 +17396,76 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         _supplementaryClass, _supplementaryNib, _elementKind];
 }
 @end
+
+// Gate widening 222+223:
+// update item and drop
+// placeholder. Handles held
+// as given, invalid parts
+// refused (host raises);
+// nothing invoked or faked.
+
+@implementation UICollectionViewUpdateItem
+- (id)init {
+    self = [super init];
+    if (self) {
+        _updateAction = 4;
+        _indexPathBeforeUpdate = nil;
+        _indexPathAfterUpdate = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAction:(NSInteger)action
+    forIndexPathBeforeUpdate:(id)before
+    forIndexPathAfterUpdate:(id)after {
+    BOOL shapeOk = NO;
+    if (action == 0) shapeOk = after != nil;
+    else if (action == 1 || action == 2) shapeOk = before != nil;
+    else if (action == 3) shapeOk = before != nil && after != nil;
+    else if (action == 4) shapeOk = YES;
+    if (!shapeOk) return nil;
+    self = [super init];
+    if (self) {
+        _updateAction = action;
+        _indexPathBeforeUpdate = before;
+        _indexPathAfterUpdate = after;
+    }
+    return self;
+}
+- (NSInteger)updateAction { return _updateAction; }
+- (id)indexPathBeforeUpdate { return _indexPathBeforeUpdate; }
+- (id)indexPathAfterUpdate { return _indexPathAfterUpdate; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewUpdateItem: updateAction=%ld indexPathBeforeUpdate=%@ indexPathAfterUpdate=%@>",
+        (long)_updateAction, _indexPathBeforeUpdate,
+        _indexPathAfterUpdate];
+}
+@end
+
+@implementation UICollectionViewDropPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) _previewParametersProvider = nil;
+    return self;
+}
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    previewParametersProvider:(id)provider {
+    self = [super initWithInsertionIndexPath:indexPath
+        reuseIdentifier:reuseIdentifier];
+    if (self) _previewParametersProvider = provider;
+    return self;
+}
+- (id)previewParametersProvider {
+    return _previewParametersProvider;
+}
+- (void)setPreviewParametersProvider:(id)provider {
+    _previewParametersProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDropPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@>",
+        _insertionIndexPath, _reuseIdentifier];
+}
+@end

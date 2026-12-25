@@ -4963,4 +4963,41 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 222+223:
+// update item and drop
+// placeholder. Handles held
+// as given, invalid parts
+// refused; no layout update
+// or drop committed, no
+// provider invoked or faked.
+@interface UICollectionViewUpdateItem : NSObject {
+@public
+    NSInteger _updateAction;
+    id _indexPathBeforeUpdate;
+    id _indexPathAfterUpdate;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAction:(NSInteger)action
+    forIndexPathBeforeUpdate:(id)before
+    forIndexPathAfterUpdate:(id)after;
+- (NSInteger)updateAction;
+- (id)indexPathBeforeUpdate;
+- (id)indexPathAfterUpdate;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDropPlaceholder
+    : UICollectionViewPlaceholder {
+@public
+    id _previewParametersProvider;
+}
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    previewParametersProvider:(id)provider;
+- (id)previewParametersProvider;
+- (void)setPreviewParametersProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif
