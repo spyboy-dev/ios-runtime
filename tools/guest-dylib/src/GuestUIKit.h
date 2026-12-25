@@ -4266,4 +4266,65 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 198+199: custom
+// rotor and bar button group.
+// Real values held in the guest
+// objects; no accessibility
+// search is run and no toolbar
+// is shown or faked. Invalid
+// arguments raise
+// NSInvalidArgumentException
+// on the host; in the guest the
+// init returns nil or the setter
+// is refused and old values stay.
+@interface UIAccessibilityCustomRotor : NSObject {
+@public
+    NSString *_name;
+    NSAttributedString *_attributedName;
+    NSInteger _systemRotorType;
+    id _itemSearchBlock;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name
+   itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithAttributedName:(NSAttributedString *)name
+             itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithSystemType:(NSInteger)systemType
+         itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSAttributedString *)attributedName;
+- (void)setAttributedName:(NSAttributedString *)name;
+- (NSInteger)systemRotorType;
+- (id)itemSearchBlock;
+- (void)setItemSearchBlock:(id)block;
+- (NSString *)description;
+@end
+
+@interface UIBarButtonItemGroup : NSObject {
+@public
+    NSArray *_barButtonItems;
+    UIBarButtonItem *_representativeItem;
+    BOOL _hidden;
+    BOOL _alwaysAvailable;
+    id _menuRepresentation;
+}
+- (id)init;
+- (id)initWithBarButtonItems:(NSArray *)items
+          representativeItem:(UIBarButtonItem *)item;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)barButtonItems;
+- (void)setBarButtonItems:(NSArray *)items;
+- (UIBarButtonItem *)representativeItem;
+- (BOOL)isHidden;
+- (void)setHidden:(BOOL)hidden;
+- (BOOL)alwaysAvailable;
+- (void)setAlwaysAvailable:(BOOL)always;
+- (id)menuRepresentation;
+- (void)setMenuRepresentation:(id)menu;
+- (BOOL)isDisplayingRepresentativeItem;
+- (NSString *)description;
+@end
+
 #endif

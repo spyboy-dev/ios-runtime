@@ -538,3 +538,5 @@ build_one lexiconentry GateLexiconEntryApp com.example.gate.lexiconentry
 build_one stringdrawingcontext GateStringDrawingContextApp com.example.gate.stringdrawingcontext
 build_one dataasset GateDataAssetApp com.example.gate.dataasset
 build_one menuitem GateMenuItemApp com.example.gate.menuitem
+build_one customrotor GateCustomRotorApp com.example.gate.customrotor
+build_one barbuttongroup GateBarButtonGroupApp com.example.gate.barbuttongroup

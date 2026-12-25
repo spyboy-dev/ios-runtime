@@ -15625,3 +15625,202 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 198+199: custom
+// rotor and bar button group.
+// Real values held; no search
+// run, no toolbar shown.
+// Invalid arguments return nil
+// or are refused, old stays.
+
+@implementation UIAccessibilityCustomRotor
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _systemRotorType = 0;
+        _itemSearchBlock = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+   itemSearchBlock:(id)itemSearchBlock {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _systemRotorType = 0;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithAttributedName:(NSAttributedString *)name
+             itemSearchBlock:(id)itemSearchBlock {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _attributedName = name;
+        _name = [name respondsToSelector:@selector(string)]
+            ? [(id)name string] : (NSString *)name;
+        _systemRotorType = 0;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithSystemType:(NSInteger)systemType
+         itemSearchBlock:(id)itemSearchBlock {
+    if (systemType < 0) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _systemRotorType = systemType;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (void)setName:(NSString *)name {
+    if (!name) {
+        return;
+    }
+    _name = name;
+}
+
+- (NSAttributedString *)attributedName {
+    return _attributedName;
+}
+
+- (void)setAttributedName:(NSAttributedString *)name {
+    if (!name) {
+        return;
+    }
+    _attributedName = name;
+    _name = [name respondsToSelector:@selector(string)]
+        ? [(id)name string] : (NSString *)name;
+}
+
+- (NSInteger)systemRotorType {
+    return _systemRotorType;
+}
+
+- (id)itemSearchBlock {
+    return _itemSearchBlock;
+}
+
+- (void)setItemSearchBlock:(id)block {
+    _itemSearchBlock = block;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotor: name=%@ systemRotorType=%ld>",
+        _name, (long)_systemRotorType];
+}
+
+@end
+
+@implementation UIBarButtonItemGroup
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _barButtonItems = [NSArray array];
+        _representativeItem = nil;
+        _hidden = NO;
+        _alwaysAvailable = NO;
+        _menuRepresentation = nil;
+    }
+    return self;
+}
+
+- (id)initWithBarButtonItems:(NSArray *)items
+          representativeItem:(UIBarButtonItem *)item {
+    if (!items) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _barButtonItems = items;
+        _representativeItem = item;
+        _hidden = NO;
+        _alwaysAvailable = NO;
+        _menuRepresentation = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSArray *)barButtonItems {
+    return _barButtonItems;
+}
+
+- (void)setBarButtonItems:(NSArray *)items {
+    if (!items) {
+        return;
+    }
+    _barButtonItems = items;
+}
+
+- (UIBarButtonItem *)representativeItem {
+    return _representativeItem;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (BOOL)alwaysAvailable {
+    return _alwaysAvailable;
+}
+
+- (void)setAlwaysAvailable:(BOOL)always {
+    _alwaysAvailable = always;
+}
+
+- (id)menuRepresentation {
+    return _menuRepresentation;
+}
+
+- (void)setMenuRepresentation:(id)menu {
+    _menuRepresentation = menu;
+}
+
+- (BOOL)isDisplayingRepresentativeItem {
+    return NO;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarButtonItemGroup: items=%lu hidden=%d>",
+        (unsigned long)[_barButtonItems count], (int)_hidden];
+}
+
+@end
