@@ -8529,6 +8529,163 @@ fn content_unavailable_image_properties_dispatch(rt: &mut UIKitRuntime, handle: 
     Some(Ok(result))
 }
 
+
+fn content_unavailable_text_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 240. Real font
+    // and color handles, line break
+    // mode, line count, flags and
+    // minimum scale held as given,
+    // nil clears font/color.
+    // Wrong-typed parts, bad mode,
+    // negative lines and scale
+    // outside 0..=1 raise
+    // NSInvalidArgumentException and
+    // old values stay. No text is
+    // laid out, drawn, or faked.
+    let class = "UIContentUnavailableTextProperties";
+    let state = rt.wave2.content_unavailable_text_properties.get(&handle).cloned().unwrap_or_default();
+    let bool_arg = |args: &[DispatchArg], what: &str| -> Result<bool, UIKitError> {
+        match args.first() {
+            Some(DispatchArg::Bool(b)) => Ok(*b),
+            Some(DispatchArg::Int(v)) => Ok(*v != 0),
+            _ => Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be a bool"
+            ))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_text_properties.insert(handle, ContentUnavailableTextPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            let v = match widen_obj_arg(args, class, "font") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().font = v;
+            DispatchValue::Void
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let v = match widen_obj_arg(args, class, "color") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().color = v;
+            DispatchValue::Void
+        }
+        "lineBreakMode" => DispatchValue::Int(state.line_break_mode as u64),
+        "setLineBreakMode:" => {
+            let v = match widen_enum_arg(args, class, "lineBreakMode", 5) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().line_break_mode = v;
+            DispatchValue::Void
+        }
+        "numberOfLines" => DispatchValue::Int(state.number_of_lines as u64),
+        "setNumberOfLines:" => {
+            let v = match widen_enum_arg(args, class, "numberOfLines", i64::MAX) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().number_of_lines = v;
+            DispatchValue::Void
+        }
+        "adjustsFontSizeToFitWidth" => dv_int(i64::from(state.adjusts_font_size_to_fit_width)),
+        "setAdjustsFontSizeToFitWidth:" => {
+            let v = match bool_arg(args, "adjustsFontSizeToFitWidth") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().adjusts_font_size_to_fit_width = v;
+            DispatchValue::Void
+        }
+        "minimumScaleFactor" => DispatchValue::Double(state.minimum_scale_factor),
+        "setMinimumScaleFactor:" => {
+            let v = match widen_padding_arg(args, class, "minimumScaleFactor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v > 1.0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} minimumScaleFactor must be at most 1"
+                ))));
+            }
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().minimum_scale_factor = v;
+            DispatchValue::Void
+        }
+        "allowsDefaultTighteningForTruncation" => dv_int(i64::from(state.allows_default_tightening_for_truncation)),
+        "setAllowsDefaultTighteningForTruncation:" => {
+            let v = match bool_arg(args, "allowsDefaultTighteningForTruncation") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().allows_default_tightening_for_truncation = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableTextProperties: numberOfLines={} lineBreakMode={} minimumScaleFactor={}>",
+            state.number_of_lines, state.line_break_mode, state.minimum_scale_factor
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn context_menu_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 241. Real
+    // delegate handle and menu
+    // appearance held as given, nil
+    // delegate clears. Wrong-typed
+    // parts and appearance outside
+    // 0..=1 raise
+    // NSInvalidArgumentException and
+    // old values stay. Dismiss and
+    // update requests are counted
+    // with no menu visible; location
+    // is the zero point. No context
+    // menu is presented or faked.
+    let class = "UIContextMenuInteraction";
+    let state = rt.wave2.context_menu_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.context_menu_interactions.insert(handle, ContextMenuInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDelegate:" => {
+            let v = match widen_obj_arg(args, class, "delegate") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ContextMenuInteractionState::default();
+            fresh.delegate = v;
+            rt.wave2.context_menu_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let v = match widen_obj_arg(args, class, "delegate") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.context_menu_interactions.entry(handle).or_default().delegate = v;
+            DispatchValue::Void
+        }
+        "menuAppearance" | "appearance" => DispatchValue::Int(state.menu_appearance as u64),
+        "setMenuAppearance:" | "setAppearance:" => {
+            let v = match widen_enum_arg(args, class, "menuAppearance", 1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.context_menu_interactions.entry(handle).or_default().menu_appearance = v;
+            DispatchValue::Void
+        }
+        "dismissMenu" => {
+            rt.wave2.context_menu_interactions.entry(handle).or_default().dismiss_count += 1;
+            DispatchValue::Void
+        }
+        "updateVisibleMenuWithBlock:" | "updateVisibleMenu:" => {
+            let v = match widen_obj_arg(args, class, "updateVisibleMenu block") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} updateVisibleMenu block must not be nil"
+                ))));
+            }
+            let entry = rt.wave2.context_menu_interactions.entry(handle).or_default();
+            entry.update_block = v;
+            entry.update_count += 1;
+            DispatchValue::Void
+        }
+        "locationInView:" | "locationIn:" => {
+            match widen_obj_arg(args, class, "location view") { Ok(_) => {}, Err(e) => return Some(Err(e)) };
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextMenuInteraction: delegate={} menuAppearance={} dismissals={} updates={}>",
+            state.delegate, state.menu_appearance, state.dismiss_count, state.update_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10276,6 +10433,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ContentUnavailableImagePropertiesState::default);
     }
+    if rt.class_inherits(class_name, "UIContentUnavailableTextProperties") {
+        rt.wave2
+            .content_unavailable_text_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableTextPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIContextMenuInteraction") {
+        rt.wave2
+            .context_menu_interactions
+            .entry(handle)
+            .or_insert_with(ContextMenuInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -11515,6 +11684,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.content_unavailable_text_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_text_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.context_menu_interactions.contains_key(&object) {
+        if let Some(result) = context_menu_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -11669,6 +11848,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.content_unavailable_image_properties.contains_key(&object) {
         return content_unavailable_image_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_text_properties.contains_key(&object) {
+        return content_unavailable_text_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.context_menu_interactions.contains_key(&object) {
+        return context_menu_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -13550,6 +13735,46 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setCornerRadius:", "v@:d"),
             ("accessibilityIgnoresInvertColors", "B@:"),
             ("setAccessibilityIgnoresInvertColors:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableTextProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("lineBreakMode", "q@:"),
+            ("setLineBreakMode:", "v@:q"),
+            ("numberOfLines", "q@:"),
+            ("setNumberOfLines:", "v@:q"),
+            ("adjustsFontSizeToFitWidth", "B@:"),
+            ("setAdjustsFontSizeToFitWidth:", "v@:B"),
+            ("minimumScaleFactor", "d@:"),
+            ("setMinimumScaleFactor:", "v@:d"),
+            ("allowsDefaultTighteningForTruncation", "B@:"),
+            ("setAllowsDefaultTighteningForTruncation:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextMenuInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDelegate:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("menuAppearance", "q@:"),
+            ("setMenuAppearance:", "v@:q"),
+            ("appearance", "q@:"),
+            ("setAppearance:", "v@:q"),
+            ("dismissMenu", "v@:"),
+            ("updateVisibleMenuWithBlock:", "v@:@"),
+            ("updateVisibleMenu:", "v@:@"),
+            ("locationInView:", "{CGPoint=dd}@:@"),
+            ("locationIn:", "{CGPoint=dd}@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

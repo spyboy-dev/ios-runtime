@@ -296,6 +296,8 @@ pub struct Wave2State {
     pub content_unavailable_configurations: HashMap<u64, ContentUnavailableConfigurationState>,
     pub content_unavailable_configuration_states: HashMap<u64, ContentUnavailableConfigurationStateState>,
     pub content_unavailable_image_properties: HashMap<u64, ContentUnavailableImagePropertiesState>,
+    pub content_unavailable_text_properties: HashMap<u64, ContentUnavailableTextPropertiesState>,
+    pub context_menu_interactions: HashMap<u64, ContextMenuInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2817,6 +2819,40 @@ pub struct ContentUnavailableImagePropertiesState {
     pub maximum_size: (f64, f64),
     pub corner_radius: f64,
     pub accessibility_ignores_invert_colors: bool,
+}
+
+/// A UIContentUnavailableTextProperties
+/// (gate widening 240). Real font
+/// and color handles, line break
+/// mode, line count, fit/tightening
+/// flags and minimum scale held as
+/// given. No text is laid out,
+/// drawn, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableTextPropertiesState {
+    pub font: u64,
+    pub color: u64,
+    pub line_break_mode: i64,
+    pub number_of_lines: i64,
+    pub adjusts_font_size_to_fit_width: bool,
+    pub minimum_scale_factor: f64,
+    pub allows_default_tightening_for_truncation: bool,
+}
+
+/// A UIContextMenuInteraction
+/// (gate widening 241). Real
+/// delegate handle and menu
+/// appearance held as given;
+/// dismiss/update requests counted
+/// with no menu visible. No context
+/// menu is presented or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextMenuInteractionState {
+    pub delegate: u64,
+    pub menu_appearance: i64,
+    pub dismiss_count: u64,
+    pub update_block: u64,
+    pub update_count: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8399,6 +8435,10 @@ impl UIKitRuntime {
             Some("UIContentUnavailableConfigurationState")
         } else if w.content_unavailable_image_properties.contains_key(&handle) {
             Some("UIContentUnavailableImageProperties")
+        } else if w.content_unavailable_text_properties.contains_key(&handle) {
+            Some("UIContentUnavailableTextProperties")
+        } else if w.context_menu_interactions.contains_key(&handle) {
+            Some("UIContextMenuInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

@@ -3801,6 +3801,8 @@ impl UIKitRuntime {
             ("UIContentUnavailableConfiguration", Some("NSObject")),
             ("UIContentUnavailableConfigurationState", Some("NSObject")),
             ("UIContentUnavailableImageProperties", Some("NSObject")),
+            ("UIContentUnavailableTextProperties", Some("NSObject")),
+            ("UIContextMenuInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15550,6 +15552,109 @@ mod tests {
         assert_eq!(send(&mut rt, st, "isEqual:", state, &[DispatchArg::Object(state)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, ip, "hash", props, &[]), DispatchValue::Int(props));
+    }
+
+    #[test]
+    fn content_unavailable_text_properties_and_context_menu_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tp = "UIContentUnavailableTextProperties";
+        let cm = "UIContextMenuInteraction";
+
+        let props = alloc(&mut rt, tp);
+        send(&mut rt, tp, "init", props, &[]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "color", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, tp, "setFont:", props, &[DispatchArg::Object(901)]);
+        send(&mut rt, tp, "setColor:", props, &[DispatchArg::Object(902)]);
+        send(&mut rt, tp, "setLineBreakMode:", props, &[DispatchArg::Int(4)]);
+        send(&mut rt, tp, "setNumberOfLines:", props, &[DispatchArg::Int(3)]);
+        send(&mut rt, tp, "setAdjustsFontSizeToFitWidth:", props, &[DispatchArg::Bool(true)]);
+        send(&mut rt, tp, "setMinimumScaleFactor:", props, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, tp, "setAllowsDefaultTighteningForTruncation:", props, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(901));
+        assert_eq!(send(&mut rt, tp, "color", props, &[]), DispatchValue::Object(902));
+        assert_eq!(send(&mut rt, tp, "lineBreakMode", props, &[]), DispatchValue::Int(4));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, tp, "adjustsFontSizeToFitWidth", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, tp, "allowsDefaultTighteningForTruncation", props, &[]), DispatchValue::Int(1));
+        for (sel, args) in [
+            ("setFont:", vec![DispatchArg::Text("bold".into())]),
+            ("setColor:", vec![DispatchArg::Int(3)]),
+            ("setLineBreakMode:", vec![DispatchArg::Int(6)]),
+            ("setLineBreakMode:", vec![DispatchArg::Int(-1)]),
+            ("setNumberOfLines:", vec![DispatchArg::Int(-2)]),
+            ("setAdjustsFontSizeToFitWidth:", vec![DispatchArg::Text("yes".into())]),
+            ("setMinimumScaleFactor:", vec![DispatchArg::Number(1.5)]),
+            ("setMinimumScaleFactor:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setAllowsDefaultTighteningForTruncation:", vec![DispatchArg::Text("yes".into())]),
+        ] {
+            let err = rt.dispatch_value(tp, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(901));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.5));
+        send(&mut rt, tp, "setFont:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(0));
+
+        let menu = alloc(&mut rt, cm);
+        send(&mut rt, cm, "initWithDelegate:", menu, &[DispatchArg::Object(1001)]);
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(1001));
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(0));
+        send(&mut rt, cm, "setMenuAppearance:", menu, &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, cm, "appearance", menu, &[]), DispatchValue::Int(1));
+        send(&mut rt, cm, "dismissMenu", menu, &[]);
+        send(&mut rt, cm, "updateVisibleMenuWithBlock:", menu, &[DispatchArg::Object(1002)]);
+        assert_eq!(send(&mut rt, cm, "locationInView:", menu, &[DispatchArg::Object(1003)]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        match send(&mut rt, cm, "description", menu, &[]) {
+            DispatchValue::Text(t) => {
+                assert!(t.contains("delegate=1001"), "{t}");
+                assert!(t.contains("dismissals=1"), "{t}");
+                assert!(t.contains("updates=1"), "{t}");
+            }
+            other => panic!("description: {other:?}"),
+        }
+        for (sel, args) in [
+            ("setDelegate:", vec![DispatchArg::Text("me".into())]),
+            ("initWithDelegate:", vec![DispatchArg::Int(3)]),
+            ("setMenuAppearance:", vec![DispatchArg::Int(2)]),
+            ("setAppearance:", vec![DispatchArg::Int(-1)]),
+            ("updateVisibleMenuWithBlock:", vec![DispatchArg::Object(0)]),
+            ("updateVisibleMenu:", vec![DispatchArg::Text("block".into())]),
+            ("locationInView:", vec![DispatchArg::Text("view".into())]),
+        ] {
+            let err = rt.dispatch_value(cm, sel, menu, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(1001));
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(1));
+        send(&mut rt, cm, "setDelegate:", menu, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, tp, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "adjustsFontSizeToFitWidth", props, &[]), DispatchValue::Int(0));
+        send(&mut rt, cm, "init", menu, &[]);
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(tp, "setDelegate:", props, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "dismissMenu", props, &[]).is_err());
+        assert!(rt.dispatch_value(cm, "setFont:", menu, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(cm, "numberOfLines", menu, &[]).is_err());
+        assert_eq!(send(&mut rt, tp, "isEqual:", props, &[DispatchArg::Object(props)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cm, "hash", menu, &[]), DispatchValue::Int(menu));
     }
 
 }
