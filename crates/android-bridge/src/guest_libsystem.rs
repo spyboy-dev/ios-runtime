@@ -60776,4 +60776,150 @@ mod tests {
         assert_eq!(cell.borrow().log_lines[3],
                    "mytool: via stdout");
     }
+
+    #[test]
+    fn vis_unvis_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_vis", f::VIS),
+            ("_strvis", f::STRVIS),
+            ("_strnvis", f::STRNVIS),
+            ("_unvis", f::UNVIS),
+            ("_strunvis", f::STRUNVIS),
+            ("_strnunvis", f::STRNUNVIS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::STRNUNVIS);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let dst = core.data_alloc(256, 8);
+        let read = |core: &BridgeCore, n: i64| -> Vec<u8> {
+            core.read_bytes(dst, n as usize).unwrap()
+        };
+        // vis single chars: default, cstyle NUL
+        // lookahead, octal, noslash, http, mime.
+        for (c, flag, nextc, want) in [
+            (1u64, 0u64, 0u64, &b"\\^A"[..]),
+            (0x7f, 0, 0, b"\\^?"),
+            (0x83, 0, 0, b"\\M^C"),
+            (0xc3, 0, 0, b"\\M-C"),
+            (0xa0, 0, 0, b"\\M- "),
+            (b'\\' as u64, 0, 0, b"\\\\"),
+            (b' ' as u64, 4, 0, b"\\s"),
+            (b'\t' as u64, 8, 0, b"\\t"),
+            (7, 32, 0, &[7]),
+            (0, 2, b'a' as u64, b"\\0"),
+            (0, 2, b'5' as u64, b"\\000"),
+            (1, 1, 0, b"\\001"),
+            (1, 64, 0, b"^A"),
+            (b' ' as u64, 128, 0, b"%20"),
+            (b'~' as u64, 128, 0, b"%7e"),
+            (1, 256, 0, b"=01"),
+        ] {
+            let end = call(&mut core, f::VIS,
+                           [dst, c, flag, nextc,
+                            0, 0, 0, 0, 0]);
+            assert_eq!(end, dst as i64 + want.len() as i64);
+            assert_eq!(read(&core, want.len() as i64), want);
+            assert_eq!(guest_byte(&core, end as u64), 0);
+        }
+        // strvis then strunvis round-trips bytes
+        // with no NUL in the source string.
+        let src = write_cstr(&mut core, "a b\tc\nd\\e\u{1}f");
+        let n = call(&mut core, f::STRVIS,
+                     [dst, src, 0x1c, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n), b"a\\sb\\tc\\nd\\\\e\\^Af");
+        let enc = write_cstr(
+            &mut core,
+            std::str::from_utf8(&read(&core, n)).unwrap());
+        let back = core.data_alloc(64, 8);
+        let m = call(&mut core, f::STRUNVIS,
+                     [back, enc, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(m, 11);
+        assert_eq!(core.read_bytes(back, 11).unwrap(),
+                   b"a b\tc\nd\\e\x01f".to_vec());
+        // strnvis bounded: exact fit, then ENOSPC
+        // with truncated NUL-terminated prefix.
+        let n = call(&mut core, f::STRNVIS,
+                     [dst, 6, src, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(n, -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), ENOSPC);
+        assert_eq!(read(&core, 6), b"a b\tc\0".to_vec());
+        let n = call(&mut core, f::STRNVIS,
+                     [dst, 64, src, 2, 0, 0, 0, 0, 0]);
+        assert_eq!(read(&core, n),
+                   b"a b\\tc\\nd\\\\e\\^Af".to_vec());
+        // strnunvis bounded and bad escape.
+        let n = call(&mut core, f::STRNUNVIS,
+                     [dst, 4, enc, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(n, -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), ENOSPC);
+        assert_eq!(read(&core, 4), b"a b\0".to_vec());
+        let bad = write_cstr(&mut core, "\\Mq");
+        assert_eq!(call(&mut core, f::STRUNVIS,
+                        [dst, bad, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EINVAL);
+        // Trailing incomplete escape drops; short
+        // octal at end still decodes.
+        let trail = write_cstr(&mut core, "ab\\M");
+        assert_eq!(call(&mut core, f::STRUNVIS,
+                        [dst, trail, 0, 0, 0, 0, 0, 0, 0]),
+                   2);
+        let short = write_cstr(&mut core, "\\07x");
+        assert_eq!(call(&mut core, f::STRUNVIS,
+                        [dst, short, 0, 0, 0, 0, 0, 0, 0]),
+                   2);
+        assert_eq!(read(&core, 2), vec![7, b'x']);
+        // unvis streaming: NOCHAR through the
+        // escape, VALID at the end, VALIDPUSH on
+        // octal termination, UNVIS_END flush.
+        let cp = core.data_alloc(8, 8);
+        let st = core.data_alloc(8, 8);
+        core.write_u64(st, 0);
+        let step = |core: &mut BridgeCore, c: u64,
+                    flag: u64| -> i64 {
+            call(core, f::UNVIS,
+                 [cp, c, st, flag, 0, 0, 0, 0, 0])
+        };
+        assert_eq!(step(&mut core, b'\\' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'M' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'^' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'C' as u64, 0), 1);
+        assert_eq!(guest_byte(&core, cp), 0x83);
+        assert_eq!(step(&mut core, b'\\' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'0' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'7' as u64, 0), 3);
+        assert_eq!(step(&mut core, b'x' as u64, 0), 2);
+        assert_eq!(guest_byte(&core, cp), 7);
+        assert_eq!(step(&mut core, b'x' as u64, 0), 1);
+        assert_eq!(guest_byte(&core, cp), b'x');
+        assert_eq!(step(&mut core, 0, 1), 1);
+        assert_eq!(guest_byte(&core, cp), 0);
+        // NULL pointers fault.
+        assert_eq!(call(&mut core, f::VIS,
+                        [0, 65, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::STRVIS,
+                        [dst, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::UNVIS,
+                        [cp, 65, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
 }
