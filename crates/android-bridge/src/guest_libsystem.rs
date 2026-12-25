@@ -58072,8 +58072,8 @@ mod tests {
         let fmt = write_cstr(&mut core, "%s=%d");
         let word = write_cstr(&mut core, "count");
         let slots = core.data_alloc(16, 8);
-        core.write_u64(slots, word).unwrap();
-        core.write_u64(slots + 8, 42).unwrap();
+        core.write_u64(slots, word);
+        core.write_u64(slots + 8, 42);
         set_errno(&cell, &mut core, ENOENT);
         call(&mut core, f::WARN,
              [fmt, 0, 0, 0, 0, 0, 0, 0, 0], slots);
