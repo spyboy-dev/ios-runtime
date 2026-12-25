@@ -292,6 +292,8 @@ pub struct Wave2State {
     pub push_behaviors: HashMap<u64, PushBehaviorState>,
     pub color_wells: HashMap<u64, ColorWellState>,
     pub command_alternates: HashMap<u64, CommandAlternateState>,
+    pub content_unavailable_button_properties: HashMap<u64, ContentUnavailableButtonPropertiesState>,
+    pub content_unavailable_configurations: HashMap<u64, ContentUnavailableConfigurationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2721,6 +2723,70 @@ pub struct CommandAlternateState {
     pub title: String,
     pub action: String,
     pub modifier_flags: u64,
+}
+
+/// A UIContentUnavailableButtonProperties
+/// (gate widening 236). Real enabled
+/// flag (default true), menu and
+/// primary action handles and role
+/// held as given, all optional so
+/// nil clears. No button is shown,
+/// enabled, or performed here.
+#[derive(Debug, Clone)]
+pub struct ContentUnavailableButtonPropertiesState {
+    pub enabled: bool,
+    pub menu: u64,
+    pub primary_action: u64,
+    pub role_handle: u64,
+    pub role_value: i64,
+    pub has_role_value: bool,
+}
+
+impl Default for ContentUnavailableButtonPropertiesState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            menu: 0,
+            primary_action: 0,
+            role_handle: 0,
+            role_value: 0,
+            has_role_value: false,
+        }
+    }
+}
+
+/// A UIContentUnavailableConfiguration
+/// (gate widening 237). Real image,
+/// text, secondary text, button and
+/// background parts, alignment, axes,
+/// margins and paddings held as
+/// given; empty/loading/search kind
+/// held from the factory. No content
+/// unavailable view, spinner, or
+/// search UI is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableConfigurationState {
+    pub kind: String,
+    pub image: u64,
+    pub image_properties: u64,
+    pub text: String,
+    pub attributed_text: u64,
+    pub text_properties: u64,
+    pub secondary_text: String,
+    pub secondary_attributed_text: u64,
+    pub secondary_text_properties: u64,
+    pub button: u64,
+    pub button_properties: u64,
+    pub secondary_button: u64,
+    pub secondary_button_properties: u64,
+    pub background: u64,
+    pub alignment: i64,
+    pub axes: i64,
+    pub margins: (f32, f32, f32, f32),
+    pub image_to_text_padding: f64,
+    pub text_to_secondary_text_padding: f64,
+    pub text_to_button_padding: f64,
+    pub button_to_secondary_button_padding: f64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8295,6 +8361,10 @@ impl UIKitRuntime {
             Some("UIColorWell")
         } else if w.command_alternates.contains_key(&handle) {
             Some("UICommandAlternate")
+        } else if w.content_unavailable_button_properties.contains_key(&handle) {
+            Some("UIContentUnavailableButtonProperties")
+        } else if w.content_unavailable_configurations.contains_key(&handle) {
+            Some("UIContentUnavailableConfiguration")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

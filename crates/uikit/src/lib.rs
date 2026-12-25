@@ -3797,6 +3797,8 @@ impl UIKitRuntime {
             ("UIPushBehavior", Some("NSObject")),
             ("UIColorWell", Some("UIControl")),
             ("UICommandAlternate", Some("NSObject")),
+            ("UIContentUnavailableButtonProperties", Some("NSObject")),
+            ("UIContentUnavailableConfiguration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15325,6 +15327,139 @@ mod tests {
         assert_eq!(send(&mut rt, cw, "isEqual:", well, &[DispatchArg::Object(well)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, ca, "hash", alternate, &[]), DispatchValue::Int(alternate));
+    }
+
+    #[test]
+    fn content_unavailable_button_and_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let bp = "UIContentUnavailableButtonProperties";
+        let cc = "UIContentUnavailableConfiguration";
+
+        let props = alloc(&mut rt, bp);
+        send(&mut rt, bp, "init", props, &[]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "primaryAction", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(0));
+        send(&mut rt, bp, "setEnabled:", props, &[DispatchArg::Bool(false)]);
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(501)]);
+        send(&mut rt, bp, "setPrimaryAction:", props, &[DispatchArg::Object(502)]);
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(501));
+        assert_eq!(send(&mut rt, bp, "primaryAction", props, &[]), DispatchValue::Object(502));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Int(3));
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Object(503)]);
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(503));
+        // Wrong-typed parts and bad role raise, old values stay.
+        for (sel, args) in [
+            ("setEnabled:", vec![DispatchArg::Text("yes".into())]),
+            ("setMenu:", vec![DispatchArg::Text("menu".into())]),
+            ("setPrimaryAction:", vec![DispatchArg::Int(7)]),
+            ("setRole:", vec![DispatchArg::Int(9)]),
+            ("setRole:", vec![DispatchArg::Text("destructive".into())]),
+        ] {
+            let err = rt.dispatch_value(bp, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(501));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(503));
+        // Nil optional parts clear.
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(0)]);
+        send(&mut rt, bp, "setPrimaryAction:", props, &[DispatchArg::Object(0)]);
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(0));
+        match send(&mut rt, bp, "description", props, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("enabled=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let cfg = alloc(&mut rt, cc);
+        send(&mut rt, cc, "init", cfg, &[]);
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "image", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "axesPreservingSuperviewLayoutMargins", cfg, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, cc, "setImage:", cfg, &[DispatchArg::Object(601)]);
+        send(&mut rt, cc, "setText:", cfg, &[DispatchArg::Text("No Results".into())]);
+        send(&mut rt, cc, "setSecondaryText:", cfg, &[DispatchArg::Text("Try again".into())]);
+        send(&mut rt, cc, "setAttributedText:", cfg, &[DispatchArg::Object(602)]);
+        send(&mut rt, cc, "setButtonProperties:", cfg, &[DispatchArg::Object(props)]);
+        send(&mut rt, cc, "setBackground:", cfg, &[DispatchArg::Object(603)]);
+        send(&mut rt, cc, "setAlignment:", cfg, &[DispatchArg::Int(1)]);
+        send(&mut rt, cc, "setAxesPreservingSuperviewLayoutMargins:", cfg, &[DispatchArg::Int(3)]);
+        send(&mut rt, cc, "setDirectionalLayoutMargins:", cfg,
+            &[DispatchArg::Insets(10.0, 20.0, 30.0, 40.0)]);
+        send(&mut rt, cc, "setImageToTextPadding:", cfg, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, cc, "setTextToButtonPadding:", cfg, &[DispatchArg::Int(16)]);
+        assert_eq!(send(&mut rt, cc, "image", cfg, &[]), DispatchValue::Object(601));
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Text("No Results".into()));
+        assert_eq!(send(&mut rt, cc, "secondaryText", cfg, &[]), DispatchValue::Text("Try again".into()));
+        assert_eq!(send(&mut rt, cc, "attributedText", cfg, &[]), DispatchValue::Object(602));
+        assert_eq!(send(&mut rt, cc, "buttonProperties", cfg, &[]), DispatchValue::Object(props));
+        assert_eq!(send(&mut rt, cc, "background", cfg, &[]), DispatchValue::Object(603));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "axesPreservingSuperviewLayoutMargins", cfg, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cc, "directionalLayoutMargins", cfg, &[]),
+            DispatchValue::Insets(10.0, 20.0, 30.0, 40.0));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, cc, "textToButtonPadding", cfg, &[]), DispatchValue::Double(16.0));
+        // Wrong-typed parts, bad enums and bad paddings raise, old stays.
+        for (sel, args) in [
+            ("setText:", vec![DispatchArg::Int(3)]),
+            ("setImage:", vec![DispatchArg::Text("star".into())]),
+            ("setButtonProperties:", vec![DispatchArg::Int(3)]),
+            ("setAlignment:", vec![DispatchArg::Int(2)]),
+            ("setAxesPreservingSuperviewLayoutMargins:", vec![DispatchArg::Int(4)]),
+            ("setImageToTextPadding:", vec![DispatchArg::Number(-1.0)]),
+            ("setTextToButtonPadding:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setDirectionalLayoutMargins:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(cc, sel, cfg, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Text("No Results".into()));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(12.5));
+        // Factories hold their kind, no UI faked.
+        for (sel, kind) in [
+            ("emptyConfiguration", "kind=empty"),
+            ("loadingConfiguration", "kind=loading"),
+            ("searchConfiguration", "kind=search"),
+        ] {
+            let made = match rt.dispatch_class(cc, sel, &[]).unwrap() {
+                DispatchValue::Object(h) => h,
+                other => panic!("{sel}: {other:?}"),
+            };
+            match send(&mut rt, cc, "description", made, &[]) {
+                DispatchValue::Text(t) => assert!(t.contains(kind), "{t}"),
+                other => panic!("description: {other:?}"),
+            }
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(501)]);
+        send(&mut rt, bp, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        send(&mut rt, cc, "init", cfg, &[]);
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(bp, "setText:", props, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(bp, "alignment", props, &[]).is_err());
+        assert!(rt.dispatch_value(cc, "setEnabled:", cfg, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(cc, "menu", cfg, &[]).is_err());
+        assert_eq!(send(&mut rt, bp, "isEqual:", props, &[DispatchArg::Object(props)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "hash", cfg, &[]), DispatchValue::Int(cfg));
     }
 
 }

@@ -8147,6 +8147,266 @@ fn command_alternate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str
     Some(Ok(result))
 }
 
+fn widen_obj_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<u64, UIKitError> {
+    match args.first() {
+        Some(DispatchArg::Object(o)) => Ok(*o),
+        Some(DispatchArg::Guest(g)) => Ok(*g),
+        None => Ok(0),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be an object or nil"
+        ))),
+    }
+}
+
+fn widen_text_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<String, UIKitError> {
+    match args.first() {
+        Some(DispatchArg::Text(t)) => Ok(t.clone()),
+        Some(DispatchArg::Object(0)) | None => Ok(String::new()),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be a string or nil"
+        ))),
+    }
+}
+
+fn widen_padding_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<f64, UIKitError> {
+    let v = match args.first() {
+        Some(DispatchArg::Number(v)) => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be a number"
+            )))
+        }
+    };
+    if !v.is_finite() || v < 0.0 {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be finite and non-negative"
+        )));
+    }
+    Ok(v)
+}
+
+fn widen_enum_arg(args: &[DispatchArg], class: &str, what: &str, max: i64) -> Result<i64, UIKitError> {
+    let v = match args.first() {
+        Some(DispatchArg::Int(v)) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 => *v as i64,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be an integer"
+            )))
+        }
+    };
+    if v < 0 || v > max {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} out of range"
+        )));
+    }
+    Ok(v)
+}
+
+fn content_unavailable_button_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 236. Real enabled
+    // flag, menu and primary action
+    // handles and role held as given,
+    // optional parts nil clears.
+    // Wrong-typed parts and a role
+    // outside 0..=4 raise
+    // NSInvalidArgumentException and
+    // old values stay. No button is
+    // shown or performed here.
+    let class = "UIContentUnavailableButtonProperties";
+    let state = rt.wave2.content_unavailable_button_properties.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_button_properties.insert(handle, ContentUnavailableButtonPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let enabled = match args.first() {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} enabled must be a bool"
+                )))),
+            };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().enabled = enabled;
+            DispatchValue::Void
+        }
+        "menu" => DispatchValue::Object(state.menu),
+        "setMenu:" => {
+            let v = match widen_obj_arg(args, class, "menu") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().menu = v;
+            DispatchValue::Void
+        }
+        "primaryAction" => DispatchValue::Object(state.primary_action),
+        "setPrimaryAction:" => {
+            let v = match widen_obj_arg(args, class, "primaryAction") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().primary_action = v;
+            DispatchValue::Void
+        }
+        "role" => {
+            if state.has_role_value {
+                dv_int(state.role_value)
+            } else {
+                DispatchValue::Object(state.role_handle)
+            }
+        }
+        "setRole:" => {
+            let entry = rt.wave2.content_unavailable_button_properties.entry(handle).or_default();
+            match args.first() {
+                Some(DispatchArg::Int(v)) => {
+                    if *v < 0 || *v > 4 {
+                        return Some(Err(UIKitError::InvalidState(format!(
+                            "NSInvalidArgumentException: {class} role out of range"
+                        ))));
+                    }
+                    entry.role_value = *v;
+                    entry.has_role_value = true;
+                    entry.role_handle = 0;
+                }
+                Some(DispatchArg::Object(o)) => {
+                    entry.role_handle = *o;
+                    entry.has_role_value = false;
+                }
+                Some(DispatchArg::Guest(g)) => {
+                    entry.role_handle = *g;
+                    entry.has_role_value = false;
+                }
+                None => {
+                    entry.role_handle = 0;
+                    entry.has_role_value = false;
+                }
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} role must be a number or nil"
+                )))),
+            }
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableButtonProperties: enabled={} menu={} primaryAction={}>",
+            i64::from(state.enabled), state.menu, state.primary_action
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn content_unavailable_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 237. Real image,
+    // text, secondary, button and
+    // background parts, alignment,
+    // axes, margins and paddings held
+    // as given, optional parts nil
+    // clears. Wrong-typed parts,
+    // alignment or axes out of range
+    // and negative or non-finite
+    // paddings raise
+    // NSInvalidArgumentException and
+    // old values stay. No unavailable
+    // view or spinner is faked here.
+    let class = "UIContentUnavailableConfiguration";
+    let state = rt.wave2.content_unavailable_configurations.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_obj_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! text_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_text_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! pad_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_padding_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_configurations.insert(handle, ContentUnavailableConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => obj_field!(image, "image"),
+        "imageProperties" => DispatchValue::Object(state.image_properties),
+        "setImageProperties:" => obj_field!(image_properties, "imageProperties"),
+        "text" => {
+            if state.text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.text.clone()) }
+        }
+        "setText:" => text_field!(text, "text"),
+        "attributedText" => DispatchValue::Object(state.attributed_text),
+        "setAttributedText:" => obj_field!(attributed_text, "attributedText"),
+        "textProperties" => DispatchValue::Object(state.text_properties),
+        "setTextProperties:" => obj_field!(text_properties, "textProperties"),
+        "secondaryText" => {
+            if state.secondary_text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.secondary_text.clone()) }
+        }
+        "setSecondaryText:" => text_field!(secondary_text, "secondaryText"),
+        "secondaryAttributedText" => DispatchValue::Object(state.secondary_attributed_text),
+        "setSecondaryAttributedText:" => obj_field!(secondary_attributed_text, "secondaryAttributedText"),
+        "secondaryTextProperties" => DispatchValue::Object(state.secondary_text_properties),
+        "setSecondaryTextProperties:" => obj_field!(secondary_text_properties, "secondaryTextProperties"),
+        "button" => DispatchValue::Object(state.button),
+        "setButton:" => obj_field!(button, "button"),
+        "buttonProperties" => DispatchValue::Object(state.button_properties),
+        "setButtonProperties:" => obj_field!(button_properties, "buttonProperties"),
+        "secondaryButton" => DispatchValue::Object(state.secondary_button),
+        "setSecondaryButton:" => obj_field!(secondary_button, "secondaryButton"),
+        "secondaryButtonProperties" => DispatchValue::Object(state.secondary_button_properties),
+        "setSecondaryButtonProperties:" => obj_field!(secondary_button_properties, "secondaryButtonProperties"),
+        "background" => DispatchValue::Object(state.background),
+        "setBackground:" => obj_field!(background, "background"),
+        "alignment" => dv_int(state.alignment),
+        "setAlignment:" => {
+            let v = match widen_enum_arg(args, class, "alignment", 1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().alignment = v;
+            DispatchValue::Void
+        }
+        "axesPreservingSuperviewLayoutMargins" => dv_int(state.axes),
+        "setAxesPreservingSuperviewLayoutMargins:" => {
+            let v = match widen_enum_arg(args, class, "axesPreservingSuperviewLayoutMargins", 3) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().axes = v;
+            DispatchValue::Void
+        }
+        "directionalLayoutMargins" => DispatchValue::Insets(state.margins.0, state.margins.1, state.margins.2, state.margins.3),
+        "setDirectionalLayoutMargins:" => {
+            let m = match args.first() {
+                Some(DispatchArg::Insets(a, b, c, d)) if a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite() => (*a, *b, *c, *d),
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} directionalLayoutMargins must be finite insets"
+                )))),
+            };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().margins = m;
+            DispatchValue::Void
+        }
+        "imageToTextPadding" => DispatchValue::Double(state.image_to_text_padding),
+        "setImageToTextPadding:" => pad_field!(image_to_text_padding, "imageToTextPadding"),
+        "textToSecondaryTextPadding" => DispatchValue::Double(state.text_to_secondary_text_padding),
+        "setTextToSecondaryTextPadding:" => pad_field!(text_to_secondary_text_padding, "textToSecondaryTextPadding"),
+        "textToButtonPadding" => DispatchValue::Double(state.text_to_button_padding),
+        "setTextToButtonPadding:" => pad_field!(text_to_button_padding, "textToButtonPadding"),
+        "buttonToSecondaryButtonPadding" => DispatchValue::Double(state.button_to_secondary_button_padding),
+        "setButtonToSecondaryButtonPadding:" => pad_field!(button_to_secondary_button_padding, "buttonToSecondaryButtonPadding"),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableConfiguration: kind={} text={} alignment={}>",
+            state.kind, state.text, state.alignment
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -9870,6 +10130,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CommandAlternateState::default);
     }
+    if rt.class_inherits(class_name, "UIContentUnavailableButtonProperties") {
+        rt.wave2
+            .content_unavailable_button_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableButtonPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableConfiguration") {
+        rt.wave2
+            .content_unavailable_configurations
+            .entry(handle)
+            .or_insert_with(ContentUnavailableConfigurationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10794,6 +11066,19 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 None => DispatchValue::Object(0),
             }
         }
+        ("UIContentUnavailableConfiguration", "emptyConfiguration")
+        | ("UIContentUnavailableConfiguration", "loadingConfiguration")
+        | ("UIContentUnavailableConfiguration", "searchConfiguration") => {
+            let handle = rt.alloc_aux("UIContentUnavailableConfiguration");
+            rt.setup_aux_state(handle, "UIContentUnavailableConfiguration");
+            let kind = selector.trim_end_matches("Configuration").to_string();
+            rt.wave2
+                .content_unavailable_configurations
+                .entry(handle)
+                .or_default()
+                .kind = kind;
+            DispatchValue::Object(handle)
+        }
         ("UIPrintInteractionController", "sharedPrintController") => {
             let handle = rt.alloc_object("UIPrintInteractionController").unwrap_or(0);
             DispatchValue::Object(handle)
@@ -11076,6 +11361,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.content_unavailable_button_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_button_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_configurations.contains_key(&object) {
+        if let Some(result) = content_unavailable_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -11218,6 +11513,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.command_alternates.contains_key(&object) {
         return command_alternate_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_button_properties.contains_key(&object) {
+        return content_unavailable_button_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_configurations.contains_key(&object) {
+        return content_unavailable_configuration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -13004,6 +13305,72 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("title", "@@:"),
             ("action", "@@:"),
             ("modifierFlags", "Q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableButtonProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("menu", "@@:"),
+            ("setMenu:", "v@:@"),
+            ("primaryAction", "@@:"),
+            ("setPrimaryAction:", "v@:@"),
+            ("role", "@@:"),
+            ("setRole:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("emptyConfiguration", "@@:"),
+            ("loadingConfiguration", "@@:"),
+            ("searchConfiguration", "@@:"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("imageProperties", "@@:"),
+            ("setImageProperties:", "v@:@"),
+            ("attributedText", "@@:"),
+            ("setAttributedText:", "v@:@"),
+            ("textProperties", "@@:"),
+            ("setTextProperties:", "v@:@"),
+            ("secondaryAttributedText", "@@:"),
+            ("setSecondaryAttributedText:", "v@:@"),
+            ("secondaryTextProperties", "@@:"),
+            ("setSecondaryTextProperties:", "v@:@"),
+            ("button", "@@:"),
+            ("setButton:", "v@:@"),
+            ("buttonProperties", "@@:"),
+            ("setButtonProperties:", "v@:@"),
+            ("secondaryButton", "@@:"),
+            ("setSecondaryButton:", "v@:@"),
+            ("secondaryButtonProperties", "@@:"),
+            ("setSecondaryButtonProperties:", "v@:@"),
+            ("background", "@@:"),
+            ("setBackground:", "v@:@"),
+            ("text", "@@:"),
+            ("setText:", "v@:@"),
+            ("secondaryText", "@@:"),
+            ("setSecondaryText:", "v@:@"),
+            ("alignment", "q@:"),
+            ("setAlignment:", "v@:q"),
+            ("axesPreservingSuperviewLayoutMargins", "Q@:"),
+            ("setAxesPreservingSuperviewLayoutMargins:", "v@:Q"),
+            ("directionalLayoutMargins", "{NSDirectionalEdgeInsets=dddd}@:"),
+            ("setDirectionalLayoutMargins:", "v@:{NSDirectionalEdgeInsets=dddd}"),
+            ("imageToTextPadding", "d@:"),
+            ("setImageToTextPadding:", "v@:d"),
+            ("textToSecondaryTextPadding", "d@:"),
+            ("setTextToSecondaryTextPadding:", "v@:d"),
+            ("textToButtonPadding", "d@:"),
+            ("setTextToButtonPadding:", "v@:d"),
+            ("buttonToSecondaryButtonPadding", "d@:"),
+            ("setButtonToSecondaryButtonPadding:", "v@:d"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
