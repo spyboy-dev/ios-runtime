@@ -34153,6 +34153,9 @@ fn call_libsys_fn_tail(
                         }
                         out.push('\n');
                     }
+                    // Std fds exist only after
+                    // ensure_files (see err line).
+                    state.libsys.ensure_files(core);
                     let HleState {
                         libsys, log_lines, ..
                     } = &mut *state;
@@ -60999,8 +61002,11 @@ mod tests {
         assert_eq!(cell.borrow_mut().libsys
                        .errno_value(&mut core), ENOSPC);
         assert_eq!(read(&core, 6), b"a b\tc\0".to_vec());
+        // CSTYLE|TAB|NL: tab/newline encode only
+        // with their flags, CSTYLE alone leaves
+        // them literal (BSD vis).
         let n = call(&mut core, f::STRNVIS,
-                     [dst, 64, src, 2, 0, 0, 0, 0, 0]);
+                     [dst, 64, src, 0x1a, 0, 0, 0, 0, 0]);
         assert_eq!(read(&core, n),
                    b"a b\\tc\\nd\\\\e\\^Af".to_vec());
         // strnunvis bounded and bad escape.
