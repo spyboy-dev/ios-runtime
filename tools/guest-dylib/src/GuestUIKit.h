@@ -5244,4 +5244,60 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+
+// Gate widening 232+233: gravity
+// and push behaviors. Values held
+// as given, invalid parts refused;
+// no dynamics physics performed
+// or faked.
+@interface UIGravityBehavior : NSObject {
+@public
+    id _items;
+    CGVector _gravityDirection;
+    CGFloat _angle;
+    CGFloat _magnitude;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (CGVector)gravityDirection;
+- (void)setGravityDirection:(CGVector)direction;
+- (CGFloat)angle;
+- (void)setAngle:(CGFloat)angle;
+- (CGFloat)magnitude;
+- (void)setMagnitude:(CGFloat)magnitude;
+- (NSString *)description;
+@end
+
+@interface UIPushBehavior : NSObject {
+@public
+    id _items;
+    NSInteger _mode;
+    CGVector _pushDirection;
+    CGFloat _angle;
+    CGFloat _magnitude;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items mode:(NSInteger)mode;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (NSInteger)mode;
+- (CGVector)pushDirection;
+- (void)setPushDirection:(CGVector)direction;
+- (CGFloat)angle;
+- (void)setAngle:(CGFloat)angle;
+- (CGFloat)magnitude;
+- (void)setMagnitude:(CGFloat)magnitude;
+- (BOOL)isActive;
+- (BOOL)active;
+- (void)setActive:(BOOL)active;
+- (NSString *)description;
+@end
+
 #endif

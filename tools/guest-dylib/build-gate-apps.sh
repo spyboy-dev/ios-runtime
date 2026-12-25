@@ -572,3 +572,5 @@ build_one transitionlayout GateTransitionLayoutApp com.example.gate.transitionla
 build_one collisionbehavior GateCollisionBehaviorApp com.example.gate.collisionbehavior
 build_one coloreffect GateColorEffectApp com.example.gate.coloreffect
 build_one colorpicker GateColorPickerApp com.example.gate.colorpicker
+build_one gravitybehavior GateGravityBehaviorApp com.example.gate.gravitybehavior
+build_one pushbehavior GatePushBehaviorApp com.example.gate.pushbehavior

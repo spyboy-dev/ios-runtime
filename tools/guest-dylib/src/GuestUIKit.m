@@ -18017,3 +18017,191 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         (long)_supportsAlpha];
 }
 @end
+
+// Freestanding trig for behavior
+// angle/direction sync: range
+// reduction plus Taylor series,
+// accurate well past fixture
+// precision. No libm in guest.
+static double gu_reduce(double x) {
+    double two_pi = 6.283185307179586;
+    while (x > 3.141592653589793) x -= two_pi;
+    while (x < -3.141592653589793) x += two_pi;
+    return x;
+}
+static double gu_sin(double x) {
+    x = gu_reduce(x);
+    double term = x, sum = x;
+    for (int n = 1; n < 10; n++) {
+        term *= -x * x / ((2 * n) * (2 * n + 1));
+        sum += term;
+    }
+    return sum;
+}
+static double gu_cos(double x) {
+    x = gu_reduce(x);
+    double term = 1, sum = 1;
+    for (int n = 1; n < 10; n++) {
+        term *= -x * x / ((2 * n - 1) * (2 * n));
+        sum += term;
+    }
+    return sum;
+}
+static double gu_atan(double x) {
+    int neg = x < 0;
+    if (neg) x = -x;
+    int inv = x > 1;
+    if (inv) x = 1 / x;
+    double term = x, sum = x;
+    for (int n = 1; n < 12; n++) {
+        term *= -x * x;
+        sum += term / (2 * n + 1);
+    }
+    if (inv) sum = 1.5707963267948966 - sum;
+    return neg ? -sum : sum;
+}
+static double gu_atan2(double y, double x) {
+    if (x > 0) return gu_atan(y / x);
+    if (x < 0) {
+        return y >= 0
+            ? gu_atan(y / x) + 3.141592653589793
+            : gu_atan(y / x) - 3.141592653589793;
+    }
+    if (y > 0) return 1.5707963267948966;
+    if (y < 0) return -1.5707963267948966;
+    return 0;
+}
+
+@implementation UIGravityBehavior
+- (void)gu_gravityReset {
+    _items = [NSMutableArray array];
+    _gravityDirection = CGVectorMake(0, 1);
+    _angle = 1.5707963267948966;
+    _magnitude = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_gravityReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (CGVector)gravityDirection { return _gravityDirection; }
+- (void)setGravityDirection:(CGVector)direction {
+    if (!(direction.dx > -1e308 && direction.dx < 1e308)) return;
+    if (!(direction.dy > -1e308 && direction.dy < 1e308)) return;
+    _gravityDirection = direction;
+    _angle = gu_atan2(direction.dy, direction.dx);
+}
+- (CGFloat)angle { return _angle; }
+- (void)setAngle:(CGFloat)angle {
+    if (!(angle > -1e308 && angle < 1e308)) return;
+    _angle = angle;
+    _gravityDirection = CGVectorMake(
+        gu_cos(angle), gu_sin(angle));
+}
+- (CGFloat)magnitude { return _magnitude; }
+- (void)setMagnitude:(CGFloat)magnitude {
+    if (!(magnitude >= 0 && magnitude < 1e308)) return;
+    _magnitude = magnitude;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIGravityBehavior: magnitude=%g>",
+        (double)_magnitude];
+}
+@end
+
+@implementation UIPushBehavior
+- (void)gu_pushReset {
+    _items = [NSMutableArray array];
+    _mode = 0;
+    _pushDirection = CGVectorMake(0, 0);
+    _angle = 0;
+    _magnitude = 0;
+    _active = YES;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_pushReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items mode:(NSInteger)mode {
+    if (items == nil) return self;
+    if (mode < 0 || mode > 1) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+        _mode = mode;
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (NSInteger)mode { return _mode; }
+- (CGVector)pushDirection { return _pushDirection; }
+- (void)setPushDirection:(CGVector)direction {
+    if (!(direction.dx > -1e308 && direction.dx < 1e308)) return;
+    if (!(direction.dy > -1e308 && direction.dy < 1e308)) return;
+    _pushDirection = direction;
+    _angle = gu_atan2(direction.dy, direction.dx);
+}
+- (CGFloat)angle { return _angle; }
+- (void)setAngle:(CGFloat)angle {
+    if (!(angle > -1e308 && angle < 1e308)) return;
+    _angle = angle;
+    _pushDirection = CGVectorMake(
+        gu_cos(angle), gu_sin(angle));
+}
+- (CGFloat)magnitude { return _magnitude; }
+- (void)setMagnitude:(CGFloat)magnitude {
+    if (!(magnitude >= 0 && magnitude < 1e308)) return;
+    _magnitude = magnitude;
+}
+- (BOOL)isActive { return _active; }
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)active { _active = active; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPushBehavior: mode=%ld>",
+        (long)_mode];
+}
+@end
