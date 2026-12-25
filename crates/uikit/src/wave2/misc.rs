@@ -5447,6 +5447,125 @@ fn bar_button_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str,
     Some(Ok(result))
 }
 
+fn rotor_item_result_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 200. Real
+    // target element and target
+    // range handles held as
+    // given, either may be nil;
+    // no accessibility search is
+    // run or faked.
+    let state = rt
+        .wave2
+        .rotor_item_results
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .rotor_item_results
+                .insert(handle, RotorItemResultState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTargetElement:targetRange:" => {
+            rt.wave2.rotor_item_results.insert(
+                handle,
+                RotorItemResultState {
+                    target_element: object_arg(args, 0),
+                    target_range: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "targetElement" => DispatchValue::Object(state.target_element),
+        "setTargetElement:" => {
+            rt.wave2
+                .rotor_item_results
+                .entry(handle)
+                .or_insert_with(RotorItemResultState::default)
+                .target_element = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "targetRange" => DispatchValue::Object(state.target_range),
+        "setTargetRange:" => {
+            rt.wave2
+                .rotor_item_results
+                .entry(handle)
+                .or_insert_with(RotorItemResultState::default)
+                .target_range = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotorItemResult: targetElement={} targetRange={}>",
+            state.target_element, state.target_range
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn rotor_search_predicate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 201. Real
+    // current item handle and
+    // search direction held as
+    // given; direction 1 next or
+    // 2 previous, anything else
+    // raises
+    // NSInvalidArgumentException
+    // and the old value stays. No
+    // accessibility search is run
+    // or faked.
+    let state = rt
+        .wave2
+        .rotor_search_predicates
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .rotor_search_predicates
+                .insert(handle, RotorSearchPredicateState::default());
+            DispatchValue::Object(handle)
+        }
+        "currentItem" => DispatchValue::Object(state.current_item),
+        "setCurrentItem:" => {
+            rt.wave2
+                .rotor_search_predicates
+                .entry(handle)
+                .or_insert_with(RotorSearchPredicateState::default)
+                .current_item = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "searchDirection" => dv_int(state.search_direction),
+        "setSearchDirection:" => {
+            let direction = int_arg(args, 0);
+            if direction != 1 && direction != 2 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIAccessibilityCustomRotorSearchPredicate search direction must be next or previous"
+                        .to_string(),
+                )));
+            }
+            rt.wave2
+                .rotor_search_predicates
+                .entry(handle)
+                .or_insert_with(RotorSearchPredicateState::default)
+                .search_direction = direction;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotorSearchPredicate: searchDirection={}>",
+            state.search_direction
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6939,6 +7058,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(BarButtonGroupState::default);
     }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotorItemResult") {
+        rt.wave2
+            .rotor_item_results
+            .entry(handle)
+            .or_insert_with(RotorItemResultState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotorSearchPredicate") {
+        rt.wave2
+            .rotor_search_predicates
+            .entry(handle)
+            .or_insert_with(RotorSearchPredicateState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7945,6 +8076,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.bar_button_groups.contains_key(&object) {
         return bar_button_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.rotor_item_results.contains_key(&object) {
+        return rotor_item_result_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.rotor_search_predicates.contains_key(&object) {
+        return rotor_search_predicate_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -9072,6 +9209,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("menuRepresentation", "@@:"),
             ("setMenuRepresentation:", "v@:@"),
             ("isDisplayingRepresentativeItem", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotorItemResult" => vec![
+            ("init", "@@:"),
+            ("initWithTargetElement:targetRange:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("targetElement", "@@:"),
+            ("setTargetElement:", "v@:@"),
+            ("targetRange", "@@:"),
+            ("setTargetRange:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotorSearchPredicate" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("currentItem", "@@:"),
+            ("setCurrentItem:", "v@:@"),
+            ("searchDirection", "q@:"),
+            ("setSearchDirection:", "v@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

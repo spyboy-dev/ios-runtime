@@ -3761,6 +3761,8 @@ impl UIKitRuntime {
             ("UIMenuItem", Some("NSObject")),
             ("UIAccessibilityCustomRotor", Some("NSObject")),
             ("UIBarButtonItemGroup", Some("NSObject")),
+            ("UIAccessibilityCustomRotorItemResult", Some("NSObject")),
+            ("UIAccessibilityCustomRotorSearchPredicate", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -12366,6 +12368,178 @@ mod tests {
             DispatchValue::Int(group)
         );
     }
+    #[test]
+    fn rotor_result_and_search_predicate_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let result_cls = "UIAccessibilityCustomRotorItemResult";
+        let predicate_cls = "UIAccessibilityCustomRotorSearchPredicate";
+
+        // Plain result: no target
+        // element, no target range,
+        // nothing invented.
+        let result = alloc(&mut rt, result_cls);
+        send(&mut rt, result_cls, "init", result, &[]);
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Handles held exactly;
+        // setters move them, nil
+        // clears them.
+        send(
+            &mut rt,
+            result_cls,
+            "initWithTargetElement:targetRange:",
+            result,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)],
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(111)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(222)
+        );
+        send(
+            &mut rt,
+            result_cls,
+            "setTargetElement:",
+            result,
+            &[DispatchArg::Object(333)],
+        );
+        send(
+            &mut rt,
+            result_cls,
+            "setTargetRange:",
+            result,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(333)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Plain predicate: no current
+        // item, direction unset.
+        let predicate = alloc(&mut rt, predicate_cls);
+        send(&mut rt, predicate_cls, "init", predicate, &[]);
+        assert_eq!(
+            send(&mut rt, predicate_cls, "currentItem", predicate, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Current item and direction
+        // held exactly.
+        send(
+            &mut rt,
+            predicate_cls,
+            "setCurrentItem:",
+            predicate,
+            &[DispatchArg::Object(result)],
+        );
+        send(
+            &mut rt,
+            predicate_cls,
+            "setSearchDirection:",
+            predicate,
+            &[DispatchArg::Int(1)],
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "currentItem", predicate, &[]),
+            DispatchValue::Object(result)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(1)
+        );
+        send(
+            &mut rt,
+            predicate_cls,
+            "setSearchDirection:",
+            predicate,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Bad direction raises and
+        // the old value stays.
+        for bad in [0, 3, -1] {
+            let err = rt
+                .dispatch_value(
+                    predicate_cls,
+                    "setSearchDirection:",
+                    predicate,
+                    &[DispatchArg::Int(bad)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(result_cls, "copyWithZone:", result, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(result_cls, "searchDirection", result, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(predicate_cls, "targetElement", predicate, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                result_cls,
+                "isEqual:",
+                result,
+                &[DispatchArg::Object(result)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "hash", predicate, &[]),
+            DispatchValue::Int(predicate)
+        );
+    }
+
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out

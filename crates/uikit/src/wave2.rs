@@ -256,6 +256,8 @@ pub struct Wave2State {
     pub menu_items: HashMap<u64, MenuItemState>,
     pub custom_rotors: HashMap<u64, CustomRotorState>,
     pub bar_button_groups: HashMap<u64, BarButtonGroupState>,
+    pub rotor_item_results: HashMap<u64, RotorItemResultState>,
+    pub rotor_search_predicates: HashMap<u64, RotorSearchPredicateState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1917,6 +1919,33 @@ pub struct BarButtonGroupState {
     pub hidden: bool,
     pub always_available: bool,
     pub menu_representation: u64,
+}
+
+/// A UIAccessibilityCustomRotorItemResult
+/// (gate widening 200). Real
+/// values only: target element
+/// and target range handles as
+/// given, either may be nil. No
+/// accessibility search is run
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct RotorItemResultState {
+    pub target_element: u64,
+    pub target_range: u64,
+}
+
+/// A UIAccessibilityCustomRotorSearchPredicate
+/// (gate widening 201). Real
+/// values only: current item
+/// handle as given, search
+/// direction as given (1 next,
+/// 2 previous, 0 unset). No
+/// accessibility search is run
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct RotorSearchPredicateState {
+    pub current_item: u64,
+    pub search_direction: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7402,6 +7431,10 @@ impl UIKitRuntime {
             Some("UIAccessibilityCustomRotor")
         } else if w.bar_button_groups.contains_key(&handle) {
             Some("UIBarButtonItemGroup")
+        } else if w.rotor_item_results.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotorItemResult")
+        } else if w.rotor_search_predicates.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotorSearchPredicate")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
