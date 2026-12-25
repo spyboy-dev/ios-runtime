@@ -471,7 +471,13 @@ fn burst_coalesces_to_newest() {
 // because display-link ticks are guest-visible events:
 // pacing may change when frames present and how many
 // commits coalesce, never the state a given event
-// sequence produces.
+// sequence produces. Tick counts are equalized too, to a
+// fixed target: launch warmup turns deliver a wall-clock
+// gated number of display-link ticks (the 8 ms link gate
+// vs qemu turn speed), so equal presents still left the
+// fixture's "Ticks: N" label one tick apart and the final
+// frames differed by that glyph (CI run 51807846301,
+// 198 bytes).
 
 #[cfg(target_arch = "aarch64")]
 mod integration {
@@ -583,6 +589,36 @@ mod integration {
             session.render_frame(390, 844).expect("top-up frame");
             presents += 1;
         }
+
+        // Equalize the fixture's tick count itself: warmup
+        // tick delivery is wall-clock gated and varies per
+        // launch, so equal presents do not imply equal
+        // ticks. Drive both modes to the same tick target
+        // (spaced past the 8 ms link gate, one tick per
+        // render); the final render then ticks both once
+        // more, identically.
+        const TARGET_TICKS: u64 = 40;
+        let tick_count = |session: &RealAppSession| -> u64 {
+            session
+                .label_rects()
+                .iter()
+                .find_map(|(text, ..)| text.strip_prefix("Ticks: "))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+                .expect("Ticks label")
+        };
+        for _ in 0..200 {
+            if tick_count(&session) >= TARGET_TICKS {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(9));
+            session.render_frame(390, 844).expect("tick top-up frame");
+            presents += 1;
+        }
+        assert_eq!(
+            tick_count(&session),
+            TARGET_TICKS,
+            "{mode:?}: tick count equalized before final frame"
+        );
 
         std::thread::sleep(Duration::from_millis(9));
         let (_, _, rgba) = session.render_frame(390, 844).expect("final frame");
