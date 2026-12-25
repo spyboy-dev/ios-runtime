@@ -4918,4 +4918,49 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 220+221:
+// placeholder and
+// supplementary registration.
+// Handles held as given,
+// nil parts refused; no
+// placeholder inserted, no
+// view registered, no
+// handler invoked or faked.
+@interface UICollectionViewPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    id _reuseIdentifier;
+    id _cellUpdateHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewSupplementaryRegistration : NSObject {
+@public
+    Class _supplementaryClass;
+    id _supplementaryNib;
+    id _elementKind;
+    id _configurationHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)registrationWithSupplementaryClass:(Class)supplementaryClass
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler;
++ (id)registrationWithSupplementaryNib:(id)supplementaryNib
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler;
+- (Class)supplementaryClass;
+- (id)supplementaryNib;
+- (NSString *)elementKind;
+- (id)configurationHandler;
+- (NSString *)description;
+@end
+
 #endif

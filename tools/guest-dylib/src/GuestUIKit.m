@@ -17301,3 +17301,98 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         _shouldExpandItemHandler, _shouldCollapseItemHandler];
 }
 @end
+
+// Gate widening 220+221:
+// placeholder and
+// supplementary registration.
+// Handles held as given,
+// nil parts refused (host
+// raises); nothing invoked
+// or faked.
+
+@implementation UICollectionViewPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier {
+    if (indexPath == nil || reuseIdentifier == nil ||
+        [reuseIdentifier length] == 0) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@>",
+        _insertionIndexPath, _reuseIdentifier];
+}
+@end
+
+@implementation UICollectionViewSupplementaryRegistration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _supplementaryClass = nil;
+        _supplementaryNib = nil;
+        _elementKind = nil;
+        _configurationHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)registrationWithSupplementaryClass:(Class)supplementaryClass
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler {
+    if (supplementaryClass == nil || elementKind == nil ||
+        [elementKind length] == 0 || handler == nil) {
+        return nil;
+    }
+    UICollectionViewSupplementaryRegistration *reg =
+        [[UICollectionViewSupplementaryRegistration alloc] init];
+    reg->_supplementaryClass = supplementaryClass;
+    reg->_elementKind = elementKind;
+    reg->_configurationHandler = handler;
+    return reg;
+}
++ (id)registrationWithSupplementaryNib:(id)supplementaryNib
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler {
+    if (supplementaryNib == nil || elementKind == nil ||
+        [elementKind length] == 0 || handler == nil) {
+        return nil;
+    }
+    UICollectionViewSupplementaryRegistration *reg =
+        [[UICollectionViewSupplementaryRegistration alloc] init];
+    reg->_supplementaryNib = supplementaryNib;
+    reg->_elementKind = elementKind;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+- (Class)supplementaryClass { return _supplementaryClass; }
+- (id)supplementaryNib { return _supplementaryNib; }
+- (NSString *)elementKind { return _elementKind; }
+- (id)configurationHandler { return _configurationHandler; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewSupplementaryRegistration: supplementaryClass=%@ supplementaryNib=%@ elementKind=%@>",
+        _supplementaryClass, _supplementaryNib, _elementKind];
+}
+@end
