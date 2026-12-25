@@ -276,6 +276,8 @@ pub struct Wave2State {
     pub diffable_data_source_references: HashMap<u64, DiffableDataSourceState>,
     pub diffable_reordering_handlers: HashMap<u64, ReorderingHandlersState>,
     pub diffable_section_snapshot_handlers: HashMap<u64, SectionSnapshotHandlersState>,
+    pub collection_view_placeholders: HashMap<u64, CollectionViewPlaceholderState>,
+    pub collection_view_supplementary_registrations: HashMap<u64, CollectionViewSupplementaryRegistrationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2327,6 +2329,37 @@ pub struct SectionSnapshotHandlersState {
     pub snapshot_for_expanding_parent_item_handler: u64,
     pub will_expand_item_handler: u64,
     pub will_collapse_item_handler: u64,
+}
+
+/// A UICollectionViewPlaceholder
+/// (gate widening 220). Real
+/// insertion index path and
+/// reuse identifier held as
+/// given, cell update handler
+/// settable back to nil; no
+/// placeholder cell is inserted
+/// or handler invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub cell_update_handler: u64,
+}
+
+/// A
+/// UICollectionViewSupplementaryRegistration
+/// (gate widening 221). Real
+/// supplementary class or nib,
+/// element kind and handler
+/// held as given; no view is
+/// registered, dequeued or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewSupplementaryRegistrationState {
+    pub supplementary_class: u64,
+    pub supplementary_nib: u64,
+    pub element_kind: String,
+    pub configuration_handler: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7852,6 +7885,10 @@ impl UIKitRuntime {
             Some("UICollectionViewDiffableDataSourceReorderingHandlers")
         } else if w.diffable_section_snapshot_handlers.contains_key(&handle) {
             Some("UICollectionViewDiffableDataSourceSectionSnapshotHandlers")
+        } else if w.collection_view_placeholders.contains_key(&handle) {
+            Some("UICollectionViewPlaceholder")
+        } else if w.collection_view_supplementary_registrations.contains_key(&handle) {
+            Some("UICollectionViewSupplementaryRegistration")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

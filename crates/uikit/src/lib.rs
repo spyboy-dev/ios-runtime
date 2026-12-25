@@ -3781,6 +3781,8 @@ impl UIKitRuntime {
             ("UICollectionViewDiffableDataSourceReference", Some("NSObject")),
             ("UICollectionViewDiffableDataSourceReorderingHandlers", Some("NSObject")),
             ("UICollectionViewDiffableDataSourceSectionSnapshotHandlers", Some("NSObject")),
+            ("UICollectionViewPlaceholder", Some("NSObject")),
+            ("UICollectionViewSupplementaryRegistration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14515,6 +14517,90 @@ mod tests {
         assert!(rt.dispatch_value(rh, "copyWithZone:", reordering, &[]).is_err());
         assert_eq!(send(&mut rt, rh, "isEqual:", reordering, &[DispatchArg::Object(reordering)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, sh, "hash", section, &[]), DispatchValue::Int(section));
+    }
+
+    #[test]
+    fn placeholder_and_supplementary_registration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ph = "UICollectionViewPlaceholder";
+        let sr = "UICollectionViewSupplementaryRegistration";
+
+        let placeholder = alloc(&mut rt, ph);
+        send(&mut rt, ph, "initWithInsertionIndexPath:reuseIdentifier:", placeholder,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".to_string())]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        send(&mut rt, ph, "setCellUpdateHandler:", placeholder, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(222));
+        send(&mut rt, ph, "setCellUpdateHandler:", placeholder, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        // Nil index path or empty reuse raises, old values stay.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("cell".to_string())],
+            vec![DispatchArg::Object(111), DispatchArg::Text(String::new())],
+        ] {
+            let err = rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:", placeholder, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        match send(&mut rt, ph, "description", placeholder, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("reuseIdentifier=cell"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let plain = alloc(&mut rt, sr);
+        send(&mut rt, sr, "init", plain, &[]);
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", plain, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", plain, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "elementKind", plain, &[]), DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, sr, "configurationHandler", plain, &[]), DispatchValue::Object(0));
+
+        let by_class = match rt.dispatch_class(sr,
+            "registrationWithSupplementaryClass:elementKind:configurationHandler:",
+            &[DispatchArg::Object(333), DispatchArg::Text("header".to_string()), DispatchArg::Object(444)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_class, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", by_class, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "elementKind", by_class, &[]), DispatchValue::Text("header".to_string()));
+        assert_eq!(send(&mut rt, sr, "configurationHandler", by_class, &[]), DispatchValue::Object(444));
+        let by_nib = match rt.dispatch_class(sr,
+            "registrationWithSupplementaryNib:elementKind:configurationHandler:",
+            &[DispatchArg::Object(555), DispatchArg::Text("footer".to_string()), DispatchArg::Object(444)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_nib, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", by_nib, &[]), DispatchValue::Object(555));
+        assert_eq!(send(&mut rt, sr, "elementKind", by_nib, &[]), DispatchValue::Text("footer".to_string()));
+
+        for (sel, args) in [
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(0), DispatchArg::Text("header".to_string()), DispatchArg::Object(444)]),
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(333), DispatchArg::Text(String::new()), DispatchArg::Object(444)]),
+            ("registrationWithSupplementaryNib:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(555), DispatchArg::Text("footer".to_string()), DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_class(sr, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{sel}: {err}");
+        }
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_class, &[]), DispatchValue::Object(333));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ph, "init", placeholder, &[]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(ph, "supplementaryClass", placeholder, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "setCellUpdateHandler:", by_class, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(ph, "copyWithZone:", placeholder, &[]).is_err());
+        assert_eq!(send(&mut rt, ph, "isEqual:", placeholder, &[DispatchArg::Object(placeholder)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "hash", by_class, &[]), DispatchValue::Int(by_class));
     }
 
 }

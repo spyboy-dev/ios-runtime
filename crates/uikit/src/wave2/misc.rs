@@ -6929,6 +6929,85 @@ fn diffable_handlers_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str
     Some(Ok(result))
 }
 
+fn collection_view_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 220. Real
+    // insertion index path and
+    // reuse identifier held as
+    // given; nil index path or
+    // empty reuse identifier in
+    // the designated init raises
+    // NSInvalidArgumentException
+    // and old values stay. Cell
+    // update handler settable
+    // back to nil, never invoked.
+    let state = rt.wave2.collection_view_placeholders.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:" => {
+            let index_path = object_arg(args, 0);
+            let reuse = text_arg(args, 1);
+            if index_path == 0 || reuse.is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewPlaceholder insertion index path and reuse identifier must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState {
+                insertion_index_path: index_path,
+                reuse_identifier: reuse,
+                cell_update_handler: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            rt.wave2.collection_view_placeholders.entry(handle).or_default().cell_update_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewPlaceholder: insertionIndexPath={} reuseIdentifier={} cellUpdateHandler={}>",
+            state.insertion_index_path, state.reuse_identifier, state.cell_update_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_supplementary_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 221. Real
+    // supplementary class or
+    // nib, element kind and
+    // handler held as given;
+    // nil parts in the factory
+    // forms raise
+    // NSInvalidArgumentException
+    // (see dispatch_class). No
+    // view registered or faked.
+    let state = rt.wave2.collection_view_supplementary_registrations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_supplementary_registrations.insert(handle, CollectionViewSupplementaryRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "supplementaryClass" => DispatchValue::Object(state.supplementary_class),
+        "supplementaryNib" => DispatchValue::Object(state.supplementary_nib),
+        "elementKind" => DispatchValue::Text(state.element_kind.clone()),
+        "configurationHandler" => DispatchValue::Object(state.configuration_handler),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewSupplementaryRegistration: supplementaryClass={} supplementaryNib={} elementKind={} configurationHandler={}>",
+            state.supplementary_class, state.supplementary_nib, state.element_kind, state.configuration_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8540,6 +8619,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SectionSnapshotHandlersState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewPlaceholder") {
+        rt.wave2
+            .collection_view_placeholders
+            .entry(handle)
+            .or_insert_with(CollectionViewPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewSupplementaryRegistration") {
+        rt.wave2
+            .collection_view_supplementary_registrations
+            .entry(handle)
+            .or_insert_with(CollectionViewSupplementaryRegistrationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -8812,6 +8903,48 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 CollectionViewCellRegistrationState {
                     cell_class: 0,
                     cell_nib,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewSupplementaryRegistration", "registrationWithSupplementaryClass:elementKind:configurationHandler:") => {
+            let supplementary_class = object_arg(args, 0);
+            let element_kind = text_arg(args, 1);
+            let handler = object_arg(args, 2);
+            if supplementary_class == 0 || element_kind.is_empty() || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewSupplementaryRegistration supplementary class, element kind and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewSupplementaryRegistration");
+            rt.wave2.collection_view_supplementary_registrations.insert(
+                handle,
+                CollectionViewSupplementaryRegistrationState {
+                    supplementary_class,
+                    supplementary_nib: 0,
+                    element_kind,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewSupplementaryRegistration", "registrationWithSupplementaryNib:elementKind:configurationHandler:") => {
+            let supplementary_nib = object_arg(args, 0);
+            let element_kind = text_arg(args, 1);
+            let handler = object_arg(args, 2);
+            if supplementary_nib == 0 || element_kind.is_empty() || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewSupplementaryRegistration supplementary nib, element kind and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewSupplementaryRegistration");
+            rt.wave2.collection_view_supplementary_registrations.insert(
+                handle,
+                CollectionViewSupplementaryRegistrationState {
+                    supplementary_class: 0,
+                    supplementary_nib,
+                    element_kind,
                     configuration_handler: handler,
                 },
             );
@@ -9732,6 +9865,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.diffable_section_snapshot_handlers.contains_key(&object) {
         return diffable_handlers_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.collection_view_placeholders.contains_key(&object) {
+        return collection_view_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_supplementary_registrations.contains_key(&object) {
+        return collection_view_supplementary_registration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -11246,6 +11385,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setWillExpandItemHandler:", "v@:@"),
             ("willCollapseItemHandler", "@@:"),
             ("setWillCollapseItemHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:", "@@:@@"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewSupplementaryRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:", "@@:@@@"),
+            ("registrationWithSupplementaryNib:elementKind:configurationHandler:", "@@:@@@"),
+            ("supplementaryClass", "#@:"),
+            ("supplementaryNib", "@@:"),
+            ("elementKind", "@@:"),
+            ("configurationHandler", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
