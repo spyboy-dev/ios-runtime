@@ -3828,7 +3828,27 @@ pub mod libsys_fn {
     // a shrunk-away span are truncated/dropped.
     pub const SBRK: u32 = 1833;
     pub const BRK: u32 = 1834;
-    pub const LAST: u32 = 1834;
+    // sigblock/sigsetmask/sighold/sigrelse/
+    // sigignore (BSD 4.3 <signal.h>): the old
+    // mask spellings over the same modelled
+    // sigmask sigprocmask owns (bit signo-1,
+    // signals 1..=31, SIGKILL/SIGSTOP bits
+    // silently cleared). sigblock ORs its mask
+    // in, sigsetmask replaces it, both return
+    // the previous mask. sighold/sigrelse add
+    // or drop one signo, 0 on success, -1/EINVAL
+    // outside 1..=31. sigignore validates the
+    // signo the same way and answers 0: like
+    // signal() here it records no disposition,
+    // because there is no delivery model for
+    // one to act on. sigpause stays unwired:
+    // with no delivery it could only hang.
+    pub const SIGBLOCK: u32 = 1835;
+    pub const SIGSETMASK: u32 = 1836;
+    pub const SIGHOLD: u32 = 1837;
+    pub const SIGRELSE: u32 = 1838;
+    pub const SIGIGNORE: u32 = 1839;
+    pub const LAST: u32 = 1839;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4902,6 +4922,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_inet_net_pton" => f::INET_NET_PTON,
         "_sbrk" => f::SBRK,
         "_brk" => f::BRK,
+        "_sigblock" => f::SIGBLOCK,
+        "_sigsetmask" => f::SIGSETMASK,
+        "_sighold" => f::SIGHOLD,
+        "_sigrelse" => f::SIGRELSE,
+        "_sigignore" => f::SIGIGNORE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -13184,6 +13209,50 @@ fn sigmask_guest(
         sigset_write(core, x[2], old)?;
     }
     Ok(0)
+}
+
+/// Old BSD mask spellings over the modelled
+/// sigmask (see the SIGBLOCK index comment).
+fn old_sigmask_guest(
+    state: &mut HleState,
+    index: u32,
+    x: &[u64],
+) -> Result<i64, i32> {
+    use libsys_fn as f;
+    let old = state.libsys.sigmask;
+    // SIGKILL/SIGSTOP can never be blocked.
+    let unblockable = (1u32 << 8) | (1u32 << 16);
+    match index {
+        f::SIGBLOCK => {
+            state.libsys.sigmask =
+                (old | x[0] as u32) & !unblockable;
+            Ok(i64::from(old))
+        }
+        f::SIGSETMASK => {
+            state.libsys.sigmask =
+                x[0] as u32 & !unblockable;
+            Ok(i64::from(old))
+        }
+        f::SIGHOLD | f::SIGRELSE | f::SIGIGNORE => {
+            let signo = x[0] as i32;
+            if !(1..=31).contains(&signo) {
+                return Err(EINVAL);
+            }
+            let bit = 1u32 << (signo - 1);
+            match index {
+                f::SIGHOLD => {
+                    state.libsys.sigmask =
+                        (old | bit) & !unblockable;
+                }
+                f::SIGRELSE => {
+                    state.libsys.sigmask = old & !bit;
+                }
+                _ => {}
+            }
+            Ok(0)
+        }
+        _ => Err(ENOSYS),
+    }
 }
 
 /// tc* terminal control over the isatty model:
@@ -28274,6 +28343,14 @@ fn call_libsys_fn_tail(
         f::SIGPROCMASK | f::SIGPENDING => {
             let mut state = cell.borrow_mut();
             match sigmask_guest(&mut state, core, index, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => fail(core, &mut state, gate, e),
+            }
+        }
+        f::SIGBLOCK | f::SIGSETMASK | f::SIGHOLD
+        | f::SIGRELSE | f::SIGIGNORE => {
+            let mut state = cell.borrow_mut();
+            match old_sigmask_guest(&mut state, index, &x) {
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
@@ -59185,7 +59262,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::BRK);
+        assert!(f::LAST >= f::BRK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
