@@ -58833,7 +58833,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::PUTW);
+        assert!(f::LAST >= f::PUTW);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -58956,5 +58956,146 @@ mod tests {
                         [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(call(&mut core, f::PUTW,
                         [5, 0x1234, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
+
+    #[test]
+    fn ptsname_inet_net_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ptsname", f::PTSNAME),
+            ("_ptsname_r", f::PTSNAME_R),
+            ("_inet_neta", f::INET_NETA),
+            ("_inet_net_ntop", f::INET_NET_NTOP),
+            ("_inet_net_pton", f::INET_NET_PTON),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::INET_NET_PTON);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // ptsname: no pty masters in the guest.
+        // Standard fd 1 is open: ENOTTY; unknown
+        // fd: EBADF. ptsname_r returns the number.
+        assert_eq!(call(&mut core, f::PTSNAME,
+                        [1, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTTY);
+        assert_eq!(call(&mut core, f::PTSNAME,
+                        [9999, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EBADF);
+        let buf = core.data_alloc(64, 1);
+        core.write_bytes(buf, &[0xaa; 8]).unwrap();
+        assert_eq!(call(&mut core, f::PTSNAME_R,
+                        [1, buf, 64, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOTTY));
+        assert_eq!(call(&mut core, f::PTSNAME_R,
+                        [9999, buf, 64, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EBADF));
+        assert_eq!(core.read_bytes(buf, 8).unwrap(),
+                   vec![0xaa; 8]);
+        // inet_neta: minimal dotted host-order net.
+        for (net, want) in [(0u64, "0"), (10, "10"),
+                            (0xac10, "172.16"),
+                            (0xc0a801, "192.168.1"),
+                            (0x01020304, "1.2.3.4"),
+                            (0x0a000000, "10.0.0.0")] {
+            assert_eq!(call(&mut core, f::INET_NETA,
+                            [net, buf, 64, 0, 0, 0, 0, 0, 0])
+                       as u64, buf, "{net:#x}");
+            assert_eq!(core.read_cstr(buf).unwrap(), want);
+        }
+        assert_eq!(call(&mut core, f::INET_NETA,
+                        [0xc0a801, buf, 4, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EMSGSIZE);
+        // inet_net_pton: CIDR, classful widening,
+        // only covered octets written.
+        let dst = core.data_alloc(8, 1);
+        for (text, bits, bytes) in [
+            ("192.168.1.0/24", 24i64, vec![192, 168, 1, 0]),
+            ("192.168.1", 24, vec![192, 168, 1]),
+            ("10", 8, vec![10]),
+            ("10.0.0.0", 32, vec![10, 0, 0, 0]),
+            ("172.16", 16, vec![172, 16]),
+            ("127.1", 16, vec![127, 1]),
+            ("224.0.0", 4, vec![224, 0, 0]),
+            ("240.1", 32, vec![240, 1, 0, 0]),
+            ("0x7f000001", 32, vec![127, 0, 0, 1]),
+            ("10/8", 8, vec![10]),
+            ("0/0", 0, vec![0]),
+            ("1.2.3.4/32", 32, vec![1, 2, 3, 4]),
+        ] {
+            core.write_bytes(dst, &[0xaa; 8]).unwrap();
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, f::INET_NET_PTON,
+                            [2, addr, dst, 4, 0, 0, 0, 0, 0]),
+                       bits, "{text}");
+            let got = core.read_bytes(dst, 8).unwrap();
+            assert_eq!(&got[..bytes.len()], &bytes[..],
+                       "{text}");
+            assert!(got[bytes.len()..].iter()
+                    .all(|&b| b == 0xaa), "{text}");
+        }
+        for (text, size, want_errno) in [
+            ("999.1", 4u64, ENOENT),
+            ("1.2.3.4/33", 4,
+             crate::guest_sockets::EMSGSIZE),
+            ("192.168.1.0/24", 2,
+             crate::guest_sockets::EMSGSIZE),
+            ("abc", 4, ENOENT),
+            ("1.2.3.4/x", 4, ENOENT),
+        ] {
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, f::INET_NET_PTON,
+                            [2, addr, dst, size, 0, 0, 0, 0, 0]),
+                       -1, "{text}");
+            assert_eq!(errno(&mut core), want_errno, "{text}");
+        }
+        let addr = write_cstr(&mut core, "10.0.0.0/8");
+        assert_eq!(call(&mut core, f::INET_NET_PTON,
+                        [30, addr, dst, 4, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core),
+                   crate::guest_sockets::EAFNOSUPPORT);
+        // inet_net_ntop: CIDR text, round trip.
+        for (bytes, bits, want) in [
+            (vec![192, 168, 1, 0], 24i64, "192.168.1/24"),
+            (vec![10, 0, 0, 0], 8, "10/8"),
+            (vec![0, 0, 0, 0], 0, "0/0"),
+            (vec![1, 2, 3, 4], 32, "1.2.3.4/32"),
+            (vec![192, 168, 1, 128], 25, "192.168.1.128/25"),
+        ] {
+            core.write_bytes(dst, &bytes).unwrap();
+            assert_eq!(call(&mut core, f::INET_NET_NTOP,
+                            [2, dst, bits as u64, buf, 64,
+                             0, 0, 0, 0]) as u64, buf, "{want}");
+            assert_eq!(core.read_cstr(buf).unwrap(), want);
+        }
+        for (af, bits, size, want_errno) in [
+            (30u64, 24i64, 64u64,
+             crate::guest_sockets::EAFNOSUPPORT),
+            (2, 33, 64, EINVAL),
+            (2, -1, 64, EINVAL),
+            (2, 24, 4, crate::guest_sockets::EMSGSIZE),
+        ] {
+            core.write_bytes(dst, &[192, 168, 1, 0]).unwrap();
+            assert_eq!(call(&mut core, f::INET_NET_NTOP,
+                            [af, dst, bits as u64, buf, size,
+                             0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), want_errno);
+        }
     }
 }
