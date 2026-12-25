@@ -58351,4 +58351,77 @@ mod tests {
             assert_eq!(sorted(&mut core), vec![10, 20, 30]);
         }
     }
+
+    #[test]
+    fn basename_r_family_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_basename_r", f::BASENAME_R),
+            ("_dirname_r", f::DIRNAME_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::DIRNAME_R);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let buf = core.data_alloc(1024, 1);
+        for (path, base, dir) in [
+            ("/usr/lib", "lib", "/usr"),
+            ("/usr/", "usr", "/"),
+            ("/", "/", "/"),
+            ("", ".", "."),
+            ("usr", "usr", "."),
+            ("a//b//", "b", "a"),
+        ] {
+            let addr = write_cstr(&mut core, path);
+            assert_eq!(call(&mut core, f::BASENAME_R,
+                            [addr, buf, 0, 0, 0, 0, 0, 0, 0]), buf);
+            assert_eq!(core.read_cstr(buf).unwrap(), base,
+                       "basename_r {path:?}");
+            assert_eq!(call(&mut core, f::DIRNAME_R,
+                            [addr, buf, 0, 0, 0, 0, 0, 0, 0]), buf);
+            assert_eq!(core.read_cstr(buf).unwrap(), dir,
+                       "dirname_r {path:?}");
+            assert_eq!(core.read_cstr(addr).unwrap(), path);
+        }
+        // NULL path answers "."; NULL buffer is
+        // NULL/EFAULT.
+        assert_eq!(call(&mut core, f::BASENAME_R,
+                        [0, buf, 0, 0, 0, 0, 0, 0, 0]), buf);
+        assert_eq!(core.read_cstr(buf).unwrap(), ".");
+        let addr = write_cstr(&mut core, "/usr/lib");
+        assert_eq!(call(&mut core, f::DIRNAME_R,
+                        [addr, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   EFAULT);
+        // Answer not fitting PATH_MAX (1024 with
+        // NUL): NULL/ENAMETOOLONG, buffer untouched
+        // past a sentinel.
+        let long = "a".repeat(1024);
+        let addr = write_cstr(&mut core, &long);
+        core.write_bytes(buf, b"Z\0").unwrap();
+        assert_eq!(call(&mut core, f::BASENAME_R,
+                        [addr, buf, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   ENAMETOOLONG);
+        assert_eq!(core.read_cstr(buf).unwrap(), "Z");
+        // Exactly 1023 chars fits.
+        let fits = "b".repeat(1023);
+        let addr = write_cstr(&mut core, &fits);
+        assert_eq!(call(&mut core, f::BASENAME_R,
+                        [addr, buf, 0, 0, 0, 0, 0, 0, 0]), buf);
+        assert_eq!(core.read_cstr(buf).unwrap(), fits);
+    }
 }
