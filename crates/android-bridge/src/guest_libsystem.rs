@@ -59654,14 +59654,12 @@ mod tests {
         // psignal writes fd 2: prefix only when the
         // string is non-NULL and non-empty; unknown
         // carries no number.
-        let tag = core.data_alloc(8, 1);
-        write_cstr(&mut core, tag, "boom", 8);
+        let tag = write_cstr(&mut core, "boom");
         call(&mut core, f::PSIGNAL,
              [2, tag, 0, 0, 0, 0, 0, 0, 0]);
         call(&mut core, f::PSIGNAL,
              [9, 0, 0, 0, 0, 0, 0, 0, 0]);
-        let empty = core.data_alloc(1, 1);
-        write_cstr(&mut core, empty, "", 1);
+        let empty = write_cstr(&mut core, "");
         call(&mut core, f::PSIGNAL,
              [40, empty, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(cell.borrow().log_lines, vec![
@@ -59679,8 +59677,7 @@ mod tests {
                    "GuestApp");
         assert_eq!(one(&mut core, f::GETPROGNAME, 0),
                    name_addr);
-        let new_name = core.data_alloc(16, 1);
-        write_cstr(&mut core, new_name, "MyApp", 16);
+        let new_name = write_cstr(&mut core, "MyApp");
         one(&mut core, f::SETPROGNAME, new_name);
         assert_eq!(one(&mut core, f::NS_GET_PROGNAME, 0),
                    slot);
