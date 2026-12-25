@@ -3560,7 +3560,43 @@ pub mod libsys_fn {
     pub const WMEMMOVE: u32 = 1738;
     pub const WMEMSET: u32 = 1739;
     pub const WCSTOK: u32 = 1740;
-    pub const LAST: u32 = 1740;
+    // ctype/wctype classes in the C locale:
+    // ASCII ranges only, EOF/WEOF and values
+    // outside the range classify false;
+    // toascii masks to 7 bits, towlower/
+    // towupper fold ASCII and pass the rest
+    // through unchanged. _tolower/_toupper
+    // alias the existing TOLOWER/TOUPPER.
+    pub const ISALNUM: u32 = 1741;
+    pub const ISALPHA: u32 = 1742;
+    pub const ISASCII: u32 = 1743;
+    pub const ISBLANK: u32 = 1744;
+    pub const ISCNTRL: u32 = 1745;
+    pub const ISDIGIT: u32 = 1746;
+    pub const ISGRAPH: u32 = 1747;
+    pub const ISLOWER: u32 = 1748;
+    pub const ISPRINT: u32 = 1749;
+    pub const ISPUNCT: u32 = 1750;
+    pub const ISSPACE: u32 = 1751;
+    pub const ISUPPER: u32 = 1752;
+    pub const ISXDIGIT: u32 = 1753;
+    pub const TOASCII: u32 = 1754;
+    pub const ISWALNUM: u32 = 1755;
+    pub const ISWALPHA: u32 = 1756;
+    pub const ISWASCII: u32 = 1757;
+    pub const ISWBLANK: u32 = 1758;
+    pub const ISWCNTRL: u32 = 1759;
+    pub const ISWDIGIT: u32 = 1760;
+    pub const ISWGRAPH: u32 = 1761;
+    pub const ISWLOWER: u32 = 1762;
+    pub const ISWPRINT: u32 = 1763;
+    pub const ISWPUNCT: u32 = 1764;
+    pub const ISWSPACE: u32 = 1765;
+    pub const ISWUPPER: u32 = 1766;
+    pub const ISWXDIGIT: u32 = 1767;
+    pub const TOWLOWER: u32 = 1768;
+    pub const TOWUPPER: u32 = 1769;
+    pub const LAST: u32 = 1769;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4540,6 +4576,37 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wmemmove" => f::WMEMMOVE,
         "_wmemset" => f::WMEMSET,
         "_wcstok" => f::WCSTOK,
+        "_isalnum" => f::ISALNUM,
+        "_isalpha" => f::ISALPHA,
+        "_isascii" => f::ISASCII,
+        "_isblank" => f::ISBLANK,
+        "_iscntrl" => f::ISCNTRL,
+        "_isdigit" => f::ISDIGIT,
+        "_isgraph" => f::ISGRAPH,
+        "_islower" => f::ISLOWER,
+        "_isprint" => f::ISPRINT,
+        "_ispunct" => f::ISPUNCT,
+        "_isspace" => f::ISSPACE,
+        "_isupper" => f::ISUPPER,
+        "_isxdigit" => f::ISXDIGIT,
+        "_toascii" => f::TOASCII,
+        "_iswalnum" => f::ISWALNUM,
+        "_iswalpha" => f::ISWALPHA,
+        "_iswascii" => f::ISWASCII,
+        "_iswblank" => f::ISWBLANK,
+        "_iswcntrl" => f::ISWCNTRL,
+        "_iswdigit" => f::ISWDIGIT,
+        "_iswgraph" => f::ISWGRAPH,
+        "_iswlower" => f::ISWLOWER,
+        "_iswprint" => f::ISWPRINT,
+        "_iswpunct" => f::ISWPUNCT,
+        "_iswspace" => f::ISWSPACE,
+        "_iswupper" => f::ISWUPPER,
+        "_iswxdigit" => f::ISWXDIGIT,
+        "_towlower" => f::TOWLOWER,
+        "_towupper" => f::TOWUPPER,
+        "_tolower" => f::TOLOWER,
+        "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
@@ -31356,6 +31423,71 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::ISALNUM | f::ISALPHA | f::ISASCII
+        | f::ISBLANK | f::ISCNTRL | f::ISDIGIT
+        | f::ISGRAPH | f::ISLOWER | f::ISPRINT
+        | f::ISPUNCT | f::ISSPACE | f::ISUPPER
+        | f::ISXDIGIT | f::TOASCII | f::ISWALNUM
+        | f::ISWALPHA | f::ISWASCII | f::ISWBLANK
+        | f::ISWCNTRL | f::ISWDIGIT | f::ISWGRAPH
+        | f::ISWLOWER | f::ISWPRINT | f::ISWPUNCT
+        | f::ISWSPACE | f::ISWUPPER | f::ISWXDIGIT
+        | f::TOWLOWER | f::TOWUPPER => {
+            // C locale classes over the ASCII
+            // range; see the index comment.
+            let c = x[0] as i32;
+            let alpha = (b'A' as i32..=b'Z' as i32).contains(&c)
+                || (b'a' as i32..=b'z' as i32).contains(&c);
+            let digit = (b'0' as i32..=b'9' as i32).contains(&c);
+            let graph = (0x21..=0x7e).contains(&c);
+            let yes = match index {
+                f::ISALNUM | f::ISWALNUM => alpha || digit,
+                f::ISALPHA | f::ISWALPHA => alpha,
+                f::ISASCII | f::ISWASCII => (0..=0x7f).contains(&c),
+                f::ISBLANK | f::ISWBLANK => c == b' ' as i32 || c == b'\t' as i32,
+                f::ISCNTRL | f::ISWCNTRL => {
+                    (0..0x20).contains(&c) || c == 0x7f
+                }
+                f::ISDIGIT | f::ISWDIGIT => digit,
+                f::ISGRAPH | f::ISWGRAPH => graph,
+                f::ISLOWER | f::ISWLOWER => {
+                    (b'a' as i32..=b'z' as i32).contains(&c)
+                }
+                f::ISPRINT | f::ISWPRINT => (0x20..=0x7e).contains(&c),
+                f::ISPUNCT | f::ISWPUNCT => graph && !alpha && !digit,
+                f::ISSPACE | f::ISWSPACE => matches!(
+                    c, 0x09..=0x0d | 0x20
+                ),
+                f::ISUPPER | f::ISWUPPER => {
+                    (b'A' as i32..=b'Z' as i32).contains(&c)
+                }
+                f::ISXDIGIT | f::ISWXDIGIT => {
+                    digit
+                        || (b'a' as i32..=b'f' as i32).contains(&c)
+                        || (b'A' as i32..=b'F' as i32).contains(&c)
+                }
+                _ => false,
+            };
+            let out = match index {
+                f::TOASCII => c & 0x7f,
+                f::TOWLOWER => {
+                    if (b'A' as i32..=b'Z' as i32).contains(&c) {
+                        c + 32
+                    } else {
+                        c
+                    }
+                }
+                f::TOWUPPER => {
+                    if (b'a' as i32..=b'z' as i32).contains(&c) {
+                        c - 32
+                    } else {
+                        c
+                    }
+                }
+                _ => yes as i32,
+            };
+            ret_i64(gate, out as i64);
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -34175,12 +34307,24 @@ fn call_libsys_fn_census(
         }
         f::TZSET => ret(gate, 0),
         f::TOUPPER => {
-            let c = x[0] as u8;
-            ret(gate, c.to_ascii_uppercase() as u64);
+            // int argument: fold a-z, pass EOF and
+            // every other value through unchanged.
+            let c = x[0] as i32;
+            let out = if (b'a' as i32..=b'z' as i32).contains(&c) {
+                c - 32
+            } else {
+                c
+            };
+            ret_i64(gate, out as i64);
         }
         f::TOLOWER => {
-            let c = x[0] as u8;
-            ret(gate, c.to_ascii_lowercase() as u64);
+            let c = x[0] as i32;
+            let out = if (b'A' as i32..=b'Z' as i32).contains(&c) {
+                c + 32
+            } else {
+                c
+            };
+            ret_i64(gate, out as i64);
         }
         f::MEMCPY_CHK | f::MEMMOVE_CHK => {
             let bytes = guest_bytes(core, x[1], x[2] as usize);
@@ -55622,7 +55766,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55689,7 +55833,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55770,7 +55914,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55918,7 +56062,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
+        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
