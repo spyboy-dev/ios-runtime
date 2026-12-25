@@ -1023,6 +1023,12 @@ void CGPathApply(CGPathRef path, void *info, CGPathApplierFunction function);
 
 // --- CADisplayLink -------------------------------------------
 
+struct GQFrameRateRange {
+    float minimum;
+    float maximum;
+    float preferred;
+};
+
 @interface CADisplayLink : NSObject {
 @public
     id _target;
@@ -1045,6 +1051,15 @@ void CGPathApply(CGPathRef path, void *info, CGPathApplierFunction function);
 - (void)setPaused:(BOOL)paused;
 - (NSInteger)preferredFramesPerSecond;
 - (void)setPreferredFramesPerSecond:(NSInteger)fps;
+// CAFrameRateRange travels as three floats (min, max,
+// preferred); SwiftUI's hosting display link sets it and
+// high-frame-rate reasons on every update.
+- (struct GQFrameRateRange)preferredFrameRateRange;
+- (void)setPreferredFrameRateRange:(struct GQFrameRateRange)range;
+- (void)setHighFrameRateReasons:(const unsigned int *)reasons
+                          count:(NSUInteger)count;
+- (id)display;
+- (id)initWithDisplay:(id)display target:(id)target selector:(SEL)selector;
 @end
 
 #endif

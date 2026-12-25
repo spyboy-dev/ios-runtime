@@ -324,6 +324,31 @@ fn swiftui_fixture_runs_on_guest_components() {
             "0 unknown dispatches after tap: {:?}",
             session.unknown_dispatches()
         );
+        // Full-fidelity hosting: the guest window reports a
+        // foreground UIWindowScene (_windowHostingScene), so
+        // SwiftUI creates its CADisplayLink update cycle
+        // instead of the timer/async fallback that dropped
+        // the Increment label on device (v0.248.0 tester:
+        // display_links=0 in every run-loop turn). Present
+        // the touch window out and the label row must stay.
+        let mut frame_n = frame2;
+        for _ in 0..18 {
+            let (_wn, _hn, next) = session.render_frame(780, 1688).expect("touch window frame");
+            frame_n = next;
+        }
+        let (links, _active) = session.display_link_count();
+        eprintln!("display links after tap: total={links} active={_active}");
+        assert!(
+            links > 0,
+            "SwiftUI hosting display link registered (foreground scene)"
+        );
+        let clusters_n = dark_clusters(_w2, _h2, &frame_n);
+        eprintln!("dark clusters after touch window: {clusters_n:?}");
+        assert_eq!(
+            clusters_n.len(),
+            clusters.len(),
+            "Increment label row persists through touch window: before {clusters:?} after {clusters_n:?}"
+        );
         eprintln!(
             "SwiftUI execution proof: {} dispatches, {} guest IMP calls",
             session.dispatch_count(),

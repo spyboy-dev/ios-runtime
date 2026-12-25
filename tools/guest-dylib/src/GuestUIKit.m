@@ -20,6 +20,10 @@
 // QuartzCore.
 Class objc_getClass(const char *name);
 
+@protocol GUDisplayLinkFactory
++ (id)displayLinkWithTarget:(id)target selector:(SEL)selector;
+@end
+
 @protocol GUViewLayerBinding
 - (void)gu_bindToView:(UIView *)view;
 - (void)gu_syncAffineTransform:(CGAffineTransform)transform;
@@ -3810,6 +3814,15 @@ static UIImage *gu_image_copy(UIImage *source) {
     return screen;
 }
 
+- (id)displayLinkWithTarget:(id)target selector:(SEL)selector {
+    Class linkClass = objc_getClass("CADisplayLink");
+    if (!linkClass) {
+        return nil;
+    }
+    return [(id<GUDisplayLinkFactory>)linkClass
+        displayLinkWithTarget:target selector:selector];
+}
+
 - (CGRect)bounds {
     return CGRectMake(0, 0, 390, 844);
 }
@@ -4014,6 +4027,7 @@ static UIImage *gu_image_copy(UIImage *source) {
     _windowLevel = UIWindowLevelNormal;
     _isKeyWindow = NO;
     _screen = [UIScreen mainScreen];
+    _windowScene = [UIWindowScene gu_sharedScene];
     return self;
 }
 
@@ -4045,6 +4059,9 @@ static UIImage *gu_image_copy(UIImage *source) {
 
 - (void)makeKeyAndVisible {
     _isKeyWindow = YES;
+    if (_windowScene) {
+        _windowScene->_keyWindow = self;
+    }
     _hidden = NO;
     IOSGuestViewSetHidden(self, 0);
     IOSGuestWindowMakeKeyAndVisible(self);
@@ -4080,7 +4097,11 @@ static UIImage *gu_image_copy(UIImage *source) {
 }
 
 - (UIWindowScene *)windowScene {
-    return _windowScene;
+    return _windowScene ? _windowScene : [UIWindowScene gu_sharedScene];
+}
+
+- (UIWindowScene *)_windowHostingScene {
+    return [self windowScene];
 }
 
 - (void)sendEvent:(UIEvent *)event {
@@ -4088,6 +4109,81 @@ static UIImage *gu_image_copy(UIImage *source) {
 
 - (UIResponder *)nextResponder {
     return nil;
+}
+
+@end
+
+// --- UIScene / UIWindowScene --------------------------------
+
+@implementation UIScene
+
+- (NSInteger)activationState {
+    // UISceneActivationStateForegroundActive: the one
+    // launcher scene is foreground for the app's lifetime.
+    return 0;
+}
+
+- (id)session {
+    return nil;
+}
+
+- (id)delegate {
+    return _delegate;
+}
+
+- (void)setDelegate:(id)delegate {
+    _delegate = delegate;
+}
+
+- (NSString *)title {
+    return _title;
+}
+
+- (void)setTitle:(NSString *)title {
+    _title = title;
+}
+
+@end
+
+@implementation UIWindowScene
+
++ (UIWindowScene *)gu_sharedScene {
+    static UIWindowScene *scene = nil;
+    if (!scene) {
+        scene = [[UIWindowScene alloc] init];
+    }
+    return scene;
+}
+
+- (NSArray *)windows {
+    if (_keyWindow) {
+        return [NSArray arrayWithObject:_keyWindow];
+    }
+    return [NSArray array];
+}
+
+- (UIWindow *)keyWindow {
+    return _keyWindow;
+}
+
+- (UIScreen *)screen {
+    return [UIScreen mainScreen];
+}
+
+- (NSInteger)interfaceOrientation {
+    return 1; // portrait
+}
+
+- (UITraitCollection *)traitCollection {
+    return [[UIScreen mainScreen] traitCollection];
+}
+
+- (id)coordinateSpace {
+    return [[UIScreen mainScreen] coordinateSpace];
+}
+
+- (id)fixedCoordinateSpace {
+    return [[UIScreen mainScreen] fixedCoordinateSpace];
 }
 
 @end

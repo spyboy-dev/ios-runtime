@@ -30939,6 +30939,18 @@ impl RealAppSession {
         )
     }
 
+    /// Registered guest CADisplayLinks (total, unpaused).
+    /// SwiftUI's hosting view only creates its update
+    /// display link at full fidelity (foreground scene);
+    /// probes assert it exists after a tap.
+    pub fn display_link_count(&self) -> (usize, usize) {
+        let state = self.state.borrow();
+        (
+            state.display_links.len(),
+            state.display_links.values().filter(|paused| !**paused).count(),
+        )
+    }
+
     /// Vsync fire times recorded by the pacer.
     pub fn pacer_fires_ns(&self) -> Vec<u64> {
         self.state.borrow().pacer.fires_ns()
