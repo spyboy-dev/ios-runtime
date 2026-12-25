@@ -570,3 +570,5 @@ build_one focusupdatecontext GateFocusUpdateContextApp com.example.gate.focusupd
 build_one listcell GateListCellApp com.example.gate.listcell
 build_one transitionlayout GateTransitionLayoutApp com.example.gate.transitionlayout
 build_one collisionbehavior GateCollisionBehaviorApp com.example.gate.collisionbehavior
+build_one coloreffect GateColorEffectApp com.example.gate.coloreffect
+build_one colorpicker GateColorPickerApp com.example.gate.colorpicker

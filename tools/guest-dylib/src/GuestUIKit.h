@@ -5201,4 +5201,47 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 230+231: color
+// effect and color picker.
+// Values held as given, invalid
+// parts refused; no color effect
+// or picking UI performed or
+// faked, delegate never called.
+@interface UIColorEffect : UIVisualEffect {
+@public
+    id _color;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithColor:(id)color;
++ (id)effectWithColor:(id)color;
+- (NSString *)description;
+@end
+
+@interface UIColorPickerViewController
+    : UIViewController {
+@public
+    id _delegate;
+    id _selectedColor;
+    BOOL _supportsAlpha;
+    BOOL _supportsEyedropper;
+    CGFloat _maximumLinearExposure;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)selectedColor;
+- (void)setSelectedColor:(id)color;
+- (BOOL)supportsAlpha;
+- (void)setSupportsAlpha:(BOOL)supports;
+- (BOOL)supportsEyedropper;
+- (void)setSupportsEyedropper:(BOOL)supports;
+- (CGFloat)maximumLinearExposure;
+- (void)setMaximumLinearExposure:(CGFloat)exposure;
+- (NSString *)description;
+@end
+
 #endif

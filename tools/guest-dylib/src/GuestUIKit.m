@@ -17946,3 +17946,74 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         (long)_collisionMode];
 }
 @end
+
+@implementation UIColorEffect
+- (id)init {
+    self = [super init];
+    if (self) _color = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithColor:(id)color {
+    self = [self init];
+    if (self) _color = color;
+    return self;
+}
++ (id)effectWithColor:(id)color {
+    return [[UIColorEffect alloc] initWithColor:color];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorEffect: color=%@>",
+        _color ? @"set" : @"nil"];
+}
+@end
+
+@implementation UIColorPickerViewController
+- (void)gu_colorPickerReset {
+    _delegate = nil;
+    _selectedColor = nil;
+    _supportsAlpha = YES;
+    _supportsEyedropper = YES;
+    _maximumLinearExposure = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_colorPickerReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle {
+    self = [super initWithNibName:nibName bundle:bundle];
+    if (self) [self gu_colorPickerReset];
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)selectedColor { return _selectedColor; }
+- (void)setSelectedColor:(id)color {
+    if (color == nil) return;
+    _selectedColor = color;
+}
+- (BOOL)supportsAlpha { return _supportsAlpha; }
+- (void)setSupportsAlpha:(BOOL)supports {
+    _supportsAlpha = supports;
+}
+- (BOOL)supportsEyedropper { return _supportsEyedropper; }
+- (void)setSupportsEyedropper:(BOOL)supports {
+    _supportsEyedropper = supports;
+}
+- (CGFloat)maximumLinearExposure {
+    return _maximumLinearExposure;
+}
+- (void)setMaximumLinearExposure:(CGFloat)exposure {
+    if (!(exposure >= 0 && exposure < 1e308)) return;
+    _maximumLinearExposure = exposure;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorPickerViewController: supportsAlpha=%ld>",
+        (long)_supportsAlpha];
+}
+@end
