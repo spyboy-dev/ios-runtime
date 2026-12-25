@@ -11943,6 +11943,429 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn custom_rotor_and_bar_button_group_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain rotor: no name, no
+        // attributed name, system
+        // type zero, no block,
+        // nothing invented.
+        let rotor = alloc(&mut rt, "UIAccessibilityCustomRotor");
+        send(&mut rt, "UIAccessibilityCustomRotor", "init", rotor, &[]);
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "attributedName",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "itemSearchBlock",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+
+        // Name and block handle held
+        // exactly; setters move them.
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "initWithName:itemSearchBlock:",
+            rotor,
+            &[
+                DispatchArg::Text("Headings".to_string()),
+                DispatchArg::Object(4242),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Headings".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "itemSearchBlock",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(4242)
+        );
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "setAttributedName:",
+            rotor,
+            &[DispatchArg::Text("Links".to_string())],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "attributedName",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Text("Links".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Links".to_string())
+        );
+
+        // System type held exactly.
+        let system = alloc(&mut rt, "UIAccessibilityCustomRotor");
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "initWithSystemType:itemSearchBlock:",
+            system,
+            &[DispatchArg::Int(3), DispatchArg::Object(777)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                system,
+                &[]
+            ),
+            DispatchValue::Int(3)
+        );
+
+        // Nil name and negative
+        // system type raise and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "initWithName:itemSearchBlock:",
+                rotor,
+                &[DispatchArg::Object(0), DispatchArg::Object(1)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "setName:",
+                rotor,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "initWithSystemType:itemSearchBlock:",
+                system,
+                &[DispatchArg::Int(-1), DispatchArg::Object(1)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Links".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                system,
+                &[]
+            ),
+            DispatchValue::Int(3)
+        );
+        // Identity, no copy, no leak.
+        assert!(rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "copyWithZone:",
+                rotor,
+                &[]
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "barButtonItems",
+                rotor,
+                &[]
+            )
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "isEqual:",
+                rotor,
+                &[DispatchArg::Object(rotor)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "isEqual:",
+                rotor,
+                &[DispatchArg::Object(system)],
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "hash", rotor, &[]),
+            DispatchValue::Int(rotor)
+        );
+
+        // Plain group: no items, no
+        // representative, flags off,
+        // nothing invented.
+        let group = alloc(&mut rt, "UIBarButtonItemGroup");
+        send(&mut rt, "UIBarButtonItemGroup", "init", group, &[]);
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "representativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "isHidden", group, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "alwaysAvailable",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isDisplayingRepresentativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+
+        // Items and representative
+        // held exactly; setters move
+        // flags and menu handle.
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "initWithBarButtonItems:representativeItem:",
+            group,
+            &[
+                DispatchArg::Objects(vec![11, 22, 33]),
+                DispatchArg::Object(22),
+            ],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(vec![11, 22, 33])
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "representativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(22)
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setHidden:",
+            group,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setAlwaysAvailable:",
+            group,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setMenuRepresentation:",
+            group,
+            &[DispatchArg::Object(99)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "isHidden", group, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "alwaysAvailable",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "menuRepresentation",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(99)
+        );
+        // No toolbar shown, so the
+        // representative never
+        // reports as displaying.
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isDisplayingRepresentativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+
+        // Nil items raise and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                "UIBarButtonItemGroup",
+                "initWithBarButtonItems:representativeItem:",
+                group,
+                &[DispatchArg::Object(0), DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIBarButtonItemGroup",
+                "setBarButtonItems:",
+                group,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(vec![11, 22, 33])
+        );
+        // Identity, no copy, no leak.
+        assert!(rt
+            .dispatch_value("UIBarButtonItemGroup", "copyWithZone:", group, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIBarButtonItemGroup", "name", group, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isEqual:",
+                group,
+                &[DispatchArg::Object(group)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "hash", group, &[]),
+            DispatchValue::Int(group)
+        );
+    }
 }
 
 /// Integration proof. AArch64 only: the trampoline is compiled out
