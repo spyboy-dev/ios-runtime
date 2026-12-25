@@ -3651,7 +3651,22 @@ pub mod libsys_fn {
     // EILSEQ on invalid input.
     pub const MBSRTOWCS: u32 = 1796;
     pub const WCSRTOMBS: u32 = 1797;
-    pub const LAST: u32 = 1797;
+    // n-limited forms: at most nms source
+    // bytes / nwc source wide chars are
+    // converted; a multibyte unit cut by
+    // nms is EILSEQ at that unit, dst NULL
+    // counts and leaves *src unchanged.
+    pub const MBSNRTOWCS: u32 = 1798;
+    pub const WCSNRTOMBS: u32 = 1799;
+    // Base-64 long conversion, digit order
+    // ./0-9A-Za-z, first digit least
+    // significant, 32-bit value, at most
+    // six digits; a64l stops at the first
+    // non-digit, l64a(0) is the empty
+    // string in a fresh buffer.
+    pub const A64L: u32 = 1800;
+    pub const L64A: u32 = 1801;
+    pub const LAST: u32 = 1801;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4688,6 +4703,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_querylocale" => f::QUERYLOCALE,
         "_mbsrtowcs" => f::MBSRTOWCS,
         "_wcsrtombs" => f::WCSRTOMBS,
+        "_mbsnrtowcs" => f::MBSNRTOWCS,
+        "_wcsnrtombs" => f::WCSNRTOMBS,
+        "_a64l" => f::A64L,
+        "_l64a" => f::L64A,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -31924,21 +31943,88 @@ fn call_libsys_fn_tail(
             }
             ret(gate, out);
         }
-        f::MBSRTOWCS | f::WCSRTOMBS => {
+        f::MBSRTOWCS | f::WCSRTOMBS | f::MBSNRTOWCS
+        | f::WCSNRTOMBS | f::A64L | f::L64A => {
             let mut errno = 0;
-            let out: i64 = if x[1] == 0 {
+            let n_variant = matches!(
+                index,
+                f::MBSNRTOWCS | f::WCSNRTOMBS
+            );
+            let n_limit = if n_variant {
+                dst_len
+            } else {
+                usize::MAX
+            };
+            let dst_len = if n_variant {
+                x[3] as usize
+            } else {
+                dst_len
+            };
+            let orig_src = if x[1] != 0 {
+                core.read_u64(x[1]).unwrap_or(0)
+            } else {
+                0
+            };
+            let out: i64 = if index == f::A64L {
+                let bytes =
+                    read_cstr_bytes(core, x[0], 64);
+                let mut value: u32 = 0;
+                for (i, &b) in
+                    bytes.iter().take(6).enumerate()
+                {
+                    let digit = match b {
+                        b'.' => 0u32,
+                        b'/' => 1,
+                        b'0'..=b'9' => {
+                            2 + (b - b'0') as u32
+                        }
+                        b'A'..=b'Z' => {
+                            12 + (b - b'A') as u32
+                        }
+                        b'a'..=b'z' => {
+                            38 + (b - b'a') as u32
+                        }
+                        _ => break,
+                    };
+                    value |= digit << (6 * i);
+                }
+                value as i64
+            } else if index == f::L64A {
+                const DIGITS: &[u8; 64] =
+                    b"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+                let mut value = x[0] as u32;
+                let mut buf = [0u8; 7];
+                let mut len = 0usize;
+                while value != 0 {
+                    buf[len] =
+                        DIGITS[(value & 63) as usize];
+                    len += 1;
+                    value >>= 6;
+                }
+                let addr = core.data_alloc(8, 1);
+                put_bytes(core, addr, &buf[..=len]);
+                addr as i64
+            } else if x[1] == 0 {
                 errno = EINVAL;
                 -1
-            } else if index == f::MBSRTOWCS {
+            } else if matches!(index, f::MBSRTOWCS | f::MBSNRTOWCS) {
                 let src = core.read_u64(x[1]).unwrap_or(0);
                 let bytes =
                     read_cstr_bytes(core, src, 1 << 20);
                 let (mut off, mut count) = (0usize, 0usize);
                 let mut result: Option<i64> = None;
                 loop {
+                    if off >= n_limit {
+                        core.write_u64(
+                            x[1],
+                            src + off as u64,
+                        );
+                        result = Some(count as i64);
+                        break;
+                    }
                     if off >= bytes.len() {
                         // Terminating NUL reached.
-                        if x[0] == 0 || count < x[2] as usize {
+                        if x[0] == 0 || count < dst_len {
                             if x[0] != 0 {
                                 put_bytes(
                                     core,
@@ -31956,10 +32042,12 @@ fn call_libsys_fn_tail(
                         result = Some(count as i64);
                         break;
                     }
-                    match mb_first(&bytes[off..]) {
+                    match mb_first(
+                        &bytes[off..bytes.len().min(n_limit)],
+                    ) {
                         MbFirst::Char(c, len) => {
                             if x[0] != 0
-                                && count >= x[2] as usize
+                                && count >= dst_len
                             {
                                 core.write_u64(
                                     x[1],
@@ -31996,7 +32084,15 @@ fn call_libsys_fn_tail(
                 let mut written = 0usize;
                 let mut result: Option<i64> = None;
                 for (i, &wc) in wide.iter().enumerate() {
-                    if x[0] != 0 && written >= x[2] as usize {
+                    if i >= n_limit {
+                        core.write_u64(
+                            x[1],
+                            src + i as u64 * 4,
+                        );
+                        result = Some(written as i64);
+                        break;
+                    }
+                    if x[0] != 0 && written >= dst_len {
                         core.write_u64(
                             x[1],
                             src + i as u64 * 4,
@@ -32018,7 +32114,7 @@ fn call_libsys_fn_tail(
                     let mut buf = [0u8; 4];
                     let enc = c.encode_utf8(&mut buf);
                     if x[0] != 0
-                        && written + enc.len() > x[2] as usize
+                        && written + enc.len() > dst_len
                     {
                         // Never split a character.
                         core.write_u64(
@@ -32040,7 +32136,12 @@ fn call_libsys_fn_tail(
                 match result {
                     Some(v) => v,
                     None => {
-                        if x[0] == 0 || written < x[2] as usize {
+                        if n_limit <= wide.len() {
+                            core.write_u64(
+                                x[1],
+                                src + wide.len() as u64 * 4,
+                            );
+                        } else if x[0] == 0 || written < dst_len {
                             if x[0] != 0 {
                                 put_bytes(
                                     core,
@@ -32059,6 +32160,9 @@ fn call_libsys_fn_tail(
                     }
                 }
             };
+            if n_variant && x[0] == 0 && x[1] != 0 {
+                core.write_u64(x[1], orig_src);
+            }
             if errno != 0 {
                 let mut state = cell.borrow_mut();
                 state.libsys.set_errno(core, errno);
