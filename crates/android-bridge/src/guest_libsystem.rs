@@ -55079,7 +55079,7 @@ mod tests {
         );
         assert_eq!(
             libsys_fn::LAST,
-            libsys_fn::MACH_MSG_DESTROY
+            libsys_fn::VM_WIRE
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -55150,5 +55150,73 @@ mod tests {
                          [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(refs(&mut core, ports[0], 1).0, 15);
         assert_eq!(refs(&mut core, ports[2], 1).0, 15);
+    }
+
+    #[test]
+    fn wire_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_thread_wire", libsys_fn::THREAD_WIRE),
+            ("_task_wire", libsys_fn::TASK_WIRE),
+            ("_vm_wire", libsys_fn::VM_WIRE),
+            ("_mach_vm_wire", libsys_fn::VM_WIRE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::VM_WIRE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // Host port 3 is host_priv, task 1,
+        // thread 2.
+        let buf = core.data_alloc(256, 8);
+        for (index, x, want) in [
+            // Wire and unwire both succeed.
+            (libsys_fn::THREAD_WIRE,
+             [3, 2, 1, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::THREAD_WIRE,
+             [3, 2, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::TASK_WIRE,
+             [3, 1, 1, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::TASK_WIRE,
+             [3, 1, 0, 0, 0, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_WIRE,
+             [3, 1, buf, 256, 3, 0, 0, 0, 0], 0),
+            (libsys_fn::VM_WIRE,
+             [3, 1, buf, 16, 0, 0, 0, 0, 0], 0),
+            // Non-host host_priv: 22 everywhere.
+            (libsys_fn::THREAD_WIRE,
+             [1, 2, 1, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::TASK_WIRE,
+             [0, 1, 1, 0, 0, 0, 0, 0, 0], 22),
+            (libsys_fn::VM_WIRE,
+             [2, 1, buf, 16, 1, 0, 0, 0, 0], 22),
+            // Non-self thread 4, non-self task 16.
+            (libsys_fn::THREAD_WIRE,
+             [3, 1, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::THREAD_WIRE,
+             [3, 0, 1, 0, 0, 0, 0, 0, 0], 4),
+            (libsys_fn::TASK_WIRE,
+             [3, 2, 1, 0, 0, 0, 0, 0, 0], 16),
+            (libsys_fn::VM_WIRE,
+             [3, 2, buf, 16, 1, 0, 0, 0, 0], 16),
+            // vm_wire range checks.
+            (libsys_fn::VM_WIRE,
+             [3, 1, buf, 0, 1, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_WIRE,
+             [3, 1, buf, 16, 8, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_WIRE,
+             [3, 1, u64::MAX - 8, 32, 1, 0, 0, 0, 0], 4),
+            (libsys_fn::VM_WIRE,
+             [3, 1, 0x10_0000, 16, 1, 0, 0, 0, 0], 1),
+        ] {
+            assert_eq!(call(&mut core, index, x), want);
+        }
     }
 }
