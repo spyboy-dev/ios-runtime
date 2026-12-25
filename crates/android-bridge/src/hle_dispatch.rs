@@ -2295,11 +2295,27 @@ pub(crate) fn dispatch_call(
                 let name = core
                     .name_from_class_struct(isa)
                     .unwrap_or_default();
+                let w16 = core.read_u64(sub_addr + 16).unwrap_or(0);
+                let w24 = core.read_u64(sub_addr + 24).unwrap_or(0);
+                // Pressed Button label form (v0.251.0 tester):
+                // length word 0, untagged image pointer at
+                // +24, 3 at +32, decoded empty. Dump the
+                // target words so the backing layout is named.
+                let target = if w16 == 0 && w24 != 0 && w24 & (1u64 << 62) == 0 {
+                    let words: Vec<String> = (0..6)
+                        .map(|i| {
+                            format!("{:#x}", core.read_u64(w24 + i * 8).unwrap_or(0))
+                        })
+                        .collect();
+                    format!(" x2t=[{}]", words.join(","))
+                } else {
+                    String::new()
+                };
                 format!(
-                    " x2cls={name} x2w=[{:#x},{:#x},{:#x},{:#x}]",
+                    " x2cls={name} x2w=[{:#x},{:#x},{:#x},{:#x}]{target}",
                     core.read_u64(sub_addr + 8).unwrap_or(0),
-                    core.read_u64(sub_addr + 16).unwrap_or(0),
-                    core.read_u64(sub_addr + 24).unwrap_or(0),
+                    w16,
+                    w24,
                     core.read_u64(sub_addr + 32).unwrap_or(0)
                 )
             } else {
