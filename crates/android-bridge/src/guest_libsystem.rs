@@ -55617,4 +55617,167 @@ mod tests {
         assert!(lines.iter().any(|l|
             l == "(os/kern) successful"), "{lines:?}");
     }
+
+    #[test]
+    fn wide_string_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_wcslen", libsys_fn::WCSLEN),
+            ("_wcsnlen", libsys_fn::WCSNLEN),
+            ("_wcscmp", libsys_fn::WCSCMP),
+            ("_wcsncmp", libsys_fn::WCSNCMP),
+            ("_wcscasecmp", libsys_fn::WCSCASECMP),
+            ("_wcsncasecmp", libsys_fn::WCSNCASECMP),
+            ("_wcscpy", libsys_fn::WCSCPY),
+            ("_wcsncpy", libsys_fn::WCSNCPY),
+            ("_wcpcpy", libsys_fn::WCPCPY),
+            ("_wcpncpy", libsys_fn::WCPNCPY),
+            ("_wcscat", libsys_fn::WCSCAT),
+            ("_wcsncat", libsys_fn::WCSNCAT),
+            ("_wcslcpy", libsys_fn::WCSLCPY),
+            ("_wcslcat", libsys_fn::WCSLCAT),
+            ("_wcschr", libsys_fn::WCSCHR),
+            ("_wcsrchr", libsys_fn::WCSRCHR),
+            ("_wcsstr", libsys_fn::WCSSTR),
+            ("_wcspbrk", libsys_fn::WCSPBRK),
+            ("_wcsspn", libsys_fn::WCSSPN),
+            ("_wcscspn", libsys_fn::WCSCSPN),
+            ("_wcsdup", libsys_fn::WCSDUP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let buf = core.data_alloc(1024, 8);
+        let put_wide = |core: &mut BridgeCore, addr: u64, text: &str| {
+            let mut vals: Vec<i32> =
+                text.chars().map(|c| c as i32).collect();
+            vals.push(0);
+            write_wide_values(core, addr, &vals);
+        };
+        let get_wide = |core: &BridgeCore, addr: u64| -> String {
+            read_wide_string(core, addr)
+                .iter()
+                .map(|&wc| char::from_u32(wc as u32).unwrap())
+                .collect()
+        };
+        let (s1, s2, dst) = (buf, buf + 256, buf + 512);
+        put_wide(&mut core, s1, "Hello");
+        put_wide(&mut core, s2, "hello!");
+        assert_eq!(call(&mut core, libsys_fn::WCSLEN,
+                        [s1, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(call(&mut core, libsys_fn::WCSNLEN,
+                        [s1, 3, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core, libsys_fn::WCSNLEN,
+                        [s1, 99, 0, 0, 0, 0, 0, 0, 0]), 5);
+        // 'H' - 'h' = -32; case-folded, prefix
+        // equal then terminator vs '!'.
+        assert_eq!(call(&mut core, libsys_fn::WCSCMP,
+                        [s1, s2, 0, 0, 0, 0, 0, 0, 0]), -32);
+        assert_eq!(call(&mut core, libsys_fn::WCSNCMP,
+                        [s1, s2, 1, 0, 0, 0, 0, 0, 0]), -32);
+        assert_eq!(call(&mut core, libsys_fn::WCSCASECMP,
+                        [s1, s2, 0, 0, 0, 0, 0, 0, 0]),
+                   -('!' as i64));
+        assert_eq!(call(&mut core, libsys_fn::WCSNCASECMP,
+                        [s1, s2, 5, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WCSNCMP,
+                        [s1, s2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Copy family.
+        assert_eq!(call(&mut core, libsys_fn::WCSCPY,
+                        [dst, s1, 0, 0, 0, 0, 0, 0, 0]),
+                   dst as i64);
+        assert_eq!(get_wide(&core, dst), "Hello");
+        assert_eq!(call(&mut core, libsys_fn::WCPCPY,
+                        [dst, s1, 0, 0, 0, 0, 0, 0, 0]),
+                   (dst + 20) as i64);
+        // wcsncpy pads to n; truncated copy has
+        // no terminator.
+        put_wide(&mut core, dst, "XXXXXXXX");
+        call(&mut core, libsys_fn::WCSNCPY,
+             [dst, s1, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(get_wide(&core, dst), "Hello");
+        assert_eq!(guest_bytes(&core, dst + 28, 4), [0; 4]);
+        call(&mut core, libsys_fn::WCSNCPY,
+             [dst, s2, 3, 0, 0, 0, 0, 0, 0]);
+        // No terminator written: the old "lo"
+        // tail is still there past the copy.
+        assert_eq!(get_wide(&core, dst), "hello");
+        assert_eq!(call(&mut core, libsys_fn::WCPNCPY,
+                        [dst, s1, 8, 0, 0, 0, 0, 0, 0]),
+                   (dst + 20) as i64);
+        assert_eq!(call(&mut core, libsys_fn::WCPNCPY,
+                        [dst, s2, 3, 0, 0, 0, 0, 0, 0]),
+                   (dst + 12) as i64);
+        // Cat family.
+        put_wide(&mut core, dst, "Hel");
+        assert_eq!(call(&mut core, libsys_fn::WCSCAT,
+                        [dst, s1 + 12, 0, 0, 0, 0, 0, 0, 0]),
+                   dst as i64);
+        assert_eq!(get_wide(&core, dst), "Hello");
+        put_wide(&mut core, dst, "Hel");
+        call(&mut core, libsys_fn::WCSNCAT,
+             [dst, s2, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(get_wide(&core, dst), "Helhe");
+        // Bounded copy/cat answer full length.
+        assert_eq!(call(&mut core, libsys_fn::WCSLCPY,
+                        [dst, s2, 4, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(get_wide(&core, dst), "hel");
+        assert_eq!(call(&mut core, libsys_fn::WCSLCPY,
+                        [dst, s2, 0, 0, 0, 0, 0, 0, 0]), 6);
+        put_wide(&mut core, dst, "Hel");
+        assert_eq!(call(&mut core, libsys_fn::WCSLCAT,
+                        [dst, s2, 6, 0, 0, 0, 0, 0, 0]), 9);
+        assert_eq!(get_wide(&core, dst), "Helhe");
+        assert_eq!(call(&mut core, libsys_fn::WCSLCAT,
+                        [dst, s2, 3, 0, 0, 0, 0, 0, 0]), 9);
+        // Search family.
+        assert_eq!(call(&mut core, libsys_fn::WCSCHR,
+                        [s1, 'l' as u64, 0, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 8) as i64);
+        assert_eq!(call(&mut core, libsys_fn::WCSRCHR,
+                        [s1, 'l' as u64, 0, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 12) as i64);
+        assert_eq!(call(&mut core, libsys_fn::WCSCHR,
+                        [s1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 20) as i64);
+        assert_eq!(call(&mut core, libsys_fn::WCSCHR,
+                        [s1, 'z' as u64, 0, 0, 0, 0, 0, 0, 0]), 0);
+        put_wide(&mut core, dst, "ell");
+        assert_eq!(call(&mut core, libsys_fn::WCSSTR,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 4) as i64);
+        put_wide(&mut core, dst, "");
+        assert_eq!(call(&mut core, libsys_fn::WCSSTR,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]),
+                   s1 as i64);
+        put_wide(&mut core, dst, "ol");
+        assert_eq!(call(&mut core, libsys_fn::WCSPBRK,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 8) as i64);
+        put_wide(&mut core, dst, "Hel");
+        assert_eq!(call(&mut core, libsys_fn::WCSSPN,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(call(&mut core, libsys_fn::WCSCSPN,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]), 0);
+        put_wide(&mut core, dst, "o");
+        assert_eq!(call(&mut core, libsys_fn::WCSCSPN,
+                        [s1, dst, 0, 0, 0, 0, 0, 0, 0]), 4);
+        // wcsdup heap copy reads back equal.
+        let dup = call(&mut core, libsys_fn::WCSDUP,
+                       [s1, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(dup, 0);
+        assert_eq!(get_wide(&core, dup), "Hello");
+        // Null source reads empty.
+        assert_eq!(call(&mut core, libsys_fn::WCSLEN,
+                        [0; 9]), 0);
+    }
 }
