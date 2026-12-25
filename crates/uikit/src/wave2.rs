@@ -272,6 +272,8 @@ pub struct Wave2State {
     pub orthogonal_scrolling_properties: HashMap<u64, OrthogonalScrollingPropertiesState>,
     pub collection_view_cell_registrations: HashMap<u64, CollectionViewCellRegistrationState>,
     pub compositional_layout_configurations: HashMap<u64, CompositionalLayoutConfigurationState>,
+    pub diffable_data_sources: HashMap<u64, DiffableDataSourceState>,
+    pub diffable_data_source_references: HashMap<u64, DiffableDataSourceState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2267,6 +2269,33 @@ pub struct CompositionalLayoutConfigurationState {
     pub inter_section_spacing: f64,
     pub content_insets_reference: i64,
     pub boundary_supplementary_items: Vec<u64>,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// (gate widening 216) or its
+/// Reference form (217). Real
+/// handles only: collection
+/// view, cell and supplementary
+/// providers, reordering and
+/// section snapshot handlers,
+/// and the last applied
+/// snapshot (whole or for one
+/// section) as given. No cell
+/// is provided, no snapshot
+/// diff is computed, no
+/// collection view is reloaded
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DiffableDataSourceState {
+    pub collection_view: u64,
+    pub cell_provider: u64,
+    pub supplementary_view_provider: u64,
+    pub reordering_handlers: u64,
+    pub section_snapshot_handlers: u64,
+    pub snapshot: u64,
+    pub section_snapshot: u64,
+    pub section_snapshot_section: u64,
+    pub animating_differences: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7784,6 +7813,10 @@ impl UIKitRuntime {
             Some("UICollectionViewCellRegistration")
         } else if w.compositional_layout_configurations.contains_key(&handle) {
             Some("UICollectionViewCompositionalLayoutConfiguration")
+        } else if w.diffable_data_sources.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSource")
+        } else if w.diffable_data_source_references.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceReference")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

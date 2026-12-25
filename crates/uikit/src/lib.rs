@@ -3777,6 +3777,8 @@ impl UIKitRuntime {
             ("UICollectionLayoutSectionOrthogonalScrollingProperties", Some("NSObject")),
             ("UICollectionViewCellRegistration", Some("NSObject")),
             ("UICollectionViewCompositionalLayoutConfiguration", Some("NSObject")),
+            ("UICollectionViewDiffableDataSource", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceReference", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14364,6 +14366,100 @@ mod tests {
             send(&mut rt, cfg_cls, "hash", cfg, &[]),
             DispatchValue::Int(cfg)
         );
+    }
+
+    #[test]
+    fn diffable_data_source_and_reference_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ds = "UICollectionViewDiffableDataSource";
+        let rf = "UICollectionViewDiffableDataSourceReference";
+
+        // Plain main: nothing held.
+        let plain = alloc(&mut rt, ds);
+        send(&mut rt, ds, "init", plain, &[]);
+        for sel in ["collectionView", "cellProvider", "supplementaryViewProvider", "reorderingHandlers", "sectionSnapshotHandlers", "snapshot"] {
+            assert_eq!(send(&mut rt, ds, sel, plain, &[]), DispatchValue::Object(0), "{sel}");
+        }
+
+        // Init holds collection view + cell provider as given.
+        let main = alloc(&mut rt, ds);
+        send(&mut rt, ds, "initWithCollectionView:cellProvider:", main, &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ds, "collectionView", main, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ds, "cellProvider", main, &[]), DispatchValue::Object(222));
+        // Handlers settable on main, may go nil again.
+        for (set, get, val) in [
+            ("setSupplementaryViewProvider:", "supplementaryViewProvider", 333),
+            ("setReorderingHandlers:", "reorderingHandlers", 444),
+            ("setSectionSnapshotHandlers:", "sectionSnapshotHandlers", 555),
+        ] {
+            send(&mut rt, ds, set, main, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, ds, get, main, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, ds, "setSupplementaryViewProvider:", main, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "supplementaryViewProvider", main, &[]), DispatchValue::Object(0));
+        send(&mut rt, ds, "setSupplementaryViewProvider:", main, &[DispatchArg::Object(333)]);
+
+        // Applied snapshots held as given, whole and per-section.
+        send(&mut rt, ds, "applySnapshot:animatingDifferences:", main, &[DispatchArg::Object(666), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(666));
+        send(&mut rt, ds, "applySnapshot:toSection:animatingDifferences:completion:", main, &[DispatchArg::Object(777), DispatchArg::Object(888), DispatchArg::Int(0), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(999)]), DispatchValue::Object(0));
+        send(&mut rt, ds, "applySnapshotUsingReloadData:completion:", main, &[DispatchArg::Object(670), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(670));
+
+        // Lookups find nothing, no items faked.
+        assert_eq!(send(&mut rt, ds, "indexForSectionIdentifier:", main, &[DispatchArg::Object(888)]), DispatchValue::Int(i64::MAX as u64));
+        assert_eq!(send(&mut rt, ds, "indexPathForItemIdentifier:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ds, "itemIdentifierForIndexPath:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ds, "sectionIdentifierForIndex:", main, &[DispatchArg::Int(0)]), DispatchValue::Object(0));
+
+        // Nil / invalid raises, old values stay.
+        for (sel, args) in [
+            ("initWithCollectionView:cellProvider:", vec![DispatchArg::Object(0), DispatchArg::Object(222)]),
+            ("initWithCollectionView:cellProvider:", vec![DispatchArg::Object(111), DispatchArg::Object(0)]),
+            ("applySnapshot:animatingDifferences:", vec![DispatchArg::Object(0), DispatchArg::Int(1)]),
+            ("applySnapshot:toSection:animatingDifferences:", vec![DispatchArg::Object(777), DispatchArg::Object(0), DispatchArg::Int(0)]),
+            ("applySnapshotUsingReloadData:", vec![DispatchArg::Object(0)]),
+            ("snapshotForSection:", vec![DispatchArg::Object(0)]),
+            ("indexForSectionIdentifier:", vec![DispatchArg::Object(0)]),
+            ("sectionIdentifierForIndex:", vec![DispatchArg::Int(-1)]),
+        ] {
+            let err = rt.dispatch_value(ds, sel, main, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{sel}: {err}");
+        }
+        assert_eq!(send(&mut rt, ds, "collectionView", main, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(670));
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(777));
+
+        // Reference: same holding, read-only handlers, For: lookups.
+        let refr = alloc(&mut rt, rf);
+        send(&mut rt, rf, "initWithCollectionView:cellProvider:", refr, &[DispatchArg::Object(121), DispatchArg::Object(232)]);
+        assert_eq!(send(&mut rt, rf, "collectionView", refr, &[]), DispatchValue::Object(121));
+        assert_eq!(send(&mut rt, rf, "cellProvider", refr, &[]), DispatchValue::Object(232));
+        send(&mut rt, rf, "applySnapshot:animatingDifferences:completion:", refr, &[DispatchArg::Object(343), DispatchArg::Int(1), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rf, "snapshot", refr, &[]), DispatchValue::Object(343));
+        assert_eq!(send(&mut rt, rf, "itemIdentifierFor:", refr, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rf, "sectionIdentifierFor:", refr, &[DispatchArg::Int(2)]), DispatchValue::Object(0));
+        let err = rt.dispatch_value(rf, "applySnapshotUsingReloadData:", refr, &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"));
+        assert_eq!(send(&mut rt, rf, "snapshot", refr, &[]), DispatchValue::Object(343));
+
+        // Identity, no copy, no leak between forms.
+        assert!(rt.dispatch_value(ds, "copyWithZone:", main, &[]).is_err());
+        assert!(rt.dispatch_value(rf, "setSupplementaryViewProvider:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rf, "setReorderingHandlers:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rf, "itemIdentifierForIndexPath:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(ds, "itemIdentifierFor:", main, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, ds, "isEqual:", main, &[DispatchArg::Object(main)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rf, "hash", refr, &[]), DispatchValue::Int(refr));
     }
 
 }

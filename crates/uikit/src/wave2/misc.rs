@@ -6680,6 +6680,170 @@ fn compositional_layout_configuration_dispatch(rt: &mut UIKitRuntime, handle: u6
     Some(Ok(result))
 }
 
+fn diffable_data_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], reference: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 216+217.
+    // Real collection view,
+    // provider, handler and
+    // applied snapshot handles
+    // held as given; nil
+    // collection view, cell
+    // provider, snapshot or
+    // section raises
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // cell is provided, no diff
+    // computed, no reload or
+    // completion faked, so
+    // identifier lookups find
+    // nothing (nil / NSNotFound).
+    let class_name = if reference {
+        "UICollectionViewDiffableDataSourceReference"
+    } else {
+        "UICollectionViewDiffableDataSource"
+    };
+    let state = if reference {
+        rt.wave2.diffable_data_source_references.get(&handle).cloned()
+    } else {
+        rt.wave2.diffable_data_sources.get(&handle).cloned()
+    }
+    .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            if reference {
+                rt.wave2.diffable_data_source_references.entry(handle).or_insert_with(DiffableDataSourceState::default)
+            } else {
+                rt.wave2.diffable_data_sources.entry(handle).or_insert_with(DiffableDataSourceState::default)
+            }
+        };
+    }
+    macro_rules! invalid {
+        ($msg:expr) => {
+            return Some(Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {} {}",
+                class_name, $msg
+            ))))
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" if !reference => {
+            entry!().clone_from(&DiffableDataSourceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCollectionView:cellProvider:" => {
+            let collection_view = object_arg(args, 0);
+            let cell_provider = object_arg(args, 1);
+            if collection_view == 0 || cell_provider == 0 {
+                invalid!("collection view and cell provider must not be nil");
+            }
+            entry!().clone_from(&DiffableDataSourceState {
+                collection_view,
+                cell_provider,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "collectionView" => DispatchValue::Object(state.collection_view),
+        "cellProvider" => DispatchValue::Object(state.cell_provider),
+        "supplementaryViewProvider" => DispatchValue::Object(state.supplementary_view_provider),
+        "setSupplementaryViewProvider:" if !reference => {
+            entry!().supplementary_view_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "reorderingHandlers" => DispatchValue::Object(state.reordering_handlers),
+        "setReorderingHandlers:" if !reference => {
+            entry!().reordering_handlers = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "sectionSnapshotHandlers" => DispatchValue::Object(state.section_snapshot_handlers),
+        "setSectionSnapshotHandlers:" if !reference => {
+            entry!().section_snapshot_handlers = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "applySnapshot:animatingDifferences:"
+        | "applySnapshot:animatingDifferences:completion:"
+        | "applySnapshotUsingReloadData:"
+        | "applySnapshotUsingReloadData:completion:" => {
+            let snapshot = object_arg(args, 0);
+            if snapshot == 0 {
+                invalid!("snapshot must not be nil");
+            }
+            let e = entry!();
+            e.snapshot = snapshot;
+            e.animating_differences = selector.contains("animatingDifferences") && int_arg(args, 1) != 0;
+            DispatchValue::Void
+        }
+        "applySnapshot:toSection:animatingDifferences:"
+        | "applySnapshot:toSection:animatingDifferences:completion:" => {
+            let snapshot = object_arg(args, 0);
+            let section = object_arg(args, 1);
+            if snapshot == 0 || section == 0 {
+                invalid!("snapshot and section must not be nil");
+            }
+            let e = entry!();
+            e.section_snapshot = snapshot;
+            e.section_snapshot_section = section;
+            e.animating_differences = int_arg(args, 2) != 0;
+            DispatchValue::Void
+        }
+        "snapshot" => DispatchValue::Object(state.snapshot),
+        "snapshotForSection:" => {
+            let section = object_arg(args, 0);
+            if section == 0 {
+                invalid!("section must not be nil");
+            }
+            DispatchValue::Object(if section == state.section_snapshot_section {
+                state.section_snapshot
+            } else {
+                0
+            })
+        }
+        "indexForSectionIdentifier:" => {
+            if object_arg(args, 0) == 0 {
+                invalid!("section identifier must not be nil");
+            }
+            dv_int(i64::MAX)
+        }
+        "indexPathForItemIdentifier:" => {
+            if object_arg(args, 0) == 0 {
+                invalid!("item identifier must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "itemIdentifierForIndexPath:" if !reference => {
+            if object_arg(args, 0) == 0 {
+                invalid!("index path must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "itemIdentifierFor:" if reference => {
+            if object_arg(args, 0) == 0 {
+                invalid!("index path must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "sectionIdentifierForIndex:" if !reference => {
+            if int_arg(args, 0) < 0 {
+                invalid!("section index must not be negative");
+            }
+            DispatchValue::Object(0)
+        }
+        "sectionIdentifierFor:" if reference => {
+            if int_arg(args, 0) < 0 {
+                invalid!("section index must not be negative");
+            }
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{}: collectionView={} cellProvider={} snapshot={}>",
+            class_name, state.collection_view, state.cell_provider, state.snapshot
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8268,6 +8432,17 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CompositionalLayoutConfigurationState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceReference") {
+        rt.wave2
+            .diffable_data_source_references
+            .entry(handle)
+            .or_insert_with(DiffableDataSourceState::default);
+    } else if rt.class_inherits(class_name, "UICollectionViewDiffableDataSource") {
+        rt.wave2
+            .diffable_data_sources
+            .entry(handle)
+            .or_insert_with(DiffableDataSourceState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -9448,6 +9623,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.compositional_layout_configurations.contains_key(&object) {
         return compositional_layout_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.diffable_data_sources.contains_key(&object) {
+        return diffable_data_source_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.diffable_data_source_references.contains_key(&object) {
+        return diffable_data_source_dispatch(rt, object, selector, args, true);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -10881,6 +11062,57 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setContentInsetsReference:", "v@:q"),
             ("boundarySupplementaryItems", "@@:"),
             ("setBoundarySupplementaryItems:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSource" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCollectionView:cellProvider:", "@@:@@"),
+            ("collectionView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("supplementaryViewProvider", "@@:"),
+            ("setSupplementaryViewProvider:", "v@:@"),
+            ("reorderingHandlers", "@@:"),
+            ("setReorderingHandlers:", "v@:@"),
+            ("sectionSnapshotHandlers", "@@:"),
+            ("setSectionSnapshotHandlers:", "v@:@"),
+            ("applySnapshot:animatingDifferences:", "v@:@B"),
+            ("applySnapshot:animatingDifferences:completion:", "v@:@B@"),
+            ("applySnapshot:toSection:animatingDifferences:", "v@:@@B"),
+            ("applySnapshot:toSection:animatingDifferences:completion:", "v@:@@B@"),
+            ("applySnapshotUsingReloadData:", "v@:@"),
+            ("applySnapshotUsingReloadData:completion:", "v@:@@"),
+            ("snapshot", "@@:"),
+            ("snapshotForSection:", "@@:@"),
+            ("indexForSectionIdentifier:", "q@:@"),
+            ("indexPathForItemIdentifier:", "@@:@"),
+            ("itemIdentifierForIndexPath:", "@@:@"),
+            ("sectionIdentifierForIndex:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceReference" => vec![
+            ("initWithCollectionView:cellProvider:", "@@:@@"),
+            ("collectionView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("supplementaryViewProvider", "@@:"),
+            ("reorderingHandlers", "@@:"),
+            ("sectionSnapshotHandlers", "@@:"),
+            ("applySnapshot:animatingDifferences:", "v@:@B"),
+            ("applySnapshot:animatingDifferences:completion:", "v@:@B@"),
+            ("applySnapshot:toSection:animatingDifferences:", "v@:@@B"),
+            ("applySnapshot:toSection:animatingDifferences:completion:", "v@:@@B@"),
+            ("applySnapshotUsingReloadData:", "v@:@"),
+            ("applySnapshotUsingReloadData:completion:", "v@:@@"),
+            ("snapshot", "@@:"),
+            ("snapshotForSection:", "@@:@"),
+            ("indexForSectionIdentifier:", "q@:@"),
+            ("indexPathForItemIdentifier:", "@@:@"),
+            ("itemIdentifierFor:", "@@:@"),
+            ("sectionIdentifierFor:", "@@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
