@@ -3848,7 +3848,31 @@ pub mod libsys_fn {
     pub const SIGHOLD: u32 = 1837;
     pub const SIGRELSE: u32 = 1838;
     pub const SIGIGNORE: u32 = 1839;
-    pub const LAST: u32 = 1839;
+    // strsignal/strsignal_r/psignal (<signal.h>/
+    // <string.h>) + __NSGetProgname (<crt_externs.h>):
+    // Darwin sys_siglist text with the ": <sig>"
+    // suffix strsignal returns on macOS ("Interrupt:
+    // 2"); an unrecognized signo is "Unknown signal:
+    // <sig>" from strsignal/strsignal_r and plain
+    // "Unknown signal" from psignal, per its man
+    // page. strsignal writes a per-process buffer
+    // (not strerror's, so the two never clobber);
+    // strsignal_r is the POSIX form: 0 on success,
+    // EINVAL for an unrecognized signo (the unknown
+    // text still lands in the buffer), ERANGE when
+    // buflen cannot hold text plus NUL (truncated,
+    // NUL-terminated). psignal(unsigned sig, s)
+    // writes "[s: ]<message>\n" to fd 2, s skipped
+    // when NULL or empty. __NSGetProgname returns a
+    // stable char** slot holding the same progname
+    // getprogname answers (GuestApp until
+    // setprogname), refreshed on every call so a
+    // setprogname in between is seen through it.
+    pub const STRSIGNAL: u32 = 1840;
+    pub const STRSIGNAL_R: u32 = 1841;
+    pub const PSIGNAL: u32 = 1842;
+    pub const NS_GET_PROGNAME: u32 = 1843;
+    pub const LAST: u32 = 1843;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4927,6 +4951,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_sighold" => f::SIGHOLD,
         "_sigrelse" => f::SIGRELSE,
         "_sigignore" => f::SIGIGNORE,
+        "_strsignal" => f::STRSIGNAL,
+        "_strsignal_r" => f::STRSIGNAL_R,
+        "_psignal" => f::PSIGNAL,
+        "___NSGetProgname" | "__NSGetProgname" => {
+            f::NS_GET_PROGNAME
+        }
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6041,6 +6071,8 @@ pub struct LibSysState {
     /// mach_ports_register name array, nulls kept.
     registered_ports: Vec<u32>,
     strerror_buf: u64,
+    strsignal_buf: u64,
+    progname_slot: u64,
     /// strtok continuation (guest address, 0 = none).
     strtok_save: u64,
     /// Live SCNetworkReachability references: guest
@@ -6380,6 +6412,8 @@ impl LibSysState {
             thread_states: HashMap::new(),
             registered_ports: Vec::new(),
             strerror_buf: 0,
+            strsignal_buf: 0,
+            progname_slot: 0,
             strtok_save: 0,
             reachability_refs: HashMap::new(),
             network_online: None,
@@ -13253,6 +13287,47 @@ fn old_sigmask_guest(
         }
         _ => Err(ENOSYS),
     }
+}
+
+/// Darwin sys_siglist message for a signo, with
+/// the ": <sig>" suffix. `None` outside 1..=31.
+fn signal_message(sig: i32) -> Option<String> {
+    const NAMES: [&str; 31] = [
+        "Hangup",
+        "Interrupt",
+        "Quit",
+        "Illegal instruction",
+        "Trace/BPT trap",
+        "Abort trap",
+        "EMT trap",
+        "Floating point exception",
+        "Killed",
+        "Bus error",
+        "Segmentation fault",
+        "Bad system call",
+        "Broken pipe",
+        "Alarm clock",
+        "Terminated",
+        "Urgent I/O condition",
+        "Suspended (signal)",
+        "Suspended",
+        "Continued",
+        "Child exited",
+        "Stopped (tty input)",
+        "Stopped (tty output)",
+        "I/O possible",
+        "Cputime limit exceeded",
+        "Filesize limit exceeded",
+        "Virtual timer expired",
+        "Profiling timer expired",
+        "Window size changes",
+        "Information request",
+        "User defined signal 1",
+        "User defined signal 2",
+    ];
+    NAMES
+        .get(usize::try_from(sig - 1).ok()?)
+        .map(|name| format!("{name}: {sig}"))
 }
 
 /// tc* terminal control over the isatty model:
@@ -28354,6 +28429,102 @@ fn call_libsys_fn_tail(
                 Ok(value) => ret_i64(gate, value),
                 Err(e) => fail(core, &mut state, gate, e),
             }
+        }
+        f::STRSIGNAL => {
+            let sig = x[0] as i32;
+            let text = signal_message(sig).unwrap_or_else(|| {
+                format!("Unknown signal: {sig}")
+            });
+            let mut state = cell.borrow_mut();
+            if state.libsys.strsignal_buf == 0 {
+                state.libsys.strsignal_buf =
+                    core.data_alloc(128, 1);
+            }
+            let addr = state.libsys.strsignal_buf;
+            write_cstr(core, addr, &text, 128);
+            ret(gate, addr);
+        }
+        f::STRSIGNAL_R => {
+            let sig = x[0] as i32;
+            let known = signal_message(sig);
+            let text = known.clone().unwrap_or_else(|| {
+                format!("Unknown signal: {sig}")
+            });
+            let buflen = x[2] as usize;
+            if x[1] == 0 {
+                ret_i64(gate, i64::from(EINVAL));
+            } else {
+                write_cstr(core, x[1], &text, buflen);
+                let code = if buflen <= text.len() {
+                    ERANGE
+                } else if known.is_none() {
+                    EINVAL
+                } else {
+                    0
+                };
+                ret_i64(gate, i64::from(code));
+            }
+        }
+        f::PSIGNAL => {
+            // psignal takes an unsigned signo; the
+            // unknown text carries no number here.
+            let sig = x[0] as u32;
+            let text = i32::try_from(sig)
+                .ok()
+                .and_then(signal_message)
+                .unwrap_or_else(|| {
+                    "Unknown signal".to_string()
+                });
+            let prefix = if x[1] != 0 {
+                read_cstr_lossy(core, x[1])
+            } else {
+                String::new()
+            };
+            let line = if prefix.is_empty() {
+                format!("{text}\n")
+            } else {
+                format!("{prefix}: {text}\n")
+            };
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            {
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                libsys.fd_write(
+                    log_lines,
+                    2,
+                    line.as_bytes(),
+                );
+            }
+            ret(gate, 0);
+        }
+        f::NS_GET_PROGNAME => {
+            let mut state = cell.borrow_mut();
+            if state.libsys.progname_addr == 0 {
+                let name =
+                    if state.libsys.progname.is_empty() {
+                        "GuestApp".to_string()
+                    } else {
+                        state.libsys.progname.clone()
+                    };
+                let addr =
+                    core.data_alloc(name.len() + 1, 1);
+                write_cstr(
+                    core,
+                    addr,
+                    &name,
+                    name.len() + 1,
+                );
+                state.libsys.progname_addr = addr;
+            }
+            if state.libsys.progname_slot == 0 {
+                state.libsys.progname_slot =
+                    core.data_alloc(8, 8);
+            }
+            let slot = state.libsys.progname_slot;
+            let addr = state.libsys.progname_addr;
+            core.write_u64(slot, addr);
+            ret(gate, slot);
         }
         f::PTHREAD_SIGMASK => {
             // Returns the error number itself; errno
