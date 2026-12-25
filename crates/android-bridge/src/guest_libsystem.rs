@@ -59049,7 +59049,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::INET_NET_PTON);
+        assert!(f::LAST >= f::INET_NET_PTON);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -59174,5 +59174,88 @@ mod tests {
                              0, 0, 0, 0]), 0);
             assert_eq!(errno(&mut core), want_errno);
         }
+    }
+
+    #[test]
+    fn sbrk_brk_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in
+            [("_sbrk", f::SBRK), ("_brk", f::BRK)] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::BRK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let base = core.heap_base;
+        let sbrk = |core: &mut BridgeCore, n: i64| -> i64 {
+            call(core, f::SBRK,
+                 [n as u64, 0, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Break starts at the heap base; sbrk
+        // returns the old break and reserves the
+        // span, which is writable guest memory.
+        assert_eq!(sbrk(&mut core, 0) as u64, base);
+        assert_eq!(sbrk(&mut core, 4096) as u64, base);
+        assert_eq!(sbrk(&mut core, 0) as u64, base + 4096);
+        core.write_bytes(base, &[0x5a; 16]).unwrap();
+        assert_eq!(core.read_bytes(base, 16).unwrap(),
+                   vec![0x5a; 16]);
+        // malloc never hands out the reserved span.
+        let block = call(&mut core, f::MALLOC,
+                         [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(block >= base + 4096, "{block:#x}");
+        // Shrinking into the live block is refused,
+        // break unchanged.
+        assert_eq!(sbrk(&mut core, -64), -1);
+        assert_eq!(errno(&mut core), ENOMEM);
+        assert_eq!(call(&mut core, f::BRK,
+                        [base, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), ENOMEM);
+        assert_eq!(sbrk(&mut core, 0) as u64,
+                   base + 4096 + 64);
+        // After free, brk shrinks back over it.
+        call(&mut core, f::FREE,
+             [block, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::BRK,
+                        [base + 4096, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(sbrk(&mut core, 0) as u64, base + 4096);
+        assert_eq!(sbrk(&mut core, -4096) as u64,
+                   base + 4096);
+        assert_eq!(sbrk(&mut core, 0) as u64, base);
+        // Below the base / past the cap: -1/ENOMEM,
+        // break unchanged.
+        for bad in [-1i64, 256 * 1024 * 1024 + 1] {
+            assert_eq!(sbrk(&mut core, bad), -1, "{bad}");
+            assert_eq!(errno(&mut core), ENOMEM);
+        }
+        for addr in [base - 4096,
+                     base + 256 * 1024 * 1024 + 4096] {
+            assert_eq!(call(&mut core, f::BRK,
+                            [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       -1, "{addr:#x}");
+            assert_eq!(errno(&mut core), ENOMEM);
+        }
+        assert_eq!(sbrk(&mut core, 0) as u64, base);
+        // brk grows; sbrk(0) reads the new break.
+        assert_eq!(call(&mut core, f::BRK,
+                        [base + 8192, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(sbrk(&mut core, 0) as u64, base + 8192);
     }
 }
