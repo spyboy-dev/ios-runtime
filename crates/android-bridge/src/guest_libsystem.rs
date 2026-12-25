@@ -3704,7 +3704,27 @@ pub mod libsys_fn {
     // closefrom is not in the registry, so it is
     // not wired here.
     pub const DAEMON: u32 = 1805;
-    pub const LAST: u32 = 1805;
+    // err/errx/warn/warnx + verr/verrx/vwarn/vwarnx
+    // (BSD <err.h>): "progname: fmt: strerror(errno)"
+    // to stderr for warn/verr forms, no strerror for
+    // the x forms, NULL fmt prints no message part.
+    // err/verr exit(eval) through the guest exit path
+    // (atexit handlers run, code masked like exit);
+    // warn forms return with errno preserved. The
+    // progname is getprogname's (GuestApp until
+    // setprogname), the format rides format_c with
+    // arm64-Darwin stack varargs (gate.sp) or the
+    // va_list pointer for the v forms, and stderr is
+    // guest fd 2, so a redirected fd 2 gets the line.
+    pub const ERR: u32 = 1806;
+    pub const ERRX: u32 = 1807;
+    pub const WARN: u32 = 1808;
+    pub const WARNX: u32 = 1809;
+    pub const VERR: u32 = 1810;
+    pub const VERRX: u32 = 1811;
+    pub const VWARN: u32 = 1812;
+    pub const VWARNX: u32 = 1813;
+    pub const LAST: u32 = 1813;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4749,6 +4769,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strmode" => f::STRMODE,
         "_fmtcheck" => f::FMTCHECK,
         "_daemon" => f::DAEMON,
+        "_err" => f::ERR,
+        "_errx" => f::ERRX,
+        "_warn" => f::WARN,
+        "_warnx" => f::WARNX,
+        "_verr" => f::VERR,
+        "_verrx" => f::VERRX,
+        "_vwarn" => f::VWARN,
+        "_vwarnx" => f::VWARNX,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -32491,6 +32519,82 @@ fn call_libsys_fn_tail(
             let mut state = cell.borrow_mut();
             fail(core, &mut state, gate, ENOSYS);
         }
+        f::ERR | f::ERRX | f::WARN | f::WARNX
+        | f::VERR | f::VERRX | f::VWARN
+        | f::VWARNX => {
+            // See ERR: eval is x[0] for err forms,
+            // fmt follows it; warn forms start at
+            // fmt. Varargs are stack slots (gate.sp)
+            // or the va_list pointer for v forms.
+            let exits = matches!(
+                index,
+                f::ERR | f::ERRX | f::VERR | f::VERRX
+            );
+            let with_errno = matches!(
+                index,
+                f::ERR | f::WARN | f::VERR | f::VWARN
+            );
+            let (eval, fmt, va) = if exits {
+                let va = if matches!(index, f::VERR | f::VERRX) {
+                    x[2]
+                } else {
+                    gate.sp
+                };
+                (x[0], x[1], va)
+            } else {
+                let va = if matches!(index, f::VWARN | f::VWARNX) {
+                    x[1]
+                } else {
+                    gate.sp
+                };
+                (0, x[0], va)
+            };
+            let saved_errno =
+                cell.borrow_mut().libsys.errno_value(core);
+            let msg = if fmt != 0 {
+                format_c(core, fmt, va)
+            } else {
+                String::new()
+            };
+            let mut state = cell.borrow_mut();
+            let prog = if state.libsys.progname.is_empty() {
+                "GuestApp".to_string()
+            } else {
+                state.libsys.progname.clone()
+            };
+            let mut line = format!("{prog}: ");
+            if fmt != 0 {
+                line.push_str(&msg);
+                if with_errno {
+                    line.push_str(": ");
+                }
+            }
+            if with_errno {
+                line.push_str(strerror_text(saved_errno));
+            }
+            line.push('\n');
+            {
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                libsys.fd_write(
+                    log_lines,
+                    2,
+                    line.as_bytes(),
+                );
+            }
+            state.libsys.set_errno(core, saved_errno);
+            if exits {
+                exit_guest(
+                    &mut state,
+                    core,
+                    gate,
+                    eval & 0xff,
+                    false,
+                );
+            } else {
+                ret(gate, 0);
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -57871,7 +57975,7 @@ mod tests {
                    Some(libsys_fn::DAEMON));
         assert!((libsys_fn::FIRST..=libsys_fn::LAST)
             .contains(&libsys_fn::DAEMON));
-        assert_eq!(libsys_fn::LAST, libsys_fn::DAEMON);
+        assert!(libsys_fn::LAST >= libsys_fn::DAEMON);
         // The premise stays true: no child maker,
         // and closefrom is not a registry symbol.
         for symbol in ["_fork", "_vfork",
