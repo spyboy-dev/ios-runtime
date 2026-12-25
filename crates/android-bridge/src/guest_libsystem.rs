@@ -32587,6 +32587,10 @@ fn call_libsys_fn_tail(
                 line.push_str(strerror_text(saved_errno));
             }
             line.push('\n');
+            // Std fds exist only after ensure_files;
+            // without it fd 2 is EBADF and the line
+            // is lost on a fresh state.
+            state.libsys.ensure_files(core);
             {
                 let HleState { libsys, log_lines, .. } =
                     &mut *state;
@@ -58202,5 +58206,110 @@ mod tests {
             "mytool: count=42: Invalid argument",
             "mytool: ",
         ]);
+    }
+
+    #[test]
+    fn sort_family_guest_round_trip() {
+        // qsort_r/heapsort/mergesort were
+        // registry-only. Guest compar sorts where
+        // guest code can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort); the
+        // nmemb<=1 and NULL-compar paths assert
+        // everywhere.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_qsort_r", f::QSORT_R),
+            ("_heapsort", f::HEAPSORT),
+            ("_mergesort", f::MERGESORT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::MERGESORT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let base = core.data_alloc(64, 8);
+        for (i, v) in [30u64, 10, 20].iter().enumerate() {
+            core.write_u64(base + (i * 8) as u64, *v);
+        }
+        // nmemb 0/1: success, no compar call.
+        assert_eq!(call(&mut core, f::HEAPSORT,
+                        [base, 1, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MERGESORT,
+                        [base, 0, 8, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::QSORT_R,
+                        [base, 1, 8, 0, 0, 0, 0, 0, 0]), 0);
+        // NULL compar, nmemb > 1: -1 EINVAL for
+        // heapsort/mergesort, void no-op qsort_r,
+        // array untouched either way.
+        assert_eq!(call(&mut core, f::HEAPSORT,
+                        [base, 3, 8, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::MERGESORT,
+                        [base, 3, 8, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        call(&mut core, f::QSORT_R,
+             [base, 3, 8, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(base).unwrap(), 30);
+        // Guest compars: heapsort/mergesort
+        // ldr x2,[x0]; ldr x3,[x1]; sub x0,x2,x3;
+        // ret. qsort_r compar(thunk,a,b):
+        // ldr x3,[x1]; ldr x4,[x2]; sub x0,x3,x4;
+        // ret.
+        let mk = |core: &mut BridgeCore, words: [u32; 4]| {
+            let addr = core.data_alloc(16, 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(addr + (i * 4) as u64,
+                                 &w.to_le_bytes()).unwrap();
+            }
+            addr
+        };
+        let cmp2 = mk(&mut core, [0xf940_0002, 0xf940_0023,
+                                  0xcb03_0040, 0xd65f_03c0]);
+        let cmp3 = mk(&mut core, [0xf940_0023, 0xf940_0044,
+                                  0xcb04_0060, 0xd65f_03c0]);
+        let sorted = |core: &mut BridgeCore| -> Vec<u64> {
+            (0..3).map(|i| core.read_u64(
+                base + (i * 8) as u64).unwrap()).collect()
+        };
+        let reset = |core: &mut BridgeCore| {
+            for (i, v) in [30u64, 10, 20].iter().enumerate() {
+                core.write_u64(base + (i * 8) as u64, *v);
+            }
+        };
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::HEAPSORT as u64,
+            x: [base, 3, 8, cmp2, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        if call_libsys_fn(&cell, &mut core,
+                          f::HEAPSORT, &mut gate).is_ok() {
+            assert_eq!(gate.x[0] as i64, 0);
+            assert_eq!(sorted(&mut core), vec![10, 20, 30]);
+            reset(&mut core);
+            assert_eq!(call(&mut core, f::MERGESORT,
+                            [base, 3, 8, cmp2, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(sorted(&mut core), vec![10, 20, 30]);
+            reset(&mut core);
+            call(&mut core, f::QSORT_R,
+                 [base, 3, 8, 0x1234, cmp3, 0, 0, 0, 0]);
+            assert_eq!(sorted(&mut core), vec![10, 20, 30]);
+        }
     }
 }
