@@ -3953,7 +3953,30 @@ pub mod libsys_fn {
     pub const UNVIS: u32 = 1857;
     pub const STRUNVIS: u32 = 1858;
     pub const STRNUNVIS: u32 = 1859;
-    pub const LAST: u32 = 1859;
+    // fmtmsg (<fmtmsg.h>): fmtmsg(class, label,
+    // severity, text, action, tag) formats
+    // "label: SEVERITY: text" plus an optional
+    // "TO FIX: action tag" line to stderr when
+    // class has MM_PRINT (256); MM_CONSOLE (512)
+    // alone answers MM_NOCON (2, no console),
+    // neither answers MM_NOTOK (-1), both print
+    // then answer MM_NOCON. NULL label/text/
+    // action/tag (MM_NULL*) drop their part;
+    // severity MM_NOSEV 0 drops the word, 1-4 are
+    // HALT/ERROR/WARNING/INFO, other values take
+    // their word from SEV_LEVEL ("n:word,...") or
+    // drop. MSGVERB ("label:severity:text:action:
+    // tag" subset) limits printed parts; when it
+    // allows none of the present parts the answer
+    // is MM_NOMSG (1) and nothing prints.
+    pub const FMTMSG: u32 = 1860;
+    // atexit_b (<stdlib.h>): registers a block to
+    // run at exit, LIFO with atexit/__cxa_atexit;
+    // invoke at block+16 is called as
+    // invoke(block). NULL block or NULL invoke
+    // answers -1, success 0.
+    pub const ATEXIT_B: u32 = 1861;
+    pub const LAST: u32 = 1861;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5054,6 +5077,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_unvis" => f::UNVIS,
         "_strunvis" => f::STRUNVIS,
         "_strnunvis" => f::STRNUNVIS,
+        "_fmtmsg" => f::FMTMSG,
+        "_atexit_b" => f::ATEXIT_B,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -34040,6 +34065,121 @@ fn call_libsys_fn_tail(
                 }
             }
         }
+        f::FMTMSG => {
+            // See FMTMSG.
+            let class = x[0] as i64;
+            let print = class & 256 != 0;
+            let console = class & 512 != 0;
+            if !print && !console {
+                ret_i64(gate, -1);
+            } else if !print {
+                ret_i64(gate, 2);
+            } else {
+                let mut state = cell.borrow_mut();
+                let verb = state.libsys.env
+                    .get("MSGVERB").cloned();
+                let allowed = |name: &str| match &verb {
+                    None => true,
+                    Some(v) if v.is_empty() => true,
+                    Some(v) => v.split(':')
+                        .any(|part| part == name),
+                };
+                let label = (x[1] != 0
+                    && allowed("label"))
+                    .then(|| read_cstr_lossy(core, x[1]));
+                let sev_word = if x[2] == 0
+                    || !allowed("severity") {
+                    None
+                } else {
+                    match x[2] as i32 {
+                        1 => Some("HALT".to_string()),
+                        2 => Some("ERROR".to_string()),
+                        3 => Some("WARNING".to_string()),
+                        4 => Some("INFO".to_string()),
+                        n => state.libsys.env
+                            .get("SEV_LEVEL")
+                            .and_then(|spec| {
+                                spec.split(',').find_map(
+                                    |pair| {
+                                        let (num, word) =
+                                            pair.split_once(':')?;
+                                        (num.parse::<i32>()
+                                            .ok() == Some(n))
+                                            .then(|| {
+                                                word.to_string()
+                                            })
+                                    })
+                            }),
+                    }
+                };
+                let text = (x[3] != 0 && allowed("text"))
+                    .then(|| read_cstr_lossy(core, x[3]));
+                let action = (x[4] != 0
+                    && allowed("action"))
+                    .then(|| read_cstr_lossy(core, x[4]));
+                let tag = (x[5] != 0 && allowed("tag"))
+                    .then(|| read_cstr_lossy(core, x[5]));
+                if label.is_none() && sev_word.is_none()
+                    && text.is_none() && action.is_none()
+                    && tag.is_none()
+                    && verb.as_deref()
+                        .is_some_and(|v| !v.is_empty())
+                {
+                    ret_i64(gate, 1);
+                } else {
+                    let mut out = String::new();
+                    if let Some(label) = &label {
+                        out.push_str(label);
+                        out.push_str(": ");
+                    }
+                    if let Some(sev) = &sev_word {
+                        out.push_str(sev);
+                        out.push_str(": ");
+                    }
+                    if let Some(text) = &text {
+                        out.push_str(text);
+                    }
+                    out.push('\n');
+                    if action.is_some() || tag.is_some() {
+                        if let Some(action) = &action {
+                            out.push_str("TO FIX: ");
+                            out.push_str(action);
+                            if tag.is_some() {
+                                out.push(' ');
+                            }
+                        }
+                        if let Some(tag) = &tag {
+                            out.push_str(tag);
+                        }
+                        out.push('\n');
+                    }
+                    let HleState {
+                        libsys, log_lines, ..
+                    } = &mut *state;
+                    libsys.fd_write(
+                        log_lines, 2, out.as_bytes());
+                    ret_i64(gate, if console { 2 } else { 0 });
+                }
+            }
+        }
+        f::ATEXIT_B => {
+            // See ATEXIT_B: handler vec calls
+            // handler(arg), so (invoke, block) is
+            // exactly invoke(block) at exit.
+            let invoke = if x[0] == 0 {
+                0
+            } else {
+                core.read_u64(x[0] + 16).unwrap_or(0)
+            };
+            if invoke == 0 {
+                ret_i64(gate, -1);
+            } else {
+                let mut state = cell.borrow_mut();
+                state.libsys.atexit_handlers
+                    .push((invoke, x[0]));
+                ret(gate, 0);
+            }
+        }
         f::QSORT_R | f::HEAPSORT | f::MERGESORT => {
             // See QSORT_R: thunk only for qsort_r,
             // compar position shifts with it.
@@ -60792,7 +60932,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::STRNUNVIS);
+        assert_eq!(f::LAST, f::ATEXIT_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -60921,5 +61061,99 @@ mod tests {
                         [dst, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(call(&mut core, f::UNVIS,
                         [cp, 65, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
+
+    #[test]
+    fn fmtmsg_atexit_b_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_fmtmsg", f::FMTMSG),
+            ("_atexit_b", f::ATEXIT_B),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ATEXIT_B);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let label = write_cstr(&mut core, "UX:cat");
+        let text = write_cstr(&mut core, "Cannot open");
+        let action = write_cstr(&mut core, "Check path");
+        let tag = write_cstr(&mut core, "cat:001");
+        // MM_PRINT|MM_APPL, MM_ERROR: full form.
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [264, label, 2, text, action,
+                         tag, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().log_lines, vec![
+            "UX:cat: ERROR: Cannot open",
+            "TO FIX: Check path cat:001",
+        ]);
+        // Console only, neither, print+console.
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [512, label, 2, text, 0, 0,
+                         0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [8, label, 2, text, 0, 0,
+                         0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [768, 0, 0, text, 0, tag,
+                         0, 0, 0]), 2);
+        assert_eq!(cell.borrow().log_lines[2],
+                   "Cannot open");
+        assert_eq!(cell.borrow().log_lines[3], "cat:001");
+        // MSGVERB subset, then none allowed.
+        cell.borrow_mut().libsys.env.insert(
+            "MSGVERB".into(), "text".into());
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [256, label, 2, text, action,
+                         tag, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow().log_lines[4],
+                   "Cannot open");
+        cell.borrow_mut().libsys.env.insert(
+            "MSGVERB".into(), "label".into());
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [256, 0, 0, text, 0, 0,
+                         0, 0, 0]), 1);
+        cell.borrow_mut().libsys.env
+            .remove("MSGVERB");
+        // Custom severity via SEV_LEVEL.
+        cell.borrow_mut().libsys.env.insert(
+            "SEV_LEVEL".into(), "5:NOTICE".into());
+        assert_eq!(call(&mut core, f::FMTMSG,
+                        [256, label, 5, text, 0, 0,
+                         0, 0, 0]), 0);
+        assert_eq!(cell.borrow().log_lines[5],
+                   "UX:cat: NOTICE: Cannot open");
+        // atexit_b: (invoke, block) registered,
+        // NULL block / NULL invoke answer -1.
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, 0x1234);
+        assert_eq!(call(&mut core, f::ATEXIT_B,
+                        [block, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(cell.borrow().libsys
+                       .atexit_handlers,
+                   vec![(0x1234, block)]);
+        assert_eq!(call(&mut core, f::ATEXIT_B,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        let empty = core.data_alloc(32, 8);
+        core.write_u64(empty + 16, 0);
+        assert_eq!(call(&mut core, f::ATEXIT_B,
+                        [empty, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(cell.borrow().libsys
+                       .atexit_handlers.len(), 1);
     }
 }
