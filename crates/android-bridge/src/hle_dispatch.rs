@@ -19473,7 +19473,10 @@ fn drawing_context_dispatch(
     core: &mut BridgeCore,
     call: &MsgCall,
 ) -> Result<MsgSendResult, BridgeError> {
-    eprintln!("DRAWCTX sel={} addr={:#x} dbl0={}", call.selector, call.object_addr, call.args.double(0));
+    // No per-call eprintln here: this fires for every
+    // drawing-context call in SwiftUI text layout, and a
+    // blocking stderr write on device stalls the guest
+    // launch thread inside layout with no trail record.
     if call.selector == "copyWithZone:" {
         let cloned = state
             .drawing_contexts
