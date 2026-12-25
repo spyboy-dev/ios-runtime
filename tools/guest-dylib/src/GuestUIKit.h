@@ -4327,4 +4327,45 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 200+201: rotor
+// item result and search
+// predicate. Real values held
+// in the guest objects; no
+// accessibility search is run
+// or faked. Bad search
+// direction raises
+// NSInvalidArgumentException
+// on the host; in the guest the
+// setter is refused and the old
+// value stays.
+@interface UIAccessibilityCustomRotorItemResult : NSObject {
+@public
+    id _targetElement;
+    id _targetRange;
+}
+- (id)init;
+- (id)initWithTargetElement:(id)targetElement
+                targetRange:(id)targetRange;
+- (id)initWithCoder:(id)coder;
+- (id)targetElement;
+- (void)setTargetElement:(id)element;
+- (id)targetRange;
+- (void)setTargetRange:(id)range;
+- (NSString *)description;
+@end
+
+@interface UIAccessibilityCustomRotorSearchPredicate : NSObject {
+@public
+    UIAccessibilityCustomRotorItemResult *_currentItem;
+    NSInteger _searchDirection;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (UIAccessibilityCustomRotorItemResult *)currentItem;
+- (void)setCurrentItem:(UIAccessibilityCustomRotorItemResult *)item;
+- (NSInteger)searchDirection;
+- (void)setSearchDirection:(NSInteger)direction;
+- (NSString *)description;
+@end
+
 #endif

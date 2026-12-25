@@ -15824,3 +15824,100 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 200+201: rotor
+// item result and search
+// predicate. Real values held;
+// no search run or faked. Bad
+// direction refused, old stays.
+
+@implementation UIAccessibilityCustomRotorItemResult
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _targetElement = nil;
+        _targetRange = nil;
+    }
+    return self;
+}
+
+- (id)initWithTargetElement:(id)targetElement
+                targetRange:(id)targetRange {
+    self = [super init];
+    if (self) {
+        _targetElement = targetElement;
+        _targetRange = targetRange;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)targetElement {
+    return _targetElement;
+}
+
+- (void)setTargetElement:(id)element {
+    _targetElement = element;
+}
+
+- (id)targetRange {
+    return _targetRange;
+}
+
+- (void)setTargetRange:(id)range {
+    _targetRange = range;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotorItemResult: targetElement=%@>",
+        _targetElement];
+}
+
+@end
+
+@implementation UIAccessibilityCustomRotorSearchPredicate
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _currentItem = nil;
+        _searchDirection = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (UIAccessibilityCustomRotorItemResult *)currentItem {
+    return _currentItem;
+}
+
+- (void)setCurrentItem:(UIAccessibilityCustomRotorItemResult *)item {
+    _currentItem = item;
+}
+
+- (NSInteger)searchDirection {
+    return _searchDirection;
+}
+
+- (void)setSearchDirection:(NSInteger)direction {
+    if (direction != 1 && direction != 2) {
+        return;
+    }
+    _searchDirection = direction;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotorSearchPredicate: searchDirection=%ld>",
+        (long)_searchDirection];
+}
+
+@end

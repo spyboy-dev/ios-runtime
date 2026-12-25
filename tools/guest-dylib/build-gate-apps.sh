@@ -540,3 +540,5 @@ build_one dataasset GateDataAssetApp com.example.gate.dataasset
 build_one menuitem GateMenuItemApp com.example.gate.menuitem
 build_one customrotor GateCustomRotorApp com.example.gate.customrotor
 build_one barbuttongroup GateBarButtonGroupApp com.example.gate.barbuttongroup
+build_one rotorresult GateRotorResultApp com.example.gate.rotorresult
+build_one rotorpredicate GateRotorPredicateApp com.example.gate.rotorpredicate
