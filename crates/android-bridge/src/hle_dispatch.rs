@@ -32465,7 +32465,7 @@ mod tests {
             &cell,
             &mut bridge.core,
             &call(
-                "NSBlockOperation",
+                "NSOperation",
                 false,
                 Some(handle),
                 0,
@@ -32478,7 +32478,7 @@ mod tests {
             &cell,
             &mut bridge.core,
             &call(
-                "NSBlockOperation",
+                "NSOperation",
                 false,
                 Some(handle),
                 0,
