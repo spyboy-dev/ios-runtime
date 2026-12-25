@@ -7682,6 +7682,115 @@ fn collision_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &st
     Some(Ok(result))
 }
 
+fn color_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 230. Real color
+    // handle held as given. The
+    // public color is optional, so
+    // nil is valid; there is no
+    // public color getter, so none
+    // is invented here. No solid
+    // color effect applied or faked.
+    let state = rt.wave2.color_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.color_effects.insert(handle, ColorEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithColor:" => {
+            rt.wave2.color_effects.insert(handle, ColorEffectState {
+                color: object_arg(args, 0),
+            });
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorEffect: color={}>",
+            state.color
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn color_picker_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 231. Real delegate
+    // and selected color handles,
+    // supportsAlpha, supportsEyedropper,
+    // maximumLinearExposure and nib
+    // name/bundle held as given. Nil
+    // selected color and non-finite or
+    // negative exposure raise
+    // NSInvalidArgumentException and
+    // old values stay; nil delegate
+    // clears. No picking UI presented
+    // or faked, delegate never called.
+    // Inherited selectors fall through.
+    let state = rt.wave2.color_picker_view_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIColorPickerViewController {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.color_picker_view_controllers.insert(handle, ColorPickerViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithNibName:bundle:" => {
+            let mut fresh = ColorPickerViewControllerState::default();
+            fresh.nib_name = text_arg(args, 0);
+            fresh.nib_bundle = object_arg(args, 1);
+            rt.wave2.color_picker_view_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().delegate = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "selectedColor" => DispatchValue::Object(state.selected_color),
+        "setSelectedColor:" => {
+            let color = object_arg(args, 0);
+            if color == 0 {
+                return invalid("selectedColor must not be nil");
+            }
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().selected_color = color;
+            DispatchValue::Void
+        }
+        "supportsAlpha" => dv_int(i64::from(state.supports_alpha)),
+        "setSupportsAlpha:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().supports_alpha = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportsEyedropper" => dv_int(i64::from(state.supports_eyedropper)),
+        "setSupportsEyedropper:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().supports_eyedropper = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "maximumLinearExposure" => DispatchValue::Double(state.maximum_linear_exposure),
+        "setMaximumLinearExposure:" => {
+            let exposure = float_arg(args, 0);
+            if !exposure.is_finite() || exposure < 0.0 {
+                return invalid("maximumLinearExposure must be finite and not negative");
+            }
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().maximum_linear_exposure = exposure;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorPickerViewController: selectedColor={} supportsAlpha={} supportsEyedropper={} maximumLinearExposure={}>",
+            state.selected_color,
+            i64::from(state.supports_alpha),
+            i64::from(state.supports_eyedropper),
+            state.maximum_linear_exposure
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -9363,6 +9472,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CollisionBehaviorState::default);
     }
+    if rt.class_inherits(class_name, "UIColorEffect") {
+        rt.wave2
+            .color_effects
+            .entry(handle)
+            .or_insert_with(ColorEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorPickerViewController") {
+        rt.wave2
+            .color_picker_view_controllers
+            .entry(handle)
+            .or_insert_with(ColorPickerViewControllerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10272,6 +10393,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             );
             DispatchValue::Object(handle)
         }
+        ("UIColorEffect", "effectWithColor:") => {
+            let handle = rt.alloc_aux("UIColorEffect");
+            rt.setup_aux_state(handle, "UIColorEffect");
+            let _ = color_effect_dispatch(rt, handle, "initWithColor:", args);
+            DispatchValue::Object(handle)
+        }
         ("UIPrintInteractionController", "sharedPrintController") => {
             let handle = rt.alloc_object("UIPrintInteractionController").unwrap_or(0);
             DispatchValue::Object(handle)
@@ -10517,6 +10644,20 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.color_effects.contains_key(&object) {
+        if let Some(result) = color_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    // Color picker is a view controller: containers
+    // dispatch intercepts delegate/setDelegate:, so
+    // route picker selectors first, fall through on
+    // inherited selectors.
+    if rt.wave2.color_picker_view_controllers.contains_key(&object) {
+        if let Some(result) = color_picker_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -10641,6 +10782,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.collision_behaviors.contains_key(&object) {
         return collision_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_effects.contains_key(&object) {
+        return color_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_picker_view_controllers.contains_key(&object) {
+        return color_picker_view_controller_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -12334,6 +12481,33 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("boundaryWithIdentifier:", "@@:@"),
             ("removeBoundaryWithIdentifier:", "v@:@"),
             ("removeAllBoundaries", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithColor:", "@@:@"),
+            ("effectWithColor:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorPickerViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithNibName:bundle:", "@@:@@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("selectedColor", "@@:"),
+            ("setSelectedColor:", "v@:@"),
+            ("supportsAlpha", "B@:"),
+            ("setSupportsAlpha:", "v@:B"),
+            ("supportsEyedropper", "B@:"),
+            ("setSupportsEyedropper:", "v@:B"),
+            ("maximumLinearExposure", "d@:"),
+            ("setMaximumLinearExposure:", "v@:d"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

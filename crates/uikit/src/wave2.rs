@@ -286,6 +286,8 @@ pub struct Wave2State {
     pub collection_view_list_cells: HashMap<u64, CollectionViewListCellState>,
     pub collection_view_transition_layouts: HashMap<u64, CollectionViewTransitionLayoutState>,
     pub collision_behaviors: HashMap<u64, CollisionBehaviorState>,
+    pub color_effects: HashMap<u64, ColorEffectState>,
+    pub color_picker_view_controllers: HashMap<u64, ColorPickerViewControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2549,6 +2551,58 @@ impl Default for CollisionBehaviorState {
             collision_delegate: 0,
             translates_reference_bounds: false,
             reference_bounds_insets: [0.0; 4],
+        }
+    }
+}
+
+/// A UIColorEffect (gate widening
+/// 230), a UIVisualEffect subclass
+/// flattened to NSObject in core
+/// (UIVisualEffect unregistered;
+/// guest keeps the true subclass).
+/// Real color handle held as given;
+/// the color is optional in the
+/// public API, so nil is valid and
+/// no public color getter exists.
+/// No solid-color effect is applied
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ColorEffectState {
+    pub color: u64,
+}
+
+/// A UIColorPickerViewController
+/// (gate widening 231), a
+/// UIViewController subclass. Real
+/// delegate and selected color
+/// handles, supportsAlpha and
+/// supportsEyedropper (both default
+/// true), maximumLinearExposure
+/// (default 1) and nib name/bundle
+/// held as given; no color picking
+/// UI is presented or faked here
+/// and the delegate is never called.
+#[derive(Debug, Clone)]
+pub struct ColorPickerViewControllerState {
+    pub delegate: u64,
+    pub selected_color: u64,
+    pub supports_alpha: bool,
+    pub supports_eyedropper: bool,
+    pub maximum_linear_exposure: f64,
+    pub nib_name: String,
+    pub nib_bundle: u64,
+}
+
+impl Default for ColorPickerViewControllerState {
+    fn default() -> Self {
+        Self {
+            delegate: 0,
+            selected_color: 0,
+            supports_alpha: true,
+            supports_eyedropper: true,
+            maximum_linear_exposure: 1.0,
+            nib_name: String::new(),
+            nib_bundle: 0,
         }
     }
 }
@@ -8088,6 +8142,10 @@ impl UIKitRuntime {
             Some("UICollectionViewTransitionLayout")
         } else if w.collision_behaviors.contains_key(&handle) {
             Some("UICollisionBehavior")
+        } else if w.color_effects.contains_key(&handle) {
+            Some("UIColorEffect")
+        } else if w.color_picker_view_controllers.contains_key(&handle) {
+            Some("UIColorPickerViewController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
@@ -8252,6 +8310,10 @@ impl UIKitRuntime {
                 },
             );
             containers::setup_controller(self, id, class_name);
+            // Controller subclasses with aux state (gate
+            // widening 231 color picker) need it set up
+            // here; this branch never ran setup_aux_state.
+            self.setup_aux_state(id.0 as u64, class_name);
             return Ok(id.0 as u64);
         }
         // Views get a view entry plus specialized state.

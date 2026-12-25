@@ -3791,6 +3791,8 @@ impl UIKitRuntime {
             ("UICollectionViewListCell", Some("UICollectionViewCell")),
             ("UICollectionViewTransitionLayout", Some("UICollectionViewLayout")),
             ("UICollisionBehavior", Some("NSObject")),
+            ("UIColorEffect", Some("NSObject")),
+            ("UIColorPickerViewController", Some("UIViewController")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15009,6 +15011,95 @@ mod tests {
         assert_eq!(send(&mut rt, tl, "isEqual:", layout, &[DispatchArg::Object(layout)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, cb, "hash", behavior, &[]), DispatchValue::Int(behavior));
+    }
+
+    #[test]
+    fn color_effect_and_color_picker_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ce = "UIColorEffect";
+        let cp = "UIColorPickerViewController";
+
+        let effect = alloc(&mut rt, ce);
+        send(&mut rt, ce, "init", effect, &[]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(111)]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=111"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Color is optional in the public API: nil is valid.
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(0)]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // No public color getter is invented.
+        assert!(rt.dispatch_value(ce, "color", effect, &[]).is_err());
+        assert!(rt.dispatch_value(ce, "selectedColor", effect, &[]).is_err());
+
+        let picker = alloc(&mut rt, cp);
+        send(&mut rt, cp, "init", picker, &[]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "supportsEyedropper", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, cp, "setSelectedColor:", picker, &[DispatchArg::Object(222)]);
+        send(&mut rt, cp, "setDelegate:", picker, &[DispatchArg::Object(333)]);
+        send(&mut rt, cp, "setSupportsAlpha:", picker, &[DispatchArg::Bool(false)]);
+        send(&mut rt, cp, "setSupportsEyedropper:", picker, &[DispatchArg::Bool(false)]);
+        send(&mut rt, cp, "setMaximumLinearExposure:", picker, &[DispatchArg::Number(4.0)]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cp, "supportsEyedropper", picker, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(4.0));
+        // Nil selected color, bad exposure raise, old stays.
+        for (sel, args) in [
+            ("setSelectedColor:", vec![DispatchArg::Object(0)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(-1.0)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_value(cp, sel, picker, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(4.0));
+        match send(&mut rt, cp, "description", picker, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("supportsAlpha=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Nil delegate clears; nib init resets picker state.
+        send(&mut rt, cp, "setDelegate:", picker, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(0));
+        send(&mut rt, cp, "initWithNibName:bundle:", picker,
+            &[DispatchArg::Text("Picker".to_string()), DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(1.0));
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(111)]);
+        send(&mut rt, ce, "init", effect, &[]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        assert!(rt.dispatch_value(cp, "initWithColor:", picker, &[DispatchArg::Object(111)]).is_err());
+        assert!(rt.dispatch_value(cp, "copyWithZone:", picker, &[]).is_err());
+        assert_eq!(send(&mut rt, ce, "isEqual:", effect, &[DispatchArg::Object(effect)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "hash", picker, &[]), DispatchValue::Int(picker));
     }
 
 }
