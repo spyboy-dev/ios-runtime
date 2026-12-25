@@ -60113,4 +60113,73 @@ mod tests {
                         [0, 0, 0, 0, 0, 0, 0, 0, 0]),
                    0);
     }
+    #[test]
+    fn errc_warnc_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_errc", f::ERRC),
+            ("_warnc", f::WARNC),
+            ("_verrc", f::VERRC),
+            ("_vwarnc", f::VWARNC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::VWARNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9], sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let prog = write_cstr(&mut core, "mytool");
+        call(&mut core, f::SETPROGNAME,
+             [prog, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        let fmt = write_cstr(&mut core, "%s=%d");
+        let word = write_cstr(&mut core, "count");
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, word);
+        core.write_u64(slots + 8, 42);
+        // warnc: the explicit code (13), not the
+        // saved errno (ENOENT), names the trailing
+        // text, and errno is preserved.
+        cell.borrow_mut().libsys.set_errno(&mut core, ENOENT);
+        call(&mut core, f::WARNC,
+             [13, fmt, 0, 0, 0, 0, 0, 0, 0], slots);
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT);
+        assert_eq!(cell.borrow().libsys.exit_code, None);
+        // NULL fmt: message and colon drop out.
+        call(&mut core, f::WARNC,
+             [2, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        // vwarnc takes the va_list pointer.
+        call(&mut core, f::VWARNC,
+             [22, fmt, slots, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(cell.borrow().log_lines, vec![
+            "mytool: count=42: Permission denied",
+            "mytool: No such file or directory",
+            "mytool: count=42: Invalid argument",
+        ]);
+        // errc exits with eval, code names the text.
+        call(&mut core, f::ERRC,
+             [4, 5, fmt, 0, 0, 0, 0, 0, 0], slots);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(4));
+        assert!(!cell.borrow().libsys.exit_skip_atexit);
+        // verrc: eval masked to a byte, va_list form.
+        call(&mut core, f::VERRC,
+             [0x107, 9, fmt, slots, 0, 0, 0, 0, 0], 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(7));
+        assert_eq!(cell.borrow().log_lines[3..], [
+            "mytool: count=42: Input/output error",
+            "mytool: count=42: Bad file descriptor",
+        ]);
+    }
 }
