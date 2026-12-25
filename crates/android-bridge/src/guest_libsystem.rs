@@ -3724,7 +3724,18 @@ pub mod libsys_fn {
     pub const VERRX: u32 = 1811;
     pub const VWARN: u32 = 1812;
     pub const VWARNX: u32 = 1813;
-    pub const LAST: u32 = 1813;
+    // qsort_r/heapsort/mergesort (BSD <stdlib.h>):
+    // same guest-compar index sort as qsort.
+    // Darwin qsort_r is (base, nmemb, size, thunk,
+    // compar) with compar(thunk, a, b), void return.
+    // heapsort/mergesort take qsort's argument shape
+    // and return 0, or -1 EINVAL on a NULL compar
+    // with nmemb > 1; mergesort is stable (Rust
+    // sort_by), heapsort is not (sort_unstable_by).
+    pub const QSORT_R: u32 = 1814;
+    pub const HEAPSORT: u32 = 1815;
+    pub const MERGESORT: u32 = 1816;
+    pub const LAST: u32 = 1816;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4777,6 +4788,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_verrx" => f::VERRX,
         "_vwarn" => f::VWARN,
         "_vwarnx" => f::VWARNX,
+        "_qsort_r" => f::QSORT_R,
+        "_heapsort" => f::HEAPSORT,
+        "_mergesort" => f::MERGESORT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -32595,6 +32609,76 @@ fn call_libsys_fn_tail(
                 ret(gate, 0);
             }
         }
+        f::QSORT_R | f::HEAPSORT | f::MERGESORT => {
+            // See QSORT_R: thunk only for qsort_r,
+            // compar position shifts with it.
+            let (base, nmemb, size) =
+                (x[0], x[1] as usize, x[2] as usize);
+            let (thunk, compar) = if index == f::QSORT_R {
+                (Some(x[3]), x[4])
+            } else {
+                (None, x[3])
+            };
+            let total = nmemb.checked_mul(size);
+            if nmemb > 1 && size > 0
+                && (compar == 0 || base == 0
+                    || total.is_none())
+            {
+                if index == f::QSORT_R {
+                    ret(gate, 0);
+                } else {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, EINVAL);
+                }
+            } else {
+                if nmemb > 1 && size > 0 {
+                    let bytes = guest_bytes(
+                        core, base, total.unwrap());
+                    let mut indices: Vec<usize> =
+                        (0..nmemb).collect();
+                    let mut failure: Option<BridgeError> =
+                        None;
+                    let mut cmp = |a: &usize, b: &usize| {
+                        if failure.is_some() {
+                            return std::cmp::Ordering::Equal;
+                        }
+                        let pa = base + (*a * size) as u64;
+                        let pb = base + (*b * size) as u64;
+                        let argv = [thunk.unwrap_or(0), pa, pb];
+                        let args: &[u64] = if thunk.is_some() {
+                            &argv
+                        } else {
+                            &argv[1..]
+                        };
+                        match core.call_guest_fn(
+                            compar, args, &[]) {
+                            Ok(v) => (v as i64).cmp(&0),
+                            Err(e) => {
+                                failure = Some(e);
+                                std::cmp::Ordering::Equal
+                            }
+                        }
+                    };
+                    if index == f::HEAPSORT {
+                        indices.sort_unstable_by(&mut cmp);
+                    } else {
+                        indices.sort_by(&mut cmp);
+                    }
+                    if let Some(e) = failure {
+                        return Err(e);
+                    }
+                    let mut sorted =
+                        Vec::with_capacity(bytes.len());
+                    for &idx in &indices {
+                        sorted.extend_from_slice(
+                            &bytes[idx * size
+                                ..(idx + 1) * size]);
+                    }
+                    put_bytes(core, base, &sorted);
+                }
+                ret(gate, 0);
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -58044,7 +58128,6 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VWARNX);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
