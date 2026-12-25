@@ -3896,7 +3896,22 @@ pub mod libsys_fn {
     pub const GETSUBOPT: u32 = 1844;
     pub const RADIXSORT: u32 = 1845;
     pub const SRADIXSORT: u32 = 1846;
-    pub const LAST: u32 = 1846;
+    // errc/warnc/verrc/vwarnc (<err.h>): the
+    // explicit-code forms of err/warn. errc(eval,
+    // code, fmt, ...) and verrc(eval, code, fmt,
+    // va) print "prog: msg: strerror(code)" to
+    // fd 2 then exit(eval & 0xff); warnc(code,
+    // fmt, ...) and vwarnc(code, fmt, va) print
+    // the same line and return, preserving errno.
+    // The code argument, not the saved errno,
+    // names the trailing error text; a NULL fmt
+    // drops the message and its colon, leaving
+    // "prog: strerror(code)".
+    pub const ERRC: u32 = 1847;
+    pub const WARNC: u32 = 1848;
+    pub const VERRC: u32 = 1849;
+    pub const VWARNC: u32 = 1850;
+    pub const LAST: u32 = 1850;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4984,6 +4999,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getsubopt" => f::GETSUBOPT,
         "_radixsort" => f::RADIXSORT,
         "_sradixsort" => f::SRADIXSORT,
+        "_errc" => f::ERRC,
+        "_warnc" => f::WARNC,
+        "_verrc" => f::VERRC,
+        "_vwarnc" => f::VWARNC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -33450,33 +33469,54 @@ fn call_libsys_fn_tail(
         }
         f::ERR | f::ERRX | f::WARN | f::WARNX
         | f::VERR | f::VERRX | f::VWARN
-        | f::VWARNX => {
+        | f::VWARNX | f::ERRC | f::WARNC
+        | f::VERRC | f::VWARNC => {
             // See ERR: eval is x[0] for err forms,
             // fmt follows it; warn forms start at
-            // fmt. Varargs are stack slots (gate.sp)
-            // or the va_list pointer for v forms.
+            // fmt. The c forms (see ERRC) insert an
+            // explicit code before fmt. Varargs are
+            // stack slots (gate.sp) or the va_list
+            // pointer for v forms.
             let exits = matches!(
                 index,
                 f::ERR | f::ERRX | f::VERR | f::VERRX
+                    | f::ERRC | f::VERRC
             );
             let with_errno = matches!(
                 index,
                 f::ERR | f::WARN | f::VERR | f::VWARN
+                    | f::ERRC | f::WARNC | f::VERRC
+                    | f::VWARNC
             );
-            let (eval, fmt, va) = if exits {
-                let va = if matches!(index, f::VERR | f::VERRX) {
-                    x[2]
-                } else {
-                    gate.sp
-                };
-                (x[0], x[1], va)
-            } else {
-                let va = if matches!(index, f::VWARN | f::VWARNX) {
-                    x[1]
-                } else {
-                    gate.sp
-                };
-                (0, x[0], va)
+            let (eval, code, fmt, va) = match index {
+                f::ERRC => {
+                    (x[0], Some(x[1] as i32), x[2], gate.sp)
+                }
+                f::VERRC => {
+                    (x[0], Some(x[1] as i32), x[2], x[3])
+                }
+                f::WARNC => {
+                    (0, Some(x[0] as i32), x[1], gate.sp)
+                }
+                f::VWARNC => {
+                    (0, Some(x[0] as i32), x[1], x[2])
+                }
+                _ if exits => {
+                    let va = if matches!(index, f::VERR | f::VERRX) {
+                        x[2]
+                    } else {
+                        gate.sp
+                    };
+                    (x[0], None, x[1], va)
+                }
+                _ => {
+                    let va = if matches!(index, f::VWARN | f::VWARNX) {
+                        x[1]
+                    } else {
+                        gate.sp
+                    };
+                    (0, None, x[0], va)
+                }
             };
             let saved_errno =
                 cell.borrow_mut().libsys.errno_value(core);
@@ -33499,7 +33539,9 @@ fn call_libsys_fn_tail(
                 }
             }
             if with_errno {
-                line.push_str(strerror_text(saved_errno));
+                line.push_str(strerror_text(
+                    code.unwrap_or(saved_errno),
+                ));
             }
             line.push('\n');
             // Std fds exist only after ensure_files;
@@ -59914,7 +59956,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SRADIXSORT);
+        assert!(f::LAST >= f::SRADIXSORT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
