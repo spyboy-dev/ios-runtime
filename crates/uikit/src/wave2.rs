@@ -270,6 +270,8 @@ pub struct Wave2State {
     pub cell_accessories: HashMap<u64, CellAccessoryState>,
     pub collection_layout_list_configurations: HashMap<u64, CollectionLayoutListConfigurationState>,
     pub orthogonal_scrolling_properties: HashMap<u64, OrthogonalScrollingPropertiesState>,
+    pub collection_view_cell_registrations: HashMap<u64, CollectionViewCellRegistrationState>,
+    pub compositional_layout_configurations: HashMap<u64, CompositionalLayoutConfigurationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2226,6 +2228,45 @@ impl Default for CollectionLayoutListConfigurationState {
 pub struct OrthogonalScrollingPropertiesState {
     pub bounce: i64,
     pub deceleration_rate: i64,
+}
+
+/// A UICollectionViewCellRegistration
+/// (gate widening 214). Real
+/// values only: cell class or
+/// cell nib handle and the
+/// configuration handler
+/// handle as given. No cell
+/// is registered, dequeued
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewCellRegistrationState {
+    pub cell_class: u64,
+    pub cell_nib: u64,
+    pub configuration_handler: u64,
+}
+
+/// A
+/// UICollectionViewCompositionalLayoutConfiguration
+/// (gate widening 215). Real
+/// values only: scroll
+/// direction (vertical 0,
+/// horizontal 1), inter
+/// section spacing, content
+/// insets reference
+/// (automatic 0, none 1,
+/// safe area 2, layout
+/// margins 3, readable
+/// content 4) and boundary
+/// supplementary item
+/// handles as given. No
+/// layout is computed or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CompositionalLayoutConfigurationState {
+    pub scroll_direction: i64,
+    pub inter_section_spacing: f64,
+    pub content_insets_reference: i64,
+    pub boundary_supplementary_items: Vec<u64>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7739,6 +7780,10 @@ impl UIKitRuntime {
             Some("UICollectionLayoutListConfiguration")
         } else if w.orthogonal_scrolling_properties.contains_key(&handle) {
             Some("UICollectionLayoutSectionOrthogonalScrollingProperties")
+        } else if w.collection_view_cell_registrations.contains_key(&handle) {
+            Some("UICollectionViewCellRegistration")
+        } else if w.compositional_layout_configurations.contains_key(&handle) {
+            Some("UICollectionViewCompositionalLayoutConfiguration")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

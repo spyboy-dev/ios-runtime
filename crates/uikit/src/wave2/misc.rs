@@ -6545,6 +6545,141 @@ fn orthogonal_scrolling_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, 
     Some(Ok(result))
 }
 
+fn collection_view_cell_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 214. Real
+    // cell class or nib and
+    // configuration handler
+    // handles held as given;
+    // a nil class, nib or
+    // handler in the factory
+    // forms raises
+    // NSInvalidArgumentException
+    // (see dispatch_class) and
+    // no registration is made.
+    // No cell is registered,
+    // dequeued or faked.
+    let state = rt
+        .wave2
+        .collection_view_cell_registrations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .collection_view_cell_registrations
+                .insert(handle, CollectionViewCellRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "cellClass" => DispatchValue::Object(state.cell_class),
+        "cellNib" => DispatchValue::Object(state.cell_nib),
+        "configurationHandler" => DispatchValue::Object(state.configuration_handler),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewCellRegistration: cellClass={} cellNib={} configurationHandler={}>",
+            state.cell_class, state.cell_nib, state.configuration_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn compositional_layout_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 215. Real
+    // scroll direction, inter
+    // section spacing, content
+    // insets reference and
+    // boundary supplementary
+    // item handles held as
+    // given; an unknown
+    // direction or reference
+    // or an invalid spacing
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No layout is computed
+    // or faked.
+    let state = rt
+        .wave2
+        .compositional_layout_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            rt.wave2
+                .compositional_layout_configurations
+                .entry(handle)
+                .or_insert_with(CompositionalLayoutConfigurationState::default)
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .compositional_layout_configurations
+                .insert(handle, CompositionalLayoutConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "scrollDirection" => dv_int(state.scroll_direction),
+        "setScrollDirection:" => {
+            let value = int_arg(args, 0);
+            if !(0..=1).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration scrollDirection is unknown".to_string(),
+                )));
+            }
+            entry!().scroll_direction = value;
+            DispatchValue::Void
+        }
+        "interSectionSpacing" => DispatchValue::Double(state.inter_section_spacing),
+        "setInterSectionSpacing:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || value < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration interSectionSpacing is invalid".to_string(),
+                )));
+            }
+            entry!().inter_section_spacing = value;
+            DispatchValue::Void
+        }
+        "contentInsetsReference" => dv_int(state.content_insets_reference),
+        "setContentInsetsReference:" => {
+            let value = int_arg(args, 0);
+            if !(0..=4).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration contentInsetsReference is unknown".to_string(),
+                )));
+            }
+            entry!().content_insets_reference = value;
+            DispatchValue::Void
+        }
+        "boundarySupplementaryItems" => {
+            DispatchValue::Objects(state.boundary_supplementary_items.clone())
+        }
+        "setBoundarySupplementaryItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(items)) => items.clone(),
+                Some(DispatchArg::Object(0)) | None => Vec::new(),
+                Some(DispatchArg::Object(item)) => vec![*item],
+                Some(DispatchArg::Guest(item)) => vec![*item],
+                _ => Vec::new(),
+            };
+            entry!().boundary_supplementary_items = items;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewCompositionalLayoutConfiguration: scrollDirection={} interSectionSpacing={} contentInsetsReference={} boundarySupplementaryItems={:?}>",
+            state.scroll_direction, state.inter_section_spacing,
+            state.content_insets_reference, state.boundary_supplementary_items
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8121,6 +8256,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(OrthogonalScrollingPropertiesState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewCellRegistration") {
+        rt.wave2
+            .collection_view_cell_registrations
+            .entry(handle)
+            .or_insert_with(CollectionViewCellRegistrationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewCompositionalLayoutConfiguration") {
+        rt.wave2
+            .compositional_layout_configurations
+            .entry(handle)
+            .or_insert_with(CompositionalLayoutConfigurationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -8356,6 +8503,44 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                     kind: 3,
                     custom_view_provider: provider,
                     ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewCellRegistration", "registrationWithCellClass:configurationHandler:") => {
+            let cell_class = object_arg(args, 0);
+            let handler = object_arg(args, 1);
+            if cell_class == 0 || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCellRegistration cell class and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewCellRegistration");
+            rt.wave2.collection_view_cell_registrations.insert(
+                handle,
+                CollectionViewCellRegistrationState {
+                    cell_class,
+                    cell_nib: 0,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewCellRegistration", "registrationWithCellNib:configurationHandler:") => {
+            let cell_nib = object_arg(args, 0);
+            let handler = object_arg(args, 1);
+            if cell_nib == 0 || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCellRegistration cell nib and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewCellRegistration");
+            rt.wave2.collection_view_cell_registrations.insert(
+                handle,
+                CollectionViewCellRegistrationState {
+                    cell_class: 0,
+                    cell_nib,
+                    configuration_handler: handler,
                 },
             );
             DispatchValue::Object(handle)
@@ -9257,6 +9442,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.orthogonal_scrolling_properties.contains_key(&object) {
         return orthogonal_scrolling_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_cell_registrations.contains_key(&object) {
+        return collection_view_cell_registration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.compositional_layout_configurations.contains_key(&object) {
+        return compositional_layout_configuration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -10663,6 +10854,33 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setBounce:", "v@:q"),
             ("decelerationRate", "q@:"),
             ("setDecelerationRate:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewCellRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("registrationWithCellClass:configurationHandler:", "@@:@@"),
+            ("registrationWithCellNib:configurationHandler:", "@@:@@"),
+            ("cellClass", "#@:"),
+            ("cellNib", "@@:"),
+            ("configurationHandler", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewCompositionalLayoutConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("scrollDirection", "q@:"),
+            ("setScrollDirection:", "v@:q"),
+            ("interSectionSpacing", "d@:"),
+            ("setInterSectionSpacing:", "v@:d"),
+            ("contentInsetsReference", "q@:"),
+            ("setContentInsetsReference:", "v@:q"),
+            ("boundarySupplementaryItems", "@@:"),
+            ("setBoundarySupplementaryItems:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -3775,6 +3775,8 @@ impl UIKitRuntime {
             ("UICellAccessory", Some("NSObject")),
             ("UICollectionLayoutListConfiguration", Some("NSObject")),
             ("UICollectionLayoutSectionOrthogonalScrollingProperties", Some("NSObject")),
+            ("UICollectionViewCellRegistration", Some("NSObject")),
+            ("UICollectionViewCompositionalLayoutConfiguration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14092,6 +14094,275 @@ mod tests {
         assert_eq!(
             send(&mut rt, ortho_cls, "hash", fast, &[]),
             DispatchValue::Int(fast)
+        );
+    }
+
+    #[test]
+    fn cell_registration_and_compositional_layout_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let reg_cls = "UICollectionViewCellRegistration";
+        let cfg_cls = "UICollectionViewCompositionalLayoutConfiguration";
+
+        // Plain registration: no
+        // class, nib or handler.
+        let plain = alloc(&mut rt, reg_cls);
+        send(&mut rt, reg_cls, "init", plain, &[]);
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", plain, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", plain, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "configurationHandler", plain, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Class and nib factory
+        // forms hold handles as
+        // given, the other stays
+        // nil.
+        let by_class = match rt
+            .dispatch_class(
+                reg_cls,
+                "registrationWithCellClass:configurationHandler:",
+                &[DispatchArg::Object(777), DispatchArg::Object(888)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_class, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", by_class, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "configurationHandler", by_class, &[]),
+            DispatchValue::Object(888)
+        );
+        let by_nib = match rt
+            .dispatch_class(
+                reg_cls,
+                "registrationWithCellNib:configurationHandler:",
+                &[DispatchArg::Object(999), DispatchArg::Object(888)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_nib, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", by_nib, &[]),
+            DispatchValue::Object(999)
+        );
+
+        // Nil class, nib or
+        // handler raises; the
+        // made registrations stay.
+        for (sel, args) in [
+            (
+                "registrationWithCellClass:configurationHandler:",
+                vec![DispatchArg::Object(0), DispatchArg::Object(888)],
+            ),
+            (
+                "registrationWithCellClass:configurationHandler:",
+                vec![DispatchArg::Object(777), DispatchArg::Object(0)],
+            ),
+            (
+                "registrationWithCellNib:configurationHandler:",
+                vec![DispatchArg::Object(0), DispatchArg::Object(888)],
+            ),
+            (
+                "registrationWithCellNib:configurationHandler:",
+                vec![DispatchArg::Object(999), DispatchArg::Object(0)],
+            ),
+        ] {
+            let err = rt.dispatch_class(reg_cls, sel, &args).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_class, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Plain configuration:
+        // vertical, zero spacing,
+        // automatic reference, no
+        // boundary items.
+        let cfg = alloc(&mut rt, cfg_cls);
+        send(&mut rt, cfg_cls, "init", cfg, &[]);
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(0.0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![])
+        );
+
+        // Setters hold values and
+        // item handles as given;
+        // items may go empty.
+        send(
+            &mut rt,
+            cfg_cls,
+            "setScrollDirection:",
+            cfg,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setInterSectionSpacing:",
+            cfg,
+            &[DispatchArg::Number(12.5)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setContentInsetsReference:",
+            cfg,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![111, 222])
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![])
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+
+        // Unknown direction and
+        // reference and invalid
+        // spacing raise; the old
+        // values stay.
+        for (sel, arg) in [
+            ("setScrollDirection:", DispatchArg::Int(2)),
+            ("setScrollDirection:", DispatchArg::Int(-1)),
+            ("setContentInsetsReference:", DispatchArg::Int(5)),
+            ("setInterSectionSpacing:", DispatchArg::Number(-1.0)),
+            ("setInterSectionSpacing:", DispatchArg::Number(f64::NAN)),
+            (
+                "setInterSectionSpacing:",
+                DispatchArg::Number(f64::INFINITY),
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(cfg_cls, sel, cfg, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(reg_cls, "copyWithZone:", by_class, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(reg_cls, "setScrollDirection:", by_class, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(cfg_cls, "cellClass", cfg, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                reg_cls,
+                "isEqual:",
+                by_class,
+                &[DispatchArg::Object(by_class)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "hash", cfg, &[]),
+            DispatchValue::Int(cfg)
         );
     }
 
