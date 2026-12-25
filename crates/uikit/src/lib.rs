@@ -3785,8 +3785,8 @@ impl UIKitRuntime {
             ("UICollectionViewSupplementaryRegistration", Some("NSObject")),
             ("UICollectionViewUpdateItem", Some("NSObject")),
             ("UICollectionViewDropPlaceholder", Some("UICollectionViewPlaceholder")),
-            ("UICollectionViewDropProposal", Some("UIDropProposal")),
-            ("UICollectionViewFlowLayoutInvalidationContext", Some("UICollectionViewLayoutInvalidationContext")),
+            ("UICollectionViewDropProposal", Some("NSObject")),
+            ("UICollectionViewFlowLayoutInvalidationContext", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
