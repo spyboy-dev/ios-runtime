@@ -57054,4 +57054,140 @@ mod tests {
                         [wide, 0, 10, 0, 0, 0, 0, 0, 0]) as u64,
                    u64::MAX - 1);
     }
+
+    #[test]
+    fn localeconv_newlocale_mbsrtowcs_wcsrtombs_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_localeconv", libsys_fn::LOCALECONV),
+            ("_localeconv_l", libsys_fn::LOCALECONV_L),
+            ("_newlocale", libsys_fn::NEWLOCALE),
+            ("_freelocale", libsys_fn::FREELOCALE),
+            ("_duplocale", libsys_fn::DUPLOCALE),
+            ("_querylocale", libsys_fn::QUERYLOCALE),
+            ("_mbsrtowcs", libsys_fn::MBSRTOWCS),
+            ("_wcsrtombs", libsys_fn::WCSRTOMBS),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSRTOMBS);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        let buf = core.data_alloc(8192, 8);
+        let (dst, src, slot) = (buf, buf + 1024, buf + 2048);
+        let name = buf + 3072;
+        // localeconv: exact C lconv.
+        let lconv = call(&mut core, f::LOCALECONV,
+                         [0; 9]) as u64;
+        assert_ne!(lconv, 0);
+        let dot = core.read_u64(lconv).unwrap();
+        assert_eq!(core.read_bytes(dot, 2).unwrap(), b".\0");
+        for i in 1..10u64 {
+            let ptr = core.read_u64(lconv + i * 8).unwrap();
+            assert_eq!(core.read_bytes(ptr, 1).unwrap(), [0]);
+        }
+        assert_eq!(core.read_bytes(lconv + 80, 14).unwrap(),
+                   [127u8; 14]);
+        // newlocale C/POSIX/"" ok, unknown and
+        // bad mask fail, base is reused.
+        core.write_bytes(name, b"C\0").unwrap();
+        let loc = call(&mut core, f::NEWLOCALE,
+                       [0x3f, name, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(loc, 0);
+        core.write_bytes(name, b"POSIX\0").unwrap();
+        assert_eq!(call(&mut core, f::NEWLOCALE,
+                        [0x10, name, loc, 0, 0, 0, 0, 0, 0]) as u64,
+                   loc);
+        core.write_bytes(name, b"en_US.UTF-8\0").unwrap();
+        assert_eq!(call(&mut core, f::NEWLOCALE,
+                        [0x3f, name, 0, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_bytes(name, b"C\0").unwrap();
+        assert_eq!(call(&mut core, f::NEWLOCALE,
+                        [0x40, name, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // querylocale single mask, dup, _l, free.
+        let q = call(&mut core, f::QUERYLOCALE,
+                     [0x10, loc, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(core.read_bytes(q, 2).unwrap(), b"C\0");
+        assert_eq!(call(&mut core, f::QUERYLOCALE,
+                        [0x30, loc, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let dup = call(&mut core, f::DUPLOCALE,
+                       [loc, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(dup, 0);
+        assert_ne!(dup, loc);
+        assert_ne!(call(&mut core, f::LOCALECONV_L,
+                        [dup, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::LOCALECONV_L,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // LC_GLOBAL_LOCALE dup/query.
+        assert_ne!(call(&mut core, f::DUPLOCALE,
+                        [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        call(&mut core, f::FREELOCALE,
+             [dup, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::DUPLOCALE,
+                        [dup, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // mbsrtowcs: UTF-8, NUL written, src NULL.
+        core.write_bytes(src, "aé€\0".as_bytes()).unwrap();
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSRTOWCS,
+                        [dst, slot, 8, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(read_wide_values(&core, dst, 4),
+                   vec![0x61, 0xe9, 0x20ac, 0]);
+        // dst NULL counts, n ignored.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSRTOWCS,
+                        [0, slot, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        // Limit: src stops at next unconverted byte.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSRTOWCS,
+                        [dst, slot, 2, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 3);
+        // Invalid byte: -1, src at the bad byte.
+        core.write_bytes(src, b"a\xffz\0").unwrap();
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSRTOWCS,
+                        [dst, slot, 8, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 1);
+        // wcsrtombs: bytes excl NUL, NUL written.
+        write_wide_values(&mut core, src,
+                          &[0x61, 0xe9, 0x20ac, 0]);
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSRTOMBS,
+                        [dst, slot, 16, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(core.read_bytes(dst, 7).unwrap(),
+                   "aé€\0".as_bytes());
+        // dst NULL counts bytes.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSRTOMBS,
+                        [0, slot, 0, 0, 0, 0, 0, 0, 0]), 6);
+        // Limit never splits a character.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSRTOMBS,
+                        [dst, slot, 2, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 4);
+        // Exact fill: src at wide NUL, no NUL byte.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSRTOMBS,
+                        [dst, slot, 6, 0, 0, 0, 0, 0, 0]), 6);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 12);
+        // Invalid wide char: -1, src at it.
+        write_wide_values(&mut core, src,
+                          &[0x61, 0xd800, 0]);
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSRTOMBS,
+                        [dst, slot, 16, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 4);
+    }
 }
