@@ -4481,4 +4481,60 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 206+207:
+// band selection interaction
+// and arrangement view state.
+// Real values held in the
+// guest objects; no band
+// selection is run and no
+// view is arranged or faked.
+// Nil selection handler and
+// unknown split axis raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init returns nil or
+// the setter is refused and
+// the old value stays.
+@interface UIBandSelectionInteraction : NSObject {
+@public
+    BOOL _enabled;
+    NSInteger _state;
+    CGRect _selectionRect;
+    NSInteger _initialModifierFlags;
+    id _selectionHandler;
+    id _shouldBeginHandler;
+}
+- (id)init;
+- (id)initWithSelectionHandler:(id)handler;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (NSInteger)state;
+- (CGRect)selectionRect;
+- (NSInteger)initialModifierFlags;
+- (id)selectionHandler;
+- (id)shouldBeginHandler;
+- (void)setShouldBeginHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UIArrangementViewState : NSObject {
+@public
+    BOOL _hidden;
+    NSInteger _splitAxis;
+    NSInteger _zIndex;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)hidden;
+- (BOOL)isHidden;
+- (void)setHidden:(BOOL)hidden;
+- (NSInteger)splitAxis;
+- (void)setSplitAxis:(NSInteger)axis;
+- (NSInteger)zIndex;
+- (void)setZIndex:(NSInteger)zIndex;
+- (NSString *)description;
+@end
+
 #endif

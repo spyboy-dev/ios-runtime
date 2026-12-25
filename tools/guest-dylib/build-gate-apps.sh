@@ -546,3 +546,5 @@ build_one locationdescriptor GateLocationDescriptorApp com.example.gate.location
 build_one barminimization GateBarMinimizationApp com.example.gate.barminimization
 build_one activityitemsconfig GateActivityItemsConfigApp com.example.gate.activityitemsconfig
 build_one barbuttonbadge GateBarButtonBadgeApp com.example.gate.barbuttonbadge
+build_one bandselection GateBandSelectionApp com.example.gate.bandselection
+build_one arrangementviewstate GateArrangementViewStateApp com.example.gate.arrangementviewstate

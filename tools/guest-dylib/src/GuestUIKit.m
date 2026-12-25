@@ -16253,3 +16253,142 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 206+207:
+// band selection interaction
+// and arrangement view state.
+// Real values held; nothing
+// run, arranged or faked.
+// Nil selection handler
+// returns nil, unknown split
+// axis refused, old value
+// stays.
+
+@implementation UIBandSelectionInteraction
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enabled = YES;
+        _state = 0;
+        _selectionRect = CGRectMake(0, 0, 0, 0);
+        _initialModifierFlags = 0;
+        _selectionHandler = nil;
+        _shouldBeginHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithSelectionHandler:(id)handler {
+    if (handler == nil) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _selectionHandler = handler;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (BOOL)isEnabled {
+    return _enabled;
+}
+
+- (BOOL)enabled {
+    return _enabled;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+}
+
+- (NSInteger)state {
+    return _state;
+}
+
+- (CGRect)selectionRect {
+    return _selectionRect;
+}
+
+- (NSInteger)initialModifierFlags {
+    return _initialModifierFlags;
+}
+
+- (id)selectionHandler {
+    return _selectionHandler;
+}
+
+- (id)shouldBeginHandler {
+    return _shouldBeginHandler;
+}
+
+- (void)setShouldBeginHandler:(id)handler {
+    _shouldBeginHandler = handler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBandSelectionInteraction: enabled=%d state=%ld>",
+        (int)_enabled, (long)_state];
+}
+
+@end
+
+@implementation UIArrangementViewState
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _hidden = NO;
+        _splitAxis = 0;
+        _zIndex = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (BOOL)hidden {
+    return _hidden;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (NSInteger)splitAxis {
+    return _splitAxis;
+}
+
+- (void)setSplitAxis:(NSInteger)axis {
+    if (axis < 0 || axis > 1) {
+        return;
+    }
+    _splitAxis = axis;
+}
+
+- (NSInteger)zIndex {
+    return _zIndex;
+}
+
+- (void)setZIndex:(NSInteger)zIndex {
+    _zIndex = zIndex;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIArrangementViewState: hidden=%d splitAxis=%ld zIndex=%ld>",
+        (int)_hidden, (long)_splitAxis, (long)_zIndex];
+}
+
+@end
