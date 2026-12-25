@@ -17469,3 +17469,172 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         _insertionIndexPath, _reuseIdentifier];
 }
 @end
+
+// Gate widening 224+225:
+// drop proposal and flow
+// layout invalidation context.
+// Values held as given,
+// invalid parts refused (host
+// raises); nothing performed
+// or faked.
+
+@implementation UICollectionViewDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _operation = 0;
+        _intent = 0;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    if (operation < 0 || operation > 3 ||
+        intent < 0 || intent > 3) return nil;
+    self = [super init];
+    if (self) {
+        _operation = operation;
+        _intent = intent;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    return [self initWithOperation:operation intent:intent];
+}
+- (id)initWithOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithDropOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (NSInteger)operation { return _operation; }
+- (NSInteger)intent { return _intent; }
+- (BOOL)isPrecise { return _precise; }
+- (BOOL)precise { return _precise; }
+- (void)setPrecise:(BOOL)precise { _precise = precise; }
+- (BOOL)prefersFullSizePreview {
+    return _prefersFullSizePreview;
+}
+- (void)setPrefersFullSizePreview:(BOOL)prefers {
+    _prefersFullSizePreview = prefers;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDropProposal: operation=%ld intent=%ld precise=%d prefersFullSizePreview=%d>",
+        (long)_operation, (long)_intent,
+        (int)_precise, (int)_prefersFullSizePreview];
+}
+@end
+
+@implementation UICollectionViewFlowLayoutInvalidationContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _invalidateFlowLayoutAttributes = NO;
+        _invalidateFlowLayoutDelegateMetrics = NO;
+        _invalidateEverything = NO;
+        _invalidateDataSourceCounts = NO;
+        _contentOffsetAdjustment = CGPointMake(0, 0);
+        _contentSizeAdjustment = CGSizeMake(0, 0);
+        _invalidatedItemIndexPaths = nil;
+        _invalidatedSupplementaryIndexPaths = nil;
+        _invalidatedDecorationIndexPaths = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)invalidateFlowLayoutAttributes {
+    return _invalidateFlowLayoutAttributes;
+}
+- (void)setInvalidateFlowLayoutAttributes:(BOOL)value {
+    _invalidateFlowLayoutAttributes = value;
+}
+- (BOOL)invalidateFlowLayoutDelegateMetrics {
+    return _invalidateFlowLayoutDelegateMetrics;
+}
+- (void)setInvalidateFlowLayoutDelegateMetrics:(BOOL)value {
+    _invalidateFlowLayoutDelegateMetrics = value;
+}
+- (BOOL)invalidateEverything { return _invalidateEverything; }
+- (void)setInvalidateEverything:(BOOL)value {
+    _invalidateEverything = value;
+}
+- (BOOL)invalidateDataSourceCounts {
+    return _invalidateDataSourceCounts;
+}
+- (void)setInvalidateDataSourceCounts:(BOOL)value {
+    _invalidateDataSourceCounts = value;
+}
+- (CGPoint)contentOffsetAdjustment {
+    return _contentOffsetAdjustment;
+}
+- (void)setContentOffsetAdjustment:(CGPoint)value {
+    if (!(value.x > -1e308 && value.x < 1e308) ||
+        !(value.y > -1e308 && value.y < 1e308)) return;
+    _contentOffsetAdjustment = value;
+}
+- (CGSize)contentSizeAdjustment {
+    return _contentSizeAdjustment;
+}
+- (void)setContentSizeAdjustment:(CGSize)value {
+    if (!(value.width > -1e308 && value.width < 1e308) ||
+        !(value.height > -1e308 && value.height < 1e308)) return;
+    _contentSizeAdjustment = value;
+}
+- (void)invalidateItemsAtIndexPaths:(id)indexPaths {
+    if (indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedItemIndexPaths == nil) {
+        _invalidatedItemIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedItemIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (void)invalidateSupplementaryElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths {
+    if (kind == nil || [kind length] == 0 ||
+        indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedSupplementaryIndexPaths == nil) {
+        _invalidatedSupplementaryIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedSupplementaryIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (void)invalidateDecorationElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths {
+    if (kind == nil || [kind length] == 0 ||
+        indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedDecorationIndexPaths == nil) {
+        _invalidatedDecorationIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedDecorationIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (id)invalidatedItemIndexPaths {
+    return _invalidatedItemIndexPaths;
+}
+- (id)invalidatedSupplementaryIndexPaths {
+    return _invalidatedSupplementaryIndexPaths;
+}
+- (id)invalidatedDecorationIndexPaths {
+    return _invalidatedDecorationIndexPaths;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewFlowLayoutInvalidationContext: invalidateFlowLayoutAttributes=%d invalidateFlowLayoutDelegateMetrics=%d invalidateEverything=%d>",
+        (int)_invalidateFlowLayoutAttributes,
+        (int)_invalidateFlowLayoutDelegateMetrics,
+        (int)_invalidateEverything];
+}
+@end

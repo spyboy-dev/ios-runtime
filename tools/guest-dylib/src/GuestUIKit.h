@@ -5000,4 +5000,74 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 224+225:
+// drop proposal and flow
+// layout invalidation context.
+// Values held as given,
+// invalid parts refused; no
+// drop or layout invalidation
+// performed or faked.
+@interface UICollectionViewDropProposal : NSObject {
+@public
+    NSInteger _operation;
+    NSInteger _intent;
+    BOOL _precise;
+    BOOL _prefersFullSizePreview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithOperation:(NSInteger)operation;
+- (id)initWithDropOperation:(NSInteger)operation;
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (NSInteger)operation;
+- (NSInteger)intent;
+- (BOOL)isPrecise;
+- (BOOL)precise;
+- (void)setPrecise:(BOOL)precise;
+- (BOOL)prefersFullSizePreview;
+- (void)setPrefersFullSizePreview:(BOOL)prefers;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewFlowLayoutInvalidationContext
+    : NSObject {
+@public
+    BOOL _invalidateFlowLayoutAttributes;
+    BOOL _invalidateFlowLayoutDelegateMetrics;
+    BOOL _invalidateEverything;
+    BOOL _invalidateDataSourceCounts;
+    CGPoint _contentOffsetAdjustment;
+    CGSize _contentSizeAdjustment;
+    id _invalidatedItemIndexPaths;
+    id _invalidatedSupplementaryIndexPaths;
+    id _invalidatedDecorationIndexPaths;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)invalidateFlowLayoutAttributes;
+- (void)setInvalidateFlowLayoutAttributes:(BOOL)value;
+- (BOOL)invalidateFlowLayoutDelegateMetrics;
+- (void)setInvalidateFlowLayoutDelegateMetrics:(BOOL)value;
+- (BOOL)invalidateEverything;
+- (void)setInvalidateEverything:(BOOL)value;
+- (BOOL)invalidateDataSourceCounts;
+- (void)setInvalidateDataSourceCounts:(BOOL)value;
+- (CGPoint)contentOffsetAdjustment;
+- (void)setContentOffsetAdjustment:(CGPoint)value;
+- (CGSize)contentSizeAdjustment;
+- (void)setContentSizeAdjustment:(CGSize)value;
+- (void)invalidateItemsAtIndexPaths:(id)indexPaths;
+- (void)invalidateSupplementaryElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths;
+- (void)invalidateDecorationElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths;
+- (id)invalidatedItemIndexPaths;
+- (id)invalidatedSupplementaryIndexPaths;
+- (id)invalidatedDecorationIndexPaths;
+- (NSString *)description;
+@end
+
 #endif
