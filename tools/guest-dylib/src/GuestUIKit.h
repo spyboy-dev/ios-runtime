@@ -4422,4 +4422,63 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 204+205:
+// activity items configuration
+// and bar button item badge.
+// Real values held in the
+// guest objects; no share
+// sheet is shown and no badge
+// is drawn or faked. Nil array,
+// unknown interaction, negative
+// count and nil string raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init or factory returns
+// nil or the setter is refused
+// and the old value stays.
+@interface UIActivityItemsConfiguration : NSObject {
+@public
+    NSArray *_itemProviders;
+    NSArray *_objects;
+    id _localObject;
+    NSInteger _supportedInteractions;
+}
+- (id)init;
+- (id)initWithItemProviders:(NSArray *)itemProviders;
+- (id)initWithObjects:(NSArray *)objects;
+- (id)initWithCoder:(id)coder;
++ (id)activityItemsConfigurationWithItemProviders:(NSArray *)itemProviders;
++ (id)activityItemsConfigurationWithObjects:(NSArray *)objects;
+- (NSArray *)itemProviders;
+- (NSArray *)objects;
+- (id)localObject;
+- (void)setLocalObject:(id)localObject;
+- (NSInteger)supportedInteractions;
+- (void)setSupportedInteractions:(NSInteger)interactions;
+- (NSString *)description;
+@end
+
+@interface UIBarButtonItemBadge : NSObject {
+@public
+    NSString *_stringValue;
+    BOOL _isIndicator;
+    UIColor *_backgroundColor;
+    UIColor *_foregroundColor;
+    UIFont *_font;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)badgeWithCount:(NSInteger)count;
++ (id)badgeWithString:(NSString *)string;
++ (id)indicatorBadge;
+- (NSString *)stringValue;
+- (UIColor *)backgroundColor;
+- (void)setBackgroundColor:(UIColor *)color;
+- (UIColor *)foregroundColor;
+- (void)setForegroundColor:(UIColor *)color;
+- (UIFont *)font;
+- (void)setFont:(UIFont *)font;
+- (NSString *)description;
+@end
+
 #endif

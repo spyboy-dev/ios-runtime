@@ -16075,3 +16075,181 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 204+205:
+// activity items configuration
+// and bar button item badge.
+// Real values held; nothing
+// shown, drawn or faked. Nil
+// array, negative count and
+// nil string return nil,
+// unknown interaction refused,
+// old value stays.
+
+@implementation UIActivityItemsConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _itemProviders = [NSArray array];
+        _objects = [NSArray array];
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithItemProviders:(NSArray *)itemProviders {
+    if (itemProviders == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _itemProviders = itemProviders;
+        _objects = [NSArray array];
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithObjects:(NSArray *)objects {
+    if (objects == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _itemProviders = [NSArray array];
+        _objects = objects;
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)activityItemsConfigurationWithItemProviders:(NSArray *)itemProviders {
+    return [[self alloc] initWithItemProviders:itemProviders];
+}
+
++ (id)activityItemsConfigurationWithObjects:(NSArray *)objects {
+    return [[self alloc] initWithObjects:objects];
+}
+
+- (NSArray *)itemProviders {
+    return _itemProviders;
+}
+
+- (NSArray *)objects {
+    return _objects;
+}
+
+- (id)localObject {
+    return _localObject;
+}
+
+- (void)setLocalObject:(id)localObject {
+    _localObject = localObject;
+}
+
+- (NSInteger)supportedInteractions {
+    return _supportedInteractions;
+}
+
+- (void)setSupportedInteractions:(NSInteger)interactions {
+    if (interactions < 0 || interactions > 3) {
+        return;
+    }
+    _supportedInteractions = interactions;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIActivityItemsConfiguration: itemProviders=%lu objects=%lu>",
+        (unsigned long)[_itemProviders count],
+        (unsigned long)[_objects count]];
+}
+
+@end
+
+@implementation UIBarButtonItemBadge
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _stringValue = nil;
+        _isIndicator = NO;
+        _backgroundColor = nil;
+        _foregroundColor = nil;
+        _font = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)badgeWithCount:(NSInteger)count {
+    if (count < 0) {
+        return nil;
+    }
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_stringValue =
+        [NSString stringWithFormat:@"%ld", (long)count];
+    return badge;
+}
+
++ (id)badgeWithString:(NSString *)string {
+    if (string == nil) {
+        return nil;
+    }
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_stringValue = string;
+    return badge;
+}
+
++ (id)indicatorBadge {
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_isIndicator = YES;
+    return badge;
+}
+
+- (NSString *)stringValue {
+    return _stringValue;
+}
+
+- (UIColor *)backgroundColor {
+    return _backgroundColor;
+}
+
+- (void)setBackgroundColor:(UIColor *)color {
+    _backgroundColor = color;
+}
+
+- (UIColor *)foregroundColor {
+    return _foregroundColor;
+}
+
+- (void)setForegroundColor:(UIColor *)color {
+    _foregroundColor = color;
+}
+
+- (UIFont *)font {
+    return _font;
+}
+
+- (void)setFont:(UIFont *)font {
+    _font = font;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarButtonItemBadge: stringValue=%@ indicator=%d>",
+        _stringValue, (int)_isIndicator];
+}
+
+@end

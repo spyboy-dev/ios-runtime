@@ -544,3 +544,5 @@ build_one rotorresult GateRotorResultApp com.example.gate.rotorresult
 build_one rotorpredicate GateRotorPredicateApp com.example.gate.rotorpredicate
 build_one locationdescriptor GateLocationDescriptorApp com.example.gate.locationdescriptor
 build_one barminimization GateBarMinimizationApp com.example.gate.barminimization
+build_one activityitemsconfig GateActivityItemsConfigApp com.example.gate.activityitemsconfig
+build_one barbuttonbadge GateBarButtonBadgeApp com.example.gate.barbuttonbadge
