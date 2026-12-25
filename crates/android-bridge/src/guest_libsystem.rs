@@ -58576,7 +58576,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::MAKEDEV);
+        assert!(f::LAST >= f::MAKEDEV);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -58621,5 +58621,145 @@ mod tests {
             assert_eq!(back, d as u32 as i32 as i64 as u64,
                        "{d:#x}");
         }
+    }
+
+    #[test]
+    fn digittoint_atoll_strtonum_stpcpy_getw_putw_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_digittoint", f::DIGITTOINT),
+            ("_atoll", f::ATOLL),
+            ("_strtonum", f::STRTONUM),
+            ("_stpcpy", f::STPCPY),
+            ("_getw", f::GETW),
+            ("_putw", f::PUTW),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::PUTW);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        // digittoint: digits, both letter cases,
+        // everything else 0 (incl EOF and '0').
+        for (c, want) in [(b'0' as u64, 0), (b'9' as u64, 9),
+                          (b'a' as u64, 10), (b'z' as u64, 35),
+                          (b'A' as u64, 10), (b'Z' as u64, 35),
+                          (b'/' as u64, 0), (b':' as u64, 0),
+                          (b'@' as u64, 0), (b'[' as u64, 0),
+                          (u64::MAX, 0), (0, 0)] {
+            assert_eq!(call(&mut core, f::DIGITTOINT,
+                            [c, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       want, "{c:#x}");
+        }
+        // atoll: full int64 range, clamp on
+        // overflow, prefix parse like strtoll.
+        for (text, want) in [
+            ("42", 42), ("  -17x", -17), ("+8", 8),
+            ("9223372036854775807", i64::MAX),
+            ("9223372036854775808", i64::MAX),
+            ("99999999999999999999999999999", i64::MAX),
+            ("-9223372036854775808", i64::MIN),
+            ("-99999999999999999999999999999", i64::MIN),
+            ("abc", 0), ("", 0), ("0x10", 0),
+        ] {
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core, f::ATOLL,
+                            [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       want, "{text:?}");
+        }
+        // strtonum: strict whole string, range
+        // errors named, errstr NULL on success.
+        let errcell = core.data_alloc(8, 8);
+        for (text, min, max, want, err) in [
+            ("5", 0i64, 10i64, 5i64, None),
+            (" 5", 0, 10, 5, None),
+            ("-3", -5, 5, -3, None),
+            ("0", 0, 0, 0, None),
+            ("5 ", 0, 10, 0, Some("invalid")),
+            ("5x", 0, 10, 0, Some("invalid")),
+            ("", 0, 10, 0, Some("invalid")),
+            ("+", 0, 10, 0, Some("invalid")),
+            ("5", 10, 0, 0, Some("invalid")),
+            ("-1", 0, 10, 0, Some("too small")),
+            ("11", 0, 10, 0, Some("too large")),
+            ("99999999999999999999999", 0, 10, 0,
+             Some("too large")),
+            ("-99999999999999999999999", 0, 10, 0,
+             Some("too small")),
+        ] {
+            let addr = write_cstr(&mut core, text);
+            core.write_u64(errcell, 0xdead);
+            let got = call(&mut core, f::STRTONUM,
+                           [addr, min as u64, max as u64,
+                            errcell, 0, 0, 0, 0, 0]);
+            assert_eq!(got, want, "{text:?}");
+            let erraddr = core.read_u64(errcell).unwrap();
+            match err {
+                None => assert_eq!(erraddr, 0, "{text:?}"),
+                Some(msg) => assert_eq!(
+                    core.read_cstr(erraddr).unwrap(), msg,
+                    "{text:?}"),
+            }
+        }
+        // NULL errstr is allowed both ways.
+        let addr = write_cstr(&mut core, "7");
+        assert_eq!(call(&mut core, f::STRTONUM,
+                        [addr, 0, 10, 0, 0, 0, 0, 0, 0]), 7);
+        let addr = write_cstr(&mut core, "x");
+        assert_eq!(call(&mut core, f::STRTONUM,
+                        [addr, 0, 10, 0, 0, 0, 0, 0, 0]), 0);
+        // stpcpy returns the terminator address and
+        // chains; empty source returns dst.
+        let dst = core.data_alloc(64, 8);
+        let src = write_cstr(&mut core, "hello");
+        let end = call(&mut core, f::STPCPY,
+                       [dst, src, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(end, dst + 5);
+        assert_eq!(core.read_cstr(dst).unwrap(), "hello");
+        let src = write_cstr(&mut core, "!");
+        let end2 = call(&mut core, f::STPCPY,
+                        [end, src, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(end2, dst + 6);
+        assert_eq!(core.read_cstr(dst).unwrap(), "hello!");
+        let src = write_cstr(&mut core, "");
+        assert_eq!(call(&mut core, f::STPCPY,
+                        [dst, src, 0, 0, 0, 0, 0, 0, 0]) as u64,
+                   dst);
+        // getw/putw round trip through tmpfile,
+        // incl -1 as a real value, then EOF.
+        let file = call(&mut core, f::TMPFILE, [0; 9]) as u64;
+        assert_ne!(file, 0);
+        for w in [0i64, 1, -1, i32::MAX as i64,
+                  i32::MIN as i64, 0x0102_0304] {
+            assert_eq!(call(&mut core, f::PUTW,
+                            [w as u64, file, 0, 0, 0, 0, 0, 0, 0]),
+                       w, "{w}");
+        }
+        call(&mut core, f::REWIND, [file, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for w in [0i64, 1, -1, i32::MAX as i64,
+                  i32::MIN as i64, 0x0102_0304] {
+            assert_eq!(call(&mut core, f::GETW,
+                            [file, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       w, "{w}");
+        }
+        assert_eq!(call(&mut core, f::GETW,
+                        [file, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        // Bad FILE is EOF both ways.
+        assert_eq!(call(&mut core, f::GETW,
+                        [0x1234, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::PUTW,
+                        [5, 0x1234, 0, 0, 0, 0, 0, 0, 0]), -1);
     }
 }
