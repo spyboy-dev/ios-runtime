@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.250.0 (2026-12-25)
+
+SwiftUI Increment label, second fix: on the v0.249.0 tester Count went 0 to 1 to 3 and Increment was visible before the tap, but the label still dropped after tapping and tapdiag showed display_links=0, so the hosting view never created its CADisplayLink despite the foreground UIWindowScene. The private UIKit function UIAnimationDragCoefficient bound to a bulk trap returning 0; SwiftUI divides its render interval by it, so layout rendered at t = infinity, the press animation completed instantly and dropped the label, and nextUpdate stayed infinite. It now returns 1.0, UIViewIgnoresTouchEvents is served from mirror view state, and _UIUpdateCycleEnabled/_UIUpdateAdaptiveRateNeeded stay off so SwiftUI takes the CADisplayLink path (verify/swiftui-label-drop-v249 at 369ea625). Verify CI 51728400210 green. Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.249.0 (2026-12-25)
 
 SwiftUI Increment label: on the v0.248.0 tester Count went 0 to 1 to 3 with no hang or crash, but the Increment label dropped after the first tap. Guest UIKit had no UIScene/UIWindowScene, so the OpenSwiftUI hosting view saw a nil scene activation state, never created its CADisplayLink, and fell back to a timer/async render path whose first post-tap layout deleted the label. Guest UIKit now provides a shared foreground-active UIWindowScene returned from UIWindow windowScene/_windowHostingScene, UIScreen displayLinkWithTarget:selector: forwards to CADisplayLink, and CADisplayLink gains the frame-rate/display surface the hosting view uses (verify/swiftui-label-drop-v248 at 4e6896b2). Verify CI 51714945798 green on rerun attempt 2 (attempt 1 failed only host-tests bridge, flake). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
