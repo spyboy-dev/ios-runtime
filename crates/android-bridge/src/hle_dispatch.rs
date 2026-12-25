@@ -1353,22 +1353,43 @@ impl HleState {
         let cfinfo = core.read_u64(addr + 8).unwrap_or(0);
         let length_word = core.read_u64(addr + 16).unwrap_or(0);
         let tagged = core.read_u64(addr + 24).unwrap_or(0);
-        if length_word == 0
-            && (cfinfo >> 32) != 0
-            && (cfinfo & 0xffff) == 0
-            && tagged & (1u64 << 62) != 0
-        {
-            let inner = tagged & !(1u64 << 62);
-            if inner != 0 && inner != addr {
-                if let Some((class, handle)) = core.lookup_object(inner) {
-                    if class == "NSString" || class == "NSMutableString" {
-                        if let Some(value) =
-                            self.foundation.nsstring_value(ObjectId(handle))
-                        {
-                            if !value.is_empty() {
-                                return Some(value);
+        if length_word == 0 && (cfinfo >> 32) != 0 && (cfinfo & 0xffff) == 0 {
+            if tagged & (1u64 << 62) != 0 {
+                let inner = tagged & !(1u64 << 62);
+                if inner != 0 && inner != addr {
+                    if let Some((class, handle)) = core.lookup_object(inner) {
+                        if class == "NSString" || class == "NSMutableString" {
+                            if let Some(value) =
+                                self.foundation.nsstring_value(ObjectId(handle))
+                            {
+                                if !value.is_empty() {
+                                    return Some(value);
+                                }
                             }
                         }
+                    }
+                }
+            } else if tagged != 0 && tagged != addr {
+                // Pressed Button label form (v0.251.0
+                // tester): on touchesBegan the label
+                // re-resolves with font/color attributes
+                // and the string arrives as length word 0,
+                // an untagged backing pointer at +24
+                // (0x580b4ee98, SwiftUI image) and 3 at
+                // +32. The inline decoder answers "", the
+                // label measures empty, and the guest
+                // removes its CGDrawingView for good
+                // (Count 1, Increment gone, later taps
+                // dead). Decode the backing storage the
+                // pointer names instead of answering empty.
+                if let Some(value) = backing_string_value(core, tagged) {
+                    if !value.is_empty() {
+                        return Some(value);
+                    }
+                }
+                if let Some(value) = guest_string_value(core, tagged) {
+                    if !value.is_empty() {
+                        return Some(value);
                     }
                 }
             }
@@ -4457,6 +4478,69 @@ fn swift_string_layout(core: &BridgeCore, addr: u64) -> Option<String> {
     };
     if bytes.len() == length {
         Some(String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        None
+    }
+}
+
+/// Decode the backing storage a bridged __SwiftString
+/// object word points at: a CF constant string, another
+/// __SwiftString/__NSCFString layout, a CFString struct
+/// whose isa is not the registered constant-string isa,
+/// or plain NUL-terminated bytes. Every form is validated
+/// (flags signature, bounded length, UTF-8) so a pointer
+/// to unrelated storage decodes as None, not garbage text.
+fn backing_string_value(core: &mut BridgeCore, addr: u64) -> Option<String> {
+    if let Some(value) = core.cf_string_value(addr) {
+        if !value.is_empty() {
+            return Some(value);
+        }
+    }
+    if let Some(value) = swift_string_layout(core, addr) {
+        if !value.is_empty() {
+            return Some(value);
+        }
+    }
+    // CFString struct: isa, flags, cstr, length.
+    let flags = core.read_u64(addr + 8).unwrap_or(0);
+    if (flags & 0x7c0) == 0x7c0 {
+        let cstr = core.read_u64(addr + 16).unwrap_or(0);
+        let len = core.read_u64(addr + 24).unwrap_or(0) as usize;
+        if cstr != 0 && (1..=(1 << 20)).contains(&len) {
+            let value = if flags & 0x10 != 0 {
+                core.read_bytes(cstr, len * 2).ok().and_then(|bytes| {
+                    let units: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                        .collect();
+                    String::from_utf16(&units).ok()
+                })
+            } else {
+                core.read_bytes(cstr, len)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            };
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                return Some(value);
+            }
+        }
+    }
+    // Plain bytes: strict printable UTF-8 up to a NUL
+    // within a short bound, so metadata words (which
+    // contain zero/high bytes early) never pass.
+    let raw = core.read_bytes(addr, 256).ok()?;
+    printable_cstr(&raw)
+}
+
+/// Non-empty printable UTF-8 text before the first NUL.
+fn printable_cstr(raw: &[u8]) -> Option<String> {
+    let end = raw.iter().position(|b| *b == 0)?;
+    if end == 0 {
+        return None;
+    }
+    let text = std::str::from_utf8(&raw[..end]).ok()?;
+    if text.chars().all(|c| !c.is_control()) {
+        Some(text.to_string())
     } else {
         None
     }
@@ -35832,5 +35916,20 @@ mod tests {
         // present, bringing guest time back to wall time.
         assert_eq!(touch_window_tick_step_ms(Some(0), 6_000 * ms), 6_000);
         assert_eq!(touch_window_tick_step_ms(Some(0), 13_000 * ms), 13_000);
+    }
+
+    #[test]
+    fn printable_cstr_accepts_label_bytes_and_rejects_metadata() {
+        // Pressed-label backing bytes decode; storage
+        // headers (zero/high bytes before any NUL text)
+        // and empty strings do not.
+        assert_eq!(
+            printable_cstr(b"Increment\0rest").as_deref(),
+            Some("Increment")
+        );
+        assert_eq!(printable_cstr(b"\0Increment"), None);
+        assert_eq!(printable_cstr(&[0x98, 0x4e, 0xb4, 0x80, 0x05, 0, 0, 0]), None);
+        assert_eq!(printable_cstr(b"no terminator"), None);
+        assert_eq!(printable_cstr(b"bad\x01ctl\0"), None);
     }
 }
