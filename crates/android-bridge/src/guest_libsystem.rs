@@ -3596,7 +3596,18 @@ pub mod libsys_fn {
     pub const ISWXDIGIT: u32 = 1767;
     pub const TOWLOWER: u32 = 1768;
     pub const TOWUPPER: u32 = 1769;
-    pub const LAST: u32 = 1769;
+    // wctype/wctrans descriptors are small
+    // nonzero class ids in the C locale
+    // (unknown name answers 0); wcwidth is
+    // 1 for printable ASCII, 0 for NUL and
+    // -1 for everything else.
+    pub const WCTYPE: u32 = 1770;
+    pub const ISWCTYPE: u32 = 1771;
+    pub const WCTRANS: u32 = 1772;
+    pub const TOWCTRANS: u32 = 1773;
+    pub const WCWIDTH: u32 = 1774;
+    pub const WCSWIDTH: u32 = 1775;
+    pub const LAST: u32 = 1775;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4605,6 +4616,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_iswxdigit" => f::ISWXDIGIT,
         "_towlower" => f::TOWLOWER,
         "_towupper" => f::TOWUPPER,
+        "_wctype" => f::WCTYPE,
+        "_iswctype" => f::ISWCTYPE,
+        "_wctrans" => f::WCTRANS,
+        "_towctrans" => f::TOWCTRANS,
+        "_wcwidth" => f::WCWIDTH,
+        "_wcswidth" => f::WCSWIDTH,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -31488,6 +31505,102 @@ fn call_libsys_fn_tail(
             };
             ret_i64(gate, out as i64);
         }
+        f::WCTYPE | f::ISWCTYPE | f::WCTRANS
+        | f::TOWCTRANS | f::WCWIDTH
+        | f::WCSWIDTH => {
+            // C locale; descriptor ids are
+            // bridge-local, 0 means unknown.
+            const CLASSES: [&str; 12] = [
+                "alnum", "alpha", "blank",
+                "cntrl", "digit", "graph",
+                "lower", "print", "punct",
+                "space", "upper", "xdigit",
+            ];
+            let class_of = |c: i32, id: u64| -> bool {
+                let alpha = (b'A' as i32..=b'Z' as i32).contains(&c)
+                    || (b'a' as i32..=b'z' as i32).contains(&c);
+                let digit = (b'0' as i32..=b'9' as i32).contains(&c);
+                let graph = (0x21..=0x7e).contains(&c);
+                match id {
+                    1 => alpha || digit,
+                    2 => alpha,
+                    3 => c == b' ' as i32 || c == b'\t' as i32,
+                    4 => (0..0x20).contains(&c) || c == 0x7f,
+                    5 => digit,
+                    6 => graph,
+                    7 => (b'a' as i32..=b'z' as i32).contains(&c),
+                    8 => (0x20..=0x7e).contains(&c),
+                    9 => graph && !alpha && !digit,
+                    10 => matches!(c, 0x09..=0x0d | 0x20),
+                    11 => (b'A' as i32..=b'Z' as i32).contains(&c),
+                    12 => digit
+                        || (b'a' as i32..=b'f' as i32).contains(&c)
+                        || (b'A' as i32..=b'F' as i32).contains(&c),
+                    _ => false,
+                }
+            };
+            let width = |c: i32| -> i64 {
+                if c == 0 {
+                    0
+                } else if (0x20..=0x7e).contains(&c) {
+                    1
+                } else {
+                    -1
+                }
+            };
+            let out: i64 = match index {
+                f::WCTYPE => {
+                    let name = read_cstr_lossy(core, x[0]);
+                    CLASSES.iter()
+                        .position(|&n| n == name)
+                        .map(|i| i as i64 + 1)
+                        .unwrap_or(0)
+                }
+                f::ISWCTYPE => {
+                    class_of(x[0] as i32, x[1]) as i64
+                }
+                f::WCTRANS => {
+                    match read_cstr_lossy(core, x[0]).as_str() {
+                        "tolower" => 1,
+                        "toupper" => 2,
+                        _ => 0,
+                    }
+                }
+                f::TOWCTRANS => {
+                    let c = x[0] as i32;
+                    match x[1] {
+                        1 if (b'A' as i32..=b'Z' as i32)
+                            .contains(&c) => c as i64 + 32,
+                        2 if (b'a' as i32..=b'z' as i32)
+                            .contains(&c) => c as i64 - 32,
+                        _ => c as i64,
+                    }
+                }
+                f::WCWIDTH => width(x[0] as i32),
+                _ => {
+                    // wcswidth: first n wide
+                    // chars or to the terminator;
+                    // any unprintable answers -1.
+                    if x[0] == 0 && x[1] != 0 {
+                        -1
+                    } else {
+                        let s = read_wide_string(core, x[0]);
+                        let mut total: i64 = 0;
+                        let mut bad = false;
+                        for &c in s.iter().take(x[1] as usize) {
+                            let w = width(c);
+                            if w < 0 {
+                                bad = true;
+                                break;
+                            }
+                            total += w;
+                        }
+                        if bad { -1 } else { total }
+                    }
+                }
+            };
+            ret_i64(gate, out);
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -55766,7 +55879,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55833,7 +55946,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55914,7 +56027,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56062,7 +56175,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -56168,7 +56281,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
