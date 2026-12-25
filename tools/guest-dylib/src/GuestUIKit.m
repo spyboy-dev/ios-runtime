@@ -16857,3 +16857,141 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 214+215:
+// cell registration and
+// compositional layout
+// configuration. Real
+// values held; nothing
+// registered, dequeued,
+// laid out or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICollectionViewCellRegistration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _cellClass = nil;
+        _cellNib = nil;
+        _configurationHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)registrationWithCellClass:(Class)cellClass
+    configurationHandler:(id)handler {
+    if (cellClass == nil || handler == nil) {
+        return nil;
+    }
+    UICollectionViewCellRegistration *reg =
+        [[UICollectionViewCellRegistration alloc] init];
+    reg->_cellClass = cellClass;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+
++ (id)registrationWithCellNib:(id)cellNib
+    configurationHandler:(id)handler {
+    if (cellNib == nil || handler == nil) {
+        return nil;
+    }
+    UICollectionViewCellRegistration *reg =
+        [[UICollectionViewCellRegistration alloc] init];
+    reg->_cellNib = cellNib;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+
+- (Class)cellClass {
+    return _cellClass;
+}
+
+- (id)cellNib {
+    return _cellNib;
+}
+
+- (id)configurationHandler {
+    return _configurationHandler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewCellRegistration: cellClass=%@ cellNib=%@>",
+        _cellClass, _cellNib];
+}
+
+@end
+
+@implementation UICollectionViewCompositionalLayoutConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _scrollDirection = 0;
+        _interSectionSpacing = 0;
+        _contentInsetsReference = 0;
+        _boundarySupplementaryItems = [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)scrollDirection {
+    return _scrollDirection;
+}
+
+- (void)setScrollDirection:(NSInteger)direction {
+    if (direction < 0 || direction > 1) {
+        return;
+    }
+    _scrollDirection = direction;
+}
+
+- (double)interSectionSpacing {
+    return _interSectionSpacing;
+}
+
+- (void)setInterSectionSpacing:(double)spacing {
+    if ((spacing - spacing) != 0 || spacing < 0) {
+        return;
+    }
+    _interSectionSpacing = spacing;
+}
+
+- (NSInteger)contentInsetsReference {
+    return _contentInsetsReference;
+}
+
+- (void)setContentInsetsReference:(NSInteger)reference {
+    if (reference < 0 || reference > 4) {
+        return;
+    }
+    _contentInsetsReference = reference;
+}
+
+- (id)boundarySupplementaryItems {
+    return _boundarySupplementaryItems;
+}
+
+- (void)setBoundarySupplementaryItems:(id)items {
+    _boundarySupplementaryItems = items ? items : [NSArray array];
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewCompositionalLayoutConfiguration: scrollDirection=%ld interSectionSpacing=%f contentInsetsReference=%ld>",
+        (long)_scrollDirection,
+        _interSectionSpacing,
+        (long)_contentInsetsReference];
+}
+
+@end

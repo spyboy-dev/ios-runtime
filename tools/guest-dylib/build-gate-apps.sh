@@ -554,3 +554,5 @@ build_one canvasfeedback GateCanvasFeedbackApp com.example.gate.canvasfeedback
 build_one cellaccessory GateCellAccessoryApp com.example.gate.cellaccessory
 build_one listconfiguration GateListConfigurationApp com.example.gate.listconfiguration
 build_one orthogonalscrolling GateOrthogonalScrollingApp com.example.gate.orthogonalscrolling
+build_one cellregistration GateCellRegistrationApp com.example.gate.cellregistration
+build_one compositionallayoutconfiguration GateCompositionalLayoutConfigurationApp com.example.gate.compositionallayoutconfiguration

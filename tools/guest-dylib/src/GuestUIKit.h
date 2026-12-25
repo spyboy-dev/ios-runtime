@@ -4708,4 +4708,59 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 214+215:
+// cell registration and
+// compositional layout
+// configuration. Real
+// values held in the guest
+// objects; no cell is
+// registered or dequeued
+// and no layout is
+// computed or faked. A nil
+// class, nib or handler
+// and an unknown direction
+// or reference and an
+// invalid spacing raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICollectionViewCellRegistration : NSObject {
+@public
+    Class _cellClass;
+    id _cellNib;
+    id _configurationHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)registrationWithCellClass:(Class)cellClass
+    configurationHandler:(id)handler;
++ (id)registrationWithCellNib:(id)cellNib
+    configurationHandler:(id)handler;
+- (Class)cellClass;
+- (id)cellNib;
+- (id)configurationHandler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewCompositionalLayoutConfiguration : NSObject {
+@public
+    NSInteger _scrollDirection;
+    double _interSectionSpacing;
+    NSInteger _contentInsetsReference;
+    id _boundarySupplementaryItems;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)scrollDirection;
+- (void)setScrollDirection:(NSInteger)direction;
+- (double)interSectionSpacing;
+- (void)setInterSectionSpacing:(double)spacing;
+- (NSInteger)contentInsetsReference;
+- (void)setContentInsetsReference:(NSInteger)reference;
+- (id)boundarySupplementaryItems;
+- (void)setBoundarySupplementaryItems:(id)items;
+- (NSString *)description;
+@end
+
 #endif
