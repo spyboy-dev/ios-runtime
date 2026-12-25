@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.256.0 (2026-12-26)
+
+SwiftUI tap re-render crash fix: on the v0.255.0 tester the SwiftUI fixture launched and rendered Count: 0 / Increment, and a tap incremented internally to Count: 1, but the process SIGSEGVed on re-render before Count: 1 could display. OpenSwiftUI withDelay copies and then releases its heap block after scheduling, assuming NSTimer copies the block; the HLE dispatch stored the raw block address, so the dispose freed the captured closure box and the timer later branched into reused heap data. NSTimer block dispatch now copies the block (retain malloc, heap-copy stack) before Foundation stores it (verify/swiftui-tap-rerender-v255 at bfaafbc9). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.255.0 (2026-12-26)
 
 SwiftUI launch crash fix, third round: on the v0.254.0 tester the SwiftUI fixture SIGSEGVed at launch (fault 0x0) right after the Increment attributed-string calls, with no Count or Increment rendered, while UIKit and Calculator passed. Bridged String guts whose object was a guest __SwiftString (copyWithZone: returns self) or any object our dispatch does not answer _fastCStringContents: for handed the stdlib a null fast-contents buffer, which _StringGutsSlice._fastNFCCheck dereferenced while hashing. Bridged guts are now accepted only when hash-safe (object resolves to an HLE NSString/NSMutableString and the count matches the known text); known long text bridges from a real HLE NSString first (verify/swiftui-nfc-hash-v254b at 5cfda700). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
