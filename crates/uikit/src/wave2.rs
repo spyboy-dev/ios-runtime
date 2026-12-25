@@ -8384,6 +8384,9 @@ impl UIKitRuntime {
         if let Some(result) = self.dispatch_core_value(class_name, selector, object, args) {
             return Some(result);
         }
+        if let Some(result) = misc::widened_dispatch(self, selector, object, args) {
+            return Some(result);
+        }
         if let Some(result) = text::dispatch_value(self, class_name, selector, object, args) {
             return Some(result);
         }

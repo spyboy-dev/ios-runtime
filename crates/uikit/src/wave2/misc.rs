@@ -10494,6 +10494,32 @@ fn parse_visual_format(rt: &mut UIKitRuntime, format: &str, names: &[String], vi
     out
 }
 
+/// Gate widenings whose superclass
+/// has its own dispatch (list cell
+/// is a collection cell, transition
+/// layout is a layout): try their
+/// selectors before the superclass
+/// modules, fall through on None so
+/// inherited selectors still work.
+pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    if rt.wave2.collection_view_list_cells.contains_key(&object) {
+        if let Some(result) = collection_view_list_cell_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.collection_view_transition_layouts.contains_key(&object) {
+        if let Some(result) = collection_view_transition_layout_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.collision_behaviors.contains_key(&object) {
+        if let Some(result) = collision_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    None
+}
+
 pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     if object == APP_HANDLE {
         return app_dispatch(rt, selector, args);
