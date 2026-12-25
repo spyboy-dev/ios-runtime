@@ -60842,9 +60842,9 @@ mod tests {
         let n = call(&mut core, f::STRVIS,
                      [dst, src, 0x1c, 0, 0, 0, 0, 0, 0]);
         assert_eq!(read(&core, n), b"a\\sb\\tc\\nd\\\\e\\^Af");
-        let enc = write_cstr(
-            &mut core,
-            std::str::from_utf8(&read(&core, n)).unwrap());
+        let enc_text =
+            String::from_utf8(read(&core, n)).unwrap();
+        let enc = write_cstr(&mut core, &enc_text);
         let back = core.data_alloc(64, 8);
         let m = call(&mut core, f::STRUNVIS,
                      [back, enc, 0, 0, 0, 0, 0, 0, 0]);
