@@ -8667,6 +8667,16 @@ fn accessibility_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
 // ---------------------------------------------------------------
 
 pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
+    // Gate widening 227: list cells
+    // alloc as views, so their aux
+    // state is set up here, not in
+    // setup_aux_state.
+    if rt.class_inherits(class_name, "UICollectionViewListCell") {
+        rt.wave2
+            .collection_view_list_cells
+            .entry(view.0 as u64)
+            .or_insert_with(CollectionViewListCellState::default);
+    }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
             let content = rt.alloc_view("UIView").unwrap_or(ViewId(0));
