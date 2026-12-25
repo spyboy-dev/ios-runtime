@@ -18601,3 +18601,136 @@ static double gu_atan2(double y, double x) {
         _cornerRadius];
 }
 @end
+
+@implementation UIContentUnavailableTextProperties
+- (void)gu_textPropertiesReset {
+    _font = nil;
+    _color = nil;
+    _lineBreakMode = 0;
+    _numberOfLines = 0;
+    _adjustsFontSizeToFitWidth = NO;
+    _minimumScaleFactor = 0;
+    _allowsDefaultTighteningForTruncation = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_textPropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)font { return _font; }
+- (void)setFont:(id)font {
+    if (font != nil &&
+        ![font isKindOfClass:[UIFont class]]) return;
+    _font = font;
+}
+- (id)color { return _color; }
+- (void)setColor:(id)color {
+    if (color != nil &&
+        ![color isKindOfClass:[UIColor class]]) return;
+    _color = color;
+}
+- (NSInteger)lineBreakMode { return _lineBreakMode; }
+- (void)setLineBreakMode:(NSInteger)mode {
+    if (mode < 0 || mode > 5) return;
+    _lineBreakMode = mode;
+}
+- (NSInteger)numberOfLines { return _numberOfLines; }
+- (void)setNumberOfLines:(NSInteger)lines {
+    if (lines < 0) return;
+    _numberOfLines = lines;
+}
+- (BOOL)adjustsFontSizeToFitWidth {
+    return _adjustsFontSizeToFitWidth;
+}
+- (void)setAdjustsFontSizeToFitWidth:(BOOL)flag {
+    _adjustsFontSizeToFitWidth = flag;
+}
+- (CGFloat)minimumScaleFactor {
+    return _minimumScaleFactor;
+}
+- (void)setMinimumScaleFactor:(CGFloat)factor {
+    if (!(factor >= 0 && factor <= 1)) return;
+    _minimumScaleFactor = factor;
+}
+- (BOOL)allowsDefaultTighteningForTruncation {
+    return _allowsDefaultTighteningForTruncation;
+}
+- (void)setAllowsDefaultTighteningForTruncation:(BOOL)flag {
+    _allowsDefaultTighteningForTruncation = flag;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableTextProperties: numberOfLines=%ld>",
+        (long)_numberOfLines];
+}
+@end
+
+@implementation UIContextMenuInteraction
+- (void)gu_contextMenuReset {
+    _delegate = nil;
+    _menuAppearance = 0;
+    _dismissCount = 0;
+    _updateBlock = nil;
+    _updateCount = 0;
+}
+- (BOOL)gu_delegateRefused:(id)delegate {
+    return delegate != nil &&
+        ([delegate isKindOfClass:[NSString class]] ||
+         [delegate isKindOfClass:[NSNumber class]]);
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextMenuReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDelegate:(id)delegate {
+    if ([self gu_delegateRefused:delegate])
+        return [self init];
+    self = [super init];
+    if (self) {
+        [self gu_contextMenuReset];
+        _delegate = delegate;
+    }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_delegateRefused:delegate]) return;
+    _delegate = delegate;
+}
+- (NSInteger)menuAppearance { return _menuAppearance; }
+- (void)setMenuAppearance:(NSInteger)appearance {
+    if (appearance < 0 || appearance > 1) return;
+    _menuAppearance = appearance;
+}
+- (NSInteger)appearance { return _menuAppearance; }
+- (void)setAppearance:(NSInteger)appearance {
+    [self setMenuAppearance:appearance];
+}
+- (void)dismissMenu { _dismissCount++; }
+- (void)updateVisibleMenuWithBlock:(id)block {
+    if (block == nil) return;
+    _updateBlock = block;
+    _updateCount++;
+}
+- (void)updateVisibleMenu:(id)block {
+    [self updateVisibleMenuWithBlock:block];
+}
+- (CGPoint)locationInView:(id)view {
+    if (view != nil &&
+        ([view isKindOfClass:[NSString class]] ||
+         [view isKindOfClass:[NSNumber class]]))
+        return CGPointMake(0, 0);
+    return CGPointMake(0, 0);
+}
+- (CGPoint)locationIn:(id)view {
+    return [self locationInView:view];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextMenuInteraction: menuAppearance=%ld>",
+        (long)_menuAppearance];
+}
+@end

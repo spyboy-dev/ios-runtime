@@ -5490,4 +5490,64 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 240+241: content
+// unavailable text properties and
+// context menu interaction. Values
+// held as given, invalid parts
+// refused; no text layout or
+// context menu shown or faked.
+@interface UIContentUnavailableTextProperties : NSObject {
+@public
+    id _font;
+    id _color;
+    NSInteger _lineBreakMode;
+    NSInteger _numberOfLines;
+    BOOL _adjustsFontSizeToFitWidth;
+    CGFloat _minimumScaleFactor;
+    BOOL _allowsDefaultTighteningForTruncation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)font;
+- (void)setFont:(id)font;
+- (id)color;
+- (void)setColor:(id)color;
+- (NSInteger)lineBreakMode;
+- (void)setLineBreakMode:(NSInteger)mode;
+- (NSInteger)numberOfLines;
+- (void)setNumberOfLines:(NSInteger)lines;
+- (BOOL)adjustsFontSizeToFitWidth;
+- (void)setAdjustsFontSizeToFitWidth:(BOOL)flag;
+- (CGFloat)minimumScaleFactor;
+- (void)setMinimumScaleFactor:(CGFloat)factor;
+- (BOOL)allowsDefaultTighteningForTruncation;
+- (void)setAllowsDefaultTighteningForTruncation:(BOOL)flag;
+- (NSString *)description;
+@end
+
+@interface UIContextMenuInteraction : NSObject {
+@public
+    id _delegate;
+    NSInteger _menuAppearance;
+    NSUInteger _dismissCount;
+    id _updateBlock;
+    NSUInteger _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDelegate:(id)delegate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSInteger)menuAppearance;
+- (void)setMenuAppearance:(NSInteger)appearance;
+- (NSInteger)appearance;
+- (void)setAppearance:(NSInteger)appearance;
+- (void)dismissMenu;
+- (void)updateVisibleMenuWithBlock:(id)block;
+- (void)updateVisibleMenu:(id)block;
+- (CGPoint)locationInView:(id)view;
+- (CGPoint)locationIn:(id)view;
+- (NSString *)description;
+@end
+
 #endif
