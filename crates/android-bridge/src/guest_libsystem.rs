@@ -3758,7 +3758,31 @@ pub mod libsys_fn {
     pub const MAJOR: u32 = 1819;
     pub const MINOR: u32 = 1820;
     pub const MAKEDEV: u32 = 1821;
-    pub const LAST: u32 = 1821;
+    // digittoint/atoll/strtonum (BSD <ctype.h>/
+    // <stdlib.h>): digittoint maps 0-9/a-z/A-Z to
+    // 0..35 and anything else to 0. atoll is
+    // strtoll base 10 clamped to int64 (atoi/atol
+    // above truncate to int32, atoll must not).
+    // strtonum(nptr, min, max, &errstr): strict
+    // whole-string parse (strtoll whitespace/sign
+    // rules, any trailing byte invalid), 0 with
+    // *errstr "invalid"/"too small"/"too large"
+    // on failure (min > max is invalid), NULL on
+    // success; errstr itself may be NULL.
+    pub const DIGITTOINT: u32 = 1822;
+    pub const ATOLL: u32 = 1823;
+    pub const STRTONUM: u32 = 1824;
+    // stpcpy/getw/putw: stpcpy copies src with
+    // its NUL and returns the terminator address
+    // (stpncpy's unbounded partner). getw/putw
+    // move one native int (4 bytes, little
+    // endian on arm64) through a FILE: getw is
+    // EOF on a short read, putw returns the int
+    // written or EOF on a short write.
+    pub const STPCPY: u32 = 1825;
+    pub const GETW: u32 = 1826;
+    pub const PUTW: u32 = 1827;
+    pub const LAST: u32 = 1827;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4819,6 +4843,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_major" => f::MAJOR,
         "_minor" => f::MINOR,
         "_makedev" => f::MAKEDEV,
+        "_digittoint" => f::DIGITTOINT,
+        "_atoll" => f::ATOLL,
+        "_strtonum" => f::STRTONUM,
+        "_stpcpy" => f::STPCPY,
+        "_getw" => f::GETW,
+        "_putw" => f::PUTW,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -21178,6 +21208,88 @@ pub fn call_libsys_fn(
                     | (x[1] as u32 & 0x00ff_ffff),
             };
             ret(gate, value as i32 as i64 as u64);
+        }
+        f::DIGITTOINT => {
+            let c = x[0] as i32;
+            let value = match c {
+                0x30..=0x39 => c - 0x30,
+                0x61..=0x7a => c - 0x61 + 10,
+                0x41..=0x5a => c - 0x41 + 10,
+                _ => 0,
+            };
+            ret_i64(gate, value as i64);
+        }
+        f::ATOLL => {
+            let text = read_cstr_lossy(core, x[0]);
+            let (value, _, _) = parse_int_prefix(&text, 10);
+            ret_i64(gate, value.clamp(
+                i64::MIN as i128, i64::MAX as i128) as i64);
+        }
+        f::STRTONUM => {
+            // strtonum(nptr, min, max, &errstr)
+            let (min, max) = (x[1] as i64, x[2] as i64);
+            let text = read_cstr_lossy(core, x[0]);
+            let (value, consumed, any) =
+                parse_int_prefix(&text, 10);
+            let clamped = value.clamp(
+                i64::MIN as i128, i64::MAX as i128);
+            let error = if min > max || !any
+                || consumed != text.len()
+            {
+                Some("invalid")
+            } else if clamped < min as i128 {
+                Some("too small")
+            } else if clamped > max as i128 {
+                Some("too large")
+            } else {
+                None
+            };
+            if x[3] != 0 {
+                let addr = match error {
+                    Some(msg) => {
+                        let addr = core.data_alloc(
+                            msg.len() + 1, 1);
+                        write_cstr(core, addr, msg,
+                                   msg.len() + 1);
+                        addr
+                    }
+                    None => 0,
+                };
+                core.write_u64(x[3], addr);
+            }
+            ret_i64(gate, if error.is_some() {
+                0
+            } else {
+                clamped as i64
+            });
+        }
+        f::STPCPY => {
+            let src = read_cstr_bytes(core, x[1],
+                                       usize::MAX);
+            put_bytes(core, x[0], &src);
+            core.write_bytes(x[0] + src.len() as u64,
+                             &[0]).ok();
+            ret(gate, x[0] + src.len() as u64);
+        }
+        f::GETW => {
+            let mut buf = [0u8; 4];
+            let mut state = cell.borrow_mut();
+            let n = read_file_bytes(&mut state, x[0],
+                                    &mut buf);
+            if n < 4 {
+                ret_i64(gate, -1);
+            } else {
+                ret_i64(gate,
+                        i32::from_le_bytes(buf) as i64);
+            }
+        }
+        f::PUTW => {
+            // putw(w, stream)
+            let w = x[0] as i32;
+            let mut state = cell.borrow_mut();
+            let n = write_file_bytes(
+                &mut state, x[1], &w.to_le_bytes());
+            ret_i64(gate, if n < 4 { -1 } else { w as i64 });
         }
         f::INET_PTON => {
             // inet_pton(af, src, dst)
