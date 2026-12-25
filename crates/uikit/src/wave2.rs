@@ -280,6 +280,8 @@ pub struct Wave2State {
     pub collection_view_supplementary_registrations: HashMap<u64, CollectionViewSupplementaryRegistrationState>,
     pub collection_view_update_items: HashMap<u64, CollectionViewUpdateItemState>,
     pub collection_view_drop_placeholders: HashMap<u64, CollectionViewDropPlaceholderState>,
+    pub collection_view_drop_proposals: HashMap<u64, CollectionViewDropProposalState>,
+    pub flow_layout_invalidation_contexts: HashMap<u64, FlowLayoutInvalidationContextState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2399,6 +2401,49 @@ impl Default for CollectionViewUpdateItemState {
 #[derive(Debug, Clone, Default)]
 pub struct CollectionViewDropPlaceholderState {
     pub preview_parameters_provider: u64,
+}
+
+/// A UICollectionViewDropProposal
+/// (gate widening 224), a
+/// UIDropProposal subclass.
+/// Real operation (cancel 0,
+/// forbidden 1, copy 2, move 3),
+/// intent (unspecified 0,
+/// insertAt 1, insertInto 2,
+/// automatic 3), precise and
+/// prefersFullSizePreview held
+/// as given; no drop is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewDropProposalState {
+    pub operation: i64,
+    pub intent: i64,
+    pub precise: bool,
+    pub prefers_full_size_preview: bool,
+}
+
+/// A
+/// UICollectionViewFlowLayoutInvalidationContext
+/// (gate widening 225), a
+/// UICollectionViewLayoutInvalidationContext
+/// subclass. Real flow flags,
+/// inherited everything/counts
+/// flags, content adjustments
+/// and invalidated index path
+/// handles held as given; no
+/// layout invalidation is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct FlowLayoutInvalidationContextState {
+    pub invalidate_flow_layout_attributes: bool,
+    pub invalidate_flow_layout_delegate_metrics: bool,
+    pub invalidate_everything: bool,
+    pub invalidate_data_source_counts: bool,
+    pub content_offset_adjustment: coregraphics::CGPoint,
+    pub content_size_adjustment: CGSize,
+    pub invalidated_items: Vec<u64>,
+    pub invalidated_supplementary: Vec<(String, u64)>,
+    pub invalidated_decoration: Vec<(String, u64)>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7924,6 +7969,10 @@ impl UIKitRuntime {
             Some("UICollectionViewDiffableDataSourceReorderingHandlers")
         } else if w.diffable_section_snapshot_handlers.contains_key(&handle) {
             Some("UICollectionViewDiffableDataSourceSectionSnapshotHandlers")
+        } else if w.collection_view_drop_proposals.contains_key(&handle) {
+            Some("UICollectionViewDropProposal")
+        } else if w.flow_layout_invalidation_contexts.contains_key(&handle) {
+            Some("UICollectionViewFlowLayoutInvalidationContext")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

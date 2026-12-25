@@ -7120,6 +7120,178 @@ fn collection_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64,
     Some(Ok(result))
 }
 
+fn collection_view_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 224. Real
+    // operation/intent held as
+    // given; operation must be
+    // cancel/forbidden/copy/move
+    // (0-3) and intent
+    // unspecified/insertAt/
+    // insertInto/automatic (0-3),
+    // else NSInvalidArgumentException
+    // and old values stay.
+    // Inherited precise and
+    // prefersFullSizePreview
+    // settable. No drop performed.
+    let state = rt.wave2.collection_view_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_drop_proposals.insert(handle, CollectionViewDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithOperation:" | "initWithDropOperation:" | "initWithOperation:intent:" | "initWithDropOperation:intent:" => {
+            let operation = int_arg(args, 0);
+            let intent = if selector.contains("intent:") { int_arg(args, 1) } else { 0 };
+            if !(0..=3).contains(&operation) || !(0..=3).contains(&intent) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewDropProposal operation and intent must be 0-3".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_drop_proposals.insert(handle, CollectionViewDropProposalState {
+                operation,
+                intent,
+                precise: false,
+                prefers_full_size_preview: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "operation" => dv_int(state.operation),
+        "intent" => dv_int(state.intent),
+        "isPrecise" | "precise" => dv_int(i64::from(state.precise)),
+        "setPrecise:" => {
+            rt.wave2.collection_view_drop_proposals.entry(handle).or_default().precise = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersFullSizePreview" => dv_int(i64::from(state.prefers_full_size_preview)),
+        "setPrefersFullSizePreview:" => {
+            rt.wave2.collection_view_drop_proposals.entry(handle).or_default().prefers_full_size_preview = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewDropProposal: operation={} intent={} precise={} prefersFullSizePreview={}>",
+            state.operation, state.intent, i64::from(state.precise), i64::from(state.prefers_full_size_preview)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn flow_layout_invalidation_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 225. Real
+    // flow flags and inherited
+    // invalidation state held as
+    // given. Nil/empty kind or
+    // index paths and non-finite
+    // adjustments raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // layout invalidation or
+    // delegate metrics recomputed
+    // or faked here.
+    let state = rt.wave2.flow_layout_invalidation_contexts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.flow_layout_invalidation_contexts.insert(handle, FlowLayoutInvalidationContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "invalidateFlowLayoutAttributes" => dv_int(i64::from(state.invalidate_flow_layout_attributes)),
+        "setInvalidateFlowLayoutAttributes:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_flow_layout_attributes = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateFlowLayoutDelegateMetrics" => dv_int(i64::from(state.invalidate_flow_layout_delegate_metrics)),
+        "setInvalidateFlowLayoutDelegateMetrics:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_flow_layout_delegate_metrics = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateEverything" => dv_int(i64::from(state.invalidate_everything)),
+        "setInvalidateEverything:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_everything = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateDataSourceCounts" => dv_int(i64::from(state.invalidate_data_source_counts)),
+        "setInvalidateDataSourceCounts:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_data_source_counts = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "contentOffsetAdjustment" => DispatchValue::Point(state.content_offset_adjustment),
+        "setContentOffsetAdjustment:" => {
+            let point = point_arg(args, 0);
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: contentOffsetAdjustment must be finite".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().content_offset_adjustment = point;
+            DispatchValue::Void
+        }
+        "contentSizeAdjustment" => DispatchValue::Size(state.content_size_adjustment),
+        "setContentSizeAdjustment:" => {
+            let size = match args.first() {
+                Some(DispatchArg::Size(s)) => *s,
+                _ => CGSize::new(0.0, 0.0),
+            };
+            if !size.width.is_finite() || !size.height.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: contentSizeAdjustment must be finite".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().content_size_adjustment = size;
+            DispatchValue::Void
+        }
+        "invalidateItemsAtIndexPaths:" => {
+            let paths = objects_arg(args, 0);
+            if paths.is_empty() || paths.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: invalidateItemsAtIndexPaths: index paths must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidated_items.extend(paths);
+            DispatchValue::Void
+        }
+        "invalidateSupplementaryElementsOfKind:atIndexPaths:" | "invalidateDecorationElementsOfKind:atIndexPaths:" => {
+            let kind = text_arg(args, 0);
+            let paths = objects_arg(args, 1);
+            if kind.is_empty() || paths.is_empty() || paths.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: element kind and index paths must not be nil".to_string(),
+                )));
+            }
+            let entry = rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default();
+            if selector.contains("Supplementary") {
+                entry.invalidated_supplementary.extend(paths.into_iter().map(|p| (kind.clone(), p)));
+            } else {
+                entry.invalidated_decoration.extend(paths.into_iter().map(|p| (kind.clone(), p)));
+            }
+            DispatchValue::Void
+        }
+        "invalidatedItemIndexPaths" => {
+            if state.invalidated_items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.invalidated_items.clone()) }
+        }
+        "invalidatedSupplementaryIndexPaths" => {
+            let paths: Vec<u64> = state.invalidated_supplementary.iter().map(|(_, p)| *p).collect();
+            if paths.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(paths) }
+        }
+        "invalidatedDecorationIndexPaths" => {
+            let paths: Vec<u64> = state.invalidated_decoration.iter().map(|(_, p)| *p).collect();
+            if paths.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(paths) }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewFlowLayoutInvalidationContext: invalidateFlowLayoutAttributes={} invalidateFlowLayoutDelegateMetrics={} invalidateEverything={} invalidatedItems={}>",
+            i64::from(state.invalidate_flow_layout_attributes),
+            i64::from(state.invalidate_flow_layout_delegate_metrics),
+            i64::from(state.invalidate_everything),
+            state.invalidated_items.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8755,6 +8927,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CollectionViewDropPlaceholderState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewDropProposal") {
+        rt.wave2
+            .collection_view_drop_proposals
+            .entry(handle)
+            .or_insert_with(CollectionViewDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewFlowLayoutInvalidationContext") {
+        rt.wave2
+            .flow_layout_invalidation_contexts
+            .entry(handle)
+            .or_insert_with(FlowLayoutInvalidationContextState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -9989,6 +10173,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.diffable_section_snapshot_handlers.contains_key(&object) {
         return diffable_handlers_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.collection_view_drop_proposals.contains_key(&object) {
+        return collection_view_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.flow_layout_invalidation_contexts.contains_key(&object) {
+        return flow_layout_invalidation_context_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -11562,6 +11752,49 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setCellUpdateHandler:", "v@:@"),
             ("previewParametersProvider", "@@:"),
             ("setPreviewParametersProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithOperation:", "@@:q"),
+            ("initWithDropOperation:", "@@:q"),
+            ("initWithOperation:intent:", "@@:qq"),
+            ("initWithDropOperation:intent:", "@@:qq"),
+            ("operation", "q@:"),
+            ("intent", "q@:"),
+            ("isPrecise", "B@:"),
+            ("precise", "B@:"),
+            ("setPrecise:", "v@:B"),
+            ("prefersFullSizePreview", "B@:"),
+            ("setPrefersFullSizePreview:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewFlowLayoutInvalidationContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("invalidateFlowLayoutAttributes", "B@:"),
+            ("setInvalidateFlowLayoutAttributes:", "v@:B"),
+            ("invalidateFlowLayoutDelegateMetrics", "B@:"),
+            ("setInvalidateFlowLayoutDelegateMetrics:", "v@:B"),
+            ("invalidateEverything", "B@:"),
+            ("setInvalidateEverything:", "v@:B"),
+            ("invalidateDataSourceCounts", "B@:"),
+            ("setInvalidateDataSourceCounts:", "v@:B"),
+            ("contentOffsetAdjustment", "{CGPoint}@:"),
+            ("setContentOffsetAdjustment:", "v@:{CGPoint}"),
+            ("contentSizeAdjustment", "{CGSize}@:"),
+            ("setContentSizeAdjustment:", "v@:{CGSize}"),
+            ("invalidateItemsAtIndexPaths:", "v@:@"),
+            ("invalidateSupplementaryElementsOfKind:atIndexPaths:", "v@:@@"),
+            ("invalidateDecorationElementsOfKind:atIndexPaths:", "v@:@@"),
+            ("invalidatedItemIndexPaths", "@@:"),
+            ("invalidatedSupplementaryIndexPaths", "@@:"),
+            ("invalidatedDecorationIndexPaths", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

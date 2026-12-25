@@ -3785,6 +3785,8 @@ impl UIKitRuntime {
             ("UICollectionViewSupplementaryRegistration", Some("NSObject")),
             ("UICollectionViewUpdateItem", Some("NSObject")),
             ("UICollectionViewDropPlaceholder", Some("UICollectionViewPlaceholder")),
+            ("UICollectionViewDropProposal", Some("UIDropProposal")),
+            ("UICollectionViewFlowLayoutInvalidationContext", Some("UICollectionViewLayoutInvalidationContext")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14681,6 +14683,105 @@ mod tests {
         assert!(rt.dispatch_value(ui, "copyWithZone:", item, &[]).is_err());
         assert_eq!(send(&mut rt, ui, "isEqual:", item, &[DispatchArg::Object(item)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, dp, "hash", drop, &[]), DispatchValue::Int(drop));
+    }
+
+    #[test]
+    fn drop_proposal_and_flow_layout_invalidation_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dp = "UICollectionViewDropProposal";
+        let fl = "UICollectionViewFlowLayoutInvalidationContext";
+
+        let proposal = alloc(&mut rt, dp);
+        send(&mut rt, dp, "init", proposal, &[]);
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", proposal, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "initWithOperation:intent:", proposal,
+            &[DispatchArg::Int(3), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(1));
+        send(&mut rt, dp, "setPrecise:", proposal, &[DispatchArg::Bool(true)]);
+        send(&mut rt, dp, "setPrefersFullSizePreview:", proposal, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dp, "precise", proposal, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "prefersFullSizePreview", proposal, &[]), DispatchValue::Int(1));
+        // Invalid operation/intent raise, old values stay.
+        for args in [
+            vec![DispatchArg::Int(4), DispatchArg::Int(1)],
+            vec![DispatchArg::Int(2), DispatchArg::Int(4)],
+            vec![DispatchArg::Int(-1), DispatchArg::Int(0)],
+        ] {
+            let err = rt.dispatch_value(dp, "initWithDropOperation:intent:", proposal, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(3));
+        // Inherited single-arg init resets intent/precise.
+        send(&mut rt, dp, "initWithOperation:", proposal, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", proposal, &[]), DispatchValue::Int(0));
+        match send(&mut rt, dp, "description", proposal, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("operation=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let ctx = alloc(&mut rt, fl);
+        send(&mut rt, fl, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutDelegateMetrics", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        send(&mut rt, fl, "setInvalidateFlowLayoutAttributes:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateFlowLayoutDelegateMetrics:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateEverything:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateDataSourceCounts:", ctx, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "invalidateEverything", ctx, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "invalidateDataSourceCounts", ctx, &[]), DispatchValue::Int(1));
+        send(&mut rt, fl, "setContentOffsetAdjustment:", ctx,
+            &[DispatchArg::Point(CGPoint::new(4.0, -2.0))]);
+        match send(&mut rt, fl, "contentOffsetAdjustment", ctx, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (4.0, -2.0)),
+            other => panic!("contentOffsetAdjustment: {other:?}"),
+        }
+        send(&mut rt, fl, "invalidateItemsAtIndexPaths:", ctx,
+            &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, fl, "invalidateSupplementaryElementsOfKind:atIndexPaths:", ctx,
+            &[DispatchArg::Text("header".to_string()), DispatchArg::Objects(vec![333])]);
+        assert_eq!(send(&mut rt, fl, "invalidatedSupplementaryIndexPaths", ctx, &[]),
+            DispatchValue::Objects(vec![333]));
+        // Nil/empty parts and non-finite adjustments raise, old stays.
+        for (sel, args) in [
+            ("invalidateItemsAtIndexPaths:", vec![DispatchArg::Objects(vec![])]),
+            ("invalidateItemsAtIndexPaths:", vec![DispatchArg::Objects(vec![0])]),
+            ("invalidateDecorationElementsOfKind:atIndexPaths:",
+                vec![DispatchArg::Text(String::new()), DispatchArg::Objects(vec![111])]),
+            ("setContentOffsetAdjustment:",
+                vec![DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]),
+        ] {
+            let err = rt.dispatch_value(fl, sel, ctx, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, fl, "invalidatedDecorationIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        match send(&mut rt, fl, "description", ctx, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("invalidateFlowLayoutAttributes=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, fl, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dp, "invalidateFlowLayoutAttributes", proposal, &[]).is_err());
+        assert!(rt.dispatch_value(fl, "operation", ctx, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "copyWithZone:", proposal, &[]).is_err());
+        assert_eq!(send(&mut rt, dp, "isEqual:", proposal, &[DispatchArg::Object(proposal)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "hash", ctx, &[]), DispatchValue::Int(ctx));
     }
 
 }
