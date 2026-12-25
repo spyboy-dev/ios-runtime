@@ -18734,3 +18734,106 @@ static double gu_atan2(double y, double x) {
         (long)_menuAppearance];
 }
 @end
+
+@implementation UIContextMenuSystem
++ (id)shared {
+    static id sharedSystem = nil;
+    if (sharedSystem == nil)
+        sharedSystem = [[UIContextMenuSystem alloc] init];
+    return sharedSystem;
+}
+- (id)init {
+    self = [super init];
+    if (self) _rebuildCount = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (void)setNeedsRebuild { _rebuildCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextMenuSystem: rebuilds=%lu>",
+        (unsigned long)_rebuildCount];
+}
+@end
+
+@implementation UIContextualAction
+- (BOOL)gu_partsRefused:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    if (style < 0 || style > 1) return YES;
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]])
+        return YES;
+    if (handler != nil &&
+        ([handler isKindOfClass:[NSString class]] ||
+         [handler isKindOfClass:[NSNumber class]]))
+        return YES;
+    return NO;
+}
+- (void)gu_actionReset {
+    _style = 0;
+    _title = nil;
+    _handler = nil;
+    _image = nil;
+    _backgroundColor = nil;
+}
++ (id)contextualActionWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    UIContextualAction *action =
+        [[UIContextualAction alloc] init];
+    if ([action gu_partsRefused:style
+            title:title handler:handler])
+        return nil;
+    return [action initWithStyle:style
+        title:title handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_actionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    if ([self gu_partsRefused:style
+            title:title handler:handler])
+        return self;
+    self = [super init];
+    if (self) {
+        [self gu_actionReset];
+        _style = style;
+        _title = title;
+        _handler = handler;
+    }
+    return self;
+}
+- (NSInteger)style { return _style; }
+- (id)title { return _title; }
+- (void)setTitle:(id)title {
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]])
+        return;
+    _title = title;
+}
+- (id)handler { return _handler; }
+- (id)image { return _image; }
+- (void)setImage:(id)image {
+    if (image != nil &&
+        ([image isKindOfClass:[NSString class]] ||
+         [image isKindOfClass:[NSNumber class]]))
+        return;
+    _image = image;
+}
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    if (color != nil &&
+        ([color isKindOfClass:[NSString class]] ||
+         [color isKindOfClass:[NSNumber class]]))
+        return;
+    _backgroundColor = color;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextualAction: style=%ld title=%@>",
+        (long)_style, _title];
+}
+@end

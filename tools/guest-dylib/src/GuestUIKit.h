@@ -5550,4 +5550,40 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIContextMenuSystem : NSObject {
+@public
+    NSUInteger _rebuildCount;
+}
++ (id)shared;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)setNeedsRebuild;
+- (NSString *)description;
+@end
+
+@interface UIContextualAction : NSObject {
+@public
+    NSInteger _style;
+    id _title;
+    id _handler;
+    id _image;
+    id _backgroundColor;
+}
++ (id)contextualActionWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler;
+- (NSInteger)style;
+- (id)title;
+- (void)setTitle:(id)title;
+- (id)handler;
+- (id)image;
+- (void)setImage:(id)image;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (NSString *)description;
+@end
+
 #endif
