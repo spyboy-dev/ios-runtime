@@ -16657,3 +16657,203 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 212+213:
+// list configuration and
+// orthogonal scrolling
+// properties. Real values
+// held; nothing laid out,
+// scrolled or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICollectionLayoutListConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _appearance = 0;
+        _showsSeparators = YES;
+        _backgroundColor = nil;
+        _separatorConfiguration = nil;
+        _headerMode = 0;
+        _footerMode = 0;
+        _headerTopPadding = 0;
+        _leadingSwipeProvider = nil;
+        _trailingSwipeProvider = nil;
+        _itemSeparatorHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithAppearance:(NSInteger)appearance {
+    if (appearance < 0 || appearance > 4) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _appearance = appearance;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)appearance {
+    return _appearance;
+}
+
+- (BOOL)showsSeparators {
+    return _showsSeparators;
+}
+
+- (void)setShowsSeparators:(BOOL)shows {
+    _showsSeparators = shows;
+}
+
+- (id)backgroundColor {
+    return _backgroundColor;
+}
+
+- (void)setBackgroundColor:(id)color {
+    _backgroundColor = color;
+}
+
+- (id)separatorConfiguration {
+    return _separatorConfiguration;
+}
+
+- (void)setSeparatorConfiguration:(id)config {
+    _separatorConfiguration = config;
+}
+
+- (NSInteger)headerMode {
+    return _headerMode;
+}
+
+- (void)setHeaderMode:(NSInteger)mode {
+    if (mode < 0 || mode > 2) {
+        return;
+    }
+    _headerMode = mode;
+}
+
+- (NSInteger)footerMode {
+    return _footerMode;
+}
+
+- (void)setFooterMode:(NSInteger)mode {
+    if (mode < 0 || mode > 2) {
+        return;
+    }
+    _footerMode = mode;
+}
+
+- (double)headerTopPadding {
+    return _headerTopPadding;
+}
+
+- (void)setHeaderTopPadding:(double)padding {
+    if ((padding - padding) != 0 || padding < 0) {
+        return;
+    }
+    _headerTopPadding = padding;
+}
+
+- (id)leadingSwipeActionsConfigurationProvider {
+    return _leadingSwipeProvider;
+}
+
+- (void)setLeadingSwipeActionsConfigurationProvider:(id)provider {
+    _leadingSwipeProvider = provider;
+}
+
+- (id)trailingSwipeActionsConfigurationProvider {
+    return _trailingSwipeProvider;
+}
+
+- (void)setTrailingSwipeActionsConfigurationProvider:(id)provider {
+    _trailingSwipeProvider = provider;
+}
+
+- (id)itemSeparatorHandler {
+    return _itemSeparatorHandler;
+}
+
+- (void)setItemSeparatorHandler:(id)handler {
+    _itemSeparatorHandler = handler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionLayoutListConfiguration: appearance=%ld showsSeparators=%ld headerMode=%ld footerMode=%ld headerTopPadding=%f>",
+        (long)_appearance,
+        (long)_showsSeparators,
+        (long)_headerMode,
+        (long)_footerMode,
+        _headerTopPadding];
+}
+
+@end
+
+@implementation UICollectionLayoutSectionOrthogonalScrollingProperties
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _bounce = 0;
+        _decelerationRate = 0;
+    }
+    return self;
+}
+
+- (id)initWithBounce:(NSInteger)bounce
+    decelerationRate:(NSInteger)rate {
+    if (bounce < 0 || bounce > 2 ||
+        rate < 0 || rate > 2) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _bounce = bounce;
+        _decelerationRate = rate;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)bounce {
+    return _bounce;
+}
+
+- (void)setBounce:(NSInteger)bounce {
+    if (bounce < 0 || bounce > 2) {
+        return;
+    }
+    _bounce = bounce;
+}
+
+- (NSInteger)decelerationRate {
+    return _decelerationRate;
+}
+
+- (void)setDecelerationRate:(NSInteger)rate {
+    if (rate < 0 || rate > 2) {
+        return;
+    }
+    _decelerationRate = rate;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionLayoutSectionOrthogonalScrollingProperties: bounce=%ld decelerationRate=%ld>",
+        (long)_bounce,
+        (long)_decelerationRate];
+}
+
+@end

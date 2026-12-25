@@ -552,3 +552,5 @@ build_one calendarselection GateCalendarSelectionApp com.example.gate.calendarse
 build_one calendarviewdecoration GateCalendarViewDecorationApp com.example.gate.calendarviewdecoration
 build_one canvasfeedback GateCanvasFeedbackApp com.example.gate.canvasfeedback
 build_one cellaccessory GateCellAccessoryApp com.example.gate.cellaccessory
+build_one listconfiguration GateListConfigurationApp com.example.gate.listconfiguration
+build_one orthogonalscrolling GateOrthogonalScrollingApp com.example.gate.orthogonalscrolling

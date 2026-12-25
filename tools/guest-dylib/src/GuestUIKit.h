@@ -4639,4 +4639,73 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 212+213:
+// list configuration and
+// orthogonal scrolling
+// properties. Real values
+// held in the guest
+// objects; no list is laid
+// out and no section is
+// scrolled or faked. An
+// unknown appearance, mode,
+// bounce or rate and an
+// invalid padding raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICollectionLayoutListConfiguration : NSObject {
+@public
+    NSInteger _appearance;
+    BOOL _showsSeparators;
+    id _backgroundColor;
+    id _separatorConfiguration;
+    NSInteger _headerMode;
+    NSInteger _footerMode;
+    double _headerTopPadding;
+    id _leadingSwipeProvider;
+    id _trailingSwipeProvider;
+    id _itemSeparatorHandler;
+}
+- (id)init;
+- (id)initWithAppearance:(NSInteger)appearance;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)appearance;
+- (BOOL)showsSeparators;
+- (void)setShowsSeparators:(BOOL)shows;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)separatorConfiguration;
+- (void)setSeparatorConfiguration:(id)config;
+- (NSInteger)headerMode;
+- (void)setHeaderMode:(NSInteger)mode;
+- (NSInteger)footerMode;
+- (void)setFooterMode:(NSInteger)mode;
+- (double)headerTopPadding;
+- (void)setHeaderTopPadding:(double)padding;
+- (id)leadingSwipeActionsConfigurationProvider;
+- (void)setLeadingSwipeActionsConfigurationProvider:(id)provider;
+- (id)trailingSwipeActionsConfigurationProvider;
+- (void)setTrailingSwipeActionsConfigurationProvider:(id)provider;
+- (id)itemSeparatorHandler;
+- (void)setItemSeparatorHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionLayoutSectionOrthogonalScrollingProperties : NSObject {
+@public
+    NSInteger _bounce;
+    NSInteger _decelerationRate;
+}
+- (id)init;
+- (id)initWithBounce:(NSInteger)bounce
+    decelerationRate:(NSInteger)rate;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)bounce;
+- (void)setBounce:(NSInteger)bounce;
+- (NSInteger)decelerationRate;
+- (void)setDecelerationRate:(NSInteger)rate;
+- (NSString *)description;
+@end
+
 #endif
