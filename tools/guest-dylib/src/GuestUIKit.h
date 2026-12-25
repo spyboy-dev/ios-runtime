@@ -4763,4 +4763,112 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+
+// Gate widening 216+217:
+// diffable data source and
+// its reference form. Real
+// collection view, provider,
+// handler and applied
+// snapshot handles held;
+// no cell provided, no diff
+// computed, no reload or
+// completion faked, so
+// identifier lookups find
+// nothing. Nil collection
+// view, cell provider,
+// snapshot or section
+// raises on the host; in
+// the guest refused / nil
+// and old values stay.
+@interface UICollectionViewDiffableDataSource : NSObject {
+@public
+    id _collectionView;
+    id _cellProvider;
+    id _supplementaryViewProvider;
+    id _reorderingHandlers;
+    id _sectionSnapshotHandlers;
+    id _snapshot;
+    id _sectionSnapshot;
+    id _sectionSnapshotSection;
+    BOOL _animatingDifferences;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider;
+- (id)collectionView;
+- (id)cellProvider;
+- (id)supplementaryViewProvider;
+- (void)setSupplementaryViewProvider:(id)provider;
+- (id)reorderingHandlers;
+- (void)setReorderingHandlers:(id)handlers;
+- (id)sectionSnapshotHandlers;
+- (void)setSectionSnapshotHandlers:(id)handlers;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshotUsingReloadData:(id)snapshot;
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion;
+- (id)snapshot;
+- (id)snapshotForSection:(id)section;
+- (NSInteger)indexForSectionIdentifier:(id)identifier;
+- (id)indexPathForItemIdentifier:(id)identifier;
+- (id)itemIdentifierForIndexPath:(id)indexPath;
+- (id)sectionIdentifierForIndex:(NSInteger)index;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDiffableDataSourceReference : NSObject {
+@public
+    id _collectionView;
+    id _cellProvider;
+    id _supplementaryViewProvider;
+    id _reorderingHandlers;
+    id _sectionSnapshotHandlers;
+    id _snapshot;
+    id _sectionSnapshot;
+    id _sectionSnapshotSection;
+    BOOL _animatingDifferences;
+}
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider;
+- (id)collectionView;
+- (id)cellProvider;
+- (id)supplementaryViewProvider;
+- (id)reorderingHandlers;
+- (id)sectionSnapshotHandlers;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshotUsingReloadData:(id)snapshot;
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion;
+- (id)snapshot;
+- (id)snapshotForSection:(id)section;
+- (NSInteger)indexForSectionIdentifier:(id)identifier;
+- (id)indexPathForItemIdentifier:(id)identifier;
+- (id)itemIdentifierFor:(id)indexPath;
+- (id)sectionIdentifierFor:(NSInteger)index;
+- (NSString *)description;
+@end
+
 #endif

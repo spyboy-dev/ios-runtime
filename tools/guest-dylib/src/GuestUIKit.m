@@ -16995,3 +16995,224 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 216+217:
+// diffable data sources.
+// Real handles held;
+// nothing provided,
+// diffed, reloaded or
+// faked. Invalid refused,
+// old values stay.
+
+@implementation UICollectionViewDiffableDataSource
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _collectionView = nil;
+        _cellProvider = nil;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider {
+    if (collectionView == nil || cellProvider == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _collectionView = collectionView;
+        _cellProvider = cellProvider;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)collectionView { return _collectionView; }
+- (id)cellProvider { return _cellProvider; }
+- (id)supplementaryViewProvider {
+    return _supplementaryViewProvider;
+}
+- (id)reorderingHandlers { return _reorderingHandlers; }
+- (id)sectionSnapshotHandlers {
+    return _sectionSnapshotHandlers;
+}
+
+- (void)setSupplementaryViewProvider:(id)provider {
+    _supplementaryViewProvider = provider;
+}
+- (void)setReorderingHandlers:(id)handlers {
+    _reorderingHandlers = handlers;
+}
+- (void)setSectionSnapshotHandlers:(id)handlers {
+    _sectionSnapshotHandlers = handlers;
+}
+
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot
+        animatingDifferences:animating];
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil || section == nil) { return; }
+    _sectionSnapshot = snapshot;
+    _sectionSnapshotSection = section;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot toSection:section
+        animatingDifferences:animating];
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = NO;
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion {
+    [self applySnapshotUsingReloadData:snapshot];
+}
+- (id)snapshot { return _snapshot; }
+- (id)snapshotForSection:(id)section {
+    if (section == nil) { return nil; }
+    return section == _sectionSnapshotSection
+        ? _sectionSnapshot : nil;
+}
+- (NSInteger)indexForSectionIdentifier:(id)identifier {
+    return 9223372036854775807LL;
+}
+- (id)indexPathForItemIdentifier:(id)identifier {
+    return nil;
+}
+- (id)itemIdentifierForIndexPath:(id)indexPath {
+    return nil;
+}
+- (id)sectionIdentifierForIndex:(NSInteger)index {
+    return nil;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSource: collectionView=%@ snapshot=%@>",
+        _collectionView, _snapshot];
+}
+@end
+
+@implementation UICollectionViewDiffableDataSourceReference
+
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider {
+    if (collectionView == nil || cellProvider == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _collectionView = collectionView;
+        _cellProvider = cellProvider;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)collectionView { return _collectionView; }
+- (id)cellProvider { return _cellProvider; }
+- (id)supplementaryViewProvider {
+    return _supplementaryViewProvider;
+}
+- (id)reorderingHandlers { return _reorderingHandlers; }
+- (id)sectionSnapshotHandlers {
+    return _sectionSnapshotHandlers;
+}
+
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot
+        animatingDifferences:animating];
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil || section == nil) { return; }
+    _sectionSnapshot = snapshot;
+    _sectionSnapshotSection = section;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot toSection:section
+        animatingDifferences:animating];
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = NO;
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion {
+    [self applySnapshotUsingReloadData:snapshot];
+}
+- (id)snapshot { return _snapshot; }
+- (id)snapshotForSection:(id)section {
+    if (section == nil) { return nil; }
+    return section == _sectionSnapshotSection
+        ? _sectionSnapshot : nil;
+}
+- (NSInteger)indexForSectionIdentifier:(id)identifier {
+    return 9223372036854775807LL;
+}
+- (id)indexPathForItemIdentifier:(id)identifier {
+    return nil;
+}
+- (id)itemIdentifierFor:(id)indexPath {
+    return nil;
+}
+- (id)sectionIdentifierFor:(NSInteger)index {
+    return nil;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceReference: collectionView=%@ snapshot=%@>",
+        _collectionView, _snapshot];
+}
+@end
