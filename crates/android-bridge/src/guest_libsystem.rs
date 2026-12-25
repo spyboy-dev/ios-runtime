@@ -31951,14 +31951,14 @@ fn call_libsys_fn_tail(
                 f::MBSNRTOWCS | f::WCSNRTOMBS
             );
             let n_limit = if n_variant {
-                dst_len
+                x[2] as usize
             } else {
                 usize::MAX
             };
             let dst_len = if n_variant {
                 x[3] as usize
             } else {
-                dst_len
+                x[2] as usize
             };
             let orig_src = if x[1] != 0 {
                 core.read_u64(x[1]).unwrap_or(0)
@@ -57294,4 +57294,123 @@ mod tests {
                         [dst, slot, 16, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(core.read_u64(slot).unwrap(), src + 4);
     }
+    #[test]
+    fn mbsnrtowcs_wcsnrtombs_a64l_l64a_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_mbsnrtowcs", libsys_fn::MBSNRTOWCS),
+            ("_wcsnrtombs", libsys_fn::WCSNRTOMBS),
+            ("_a64l", libsys_fn::A64L),
+            ("_l64a", libsys_fn::L64A),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::L64A);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        let buf = core.data_alloc(8192, 8);
+        let (dst, src, slot) = (buf, buf + 1024, buf + 2048);
+        // mbsnrtowcs: nms cuts the source, *src
+        // stops after the last converted byte.
+        core.write_bytes(src, "aé€b\0".as_bytes()).unwrap();
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSNRTOWCS,
+                        [dst, slot, 3, 8, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 3);
+        assert_eq!(read_wide_values(&core, dst, 2),
+                   vec![0x61, 0xe9]);
+        // NUL inside nms: terminator, *src NULL.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSNRTOWCS,
+                        [dst, slot, 16, 8, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(read_wide_values(&core, dst, 5),
+                   vec![0x61, 0xe9, 0x20ac, 0x62, 0]);
+        // nms cuts a multibyte unit: EILSEQ,
+        // *src at the cut unit.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSNRTOWCS,
+                        [dst, slot, 2, 8, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 1);
+        // dst NULL counts within nms, *src kept.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSNRTOWCS,
+                        [0, slot, 3, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(core.read_u64(slot).unwrap(), src);
+        // dst len limits before nms.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::MBSNRTOWCS,
+                        [dst, slot, 16, 1, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 1);
+        // wcsnrtombs: nwc cuts the source.
+        write_wide_values(&mut core, src,
+                          &[0x61, 0xe9, 0x20ac, 0x62, 0]);
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSNRTOMBS,
+                        [dst, slot, 2, 16, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 8);
+        assert_eq!(core.read_bytes(dst, 3).unwrap(),
+                   "aé".as_bytes());
+        // Terminator inside nwc: NUL, *src NULL.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSNRTOMBS,
+                        [dst, slot, 16, 16, 0, 0, 0, 0, 0]), 7);
+        assert_eq!(core.read_u64(slot).unwrap(), 0);
+        assert_eq!(core.read_bytes(dst, 8).unwrap(),
+                   "aé€b\0".as_bytes());
+        // nwc ends exactly at the terminator:
+        // no NUL byte, *src at the terminator.
+        core.write_bytes(dst, &[0xAA; 8]).unwrap();
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSNRTOMBS,
+                        [dst, slot, 4, 16, 0, 0, 0, 0, 0]), 7);
+        assert_eq!(core.read_u64(slot).unwrap(), src + 16);
+        assert_eq!(core.read_bytes(dst + 7, 1).unwrap(), [0xAA]);
+        // dst NULL counts within nwc, *src kept.
+        core.write_u64(slot, src);
+        assert_eq!(call(&mut core, f::WCSNRTOMBS,
+                        [0, slot, 2, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(core.read_u64(slot).unwrap(), src);
+        // a64l/l64a round trip and edges.
+        for (value, text) in [
+            (0u64, ""), (1, "/"), (2, "0"), (12, "A"),
+            (38, "a"), (63, "z"), (64, "./"),
+            (123456789, "JowK5"),
+            (4294967295, "zzzzz1"),
+        ] {
+            let addr = call(&mut core, f::L64A,
+                            [value, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+            assert_ne!(addr, 0);
+            assert_eq!(core.read_bytes(addr, text.len() + 1).unwrap(),
+                       [text.as_bytes(), &[0]].concat());
+            core.write_bytes(src, text.as_bytes()).unwrap();
+            core.write_bytes(src + text.len() as u64, &[0]).unwrap();
+            assert_eq!(call(&mut core, f::A64L,
+                            [src, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       value as i64);
+        }
+        // a64l stops at a non-digit and reads at
+        // most six digits; l64a takes low 32 bits.
+        core.write_bytes(src, b"a!b\0").unwrap();
+        assert_eq!(call(&mut core, f::A64L,
+                        [src, 0, 0, 0, 0, 0, 0, 0, 0]), 38);
+        core.write_bytes(src, b"zzzzzzz\0").unwrap();
+        assert_eq!(call(&mut core, f::A64L,
+                        [src, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   4294967295);
+        let addr = call(&mut core, f::L64A,
+                        [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(core.read_bytes(addr, 7).unwrap(), b"zzzzz1\0");
+    }
+
 }
