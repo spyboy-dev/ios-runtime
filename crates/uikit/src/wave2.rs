@@ -8696,10 +8696,16 @@ impl UIKitRuntime {
         object: u64,
         args: &[DispatchArg],
     ) -> Option<Result<DispatchValue, UIKitError>> {
-        if let Some(result) = self.dispatch_core_value(class_name, selector, object, args) {
+        // Widened aux objects first: their handles can
+        // numerically collide with view ids, and core
+        // view selectors (tintColor, cornerRadius via
+        // layer paths) must not shadow the real aux
+        // state. Widened dispatch returns None for
+        // inherited selectors, so core still runs.
+        if let Some(result) = misc::widened_dispatch(self, selector, object, args) {
             return Some(result);
         }
-        if let Some(result) = misc::widened_dispatch(self, selector, object, args) {
+        if let Some(result) = self.dispatch_core_value(class_name, selector, object, args) {
             return Some(result);
         }
         if let Some(result) = text::dispatch_value(self, class_name, selector, object, args) {
