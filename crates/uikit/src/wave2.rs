@@ -288,6 +288,8 @@ pub struct Wave2State {
     pub collision_behaviors: HashMap<u64, CollisionBehaviorState>,
     pub color_effects: HashMap<u64, ColorEffectState>,
     pub color_picker_view_controllers: HashMap<u64, ColorPickerViewControllerState>,
+    pub gravity_behaviors: HashMap<u64, GravityBehaviorState>,
+    pub push_behaviors: HashMap<u64, PushBehaviorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2603,6 +2605,71 @@ impl Default for ColorPickerViewControllerState {
             maximum_linear_exposure: 1.0,
             nib_name: String::new(),
             nib_bundle: 0,
+        }
+    }
+}
+
+/// A UIGravityBehavior (gate
+/// widening 232), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item handles,
+/// gravity direction vector, angle
+/// and magnitude (default direction
+/// (0,1), angle pi/2, magnitude 1)
+/// held as given; setting angle
+/// sets the unit direction. No
+/// gravity physics is performed
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct GravityBehaviorState {
+    pub items: Vec<u64>,
+    pub direction: (f64, f64),
+    pub angle: f64,
+    pub magnitude: f64,
+}
+
+impl Default for GravityBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            direction: (0.0, 1.0),
+            angle: std::f64::consts::FRAC_PI_2,
+            magnitude: 1.0,
+        }
+    }
+}
+
+/// A UIPushBehavior (gate widening
+/// 233), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item handles,
+/// mode (continuous 0,
+/// instantaneous 1), push direction
+/// vector, angle, magnitude
+/// (default 0) and active flag
+/// held as given; setting angle
+/// sets the unit direction. No
+/// push physics is performed or
+/// faked here.
+#[derive(Debug, Clone)]
+pub struct PushBehaviorState {
+    pub items: Vec<u64>,
+    pub mode: i64,
+    pub direction: (f64, f64),
+    pub angle: f64,
+    pub magnitude: f64,
+    pub active: bool,
+}
+
+impl Default for PushBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            mode: 0,
+            direction: (0.0, 0.0),
+            angle: 0.0,
+            magnitude: 0.0,
+            active: true,
         }
     }
 }
@@ -8163,6 +8230,10 @@ impl UIKitRuntime {
             Some("UIColorEffect")
         } else if w.color_picker_view_controllers.contains_key(&handle) {
             Some("UIColorPickerViewController")
+        } else if w.gravity_behaviors.contains_key(&handle) {
+            Some("UIGravityBehavior")
+        } else if w.push_behaviors.contains_key(&handle) {
+            Some("UIPushBehavior")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

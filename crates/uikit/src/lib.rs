@@ -3793,6 +3793,8 @@ impl UIKitRuntime {
             ("UICollisionBehavior", Some("NSObject")),
             ("UIColorEffect", Some("NSObject")),
             ("UIColorPickerViewController", Some("UIViewController")),
+            ("UIGravityBehavior", Some("NSObject")),
+            ("UIPushBehavior", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15100,6 +15102,126 @@ mod tests {
         assert_eq!(send(&mut rt, ce, "isEqual:", effect, &[DispatchArg::Object(effect)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, cp, "hash", picker, &[]), DispatchValue::Int(picker));
+    }
+
+    #[test]
+    fn gravity_and_push_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let gb = "UIGravityBehavior";
+        let pb = "UIPushBehavior";
+
+        let gravity = alloc(&mut rt, gb);
+        send(&mut rt, gb, "init", gravity, &[]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(1.0));
+        match send(&mut rt, gb, "gravityDirection", gravity, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (0.0, 1.0)),
+            other => panic!("gravityDirection: {other:?}"),
+        }
+        send(&mut rt, gb, "initWithItems:", gravity, &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, gb, "addItem:", gravity, &[DispatchArg::Object(333)]);
+        send(&mut rt, gb, "addItem:", gravity, &[DispatchArg::Object(333)]);
+        send(&mut rt, gb, "removeItem:", gravity, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![222, 333]));
+        send(&mut rt, gb, "setGravityDirection:", gravity,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(1.0, 0.0))]);
+        assert_eq!(send(&mut rt, gb, "angle", gravity, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, gb, "setAngle:", gravity, &[DispatchArg::Number(0.0)]);
+        match send(&mut rt, gb, "gravityDirection", gravity, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (1.0, 0.0)),
+            other => panic!("gravityDirection: {other:?}"),
+        }
+        send(&mut rt, gb, "setMagnitude:", gravity, &[DispatchArg::Number(2.5)]);
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(2.5));
+        // Nil parts, non-finite and negative magnitude raise, old stays.
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![0])]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setGravityDirection:", vec![DispatchArg::Point(coregraphics::CGPoint::new(f32::NAN, 0.0))]),
+            ("setAngle:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setMagnitude:", vec![DispatchArg::Number(-1.0)]),
+            ("setMagnitude:", vec![DispatchArg::Number(f64::NAN)]),
+        ] {
+            let err = rt.dispatch_value(gb, sel, gravity, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![222, 333]));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(2.5));
+        match send(&mut rt, gb, "description", gravity, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("magnitude=2.5"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let push = alloc(&mut rt, pb);
+        send(&mut rt, pb, "init", push, &[]);
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pb, "isActive", push, &[]), DispatchValue::Int(1));
+        send(&mut rt, pb, "initWithItems:mode:", push,
+            &[DispatchArg::Objects(vec![444]), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Objects(vec![444]));
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(1));
+        send(&mut rt, pb, "addItem:", push, &[DispatchArg::Object(555)]);
+        send(&mut rt, pb, "removeItem:", push, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Objects(vec![555]));
+        send(&mut rt, pb, "setPushDirection:", push,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(0.0, 1.0))]);
+        match send(&mut rt, pb, "angle", push, &[]) {
+            DispatchValue::Double(a) => assert!((a - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "{a}"),
+            other => panic!("angle: {other:?}"),
+        }
+        send(&mut rt, pb, "setAngle:", push, &[DispatchArg::Number(0.0)]);
+        match send(&mut rt, pb, "pushDirection", push, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (1.0, 0.0)),
+            other => panic!("pushDirection: {other:?}"),
+        }
+        send(&mut rt, pb, "setMagnitude:", push, &[DispatchArg::Number(3.0)]);
+        send(&mut rt, pb, "setActive:", push, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(3.0));
+        assert_eq!(send(&mut rt, pb, "isActive", push, &[]), DispatchValue::Int(0));
+        // Nil parts, bad mode, non-finite and negative magnitude raise.
+        for (sel, args) in [
+            ("initWithItems:mode:", vec![DispatchArg::Object(0), DispatchArg::Int(0)]),
+            ("initWithItems:mode:", vec![DispatchArg::Objects(vec![444]), DispatchArg::Int(2)]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setPushDirection:", vec![DispatchArg::Point(coregraphics::CGPoint::new(0.0, f32::INFINITY))]),
+            ("setAngle:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMagnitude:", vec![DispatchArg::Number(-0.5)]),
+        ] {
+            let err = rt.dispatch_value(pb, sel, push, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(3.0));
+        match send(&mut rt, pb, "description", push, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("mode=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, gb, "init", gravity, &[]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, pb, "init", push, &[]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(gb, "setActive:", gravity, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(pb, "setGravityDirection:", push,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(1.0, 0.0))]).is_err());
+        assert_eq!(send(&mut rt, gb, "isEqual:", gravity, &[DispatchArg::Object(gravity)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pb, "hash", push, &[]), DispatchValue::Int(push));
     }
 
 }

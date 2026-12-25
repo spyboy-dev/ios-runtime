@@ -7791,6 +7791,220 @@ fn color_picker_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, sel
     Some(Ok(result))
 }
 
+
+fn gravity_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 232. Real item
+    // handles, gravity direction,
+    // angle and magnitude held as
+    // given. Nil items/item and
+    // non-finite direction, angle or
+    // magnitude and negative
+    // magnitude raise
+    // NSInvalidArgumentException and
+    // old values stay. Setting angle
+    // sets the unit direction;
+    // setting direction sets angle
+    // from atan2. No gravity physics
+    // performed or faked.
+    let state = rt.wave2.gravity_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIGravityBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.gravity_behaviors.insert(handle, GravityBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = GravityBehaviorState::default();
+            fresh.items = items;
+            rt.wave2.gravity_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.gravity_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "gravityDirection" => DispatchValue::Point(coregraphics::CGPoint::new(
+            state.direction.0 as f32, state.direction.1 as f32)),
+        "setGravityDirection:" => {
+            let v = point_arg(args, 0);
+            if !v.x.is_finite() || !v.y.is_finite() {
+                return invalid("gravityDirection must be finite");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            entry.direction = (v.x as f64, v.y as f64);
+            entry.angle = (v.y as f64).atan2(v.x as f64);
+            DispatchValue::Void
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let angle = float_arg(args, 0);
+            if !angle.is_finite() {
+                return invalid("angle must be finite");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            entry.angle = angle;
+            entry.direction = (angle.cos(), angle.sin());
+            DispatchValue::Void
+        }
+        "magnitude" => DispatchValue::Double(state.magnitude),
+        "setMagnitude:" => {
+            let magnitude = float_arg(args, 0);
+            if !magnitude.is_finite() || magnitude < 0.0 {
+                return invalid("magnitude must be finite and not negative");
+            }
+            rt.wave2.gravity_behaviors.entry(handle).or_default().magnitude = magnitude;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIGravityBehavior: items={} angle={} magnitude={}>",
+            state.items.len(), state.angle, state.magnitude
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn push_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 233. Real item
+    // handles, mode, push direction,
+    // angle, magnitude and active
+    // flag held as given. Nil
+    // items/item, mode outside 0-1
+    // and non-finite direction,
+    // angle or magnitude and
+    // negative magnitude raise
+    // NSInvalidArgumentException and
+    // old values stay. Setting angle
+    // sets the unit direction;
+    // setting direction sets angle
+    // from atan2. No push physics
+    // performed or faked.
+    let state = rt.wave2.push_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPushBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.push_behaviors.insert(handle, PushBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:mode:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mode = int_arg(args, 1);
+            if !(0..=1).contains(&mode) {
+                return invalid("mode must be 0-1");
+            }
+            let mut fresh = PushBehaviorState::default();
+            fresh.items = items;
+            fresh.mode = mode;
+            rt.wave2.push_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.push_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "mode" => dv_int(state.mode),
+        "pushDirection" => DispatchValue::Point(coregraphics::CGPoint::new(
+            state.direction.0 as f32, state.direction.1 as f32)),
+        "setPushDirection:" => {
+            let v = point_arg(args, 0);
+            if !v.x.is_finite() || !v.y.is_finite() {
+                return invalid("pushDirection must be finite");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            entry.direction = (v.x as f64, v.y as f64);
+            entry.angle = (v.y as f64).atan2(v.x as f64);
+            DispatchValue::Void
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let angle = float_arg(args, 0);
+            if !angle.is_finite() {
+                return invalid("angle must be finite");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            entry.angle = angle;
+            entry.direction = (angle.cos(), angle.sin());
+            DispatchValue::Void
+        }
+        "magnitude" => DispatchValue::Double(state.magnitude),
+        "setMagnitude:" => {
+            let magnitude = float_arg(args, 0);
+            if !magnitude.is_finite() || magnitude < 0.0 {
+                return invalid("magnitude must be finite and not negative");
+            }
+            rt.wave2.push_behaviors.entry(handle).or_default().magnitude = magnitude;
+            DispatchValue::Void
+        }
+        "isActive" | "active" => dv_int(i64::from(state.active)),
+        "setActive:" => {
+            rt.wave2.push_behaviors.entry(handle).or_default().active = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPushBehavior: items={} mode={} magnitude={} active={}>",
+            state.items.len(), state.mode, state.magnitude,
+            i64::from(state.active)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -9484,6 +9698,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ColorPickerViewControllerState::default);
     }
+    if rt.class_inherits(class_name, "UIGravityBehavior") {
+        rt.wave2
+            .gravity_behaviors
+            .entry(handle)
+            .or_insert_with(GravityBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIPushBehavior") {
+        rt.wave2
+            .push_behaviors
+            .entry(handle)
+            .or_insert_with(PushBehaviorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10658,6 +10884,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.gravity_behaviors.contains_key(&object) {
+        if let Some(result) = gravity_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.push_behaviors.contains_key(&object) {
+        if let Some(result) = push_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -10788,6 +11024,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.color_picker_view_controllers.contains_key(&object) {
         return color_picker_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.gravity_behaviors.contains_key(&object) {
+        return gravity_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.push_behaviors.contains_key(&object) {
+        return push_behavior_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -12508,6 +12750,44 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setSupportsEyedropper:", "v@:B"),
             ("maximumLinearExposure", "d@:"),
             ("setMaximumLinearExposure:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIGravityBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("gravityDirection", "{CGVector=dd}@:"),
+            ("setGravityDirection:", "v@:{CGVector=dd}"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("magnitude", "d@:"),
+            ("setMagnitude:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPushBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:mode:", "@@:@Q"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("mode", "Q@:"),
+            ("pushDirection", "{CGVector=dd}@:"),
+            ("setPushDirection:", "v@:{CGVector=dd}"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("magnitude", "d@:"),
+            ("setMagnitude:", "v@:d"),
+            ("isActive", "B@:"),
+            ("active", "B@:"),
+            ("setActive:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
