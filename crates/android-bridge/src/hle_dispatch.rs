@@ -32461,14 +32461,15 @@ mod tests {
             MsgSendResult::Object { handle, .. } => handle,
             other => panic!("block operation object expected, got {other:?}"),
         };
+        let addr = cell.borrow_mut().addr_of(&mut bridge.core, handle);
         dispatch_call(
             &cell,
             &mut bridge.core,
             &call(
-                "NSOperation",
+                "NSBlockOperation",
                 false,
-                Some(handle),
-                0,
+                None,
+                addr,
                 "setCompletionBlock:",
                 [stack_block, 0, 0, 0, 0, 0],
             ),
@@ -32478,10 +32479,10 @@ mod tests {
             &cell,
             &mut bridge.core,
             &call(
-                "NSOperation",
+                "NSBlockOperation",
                 false,
-                Some(handle),
-                0,
+                None,
+                addr,
                 "completionBlock",
                 [0; 6],
             ),
