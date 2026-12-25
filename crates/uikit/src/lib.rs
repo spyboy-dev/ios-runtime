@@ -3795,6 +3795,8 @@ impl UIKitRuntime {
             ("UIColorPickerViewController", Some("UIViewController")),
             ("UIGravityBehavior", Some("NSObject")),
             ("UIPushBehavior", Some("NSObject")),
+            ("UIColorWell", Some("UIControl")),
+            ("UICommandAlternate", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15222,6 +15224,107 @@ mod tests {
         assert_eq!(send(&mut rt, gb, "isEqual:", gravity, &[DispatchArg::Object(gravity)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, pb, "hash", push, &[]), DispatchValue::Int(push));
+    }
+
+    #[test]
+    fn color_well_and_command_alternate_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cw = "UIColorWell";
+        let ca = "UICommandAlternate";
+
+        let well = alloc(&mut rt, cw);
+        send(&mut rt, cw, "init", well, &[]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cw, "supportsEyedropper", well, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cw, "maximumLinearExposure", well, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Text("Accent".into())]);
+        send(&mut rt, cw, "setSelectedColor:", well, &[DispatchArg::Object(777)]);
+        send(&mut rt, cw, "setSupportsAlpha:", well, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Text("Accent".into()));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(0));
+        // Wrong-typed title/color raise, old values stay.
+        for (sel, args) in [
+            ("setTitle:", vec![DispatchArg::Int(3)]),
+            ("setSelectedColor:", vec![DispatchArg::Text("red".into())]),
+        ] {
+            let err = rt.dispatch_value(cw, sel, well, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Text("Accent".into()));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(777));
+        // Nil title/color clear (both optional).
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Object(0)]);
+        send(&mut rt, cw, "setSelectedColor:", well, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(0));
+        match send(&mut rt, cw, "description", well, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("supportsAlpha=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let alternate = alloc(&mut rt, ca);
+        send(&mut rt, ca, "init", alternate, &[]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "action", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]), DispatchValue::Int(0));
+        // Command (1<<20) | Shift (1<<17).
+        send(&mut rt, ca, "initWithTitle:action:modifierFlags:", alternate,
+            &[DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()),
+              DispatchArg::Int((1 << 20) | (1 << 17))]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Text("Save As".into()));
+        assert_eq!(send(&mut rt, ca, "action", alternate, &[]), DispatchValue::Text("saveAs:".into()));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]),
+            DispatchValue::Int((1 << 20) | (1 << 17)));
+        // Nil title/action and flags outside mask raise, old stays.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(0)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Object(0), DispatchArg::Int(0)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(1)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(-1)],
+        ] {
+            let err = rt.dispatch_value(ca, "initWithTitle:action:modifierFlags:", alternate, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Text("Save As".into()));
+        match send(&mut rt, ca, "description", alternate, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("action=saveAs:"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Class factory holds same values; invalid factory raises.
+        let made = match rt.dispatch_class(ca, "alternateWithTitle:action:modifierFlags:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Text("open:".into()),
+              DispatchArg::Int(1 << 19)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alternateWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, ca, "title", made, &[]), DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", made, &[]), DispatchValue::Int(1 << 19));
+        assert!(rt.dispatch_class(ca, "alternateWithTitle:action:modifierFlags:",
+            &[DispatchArg::Object(0), DispatchArg::Text("open:".into()), DispatchArg::Int(0)]).is_err());
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Text("Again".into())]);
+        send(&mut rt, cw, "initWithCoder:", well, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(1));
+        send(&mut rt, ca, "init", alternate, &[]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(cw, "setSupportsEyedropper:", well, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(cw, "modifierFlags", well, &[]).is_err());
+        assert!(rt.dispatch_value(ca, "setSelectedColor:", alternate, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, cw, "isEqual:", well, &[DispatchArg::Object(well)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ca, "hash", alternate, &[]), DispatchValue::Int(alternate));
     }
 
 }

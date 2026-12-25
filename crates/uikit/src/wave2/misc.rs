@@ -8005,6 +8005,148 @@ fn push_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn color_well_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 234. Real title
+    // text and selected color handle
+    // held as given, both optional
+    // so nil clears; supportsAlpha
+    // settable, supportsEyedropper
+    // and maximumLinearExposure
+    // read-only defaults per
+    // registry. Wrong-typed title
+    // or selected color raises
+    // NSInvalidArgumentException and
+    // old values stay. No color
+    // picking UI presented or faked.
+    // Inherited selectors fall
+    // through.
+    let state = rt.wave2.color_wells.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIColorWell {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithFrame:" => {
+            rt.wave2.color_wells.insert(handle, ColorWellState::default());
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let title = match args.first() {
+                Some(DispatchArg::Text(t)) => t.clone(),
+                Some(DispatchArg::Object(0)) | None => String::new(),
+                _ => return invalid("title must be a string or nil"),
+            };
+            rt.wave2.color_wells.entry(handle).or_default().title = title;
+            DispatchValue::Void
+        }
+        "selectedColor" => DispatchValue::Object(state.selected_color),
+        "setSelectedColor:" => {
+            let color = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                None => 0,
+                _ => return invalid("selectedColor must be a color or nil"),
+            };
+            rt.wave2.color_wells.entry(handle).or_default().selected_color = color;
+            DispatchValue::Void
+        }
+        "supportsAlpha" => dv_int(i64::from(state.supports_alpha)),
+        "setSupportsAlpha:" => {
+            rt.wave2.color_wells.entry(handle).or_default().supports_alpha = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportsEyedropper" => dv_int(i64::from(state.supports_eyedropper)),
+        "maximumLinearExposure" => DispatchValue::Double(state.maximum_linear_exposure),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorWell: title={} selectedColor={} supportsAlpha={}>",
+            state.title,
+            state.selected_color,
+            i64::from(state.supports_alpha)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn command_alternate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 235. Real title
+    // and action selector name and
+    // modifier flags held as given.
+    // Nil or empty title or action
+    // and modifier flags outside
+    // the UIKeyModifierFlags mask
+    // (bits 16-23) raise
+    // NSInvalidArgumentException and
+    // old values stay. No command
+    // performed or faked; the
+    // action is never sent.
+    let state = rt.wave2.command_alternates.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UICommandAlternate {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.command_alternates.insert(handle, CommandAlternateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:action:modifierFlags:" => {
+            let title = text_arg(args, 0);
+            let action = text_arg(args, 1);
+            let flags = int_arg(args, 2);
+            if title.is_empty() {
+                return invalid("title must not be nil");
+            }
+            if action.is_empty() {
+                return invalid("action must not be nil");
+            }
+            if flags < 0 || flags as u64 & !0x00ff_0000u64 != 0 {
+                return invalid("modifierFlags outside UIKeyModifierFlags mask");
+            }
+            rt.wave2.command_alternates.insert(handle, CommandAlternateState {
+                title,
+                action,
+                modifier_flags: flags as u64,
+            });
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "action" => {
+            if state.action.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.action.clone())
+            }
+        }
+        "modifierFlags" => DispatchValue::Int(state.modifier_flags),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICommandAlternate: title={} action={} modifierFlags={}>",
+            state.title, state.action, state.modifier_flags
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -9245,6 +9387,12 @@ pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
             .entry(view.0 as u64)
             .or_insert_with(CollectionViewListCellState::default);
     }
+    if rt.class_inherits(class_name, "UIColorWell") {
+        rt.wave2
+            .color_wells
+            .entry(view.0 as u64)
+            .or_insert_with(ColorWellState::default);
+    }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
             let content = rt.alloc_view("UIView").unwrap_or(ViewId(0));
@@ -9709,6 +9857,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .push_behaviors
             .entry(handle)
             .or_insert_with(PushBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorWell") {
+        rt.wave2
+            .color_wells
+            .entry(handle)
+            .or_insert_with(ColorWellState::default);
+    }
+    if rt.class_inherits(class_name, "UICommandAlternate") {
+        rt.wave2
+            .command_alternates
+            .entry(handle)
+            .or_insert_with(CommandAlternateState::default);
     }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
@@ -10625,6 +10785,15 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let _ = color_effect_dispatch(rt, handle, "initWithColor:", args);
             DispatchValue::Object(handle)
         }
+        ("UICommandAlternate", "alternateWithTitle:action:modifierFlags:") => {
+            let handle = rt.alloc_aux("UICommandAlternate");
+            rt.setup_aux_state(handle, "UICommandAlternate");
+            match command_alternate_dispatch(rt, handle, "initWithTitle:action:modifierFlags:", args) {
+                Some(Ok(_)) => DispatchValue::Object(handle),
+                Some(Err(e)) => return Some(Err(e)),
+                None => DispatchValue::Object(0),
+            }
+        }
         ("UIPrintInteractionController", "sharedPrintController") => {
             let handle = rt.alloc_object("UIPrintInteractionController").unwrap_or(0);
             DispatchValue::Object(handle)
@@ -10894,6 +11063,19 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    // Color well is a control: route its selectors
+    // before controls/containers title handling,
+    // fall through on inherited selectors.
+    if rt.wave2.color_wells.contains_key(&object) {
+        if let Some(result) = color_well_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.command_alternates.contains_key(&object) {
+        if let Some(result) = command_alternate_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -11030,6 +11212,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.push_behaviors.contains_key(&object) {
         return push_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_wells.contains_key(&object) {
+        return color_well_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.command_alternates.contains_key(&object) {
+        return command_alternate_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -12788,6 +12976,34 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isActive", "B@:"),
             ("active", "B@:"),
             ("setActive:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorWell" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect}"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("selectedColor", "@@:"),
+            ("setSelectedColor:", "v@:@"),
+            ("supportsAlpha", "B@:"),
+            ("setSupportsAlpha:", "v@:B"),
+            ("supportsEyedropper", "B@:"),
+            ("maximumLinearExposure", "d@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICommandAlternate" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:action:modifierFlags:", "@@:@@Q"),
+            ("alternateWithTitle:action:modifierFlags:", "@@:@@Q"),
+            ("title", "@@:"),
+            ("action", "@@:"),
+            ("modifierFlags", "Q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

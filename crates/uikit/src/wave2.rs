@@ -290,6 +290,8 @@ pub struct Wave2State {
     pub color_picker_view_controllers: HashMap<u64, ColorPickerViewControllerState>,
     pub gravity_behaviors: HashMap<u64, GravityBehaviorState>,
     pub push_behaviors: HashMap<u64, PushBehaviorState>,
+    pub color_wells: HashMap<u64, ColorWellState>,
+    pub command_alternates: HashMap<u64, CommandAlternateState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2672,6 +2674,53 @@ impl Default for PushBehaviorState {
             active: true,
         }
     }
+}
+
+/// A UIColorWell (gate widening
+/// 234), a UIControl subclass.
+/// Real title text and selected
+/// color handle held as given,
+/// both optional so nil clears;
+/// supportsAlpha (default true)
+/// settable, supportsEyedropper
+/// (default true) and
+/// maximumLinearExposure (default
+/// 1) read-only per registry. No
+/// color picking UI is presented
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct ColorWellState {
+    pub title: String,
+    pub selected_color: u64,
+    pub supports_alpha: bool,
+    pub supports_eyedropper: bool,
+    pub maximum_linear_exposure: f64,
+}
+
+impl Default for ColorWellState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            selected_color: 0,
+            supports_alpha: true,
+            supports_eyedropper: true,
+            maximum_linear_exposure: 1.0,
+        }
+    }
+}
+
+/// A UICommandAlternate (gate
+/// widening 235). Real title and
+/// action selector name and
+/// modifier flags held as given.
+/// No command is performed or
+/// faked here; the action is
+/// never sent.
+#[derive(Debug, Clone, Default)]
+pub struct CommandAlternateState {
+    pub title: String,
+    pub action: String,
+    pub modifier_flags: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -6022,7 +6071,15 @@ impl UIKitRuntime {
             "encodeRestorableStateWithCoder:" | "decodeRestorableStateWithCoder:" | "encodeWithCoder:" if is_view => {
                 Some(Ok(DispatchValue::Void))
             }
-            "initWithCoder:" if is_view => Some(Ok(DispatchValue::Object(object))),
+            "initWithCoder:" if is_view => Some((|| {
+                // Gate widening 234: core dispatch runs
+                // before widened, so reset color well
+                // state here or re-init would not clear.
+                if self.wave2.color_wells.contains_key(&object) {
+                    self.wave2.color_wells.insert(object, ColorWellState::default());
+                }
+                Ok(DispatchValue::Object(object))
+            })()),
             "addMotionEffect:" if is_view => Some((|| {
                 let effect = arg::object_at(args, 0, selector)?;
                 let ext = self.view_ext_mut(view);
@@ -8234,6 +8291,10 @@ impl UIKitRuntime {
             Some("UIGravityBehavior")
         } else if w.push_behaviors.contains_key(&handle) {
             Some("UIPushBehavior")
+        } else if w.color_wells.contains_key(&handle) {
+            Some("UIColorWell")
+        } else if w.command_alternates.contains_key(&handle) {
+            Some("UICommandAlternate")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
