@@ -3488,7 +3488,24 @@ pub mod libsys_fn {
     pub const THREAD_WIRE: u32 = 1709;
     pub const TASK_WIRE: u32 = 1710;
     pub const VM_WIRE: u32 = 1711;
-    pub const LAST: u32 = 1711;
+    // mach_voucher_deallocate + mach_error
+    // past the wire family so no existing
+    // index moves: both registry-only.
+    // mach_voucher_deallocate(voucher) is
+    // mach_port_deallocate on the voucher
+    // name in this task: a live name drops
+    // its rights (and clears the current
+    // voucher when it names it), null/dead
+    // succeed (the deallocate rule), an
+    // unknown name is KERN_INVALID_NAME
+    // (15).
+    // mach_error(str, error) is void: it
+    // writes "str: <mach_error_string>\n"
+    // to guest stderr; a null str writes
+    // just the error text line.
+    pub const MACH_VOUCHER_DEALLOCATE: u32 = 1712;
+    pub const MACH_ERROR: u32 = 1713;
+    pub const LAST: u32 = 1713;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4438,6 +4455,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_thread_wire" => f::THREAD_WIRE,
         "_task_wire" => f::TASK_WIRE,
         "_vm_wire" | "_mach_vm_wire" => f::VM_WIRE,
+        "_mach_voucher_deallocate" =>
+            f::MACH_VOUCHER_DEALLOCATE,
+        "_mach_error" => f::MACH_ERROR,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
@@ -9674,6 +9694,72 @@ fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize
 
 fn guest_byte(core: &BridgeCore, addr: u64) -> u8 {
     guest_bytes(core, addr, 1).first().copied().unwrap_or(0)
+}
+
+/// mach_error_string text for a mach_error_t:
+/// the (os/kern) table for system 0,
+/// subsystem 0, codes 0..48; anything else
+/// an unknown-error string (bridge limit,
+/// the MACH_ERROR_STRING rule). Shared by
+/// mach_error_string and mach_error.
+fn kern_error_text(err: u32) -> &'static str {
+    const KERN: [&str; 48] = [
+        "(os/kern) successful",
+        "(os/kern) invalid address",
+        "(os/kern) protection failure",
+        "(os/kern) no space available",
+        "(os/kern) invalid argument",
+        "(os/kern) failure",
+        "(os/kern) resource shortage",
+        "(os/kern) not receiver",
+        "(os/kern) no access",
+        "(os/kern) memory failure",
+        "(os/kern) memory error",
+        "(os/kern) already in set",
+        "(os/kern) not in set",
+        "(os/kern) name exists",
+        "(os/kern) aborted",
+        "(os/kern) invalid name",
+        "(os/kern) invalid task",
+        "(os/kern) invalid right",
+        "(os/kern) invalid value",
+        "(os/kern) urefs overflow",
+        "(os/kern) invalid capability",
+        "(os/kern) right exists",
+        "(os/kern) invalid host",
+        "(os/kern) memory present",
+        "(os/kern) memory data moved",
+        "(os/kern) memory restart copy",
+        "(os/kern) invalid processor set",
+        "(os/kern) policy limit",
+        "(os/kern) invalid policy",
+        "(os/kern) invalid object",
+        "(os/kern) already waiting",
+        "(os/kern) default set",
+        "(os/kern) exception protected",
+        "(os/kern) invalid ledger",
+        "(os/kern) invalid memory control",
+        "(os/kern) invalid security",
+        "(os/kern) not depressed",
+        "(os/kern) object terminated",
+        "(os/kern) lock set destroyed",
+        "(os/kern) lock unstable",
+        "(os/kern) lock owned by another",
+        "(os/kern) lock owned by self",
+        "(os/kern) semaphore destroyed",
+        "(os/kern) RPC terminated",
+        "(os/kern) terminate orphan",
+        "(os/kern) let orphan continue",
+        "(os/kern) service not supported",
+        "(os/kern) remote node down",
+    ];
+    if err >> 14 == 0 {
+        KERN.get((err & 0x3fff) as usize)
+            .copied()
+            .unwrap_or("(os/kern) unknown error")
+    } else {
+        "(os/?) unknown error"
+    }
 }
 
 fn guest_bytes(core: &BridgeCore, addr: u64, len: usize) -> Vec<u8> {
@@ -30840,6 +30926,43 @@ fn call_libsys_fn_tail(
             };
             ret(gate, u64::from(kr));
         }
+        f::MACH_VOUCHER_DEALLOCATE | f::MACH_ERROR => {
+            if index == f::MACH_VOUCHER_DEALLOCATE {
+                // mach_voucher_deallocate(voucher)
+                let name = x[0] as u32;
+                let mut state = cell.borrow_mut();
+                let kr = state
+                    .libsys
+                    .mach_ipc
+                    .deallocate(name)
+                    .err()
+                    .unwrap_or(0);
+                if kr == 0
+                    && state.libsys.current_voucher == name
+                {
+                    state.libsys.current_voucher = 0;
+                }
+                ret(gate, u64::from(kr));
+            } else {
+                // mach_error(str, error): void,
+                // "str: <error text>" to stderr.
+                let text = kern_error_text(x[1] as u32);
+                let line = if x[0] == 0 {
+                    format!("{text}\n")
+                } else {
+                    format!(
+                        "{}: {text}\n",
+                        read_cstr_lossy(core, x[0])
+                    )
+                };
+                let mut state = cell.borrow_mut();
+                let HleState {
+                    libsys, log_lines, ..
+                } = &mut *state;
+                libsys.fd_write(log_lines, 2, line.as_bytes());
+                ret(gate, 0);
+            }
+        }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
         | f::TASK_GET_ASSIGNMENT | f::THREAD_ASSIGN
@@ -31119,63 +31242,7 @@ fn call_libsys_fn_tail(
             } else if index == f::MACH_ERROR_TYPE {
                 ret(gate, u64::from((err >> 26) & 0x3f));
             } else {
-                const KERN: [&str; 48] = [
-                    "(os/kern) successful",
-                    "(os/kern) invalid address",
-                    "(os/kern) protection failure",
-                    "(os/kern) no space available",
-                    "(os/kern) invalid argument",
-                    "(os/kern) failure",
-                    "(os/kern) resource shortage",
-                    "(os/kern) not receiver",
-                    "(os/kern) no access",
-                    "(os/kern) memory failure",
-                    "(os/kern) memory error",
-                    "(os/kern) already in set",
-                    "(os/kern) not in set",
-                    "(os/kern) name exists",
-                    "(os/kern) aborted",
-                    "(os/kern) invalid name",
-                    "(os/kern) invalid task",
-                    "(os/kern) invalid right",
-                    "(os/kern) invalid value",
-                    "(os/kern) urefs overflow",
-                    "(os/kern) invalid capability",
-                    "(os/kern) right exists",
-                    "(os/kern) invalid host",
-                    "(os/kern) memory present",
-                    "(os/kern) memory data moved",
-                    "(os/kern) memory restart copy",
-                    "(os/kern) invalid processor set",
-                    "(os/kern) policy limit",
-                    "(os/kern) invalid policy",
-                    "(os/kern) invalid object",
-                    "(os/kern) already waiting",
-                    "(os/kern) default set",
-                    "(os/kern) exception protected",
-                    "(os/kern) invalid ledger",
-                    "(os/kern) invalid memory control",
-                    "(os/kern) invalid security",
-                    "(os/kern) not depressed",
-                    "(os/kern) object terminated",
-                    "(os/kern) lock set destroyed",
-                    "(os/kern) lock unstable",
-                    "(os/kern) lock owned by another",
-                    "(os/kern) lock owned by self",
-                    "(os/kern) semaphore destroyed",
-                    "(os/kern) RPC terminated",
-                    "(os/kern) terminate orphan",
-                    "(os/kern) let orphan continue",
-                    "(os/kern) service not supported",
-                    "(os/kern) remote node down",
-                ];
-                let text = if err >> 14 == 0 {
-                    KERN.get((err & 0x3fff) as usize)
-                        .copied()
-                        .unwrap_or("(os/kern) unknown error")
-                } else {
-                    "(os/?) unknown error"
-                };
+                let text = kern_error_text(err);
                 let mut state = cell.borrow_mut();
                 let addr = state.libsys.heap_alloc(
                     core, text.len() as u64 + 1, 8);
