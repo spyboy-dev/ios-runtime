@@ -5127,4 +5127,78 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 228+229:
+// transition layout and
+// collision behavior. Values
+// held as given, invalid parts
+// refused; no layout transition
+// or collision physics performed
+// or faked.
+@interface UICollectionViewTransitionLayout
+    : UICollectionViewLayout {
+@public
+    id _currentLayout;
+    id _nextLayout;
+    CGFloat _transitionProgress;
+    id _animatedValues;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCurrentLayout:(id)currentLayout
+                 nextLayout:(id)nextLayout;
+- (id)currentLayout;
+- (id)nextLayout;
+- (CGFloat)transitionProgress;
+- (void)setTransitionProgress:(CGFloat)progress;
+- (void)updateValue:(CGFloat)value
+    forAnimatedKey:(id)key;
+- (CGFloat)valueForAnimatedKey:(id)key;
+- (NSString *)description;
+@end
+
+@interface UICollisionBehavior : NSObject {
+@public
+    id _items;
+    id _boundaryIdentifiers;
+    id _boundaryPaths;
+    NSInteger _collisionMode;
+    id _collisionDelegate;
+    BOOL _translatesReferenceBoundsIntoBoundary;
+    CGFloat _referenceBoundsInsetTop;
+    CGFloat _referenceBoundsInsetLeft;
+    CGFloat _referenceBoundsInsetBottom;
+    CGFloat _referenceBoundsInsetRight;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (NSInteger)collisionMode;
+- (void)setCollisionMode:(NSInteger)mode;
+- (id)collisionDelegate;
+- (void)setCollisionDelegate:(id)delegate;
+- (BOOL)translatesReferenceBoundsIntoBoundary;
+- (void)setTranslatesReferenceBoundsIntoBoundary:
+    (BOOL)translates;
+- (void)setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+    (UIEdgeInsets)insets;
+- (void)setTranslatesReferenceBoundsIntoBoundaryWith:
+    (UIEdgeInsets)insets;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                          forPath:(id)path;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                        fromPoint:(CGPoint)fromPoint
+                          toPoint:(CGPoint)toPoint;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                             from:(CGPoint)fromPoint
+                               to:(CGPoint)toPoint;
+- (id)boundaryIdentifiers;
+- (id)boundaryWithIdentifier:(id)identifier;
+- (void)removeBoundaryWithIdentifier:(id)identifier;
+- (void)removeAllBoundaries;
+- (NSString *)description;
+@end
+
 #endif

@@ -17756,3 +17756,193 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         (int)_indentsAccessories];
 }
 @end
+
+@implementation UICollectionViewTransitionLayout
+- (void)gu_transitionReset {
+    _currentLayout = nil;
+    _nextLayout = nil;
+    _transitionProgress = 0;
+    _animatedValues = [NSMutableDictionary dictionary];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_transitionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithCurrentLayout:(id)currentLayout
+                 nextLayout:(id)nextLayout {
+    if (currentLayout == nil || nextLayout == nil) {
+        return self;
+    }
+    self = [self init];
+    if (self) {
+        _currentLayout = currentLayout;
+        _nextLayout = nextLayout;
+    }
+    return self;
+}
+- (id)currentLayout { return _currentLayout; }
+- (id)nextLayout { return _nextLayout; }
+- (CGFloat)transitionProgress {
+    return _transitionProgress;
+}
+- (void)setTransitionProgress:(CGFloat)progress {
+    if (!(progress >= 0 && progress <= 1)) return;
+    _transitionProgress = progress;
+}
+- (void)updateValue:(CGFloat)value
+    forAnimatedKey:(id)key {
+    if (key == nil) return;
+    if (!(value > -1e308 && value < 1e308)) return;
+    [_animatedValues
+        setObject:[NSNumber numberWithDouble:value]
+           forKey:key];
+}
+- (CGFloat)valueForAnimatedKey:(id)key {
+    if (key == nil) return 0;
+    id value = [_animatedValues objectForKey:key];
+    return value ? [value doubleValue] : 0;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewTransitionLayout: transitionProgress=%f>",
+        (double)_transitionProgress];
+}
+@end
+
+@implementation UICollisionBehavior
+- (void)gu_collisionReset {
+    _items = [NSMutableArray array];
+    _boundaryIdentifiers = [NSMutableArray array];
+    _boundaryPaths = [NSMutableDictionary dictionary];
+    _collisionMode = 3;
+    _collisionDelegate = nil;
+    _translatesReferenceBoundsIntoBoundary = NO;
+    _referenceBoundsInsetTop = 0;
+    _referenceBoundsInsetLeft = 0;
+    _referenceBoundsInsetBottom = 0;
+    _referenceBoundsInsetRight = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_collisionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (NSInteger)collisionMode { return _collisionMode; }
+- (void)setCollisionMode:(NSInteger)mode {
+    if (mode < 0 || mode > 3) return;
+    _collisionMode = mode;
+}
+- (id)collisionDelegate { return _collisionDelegate; }
+- (void)setCollisionDelegate:(id)delegate {
+    _collisionDelegate = delegate;
+}
+- (BOOL)translatesReferenceBoundsIntoBoundary {
+    return _translatesReferenceBoundsIntoBoundary;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundary:
+    (BOOL)translates {
+    _translatesReferenceBoundsIntoBoundary = translates;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+    (UIEdgeInsets)insets {
+    if (!(insets.top > -1e308 && insets.top < 1e308)) return;
+    if (!(insets.left > -1e308 && insets.left < 1e308)) return;
+    if (!(insets.bottom > -1e308 &&
+          insets.bottom < 1e308)) return;
+    if (!(insets.right > -1e308 &&
+          insets.right < 1e308)) return;
+    _translatesReferenceBoundsIntoBoundary = YES;
+    _referenceBoundsInsetTop = insets.top;
+    _referenceBoundsInsetLeft = insets.left;
+    _referenceBoundsInsetBottom = insets.bottom;
+    _referenceBoundsInsetRight = insets.right;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundaryWith:
+    (UIEdgeInsets)insets {
+    [self setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+        insets];
+}
+- (void)gu_addBoundary:(id)identifier path:(id)path {
+    if (![_boundaryIdentifiers containsObject:identifier]) {
+        [_boundaryIdentifiers addObject:identifier];
+    }
+    if (path) {
+        [_boundaryPaths setObject:path forKey:identifier];
+    } else {
+        [_boundaryPaths removeObjectForKey:identifier];
+    }
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                          forPath:(id)path {
+    if (identifier == nil || path == nil) return;
+    [self gu_addBoundary:identifier path:path];
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                        fromPoint:(CGPoint)fromPoint
+                          toPoint:(CGPoint)toPoint {
+    if (identifier == nil) return;
+    if (!(fromPoint.x > -1e308 &&
+          fromPoint.x < 1e308)) return;
+    if (!(fromPoint.y > -1e308 &&
+          fromPoint.y < 1e308)) return;
+    if (!(toPoint.x > -1e308 && toPoint.x < 1e308)) return;
+    if (!(toPoint.y > -1e308 && toPoint.y < 1e308)) return;
+    [self gu_addBoundary:identifier path:nil];
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                             from:(CGPoint)fromPoint
+                               to:(CGPoint)toPoint {
+    [self addBoundaryWithIdentifier:identifier
+                          fromPoint:fromPoint
+                            toPoint:toPoint];
+}
+- (id)boundaryIdentifiers {
+    return [_boundaryIdentifiers count]
+        ? _boundaryIdentifiers : nil;
+}
+- (id)boundaryWithIdentifier:(id)identifier {
+    if (identifier == nil) return nil;
+    return [_boundaryPaths objectForKey:identifier];
+}
+- (void)removeBoundaryWithIdentifier:(id)identifier {
+    if (identifier == nil) return;
+    [_boundaryIdentifiers removeObject:identifier];
+    [_boundaryPaths removeObjectForKey:identifier];
+}
+- (void)removeAllBoundaries {
+    [_boundaryIdentifiers removeAllObjects];
+    [_boundaryPaths removeAllObjects];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollisionBehavior: collisionMode=%ld>",
+        (long)_collisionMode];
+}
+@end

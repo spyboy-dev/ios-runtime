@@ -568,3 +568,5 @@ build_one dropproposal GateDropProposalApp com.example.gate.dropproposal
 build_one flowlayoutinvalidation GateFlowLayoutInvalidationApp com.example.gate.flowlayoutinvalidation
 build_one focusupdatecontext GateFocusUpdateContextApp com.example.gate.focusupdatecontext
 build_one listcell GateListCellApp com.example.gate.listcell
+build_one transitionlayout GateTransitionLayoutApp com.example.gate.transitionlayout
+build_one collisionbehavior GateCollisionBehaviorApp com.example.gate.collisionbehavior
