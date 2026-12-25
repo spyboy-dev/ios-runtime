@@ -3546,7 +3546,21 @@ pub mod libsys_fn {
     pub const WCSSPN: u32 = 1732;
     pub const WCSCSPN: u32 = 1733;
     pub const WCSDUP: u32 = 1734;
-    pub const LAST: u32 = 1734;
+    // wmem* over n 32-bit wchar_t values,
+    // terminators included as values; wcstok
+    // is the reentrant tokenizer: leading
+    // delimiters skipped, token terminator
+    // overwritten, save pointer advanced past
+    // it (or left at the final terminator).
+    // Null source reads as empty/zeroes and a
+    // null dst writes nothing, bridge limit.
+    pub const WMEMCHR: u32 = 1735;
+    pub const WMEMCMP: u32 = 1736;
+    pub const WMEMCPY: u32 = 1737;
+    pub const WMEMMOVE: u32 = 1738;
+    pub const WMEMSET: u32 = 1739;
+    pub const WCSTOK: u32 = 1740;
+    pub const LAST: u32 = 1740;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4520,6 +4534,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wcsspn" => f::WCSSPN,
         "_wcscspn" => f::WCSCSPN,
         "_wcsdup" => f::WCSDUP,
+        "_wmemchr" => f::WMEMCHR,
+        "_wmemcmp" => f::WMEMCMP,
+        "_wmemcpy" => f::WMEMCPY,
+        "_wmemmove" => f::WMEMMOVE,
+        "_wmemset" => f::WMEMSET,
+        "_wcstok" => f::WCSTOK,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
@@ -7621,6 +7641,24 @@ fn write_wide_values(core: &mut BridgeCore, addr: u64, vals: &[i32]) {
         bytes.extend_from_slice(&wc.to_le_bytes());
     }
     put_bytes(core, addr, &bytes);
+}
+
+/// Exactly `n` guest wchar_t values (capped),
+/// terminators kept; unreadable reads as zero.
+fn read_wide_values(core: &BridgeCore, addr: u64, n: usize) -> Vec<i32> {
+    let n = n.min(1 << 20);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        if addr == 0 {
+            out.push(0);
+            continue;
+        }
+        let b = guest_bytes(core, addr + 4 * i as u64, 4);
+        out.push(if b.len() < 4 { 0 } else {
+            i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        });
+    }
+    out
 }
 
 enum FnTok {
@@ -31046,7 +31084,9 @@ fn call_libsys_fn_tail(
         | f::WCSCAT | f::WCSNCAT | f::WCSLCPY
         | f::WCSLCAT | f::WCSCHR | f::WCSRCHR
         | f::WCSSTR | f::WCSPBRK | f::WCSSPN
-        | f::WCSCSPN | f::WCSDUP => {
+        | f::WCSCSPN | f::WCSDUP | f::WMEMCHR
+        | f::WMEMCMP | f::WMEMCPY | f::WMEMMOVE
+        | f::WMEMSET | f::WCSTOK => {
             // Wide strings over 32-bit wchar_t;
             // see the index comment. Sources are
             // read whole before any dst write.
@@ -31214,6 +31254,91 @@ fn call_libsys_fn_tail(
                         .take_while(|wc| !b.contains(wc))
                         .count() as u64,
                 ),
+                f::WMEMCHR => {
+                    let vals = read_wide_values(
+                        core, x[0], x[2] as usize);
+                    let want = x[1] as i32;
+                    ret(gate, vals.iter()
+                        .position(|&wc| wc == want)
+                        .map(|i| x[0] + 4 * i as u64)
+                        .unwrap_or(0));
+                }
+                f::WMEMCMP => {
+                    let va = read_wide_values(core, x[0], n);
+                    let vb = read_wide_values(core, x[1], n);
+                    let mut result = 0i64;
+                    for i in 0..va.len() {
+                        if va[i] != vb[i] {
+                            result = i64::from(va[i])
+                                - i64::from(vb[i]);
+                            break;
+                        }
+                    }
+                    ret_i64(gate, result);
+                }
+                f::WMEMCPY | f::WMEMMOVE => {
+                    // Read whole first: wmemmove
+                    // overlap cannot corrupt.
+                    let vals = read_wide_values(core, x[1], n);
+                    write_wide_values(core, x[0], &vals);
+                    ret(gate, x[0]);
+                }
+                f::WMEMSET => {
+                    let vals = vec![x[1] as i32; n.min(1 << 20)];
+                    write_wide_values(core, x[0], &vals);
+                    ret(gate, x[0]);
+                }
+                f::WCSTOK => {
+                    // wcstok(wcs, delim, &save)
+                    let saved = if x[2] == 0 { 0 } else {
+                        let b = guest_bytes(core, x[2], 8);
+                        if b.len() < 8 { 0 } else {
+                            u64::from_le_bytes(
+                                b[..8].try_into().unwrap())
+                        }
+                    };
+                    let start = if x[0] != 0 { x[0] } else { saved };
+                    if start == 0 {
+                        ret(gate, 0);
+                    } else {
+                        let text = read_wide_string(core, start);
+                        let delims = b.clone();
+                        let mut i = 0;
+                        while i < text.len()
+                            && delims.contains(&text[i]) {
+                            i += 1;
+                        }
+                        if i >= text.len() {
+                            if x[2] != 0 {
+                                let end = start
+                                    + 4 * text.len() as u64;
+                                put_bytes(core, x[2],
+                                          &end.to_le_bytes());
+                            }
+                            ret(gate, 0);
+                        } else {
+                            let mut j = i;
+                            while j < text.len()
+                                && !delims.contains(&text[j]) {
+                                j += 1;
+                            }
+                            let next = if j < text.len() {
+                                write_wide_values(
+                                    core,
+                                    start + 4 * j as u64,
+                                    &[0]);
+                                start + 4 * (j as u64 + 1)
+                            } else {
+                                start + 4 * j as u64
+                            };
+                            if x[2] != 0 {
+                                put_bytes(core, x[2],
+                                          &next.to_le_bytes());
+                            }
+                            ret(gate, start + 4 * i as u64);
+                        }
+                    }
+                }
                 _ => {
                     // WCSDUP: heap copy plus terminator.
                     let addr = {
@@ -55497,7 +55622,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55564,7 +55689,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55645,7 +55770,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
