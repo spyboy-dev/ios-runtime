@@ -17638,3 +17638,121 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
         (int)_invalidateEverything];
 }
 @end
+
+// Gate widening 226+227:
+// focus update context and
+// list cell. Values held as
+// given, invalid parts refused
+// (host raises); nothing
+// performed or faked.
+
+@implementation UICollectionViewFocusUpdateContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _previouslyFocusedIndexPath = nil;
+        _nextFocusedIndexPath = nil;
+        _previouslyFocusedView = nil;
+        _nextFocusedView = nil;
+        _focusHeading = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)previouslyFocusedIndexPath {
+    return _previouslyFocusedIndexPath;
+}
+- (void)setPreviouslyFocusedIndexPath:(id)indexPath {
+    _previouslyFocusedIndexPath = indexPath;
+}
+- (id)nextFocusedIndexPath {
+    return _nextFocusedIndexPath;
+}
+- (void)setNextFocusedIndexPath:(id)indexPath {
+    _nextFocusedIndexPath = indexPath;
+}
+- (id)previouslyFocusedView {
+    return _previouslyFocusedView;
+}
+- (void)setPreviouslyFocusedView:(id)view {
+    _previouslyFocusedView = view;
+}
+- (id)nextFocusedView { return _nextFocusedView; }
+- (void)setNextFocusedView:(id)view {
+    _nextFocusedView = view;
+}
+- (NSInteger)focusHeading { return _focusHeading; }
+- (void)setFocusHeading:(NSInteger)heading {
+    if (heading < 0 || heading > 6) return;
+    _focusHeading = heading;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewFocusUpdateContext: focusHeading=%ld>",
+        (long)_focusHeading];
+}
+@end
+
+@implementation UICollectionViewListCell
+- (void)gu_listReset {
+    _accessories = nil;
+    _defaultContentConfiguration = nil;
+    _separatorLayoutGuide = nil;
+    _indentationLevel = 0;
+    _indentationWidth = 0;
+    _indentsAccessories = NO;
+}
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_listReset];
+    return self;
+}
+- (id)init {
+    return [self initWithFrame:CGRectMake(0, 0, 320, 44)];
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)accessories { return _accessories; }
+- (void)setAccessories:(id)accessories {
+    if (accessories == nil) return;
+    _accessories = accessories;
+}
+- (id)defaultContentConfiguration {
+    return _defaultContentConfiguration;
+}
+- (void)setDefaultContentConfiguration:(id)configuration {
+    _defaultContentConfiguration = configuration;
+}
+- (id)separatorLayoutGuide {
+    return _separatorLayoutGuide;
+}
+- (void)setSeparatorLayoutGuide:(id)guide {
+    _separatorLayoutGuide = guide;
+}
+- (NSInteger)indentationLevel {
+    return _indentationLevel;
+}
+- (void)setIndentationLevel:(NSInteger)level {
+    if (level < 0) return;
+    _indentationLevel = level;
+}
+- (CGFloat)indentationWidth {
+    return _indentationWidth;
+}
+- (void)setIndentationWidth:(CGFloat)width {
+    if (!(width >= 0 && width < 1e308)) return;
+    _indentationWidth = width;
+}
+- (BOOL)indentsAccessories {
+    return _indentsAccessories;
+}
+- (void)setIndentsAccessories:(BOOL)indents {
+    _indentsAccessories = indents;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewListCell: indentationLevel=%ld indentationWidth=%f indentsAccessories=%d>",
+        (long)_indentationLevel,
+        (double)_indentationWidth,
+        (int)_indentsAccessories];
+}
+@end

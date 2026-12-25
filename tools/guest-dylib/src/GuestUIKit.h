@@ -5070,4 +5070,61 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 226+227:
+// focus update context and
+// list cell. Values held as
+// given, invalid parts refused;
+// no focus update or list
+// layout performed or faked.
+@interface UICollectionViewFocusUpdateContext : NSObject {
+@public
+    id _previouslyFocusedIndexPath;
+    id _nextFocusedIndexPath;
+    id _previouslyFocusedView;
+    id _nextFocusedView;
+    NSInteger _focusHeading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)previouslyFocusedIndexPath;
+- (void)setPreviouslyFocusedIndexPath:(id)indexPath;
+- (id)nextFocusedIndexPath;
+- (void)setNextFocusedIndexPath:(id)indexPath;
+- (id)previouslyFocusedView;
+- (void)setPreviouslyFocusedView:(id)view;
+- (id)nextFocusedView;
+- (void)setNextFocusedView:(id)view;
+- (NSInteger)focusHeading;
+- (void)setFocusHeading:(NSInteger)heading;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewListCell
+    : UICollectionViewCell {
+@public
+    id _accessories;
+    id _defaultContentConfiguration;
+    id _separatorLayoutGuide;
+    NSInteger _indentationLevel;
+    CGFloat _indentationWidth;
+    BOOL _indentsAccessories;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (id)accessories;
+- (void)setAccessories:(id)accessories;
+- (id)defaultContentConfiguration;
+- (void)setDefaultContentConfiguration:(id)configuration;
+- (id)separatorLayoutGuide;
+- (void)setSeparatorLayoutGuide:(id)guide;
+- (NSInteger)indentationLevel;
+- (void)setIndentationLevel:(NSInteger)level;
+- (CGFloat)indentationWidth;
+- (void)setIndentationWidth:(CGFloat)width;
+- (BOOL)indentsAccessories;
+- (void)setIndentsAccessories:(BOOL)indents;
+- (NSString *)description;
+@end
+
 #endif

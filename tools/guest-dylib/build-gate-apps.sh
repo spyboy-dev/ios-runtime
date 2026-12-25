@@ -566,3 +566,5 @@ build_one collectionviewupdateitem GateCollectionViewUpdateItemApp com.example.g
 build_one dropplaceholder GateDropPlaceholderApp com.example.gate.dropplaceholder
 build_one dropproposal GateDropProposalApp com.example.gate.dropproposal
 build_one flowlayoutinvalidation GateFlowLayoutInvalidationApp com.example.gate.flowlayoutinvalidation
+build_one focusupdatecontext GateFocusUpdateContextApp com.example.gate.focusupdatecontext
+build_one listcell GateListCellApp com.example.gate.listcell
