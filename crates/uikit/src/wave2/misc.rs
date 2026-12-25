@@ -5747,6 +5747,177 @@ fn bar_minimization_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str,
     Some(Ok(result))
 }
 
+
+fn activity_items_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 204. Real
+    // item provider and object
+    // handles, local object and
+    // supported interactions held
+    // as given; a nil array or an
+    // unknown interaction raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No share sheet is shown
+    // or faked.
+    let state = rt
+        .wave2
+        .activity_items_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIActivityItemsConfiguration {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .activity_items_configurations
+                .insert(handle, ActivityItemsConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItemProviders:" => {
+            let Some(DispatchArg::Objects(providers)) = args.first() else {
+                return invalid("item providers must not be nil");
+            };
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: providers.clone(),
+                    objects: Vec::new(),
+                    local_object: state.local_object,
+                    supported_interactions: state.supported_interactions,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithObjects:" => {
+            let Some(DispatchArg::Objects(objects)) = args.first() else {
+                return invalid("objects must not be nil");
+            };
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: Vec::new(),
+                    objects: objects.clone(),
+                    local_object: state.local_object,
+                    supported_interactions: state.supported_interactions,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "itemProviders" => DispatchValue::Objects(state.item_providers.clone()),
+        "objects" => DispatchValue::Objects(state.objects.clone()),
+        "localObject" => DispatchValue::Object(state.local_object),
+        "setLocalObject:" => {
+            rt.wave2
+                .activity_items_configurations
+                .entry(handle)
+                .or_insert_with(ActivityItemsConfigurationState::default)
+                .local_object = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportedInteractions" => dv_int(state.supported_interactions),
+        "setSupportedInteractions:" => {
+            let interactions = int_arg(args, 0);
+            if !(0..=3).contains(&interactions) {
+                return invalid("supported interactions are unknown");
+            }
+            rt.wave2
+                .activity_items_configurations
+                .entry(handle)
+                .or_insert_with(ActivityItemsConfigurationState::default)
+                .supported_interactions = interactions;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIActivityItemsConfiguration: itemProviders={} objects={} supportedInteractions={}>",
+            state.item_providers.len(),
+            state.objects.len(),
+            state.supported_interactions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_button_item_badge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 205. Real
+    // string value, indicator
+    // flag and color and font
+    // handles held as given; a
+    // negative count or nil
+    // string raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No badge is drawn or
+    // faked.
+    let state = rt
+        .wave2
+        .bar_button_item_badges
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .insert(handle, BarButtonItemBadgeState::default());
+            DispatchValue::Object(handle)
+        }
+        "stringValue" => {
+            if state.has_string_value {
+                DispatchValue::Text(state.string_value.clone())
+            } else {
+                DispatchValue::Object(0)
+            }
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .background_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "foregroundColor" => DispatchValue::Object(state.foreground_color),
+        "setForegroundColor:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .foreground_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .font = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarButtonItemBadge: stringValue={:?} indicator={}>",
+            if state.has_string_value {
+                state.string_value.as_str()
+            } else {
+                ""
+            },
+            state.is_indicator
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7263,6 +7434,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(BarMinimizationState::default);
     }
+    if rt.class_inherits(class_name, "UIActivityItemsConfiguration") {
+        rt.wave2
+            .activity_items_configurations
+            .entry(handle)
+            .or_insert_with(ActivityItemsConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarButtonItemBadge") {
+        rt.wave2
+            .bar_button_item_badges
+            .entry(handle)
+            .or_insert_with(BarButtonItemBadgeState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7336,6 +7519,84 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
+            let Some(DispatchArg::Objects(providers)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIActivityItemsConfiguration item providers must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIActivityItemsConfiguration");
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: providers.clone(),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIActivityItemsConfiguration", "activityItemsConfigurationWithObjects:") => {
+            let Some(DispatchArg::Objects(objects)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIActivityItemsConfiguration objects must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIActivityItemsConfiguration");
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    objects: objects.clone(),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "badgeWithCount:") => {
+            let count = int_arg(args, 0);
+            if count < 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBarButtonItemBadge count must not be negative".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    string_value: count.to_string(),
+                    has_string_value: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "badgeWithString:") => {
+            let Some(DispatchArg::Text(string)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBarButtonItemBadge string must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    string_value: string.clone(),
+                    has_string_value: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "indicatorBadge") => {
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    is_indicator: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
         ("UISceneConfiguration", "configurationWithName:sessionRole:") => {
             let handle = rt.alloc_aux("UISceneConfiguration");
             rt.wave2.scene_configurations.insert(
@@ -8281,6 +8542,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.bar_minimizations.contains_key(&object) {
         return bar_minimization_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.activity_items_configurations.contains_key(&object) {
+        return activity_items_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_button_item_badges.contains_key(&object) {
+        return bar_button_item_badge_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -9458,6 +9725,40 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setRestorationBehavior:", "v@:q"),
             ("safeAreaAdjustment", "q@:"),
             ("setSafeAreaAdjustment:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIActivityItemsConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithItemProviders:", "@@:@"),
+            ("initWithObjects:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("activityItemsConfigurationWithItemProviders:", "@@:@"),
+            ("activityItemsConfigurationWithObjects:", "@@:@"),
+            ("itemProviders", "@@:"),
+            ("objects", "@@:"),
+            ("localObject", "@@:"),
+            ("setLocalObject:", "v@:@"),
+            ("supportedInteractions", "Q@:"),
+            ("setSupportedInteractions:", "v@:Q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarButtonItemBadge" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("badgeWithCount:", "@@:q"),
+            ("badgeWithString:", "@@:@"),
+            ("indicatorBadge", "@@:"),
+            ("stringValue", "@@:"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("foregroundColor", "@@:"),
+            ("setForegroundColor:", "v@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -3765,6 +3765,8 @@ impl UIKitRuntime {
             ("UIAccessibilityCustomRotorSearchPredicate", Some("NSObject")),
             ("UIAccessibilityLocationDescriptor", Some("NSObject")),
             ("UIBarMinimization", Some("NSObject")),
+            ("UIActivityItemsConfiguration", Some("NSObject")),
+            ("UIBarButtonItemBadge", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -12786,6 +12788,298 @@ mod tests {
         assert_eq!(
             send(&mut rt, minimization_cls, "hash", minimization, &[]),
             DispatchValue::Int(minimization)
+        );
+    }
+
+    #[test]
+    fn activity_items_configuration_and_badge_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let config_cls = "UIActivityItemsConfiguration";
+        let badge_cls = "UIBarButtonItemBadge";
+
+        // Plain configuration: no
+        // providers, no objects, no
+        // local object, no
+        // interactions.
+        let config = alloc(&mut rt, config_cls);
+        send(&mut rt, config_cls, "init", config, &[]);
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Providers, local object
+        // and interactions held
+        // exactly.
+        send(
+            &mut rt,
+            config_cls,
+            "initWithItemProviders:",
+            config,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(vec![111, 222])
+        );
+        send(
+            &mut rt,
+            config_cls,
+            "setLocalObject:",
+            config,
+            &[DispatchArg::Object(333)],
+        );
+        send(
+            &mut rt,
+            config_cls,
+            "setSupportedInteractions:",
+            config,
+            &[DispatchArg::Int(3)],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(333)
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(3)
+        );
+
+        // Objects replace providers;
+        // local object and
+        // interactions stay.
+        send(
+            &mut rt,
+            config_cls,
+            "initWithObjects:",
+            config,
+            &[DispatchArg::Objects(vec![444])],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(vec![444])
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(333)
+        );
+
+        // Nil array and unknown
+        // interaction raise and the
+        // old values stay.
+        for (sel, arg) in [
+            ("initWithItemProviders:", DispatchArg::Object(0)),
+            ("initWithObjects:", DispatchArg::Object(0)),
+            ("setSupportedInteractions:", DispatchArg::Int(4)),
+            ("setSupportedInteractions:", DispatchArg::Int(-1)),
+        ] {
+            let err = rt
+                .dispatch_value(config_cls, sel, config, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(vec![444])
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(3)
+        );
+
+        // Class factories hold the
+        // same real values; nil
+        // raises.
+        let made = match rt
+            .dispatch_class(
+                config_cls,
+                "activityItemsConfigurationWithObjects:",
+                &[DispatchArg::Objects(vec![555, 666])],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", made, &[]),
+            DispatchValue::Objects(vec![555, 666])
+        );
+        let err = rt
+            .dispatch_class(
+                config_cls,
+                "activityItemsConfigurationWithItemProviders:",
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+
+        // Plain badge: no string,
+        // no colors, no font.
+        let badge = alloc(&mut rt, badge_cls);
+        send(&mut rt, badge_cls, "init", badge, &[]);
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", badge, &[]),
+            DispatchValue::Object(0)
+        );
+        for sel in ["backgroundColor", "foregroundColor", "font"] {
+            assert_eq!(
+                send(&mut rt, badge_cls, sel, badge, &[]),
+                DispatchValue::Object(0)
+            );
+        }
+
+        // Count badge formats the
+        // count; colors and font
+        // held exactly.
+        let counted = match rt
+            .dispatch_class(badge_cls, "badgeWithCount:", &[DispatchArg::Int(12)])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("badgeWithCount: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", counted, &[]),
+            DispatchValue::Text("12".to_string())
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setBackgroundColor:",
+            counted,
+            &[DispatchArg::Object(777)],
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setForegroundColor:",
+            counted,
+            &[DispatchArg::Object(888)],
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setFont:",
+            counted,
+            &[DispatchArg::Object(999)],
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "backgroundColor", counted, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "foregroundColor", counted, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "font", counted, &[]),
+            DispatchValue::Object(999)
+        );
+
+        // String badge held as
+        // given; indicator badge has
+        // no string.
+        let worded = match rt
+            .dispatch_class(
+                badge_cls,
+                "badgeWithString:",
+                &[DispatchArg::Text("New".to_string())],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("badgeWithString: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", worded, &[]),
+            DispatchValue::Text("New".to_string())
+        );
+        let indicator = match rt
+            .dispatch_class(badge_cls, "indicatorBadge", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("indicatorBadge: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", indicator, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Negative count and nil
+        // string raise.
+        for (sel, arg) in [
+            ("badgeWithCount:", DispatchArg::Int(-1)),
+            ("badgeWithString:", DispatchArg::Object(0)),
+        ] {
+            let err = rt.dispatch_class(badge_cls, sel, &[arg]).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(config_cls, "copyWithZone:", config, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(config_cls, "stringValue", config, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(badge_cls, "itemProviders", counted, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                config_cls,
+                "isEqual:",
+                config,
+                &[DispatchArg::Object(config)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "hash", counted, &[]),
+            DispatchValue::Int(counted)
         );
     }
 

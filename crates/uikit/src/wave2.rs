@@ -260,6 +260,8 @@ pub struct Wave2State {
     pub rotor_search_predicates: HashMap<u64, RotorSearchPredicateState>,
     pub location_descriptors: HashMap<u64, LocationDescriptorState>,
     pub bar_minimizations: HashMap<u64, BarMinimizationState>,
+    pub activity_items_configurations: HashMap<u64, ActivityItemsConfigurationState>,
+    pub bar_button_item_badges: HashMap<u64, BarButtonItemBadgeState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1988,6 +1990,41 @@ pub struct BarMinimizationState {
     pub minimization_behavior: i64,
     pub restoration_behavior: i64,
     pub safe_area_adjustment: i64,
+}
+
+/// A UIActivityItemsConfiguration
+/// (gate widening 204). Real
+/// values only: item provider
+/// and object handles, local
+/// object handle and supported
+/// interactions (copy 1, share
+/// 2) as given. No share sheet
+/// is shown or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityItemsConfigurationState {
+    pub item_providers: Vec<u64>,
+    pub objects: Vec<u64>,
+    pub local_object: u64,
+    pub supported_interactions: i64,
+}
+
+/// A UIBarButtonItemBadge
+/// (gate widening 205). Real
+/// values only: string value
+/// (count badges format the
+/// count), indicator flag and
+/// background color, foreground
+/// color and font handles as
+/// given. No badge is drawn
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct BarButtonItemBadgeState {
+    pub string_value: String,
+    pub has_string_value: bool,
+    pub is_indicator: bool,
+    pub background_color: u64,
+    pub foreground_color: u64,
+    pub font: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7481,6 +7518,10 @@ impl UIKitRuntime {
             Some("UIAccessibilityLocationDescriptor")
         } else if w.bar_minimizations.contains_key(&handle) {
             Some("UIBarMinimization")
+        } else if w.activity_items_configurations.contains_key(&handle) {
+            Some("UIActivityItemsConfiguration")
+        } else if w.bar_button_item_badges.contains_key(&handle) {
+            Some("UIBarButtonItemBadge")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
