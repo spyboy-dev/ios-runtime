@@ -35610,30 +35610,68 @@ fn call_libsys_fn_census(
                                 (w0, w1)
                             }
                             None => {
-                                // Long decoded text bridges from
-                                // a CF string holding it, so the
-                                // guest constructor builds real
-                                // bridged/native guts; other
-                                // sources bridge as themselves.
-                                let bridge_source = match &decoded_long {
-                                    Some(text) => {
-                                        cf_make_string(cell, core, text)
-                                            .unwrap_or(0)
-                                    }
-                                    None => source,
-                                };
-                                let bridged = export(
-                                    "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
-                                )
-                                .and_then(|addr| {
-                                    core.call_guest_fn2(
-                                        addr,
-                                        &[bridge_source],
-                                        &[],
+                                // Bridge from the source itself:
+                                // the guest constructor sends
+                                // copyWithZone: to it, which
+                                // dispatches for bridge/guest
+                                // NSString sources. Bridging
+                                // long decoded text from a
+                                // cf_make_string copy instead
+                                // (v0.253.0) sent copyWithZone:
+                                // to a raw CF struct with no
+                                // HLE object behind it
+                                // ("UIWindowSceneSessionRole
+                                // Application", 35 bytes, at
+                                // SwiftUI launch): the fatal
+                                // dispatch left invalid guts
+                                // and the guest SIGSEGVed in
+                                // getSharedUTF8Start before
+                                // UIHostingController alloc.
+                                let bridge_from = |core: &mut BridgeCore,
+                                                   object: u64|
+                                 -> (u64, u64) {
+                                    export(
+                                        "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
                                     )
-                                    .ok()
-                                })
-                                .unwrap_or((0, 0));
+                                    .and_then(|addr| {
+                                        core.call_guest_fn2(
+                                            addr,
+                                            &[object],
+                                            &[],
+                                        )
+                                        .ok()
+                                    })
+                                    .unwrap_or((0, 0))
+                                };
+                                let mut bridged =
+                                    bridge_from(core, source);
+                                if !valid_swift_string_words(
+                                    bridged.0, bridged.1,
+                                ) {
+                                    // Source the guest
+                                    // constructor cannot copy
+                                    // (tagged __SwiftString):
+                                    // bridge from a real HLE
+                                    // NSString holding the
+                                    // decoded text, whose
+                                    // copyWithZone: dispatches.
+                                    if let Some(text) = &decoded_long {
+                                        let addr = {
+                                            let mut state =
+                                                cell.borrow_mut();
+                                            let id = state
+                                                .foundation
+                                                .nsstring(text);
+                                            core.object_addr_for(
+                                                "NSString", id.0,
+                                            )
+                                        };
+                                        if addr != 0 {
+                                            bridged =
+                                                bridge_from(core, addr);
+                                        }
+                                    }
+                                }
                                 if valid_swift_string_words(
                                     bridged.0, bridged.1,
                                 ) {
