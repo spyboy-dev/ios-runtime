@@ -5918,6 +5918,147 @@ fn bar_button_item_badge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+fn band_selection_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 206. Real
+    // enabled flag, state,
+    // selection rect, initial
+    // modifier flags and handler
+    // handles held as given; a
+    // nil selection handler
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No band selection is run
+    // or faked.
+    let state = rt
+        .wave2
+        .band_selection_interactions
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .band_selection_interactions
+                .insert(handle, BandSelectionInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSelectionHandler:" => {
+            let handler = object_arg(args, 0);
+            if handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBandSelectionInteraction selection handler must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.band_selection_interactions.insert(
+                handle,
+                BandSelectionInteractionState {
+                    selection_handler: handler,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            rt.wave2
+                .band_selection_interactions
+                .entry(handle)
+                .or_insert_with(BandSelectionInteractionState::default)
+                .enabled = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "state" => dv_int(state.state),
+        "selectionRect" => DispatchValue::Rect(state.selection_rect),
+        "initialModifierFlags" => dv_int(state.initial_modifier_flags),
+        "selectionHandler" => DispatchValue::Object(state.selection_handler),
+        "shouldBeginHandler" => DispatchValue::Object(state.should_begin_handler),
+        "setShouldBeginHandler:" => {
+            rt.wave2
+                .band_selection_interactions
+                .entry(handle)
+                .or_insert_with(BandSelectionInteractionState::default)
+                .should_begin_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBandSelectionInteraction: enabled={} state={}>",
+            state.enabled, state.state
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn arrangement_view_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 207. Real
+    // hidden flag, split axis
+    // and z index held as given;
+    // an unknown split axis
+    // raises
+    // NSInvalidArgumentException
+    // and the old value stays.
+    // No view is arranged or
+    // faked.
+    let state = rt
+        .wave2
+        .arrangement_view_states
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .arrangement_view_states
+                .insert(handle, ArrangementViewStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "hidden" | "isHidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "splitAxis" => dv_int(state.split_axis),
+        "setSplitAxis:" => {
+            let axis = int_arg(args, 0);
+            if !(0..=1).contains(&axis) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIArrangementViewState split axis is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .split_axis = axis;
+            DispatchValue::Void
+        }
+        "zIndex" => dv_int(state.z_index),
+        "setZIndex:" => {
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .z_index = int_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIArrangementViewState: hidden={} splitAxis={} zIndex={}>",
+            state.hidden, state.split_axis, state.z_index
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7446,6 +7587,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(BarButtonItemBadgeState::default);
     }
+    if rt.class_inherits(class_name, "UIBandSelectionInteraction") {
+        rt.wave2
+            .band_selection_interactions
+            .entry(handle)
+            .or_insert_with(BandSelectionInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIArrangementViewState") {
+        rt.wave2
+            .arrangement_view_states
+            .entry(handle)
+            .or_insert_with(ArrangementViewStateState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -8548,6 +8701,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.bar_button_item_badges.contains_key(&object) {
         return bar_button_item_badge_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.band_selection_interactions.contains_key(&object) {
+        return band_selection_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.arrangement_view_states.contains_key(&object) {
+        return arrangement_view_state_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -9759,6 +9918,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setForegroundColor:", "v@:@"),
             ("font", "@@:"),
             ("setFont:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBandSelectionInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithSelectionHandler:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("state", "q@:"),
+            ("selectionRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("initialModifierFlags", "Q@:"),
+            ("selectionHandler", "@@:"),
+            ("shouldBeginHandler", "@@:"),
+            ("setShouldBeginHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIArrangementViewState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("hidden", "B@:"),
+            ("isHidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("splitAxis", "q@:"),
+            ("setSplitAxis:", "v@:q"),
+            ("zIndex", "q@:"),
+            ("setZIndex:", "v@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

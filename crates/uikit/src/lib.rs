@@ -3767,6 +3767,8 @@ impl UIKitRuntime {
             ("UIBarMinimization", Some("NSObject")),
             ("UIActivityItemsConfiguration", Some("NSObject")),
             ("UIBarButtonItemBadge", Some("NSObject")),
+            ("UIBandSelectionInteraction", Some("NSObject")),
+            ("UIArrangementViewState", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -13080,6 +13082,227 @@ mod tests {
         assert_eq!(
             send(&mut rt, badge_cls, "hash", counted, &[]),
             DispatchValue::Int(counted)
+        );
+    }
+
+
+    #[test]
+    fn band_selection_and_arrangement_view_state_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let band_cls = "UIBandSelectionInteraction";
+        let state_cls = "UIArrangementViewState";
+
+        // Plain interaction: enabled,
+        // state possible, zero rect,
+        // no modifier flags, no
+        // handlers.
+        let band = alloc(&mut rt, band_cls);
+        send(&mut rt, band_cls, "init", band, &[]);
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "state", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionRect", band, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "initialModifierFlags", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "shouldBeginHandler", band, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Handler held exactly;
+        // disabling and should-begin
+        // handler held; state and
+        // rect stay untouched (no
+        // selection run or faked).
+        send(
+            &mut rt,
+            band_cls,
+            "initWithSelectionHandler:",
+            band,
+            &[DispatchArg::Object(111)],
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(111)
+        );
+        send(
+            &mut rt,
+            band_cls,
+            "setEnabled:",
+            band,
+            &[DispatchArg::Bool(false)],
+        );
+        send(
+            &mut rt,
+            band_cls,
+            "setShouldBeginHandler:",
+            band,
+            &[DispatchArg::Object(222)],
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "shouldBeginHandler", band, &[]),
+            DispatchValue::Object(222)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "state", band, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Nil selection handler
+        // raises and the old values
+        // stay.
+        let err = rt
+            .dispatch_value(
+                band_cls,
+                "initWithSelectionHandler:",
+                band,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(111)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Plain arrangement state:
+        // visible, horizontal axis,
+        // z index zero.
+        let view_state = alloc(&mut rt, state_cls);
+        send(&mut rt, state_cls, "init", view_state, &[]);
+        assert_eq!(
+            send(&mut rt, state_cls, "hidden", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "zIndex", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Hidden, vertical axis and
+        // z index held exactly.
+        send(
+            &mut rt,
+            state_cls,
+            "setHidden:",
+            view_state,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            state_cls,
+            "setSplitAxis:",
+            view_state,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            state_cls,
+            "setZIndex:",
+            view_state,
+            &[DispatchArg::Int(-3)],
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "hidden", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "zIndex", view_state, &[]),
+            DispatchValue::Int((-3i64) as u64)
+        );
+
+        // Unknown split axis raises
+        // and the old value stays.
+        for axis in [2, -1] {
+            let err = rt
+                .dispatch_value(
+                    state_cls,
+                    "setSplitAxis:",
+                    view_state,
+                    &[DispatchArg::Int(axis)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(band_cls, "copyWithZone:", band, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(band_cls, "hidden", band, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(state_cls, "selectionRect", view_state, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                band_cls,
+                "isEqual:",
+                band,
+                &[DispatchArg::Object(band)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "hash", view_state, &[]),
+            DispatchValue::Int(view_state)
         );
     }
 

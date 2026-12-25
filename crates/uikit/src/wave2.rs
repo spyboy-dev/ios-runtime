@@ -262,6 +262,8 @@ pub struct Wave2State {
     pub bar_minimizations: HashMap<u64, BarMinimizationState>,
     pub activity_items_configurations: HashMap<u64, ActivityItemsConfigurationState>,
     pub bar_button_item_badges: HashMap<u64, BarButtonItemBadgeState>,
+    pub band_selection_interactions: HashMap<u64, BandSelectionInteractionState>,
+    pub arrangement_view_states: HashMap<u64, ArrangementViewStateState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2025,6 +2027,54 @@ pub struct BarButtonItemBadgeState {
     pub background_color: u64,
     pub foreground_color: u64,
     pub font: u64,
+}
+
+/// A UIBandSelectionInteraction
+/// (gate widening 206). Real
+/// values only: enabled flag,
+/// state (possible 0, began 1,
+/// selecting 2, ended 3),
+/// selection rect, initial
+/// modifier flags and the
+/// selection and should-begin
+/// handler handles as given.
+/// No band selection is run
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct BandSelectionInteractionState {
+    pub enabled: bool,
+    pub state: i64,
+    pub selection_rect: CGRect,
+    pub initial_modifier_flags: i64,
+    pub selection_handler: u64,
+    pub should_begin_handler: u64,
+}
+
+impl Default for BandSelectionInteractionState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            state: 0,
+            selection_rect: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            initial_modifier_flags: 0,
+            selection_handler: 0,
+            should_begin_handler: 0,
+        }
+    }
+}
+
+/// A UIArrangementViewState
+/// (gate widening 207). Real
+/// values only: hidden flag,
+/// split axis (horizontal 0,
+/// vertical 1) and z index as
+/// given. No view is arranged,
+/// hidden or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ArrangementViewStateState {
+    pub hidden: bool,
+    pub split_axis: i64,
+    pub z_index: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7522,6 +7572,10 @@ impl UIKitRuntime {
             Some("UIActivityItemsConfiguration")
         } else if w.bar_button_item_badges.contains_key(&handle) {
             Some("UIBarButtonItemBadge")
+        } else if w.band_selection_interactions.contains_key(&handle) {
+            Some("UIBandSelectionInteraction")
+        } else if w.arrangement_view_states.contains_key(&handle) {
+            Some("UIArrangementViewState")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
