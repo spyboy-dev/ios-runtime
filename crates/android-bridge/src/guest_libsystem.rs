@@ -19156,9 +19156,109 @@ fn small_swift_string(bytes: &[u8]) -> Option<(u64, u64)> {
 /// 0x3b, x1 0x8000000000000023).
 fn valid_swift_string_words(w0: u64, w1: u64) -> bool {
     match (w1 >> 60) & 0xf {
-        0xe | 0x4 | 0x5 => true,
-        0x8 => (w0 >> 60) & 0xf == 0xd,
-        0x0 | 0x2 | 0x3 => w0 != 0 && w1 != 0,
+        0xe => true,
+        0x4 | 0x5 => w1 & 0x0fff_ffff_ffff_ffff != 0,
+        0xa | 0xb => w0 != 0,
+        0x8 => (w0 >> 60) & 0xf == 0xd
+            && w1 & 0x7fff_ffff_ffff_ffff != 0,
+        _ => false,
+    }
+}
+
+/// Whether guts are safe for the guest stdlib to hash.
+/// Shape alone is not enough (v0.254.0 tester SIGSEGV
+/// fault 0x0 in _StringGutsSlice._fastNFCCheck via
+/// _normalizedHash, after the "Increment" attributed
+/// string): a bridged pair whose object is a guest
+/// __SwiftString (copyWithZone: returns self) or any
+/// object our dispatch does not answer
+/// _fastCStringContents: for hands the stdlib a null
+/// fast-contents buffer, which the NFC check then
+/// dereferences. Bridged guts are hash-safe only when
+/// the object resolves to an HLE NSString/NSMutableString
+/// (fast contents answered in hle_dispatch) and, when
+/// the expected ASCII text is known, the guts count
+/// matches it. Native/shared and immortal forms must
+/// carry readable UTF-8 storage matching the expected
+/// text when known; small forms must match it exactly.
+fn hash_safe_swift_string_words(
+    core: &BridgeCore,
+    w0: u64,
+    w1: u64,
+    expected: Option<&str>,
+) -> bool {
+    if !valid_swift_string_words(w0, w1) {
+        return false;
+    }
+    match (w1 >> 60) & 0xf {
+        0xe => match expected {
+            Some(text) => {
+                small_swift_string(text.as_bytes()) == Some((w0, w1))
+            }
+            None => ((w1 >> 56) & 0xf) <= 15,
+        },
+        0x4 | 0x5 => {
+            let object = w1 & 0x0fff_ffff_ffff_ffff;
+            let class = core
+                .lookup_object(object)
+                .map(|(class, _)| class)
+                .or_else(|| core.object_class_name(object));
+            if !matches!(
+                class.as_deref(),
+                Some("NSString") | Some("NSMutableString")
+            ) {
+                return false;
+            }
+            match expected {
+                Some(text) if text.is_ascii() => {
+                    (w0 & 0x0fff_ffff_ffff_ffff) as usize
+                        == text.len()
+                }
+                _ => true,
+            }
+        }
+        0xa | 0xb => {
+            let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+            let count = (count_flags >> 1) as usize;
+            if count > (1 << 20) {
+                return false;
+            }
+            let start = if (w1 >> 60) & 0xf == 0xb {
+                core.read_u64(w0 + 32).unwrap_or(0) as usize
+            } else {
+                0
+            };
+            let bytes = core
+                .read_bytes(w0 + 32 + start as u64, count)
+                .unwrap_or_default();
+            if bytes.len() != count
+                || std::str::from_utf8(&bytes).is_err()
+            {
+                return false;
+            }
+            match expected {
+                Some(text) => bytes == text.as_bytes(),
+                None => true,
+            }
+        }
+        0x8 => {
+            let count = (w0 & 0x0fff_ffff_ffff_ffff) as usize;
+            if count > (1 << 20) {
+                return false;
+            }
+            let bytes = core
+                .read_bytes(w1 & 0x7fff_ffff_ffff_ffff, count)
+                .unwrap_or_default();
+            if bytes.len() != count
+                || std::str::from_utf8(&bytes).is_err()
+            {
+                return false;
+            }
+            match expected {
+                Some(text) => bytes == text.as_bytes(),
+                None => true,
+            }
+        }
         _ => false,
     }
 }
@@ -35457,20 +35557,99 @@ fn call_libsys_fn_census(
                                     // overlay conformance): convert
                                     // stdlib scalars directly.
                                     if module == "Swift" && name == "String" {
-                                        let (g0, g1) = export(
-                                            "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
-                                        )
-                                        .and_then(|addr| {
-                                            core.call_guest_fn2(
-                                                addr,
-                                                &[obj],
-                                                &[],
+                                        // Same hash-safe rule as
+                                        // BRIDGE_STRING_FROM_OBJC:
+                                        // never hand back bridged
+                                        // guts whose object does
+                                        // not answer fast-contents
+                                        // dispatch (v0.254.0
+                                        // _fastNFCCheck null deref).
+                                        let text = {
+                                            let mut state =
+                                                cell.borrow_mut();
+                                            state.nsstring_value_of(
+                                                core, obj,
                                             )
-                                            .ok()
-                                        })
-                                        .unwrap_or((0, 0));
-                                        core.write_u64(slot, g0);
-                                        core.write_u64(slot + 8, g1);
+                                        };
+                                        let bridge_from =
+                                            |core: &mut BridgeCore,
+                                             object: u64|
+                                             -> (u64, u64) {
+                                                export(
+                                                    "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
+                                                )
+                                                .and_then(|addr| {
+                                                    core.call_guest_fn2(
+                                                        addr,
+                                                        &[object],
+                                                        &[],
+                                                    )
+                                                    .ok()
+                                                })
+                                                .unwrap_or((0, 0))
+                                            };
+                                        let mut guts = text
+                                            .as_deref()
+                                            .and_then(|t| {
+                                                small_swift_string(
+                                                    t.as_bytes(),
+                                                )
+                                            })
+                                            .unwrap_or((0, 0));
+                                        if guts == (0, 0) {
+                                            if let Some(t) = &text {
+                                                let addr = {
+                                                    let mut state =
+                                                        cell.borrow_mut();
+                                                    let id = state
+                                                        .foundation
+                                                        .nsstring(t);
+                                                    core.object_addr_for(
+                                                        "NSString",
+                                                        id.0,
+                                                    )
+                                                };
+                                                if addr != 0 {
+                                                    guts = bridge_from(
+                                                        core, addr,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        if !hash_safe_swift_string_words(
+                                            core,
+                                            guts.0,
+                                            guts.1,
+                                            text.as_deref(),
+                                        ) {
+                                            let from_obj =
+                                                bridge_from(core, obj);
+                                            eprintln!(
+                                                "BRFROM-STR witness obj={obj:#x} bridged=[{:#x},{:#x}] decoded_len={:?} hash_safe={}",
+                                                from_obj.0,
+                                                from_obj.1,
+                                                text.as_ref()
+                                                    .map(|t| t.len()),
+                                                hash_safe_swift_string_words(
+                                                    core,
+                                                    from_obj.0,
+                                                    from_obj.1,
+                                                    text.as_deref(),
+                                                )
+                                            );
+                                            guts = if hash_safe_swift_string_words(
+                                                core,
+                                                from_obj.0,
+                                                from_obj.1,
+                                                text.as_deref(),
+                                            ) {
+                                                from_obj
+                                            } else {
+                                                (0, 0xe000_0000_0000_0000)
+                                            };
+                                        }
+                                        core.write_u64(slot, guts.0);
+                                        core.write_u64(slot + 8, guts.1);
                                     } else if module == "Swift" {
                                         let v = guest_send(
                                             core,
@@ -35594,6 +35773,20 @@ fn call_libsys_fn_census(
                                 None => (None, None),
                             }
                         };
+                        // __SwiftString inline guts only when
+                        // hash-safe against the decoded text:
+                        // blind trust in the discriminator
+                        // shipped the v0.254.0 _fastNFCCheck
+                        // null deref.
+                        let swift_string_words = swift_string_words
+                            .filter(|&(w0, w1)| {
+                                hash_safe_swift_string_words(
+                                    core,
+                                    w0,
+                                    w1,
+                                    decoded_long.as_deref(),
+                                )
+                            });
                         let (g0, g1) = match decoded
                             .or(inline_small)
                             .or(swift_string_words)
@@ -35610,23 +35803,6 @@ fn call_libsys_fn_census(
                                 (w0, w1)
                             }
                             None => {
-                                // Bridge from the source itself:
-                                // the guest constructor sends
-                                // copyWithZone: to it, which
-                                // dispatches for bridge/guest
-                                // NSString sources. Bridging
-                                // long decoded text from a
-                                // cf_make_string copy instead
-                                // (v0.253.0) sent copyWithZone:
-                                // to a raw CF struct with no
-                                // HLE object behind it
-                                // ("UIWindowSceneSessionRole
-                                // Application", 35 bytes, at
-                                // SwiftUI launch): the fatal
-                                // dispatch left invalid guts
-                                // and the guest SIGSEGVed in
-                                // getSharedUTF8Start before
-                                // UIHostingController alloc.
                                 let bridge_from = |core: &mut BridgeCore,
                                                    object: u64|
                                  -> (u64, u64) {
@@ -35643,47 +35819,160 @@ fn call_libsys_fn_census(
                                     })
                                     .unwrap_or((0, 0))
                                 };
-                                let mut bridged =
-                                    bridge_from(core, source);
-                                if !valid_swift_string_words(
-                                    bridged.0, bridged.1,
+                                // Known long text bridges from a
+                                // real HLE NSString first: its
+                                // copyWithZone: and
+                                // _fastCStringContents: both
+                                // dispatch in our HLE, so the
+                                // bridged guts are hash-safe.
+                                // Bridging from the source
+                                // itself (v0.254.0) let a guest
+                                // __SwiftString copy return
+                                // self; the discriminator shape
+                                // looked valid but the stdlib
+                                // NFC hash dereferenced the
+                                // null fast-contents buffer
+                                // (SIGSEGV fault 0x0 in
+                                // _fastNFCCheck). A raw
+                                // cf_make_string copy is still
+                                // never used: copyWithZone: on
+                                // a CF struct with no HLE
+                                // object behind it crashed
+                                // SwiftUI launch on v0.253.0.
+                                let mut bridged = (0, 0);
+                                if let Some(text) = &decoded_long {
+                                    let addr = {
+                                        let mut state =
+                                            cell.borrow_mut();
+                                        let id = state
+                                            .foundation
+                                            .nsstring(text);
+                                        core.object_addr_for(
+                                            "NSString", id.0,
+                                        )
+                                    };
+                                    if addr != 0 {
+                                        bridged =
+                                            bridge_from(core, addr);
+                                    }
+                                    eprintln!(
+                                        "BRFROM-STR bridged-hle source={source:#x} hle={addr:#x} bridged=[{:#x},{:#x}] decoded_len={} hash_safe={}",
+                                        bridged.0,
+                                        bridged.1,
+                                        text.len(),
+                                        hash_safe_swift_string_words(
+                                            core,
+                                            bridged.0,
+                                            bridged.1,
+                                            Some(text),
+                                        )
+                                    );
+                                }
+                                if !hash_safe_swift_string_words(
+                                    core,
+                                    bridged.0,
+                                    bridged.1,
+                                    decoded_long.as_deref(),
                                 ) {
-                                    // Source the guest
-                                    // constructor cannot copy
-                                    // (tagged __SwiftString):
-                                    // bridge from a real HLE
-                                    // NSString holding the
-                                    // decoded text, whose
-                                    // copyWithZone: dispatches.
-                                    if let Some(text) = &decoded_long {
-                                        let addr = {
+                                    let from_source =
+                                        bridge_from(core, source);
+                                    eprintln!(
+                                        "BRFROM-STR bridged-source source={source:#x} bridged=[{:#x},{:#x}] decoded_len={:?} hash_safe={}",
+                                        from_source.0,
+                                        from_source.1,
+                                        decoded_long
+                                            .as_ref()
+                                            .map(|t| t.len()),
+                                        hash_safe_swift_string_words(
+                                            core,
+                                            from_source.0,
+                                            from_source.1,
+                                            decoded_long.as_deref(),
+                                        )
+                                    );
+                                    if hash_safe_swift_string_words(
+                                        core,
+                                        from_source.0,
+                                        from_source.1,
+                                        decoded_long.as_deref(),
+                                    ) {
+                                        bridged = from_source;
+                                    } else if decoded_long.is_none() {
+                                        // No decoded text and the
+                                        // source bridge is not
+                                        // hash-safe: decode the
+                                        // bridged object itself
+                                        // and re-bridge its text
+                                        // through the HLE path,
+                                        // or answer small/empty
+                                        // below instead of
+                                        // handing back guts that
+                                        // crash the NFC hash.
+                                        let object = from_source.1
+                                            & 0x0fff_ffff_ffff_ffff;
+                                        let text = if object != 0
+                                            && matches!(
+                                                (from_source.1 >> 60)
+                                                    & 0xf,
+                                                0x4 | 0x5
+                                            ) {
                                             let mut state =
                                                 cell.borrow_mut();
-                                            let id = state
-                                                .foundation
-                                                .nsstring(text);
-                                            core.object_addr_for(
-                                                "NSString", id.0,
-                                            )
+                                            state
+                                                .nsstring_value_of(
+                                                    core, object,
+                                                )
+                                                .filter(|t| {
+                                                    !t.is_empty()
+                                                })
+                                        } else {
+                                            None
                                         };
-                                        if addr != 0 {
-                                            bridged =
-                                                bridge_from(core, addr);
+                                        if let Some(text) = text {
+                                            if let Some(words) =
+                                                small_swift_string(
+                                                    text.as_bytes(),
+                                                )
+                                            {
+                                                bridged = words;
+                                            } else {
+                                                let addr = {
+                                                    let mut state =
+                                                        cell.borrow_mut();
+                                                    let id = state
+                                                        .foundation
+                                                        .nsstring(&text);
+                                                    core.object_addr_for(
+                                                        "NSString",
+                                                        id.0,
+                                                    )
+                                                };
+                                                if addr != 0 {
+                                                    let retry =
+                                                        bridge_from(
+                                                            core, addr,
+                                                        );
+                                                    if hash_safe_swift_string_words(
+                                                        core,
+                                                        retry.0,
+                                                        retry.1,
+                                                        Some(&text),
+                                                    ) {
+                                                        bridged = retry;
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                if valid_swift_string_words(
-                                    bridged.0, bridged.1,
+                                if hash_safe_swift_string_words(
+                                    core,
+                                    bridged.0,
+                                    bridged.1,
+                                    decoded_long.as_deref(),
                                 ) {
                                     bridged
                                 } else {
-                                    // (0, 0) and the fabricated
-                                    // (object, 0x8000...) form
-                                    // are not valid Strings (the
-                                    // latter SIGSEGVs in
-                                    // getSharedUTF8Start); answer
-                                    // the empty small string and
-                                    // name the failure in tapdiag.
                                     crate::hle_dispatch::tap_diag(format!(
                                         "BRFROM-STR undecodable source={source:#x} words=[{:#x},{:#x},{:#x},{:#x}] bridged=[{:#x},{:#x}]",
                                         core.read_u64(source + 8)
@@ -54976,5 +55265,49 @@ mod tests {
             0x8000_0006_80aa_7320
         ));
         assert!(valid_swift_string_words(0, 0xe000_0000_0000_0000));
+        // Shape alone no longer trusts foreign discs or a
+        // null bridged object / native storage.
+        assert!(!valid_swift_string_words(0xf_0200_e800, 0x23));
+        assert!(!valid_swift_string_words(
+            0xf_0200_e800,
+            0x2000_0000_0000_0023
+        ));
+        assert!(!valid_swift_string_words(35, 0x4000_0000_0000_0000));
+        assert!(!valid_swift_string_words(0, 0xa000_0000_0000_0000));
+    }
+
+    #[test]
+    fn hash_safe_rejects_unresolved_bridged_object() {
+        // v0.254.0 _fastNFCCheck crash shape: bridged disc
+        // 0x4/0x5 passes the shape check, but the object
+        // does not resolve to an HLE NSString whose
+        // _fastCStringContents: dispatch answers, so the
+        // stdlib hashes through a null buffer.
+        let core = BridgeCore::new().unwrap();
+        let text = "UIWindowSceneSessionRoleApplication";
+        assert!(valid_swift_string_words(
+            text.len() as u64,
+            0x4000_000f_1000_a110
+        ));
+        assert!(!hash_safe_swift_string_words(
+            &core,
+            text.len() as u64,
+            0x4000_000f_1000_a110,
+            Some(text),
+        ));
+        // Small guts are hash-safe only for the exact text.
+        let small = small_swift_string(b"Increment").unwrap();
+        assert!(hash_safe_swift_string_words(
+            &core,
+            small.0,
+            small.1,
+            Some("Increment"),
+        ));
+        assert!(!hash_safe_swift_string_words(
+            &core,
+            small.0,
+            small.1,
+            Some(text),
+        ));
     }
 }
