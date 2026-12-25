@@ -724,6 +724,17 @@ impl EnterGuard {
         let mut state = ENTER_LOCK.state.lock().map_err(|_| {
             ExecutorError::InvalidState("trampoline lock is poisoned".to_string())
         })?;
+        // A cross-thread wait here is a hard deadlock if the
+        // owner thread is itself blocked waiting on this
+        // thread (guest code under the owner entry waiting
+        // on a queue whose work needs a guest entry). That
+        // wait was silent: the v0.247.0 SwiftUI launch froze
+        // with no new guest entry for 25 s and nothing named
+        // a waiter or an owner. Name both after 5 s, once
+        // per wait episode, and keep waiting: the trampoline
+        // host-SP global makes breaking the lock unsafe.
+        let mut waited = std::time::Duration::ZERO;
+        let mut named = false;
         loop {
             match state.0 {
                 None => {
@@ -735,14 +746,50 @@ impl EnterGuard {
                     state.1 += 1;
                     return Ok(Self);
                 }
-                Some(_) => {
-                    state = ENTER_LOCK.freed.wait(state).map_err(|_| {
-                        ExecutorError::InvalidState("trampoline lock is poisoned".to_string())
-                    })?;
+                Some(owner) => {
+                    let step = std::time::Duration::from_secs(5);
+                    let (next, timeout) = ENTER_LOCK
+                        .freed
+                        .wait_timeout(state, step)
+                        .map_err(|_| {
+                            ExecutorError::InvalidState(
+                                "trampoline lock is poisoned".to_string(),
+                            )
+                        })?;
+                    state = next;
+                    if timeout.timed_out() {
+                        waited += step;
+                        if !named {
+                            named = true;
+                            eprintln!(
+                                "IosRuntime ENTERLOCK waiter={me:?} owner={owner:?} depth={} waited_s={}",
+                                state.1,
+                                waited.as_secs()
+                            );
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// Trampoline lock owner thread and its nesting depth, for
+/// the launch watchdog: a frozen guest sequence with an
+/// owner named here and current entry depth above zero is
+/// guest/host code blocked under that entry; no owner
+/// means the block is before the next entry.
+#[cfg(target_arch = "aarch64")]
+pub fn enter_lock_state() -> (Option<String>, u32) {
+    match ENTER_LOCK.state.lock() {
+        Ok(state) => (state.0.map(|id| format!("{id:?}")), state.1),
+        Err(_) => (Some("poisoned".to_string()), 0),
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+pub fn enter_lock_state() -> (Option<String>, u32) {
+    (None, 0)
 }
 
 #[cfg(target_arch = "aarch64")]

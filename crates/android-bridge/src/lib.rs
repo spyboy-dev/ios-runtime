@@ -592,17 +592,28 @@ fn launch_watch_line(
     elapsed_s: u64,
     prev_seq: u64,
     entry: Option<native_executor::guest_pc_recorder::GuestEntryRecord>,
+    cur_depth: u64,
+    lock_owner: Option<&str>,
+    lock_depth: u32,
 ) -> String {
+    // cur_depth/lock_owner split the v0.247.0 freeze
+    // (seq 1693, entry depth 8, seq_delta 0 for 25 s)
+    // into its two possible shapes: still inside that
+    // entry (cur_depth > 0, owner named: guest spin or
+    // host block under it) versus blocked before the
+    // next entry (cur_depth 0). Entry depth alone is
+    // the depth when the entry started, not now.
+    let owner = lock_owner.unwrap_or("none");
     match entry {
         Some(e) => format!(
-            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc={:#x} depth={} seq={} seq_delta={}",
+            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc={:#x} depth={} seq={} seq_delta={} cur_depth={cur_depth} lock_owner={owner} lock_depth={lock_depth}",
             e.pc,
             e.depth,
             e.seq,
             e.seq.saturating_sub(prev_seq)
         ),
         None => format!(
-            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc=none depth=0 seq=0 seq_delta=0"
+            "LAUNCHWATCH elapsed_s={elapsed_s} guest_pc=none depth=0 seq=0 seq_delta=0 cur_depth={cur_depth} lock_owner={owner} lock_depth={lock_depth}"
         ),
     }
 }
@@ -635,10 +646,15 @@ impl LaunchWatchdog {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 if started.elapsed() >= next_sample {
                     let entry = native_executor::guest_pc_recorder::last_entry();
+                    let (lock_owner, lock_depth) =
+                        native_executor::enter_lock_state();
                     let line = launch_watch_line(
                         started.elapsed().as_secs(),
                         prev_seq,
                         entry,
+                        native_executor::guest_pc_recorder::current_depth(),
+                        lock_owner.as_deref(),
+                        lock_depth,
                     );
                     eprintln!("IosRuntime {line}");
                     crate::startup_trail::append_line(&line);
@@ -2060,21 +2076,22 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            launch_watch_line(15, 42, Some(entry)),
-            "LAUNCHWATCH elapsed_s=15 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0"
+            launch_watch_line(15, 42, Some(entry), 8, Some("ThreadId(7)"), 8),
+            "LAUNCHWATCH elapsed_s=15 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0 cur_depth=8 lock_owner=ThreadId(7) lock_depth=8"
         );
         assert_eq!(
-            launch_watch_line(20, 42, Some(entry)),
-            "LAUNCHWATCH elapsed_s=20 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0"
+            launch_watch_line(20, 42, Some(entry), 0, None, 0),
+            "LAUNCHWATCH elapsed_s=20 guest_pc=0x580321f0c depth=8 seq=42 seq_delta=0 cur_depth=0 lock_owner=none lock_depth=0"
         );
         let spinning = native_executor::guest_pc_recorder::GuestEntryRecord {
             seq: 10042,
             ..entry
         };
-        assert!(launch_watch_line(15, 42, Some(spinning)).ends_with("seq_delta=10000"));
+        assert!(launch_watch_line(15, 42, Some(spinning), 1, None, 0)
+            .contains("seq_delta=10000"));
         assert_eq!(
-            launch_watch_line(10, 0, None),
-            "LAUNCHWATCH elapsed_s=10 guest_pc=none depth=0 seq=0 seq_delta=0"
+            launch_watch_line(10, 0, None, 0, None, 0),
+            "LAUNCHWATCH elapsed_s=10 guest_pc=none depth=0 seq=0 seq_delta=0 cur_depth=0 lock_owner=none lock_depth=0"
         );
     }
 

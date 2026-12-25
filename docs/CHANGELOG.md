@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.248.0 (2026-12-25)
+
+SwiftUI launch hang diagnostics: on the v0.247.0 tester the SwiftUI fixture hung during guest launch (no Count/Increment rendered, watchdog ring frozen at depth 8, no crash), while UIKit and Calculator passed. The watchdog now reports the current trampoline entry depth and lock owner, a cross-thread trampoline lock wait names its waiter and owner after 5s, and per-call DRAWCTX stderr logging is removed (verify/swiftui-launch-hang-v247 at 40db9be7). This is not a proven fix; the tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.247.0 (2026-12-25)
 
 SwiftUI Increment label, fifth half: on the v0.246.0 tester Count went 0 to 1 with the label absent, then SIGSEGV after the second tap; Foundation time lagged wall by about 3.5s because the one-second cap on the touch-window tick step discarded most of the idle gap, so the wall-clock-dated NSTimer SwiftUI hosting schedules never came due against the virtual run-loop limit. The first post-touch present now advances the full elapsed step, and repeating timers coalesce only on that touch-present catch-up, not on simulated tick (verify/swiftui-label-drop5 at f76349de). Also merged verify/app-gate-widen98 at 903b5223 (gate widening 181-195, 15 new gate fixtures with probe rows) and verify/kernel-grouplist at 60f741cc (guest libSystem handlers through 1705, LAST 1705; stale LAST asserts updated to 1705/THREAD_SWAP_MACH_VOUCHER). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

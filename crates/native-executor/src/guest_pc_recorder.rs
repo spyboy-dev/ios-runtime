@@ -119,6 +119,18 @@ pub fn record_exit() {
     ENTRY_DEPTH.fetch_sub(1, Ordering::Relaxed);
 }
 
+/// Guest entries currently open across all threads. The
+/// ring's per-entry depth is the depth at entry time, so a
+/// frozen sequence alone cannot tell a guest still inside
+/// that entry (current depth above zero: spinning or
+/// blocked in guest/host code under it) from a host thread
+/// blocked before its next entry (current depth zero).
+/// The v0.247.0 SwiftUI launch hang froze at seq 1693,
+/// depth 8, for 25 s with no way to split those two.
+pub fn current_depth() -> u64 {
+    ENTRY_DEPTH.load(Ordering::Relaxed) as u64
+}
+
 /// Snapshot the ring, oldest to newest, written slots only.
 /// Signal-context safe: fixed array, atomic loads, no alloc
 /// beyond the returned Vec (callers in signal context copy
