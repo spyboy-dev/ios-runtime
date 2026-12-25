@@ -16392,3 +16392,136 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 208+209:
+// calendar selection and
+// calendar view decoration.
+// Real values held; nothing
+// refreshed, drawn or faked.
+// Nil color, image or
+// provider and unknown size
+// return nil, old values
+// stay.
+
+@implementation UICalendarSelection
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _updateCount = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (void)updateSelectableDates {
+    _updateCount += 1;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICalendarSelection: updateCount=%ld>",
+        (long)_updateCount];
+}
+
+@end
+
+@implementation UICalendarViewDecoration
+
++ (id)decorationWithColor:(id)color size:(NSInteger)size {
+    if (color == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 1;
+    decoration->_color = color;
+    decoration->_size = size;
+    return decoration;
+}
+
++ (id)decorationWithImage:(id)image {
+    return [UICalendarViewDecoration
+        decorationWithImage:image color:nil size:1];
+}
+
++ (id)decorationWithImage:(id)image
+                    color:(id)color
+                     size:(NSInteger)size {
+    if (image == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 2;
+    decoration->_color = color;
+    decoration->_image = image;
+    decoration->_size = size;
+    return decoration;
+}
+
++ (id)decorationWithCustomViewProvider:(id)provider {
+    if (provider == nil) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 3;
+    decoration->_customViewProvider = provider;
+    return decoration;
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _color = nil;
+        _image = nil;
+        _size = 0;
+        _customViewProvider = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)initWithImage:(id)image
+              color:(id)color
+               size:(NSInteger)size {
+    if (image == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        _color = color;
+        _image = image;
+        _size = size;
+    }
+    return self;
+}
+
+- (id)initWithCustomViewProvider:(id)provider {
+    if (provider == nil) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        _customViewProvider = provider;
+    }
+    return self;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICalendarViewDecoration: kind=%ld size=%ld>",
+        (long)_kind, (long)_size];
+}
+
+@end

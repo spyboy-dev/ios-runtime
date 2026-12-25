@@ -548,3 +548,5 @@ build_one activityitemsconfig GateActivityItemsConfigApp com.example.gate.activi
 build_one barbuttonbadge GateBarButtonBadgeApp com.example.gate.barbuttonbadge
 build_one bandselection GateBandSelectionApp com.example.gate.bandselection
 build_one arrangementviewstate GateArrangementViewStateApp com.example.gate.arrangementviewstate
+build_one calendarselection GateCalendarSelectionApp com.example.gate.calendarselection
+build_one calendarviewdecoration GateCalendarViewDecorationApp com.example.gate.calendarviewdecoration

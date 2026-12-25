@@ -4537,4 +4537,52 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 208+209:
+// calendar selection and
+// calendar view decoration.
+// Real values held in the
+// guest objects; no calendar
+// view is refreshed and no
+// decoration is drawn or
+// faked. Nil color, image or
+// provider and unknown size
+// raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the factory or init
+// returns nil and the old
+// values stay.
+@interface UICalendarSelection : NSObject {
+@public
+    NSInteger _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)updateSelectableDates;
+- (NSString *)description;
+@end
+
+@interface UICalendarViewDecoration : NSObject {
+@public
+    NSInteger _kind;
+    id _color;
+    id _image;
+    NSInteger _size;
+    id _customViewProvider;
+}
++ (id)decorationWithColor:(id)color size:(NSInteger)size;
++ (id)decorationWithImage:(id)image;
++ (id)decorationWithImage:(id)image
+                    color:(id)color
+                     size:(NSInteger)size;
++ (id)decorationWithCustomViewProvider:(id)provider;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithImage:(id)image
+              color:(id)color
+               size:(NSInteger)size;
+- (id)initWithCustomViewProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif
