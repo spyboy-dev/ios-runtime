@@ -19090,8 +19090,82 @@ fn decode_swift_string(core: &BridgeCore, w0: u64, w1: u64) -> String {
                 .unwrap_or_default();
             String::from_utf8_lossy(&bytes).into_owned()
         }
-        _ => String::new(),
+        _ => {
+            // Immortal/foreign forms (discriminators other
+            // than small/native/shared/bridged): w0 names
+            // either raw immortal bytes with the count in
+            // w1's low bits, or a storage object with the
+            // native header layout. Answering empty here
+            // dropped the pressed SwiftUI Button label
+            // (v0.251.0 tester: cf_make_string("") as the
+            // initWithString: argument, label view removed,
+            // later taps dead). Validate strictly so an
+            // unrelated pointer still decodes empty.
+            let count = (w1 & 0x0000_ffff_ffff_ffff) as usize;
+            if w0 != 0 && (1..=(1 << 20)).contains(&count) {
+                if let Ok(bytes) = core.read_bytes(w0, count) {
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        if text.chars().all(|c| !c.is_control()) {
+                            return text.to_string();
+                        }
+                    }
+                }
+                let count_flags = core.read_u64(w0 + 24).unwrap_or(0);
+                let stored = (count_flags >> 1) as usize;
+                if stored == count {
+                    if let Ok(bytes) = core.read_bytes(w0 + 32, count) {
+                        if let Ok(text) = std::str::from_utf8(&bytes) {
+                            return text.to_string();
+                        }
+                    }
+                }
+            }
+            String::new()
+        }
     }
+}
+
+/// Swift String guts words for a small (<= 15 byte) string.
+fn small_swift_string(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() > 15 {
+        return None;
+    }
+    let mut w0 = [0u8; 8];
+    let mut w1 = [0u8; 8];
+    let split = bytes.len().min(8);
+    w0[..split].copy_from_slice(&bytes[..split]);
+    if bytes.len() > 8 {
+        w1[..bytes.len() - 8].copy_from_slice(&bytes[8..]);
+    }
+    let g1 = u64::from_le_bytes(w1)
+        | ((bytes.len() as u64) << 56)
+        | 0xe000_0000_0000_0000;
+    Some((u64::from_le_bytes(w0), g1))
+}
+
+/// Inline CF/__SwiftString layout words (cfinfo at +8,
+/// length at +16, bytes/tagged pointer at +24) as a small
+/// Swift String, or None when the layout does not hold the
+/// text inline. A zero length with a non-zero +24 word is
+/// the tagged/backing form (the Button label "Increment"
+/// arrives this way), not an empty string: decoding it as
+/// empty lost the label on the v0.251.0 tester.
+fn inline_small_swift_string(
+    cfinfo: u64,
+    length: usize,
+    word24: u64,
+    bytes: &[u8],
+) -> Option<(u64, u64)> {
+    if (cfinfo >> 32) == 0 || (cfinfo & 0xffff) != 0 || length > 15 {
+        return None;
+    }
+    if length == 0 && word24 != 0 {
+        return None;
+    }
+    if bytes.len() != length || std::str::from_utf8(bytes).is_err() {
+        return None;
+    }
+    small_swift_string(bytes)
 }
 
 fn cf_string_bytes(cell: &HleCell, core: &BridgeCore, addr: u64) -> Option<Vec<u8>> {
@@ -34984,16 +35058,53 @@ fn call_libsys_fn_census(
                     String::from_utf8_lossy(&bytes).into_owned()
                 }
                 0x8 => {
-                    let mut state = cell.borrow_mut();
-                    state
-                        .nsstring_value_of(core, w0)
-                        .unwrap_or_default()
+                    // Bridged NSString: our own CF string,
+                    // a bridge/guest NSString, or a
+                    // __SwiftString whose storage sits at
+                    // +8. Try each before answering empty.
+                    let cf_text = cf_string_bytes(cell, core, w0)
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        .filter(|t| !t.is_empty());
+                    match cf_text {
+                        Some(text) => text,
+                        None => {
+                            let mut state = cell.borrow_mut();
+                            let direct = state
+                                .nsstring_value_of(core, w0)
+                                .unwrap_or_default();
+                            if direct.is_empty() && w0 != 0 {
+                                let inner0 =
+                                    core.read_u64(w0 + 8).unwrap_or(0);
+                                let inner1 =
+                                    core.read_u64(w0 + 16).unwrap_or(0);
+                                decode_swift_string(core, inner0, inner1)
+                            } else {
+                                direct
+                            }
+                        }
+                    }
                 }
                 _ => {
-                    eprintln!("BRTOOBJC unknown disc={disc:#x} w0={w0:#x} w1={w1:#x}");
-                    String::new()
+                    // Immortal/foreign: raw bytes or native
+                    // storage via decode_swift_string, else
+                    // the object w0 names.
+                    let decoded = decode_swift_string(core, w0, w1);
+                    if decoded.is_empty() && w0 != 0 {
+                        let mut state = cell.borrow_mut();
+                        state
+                            .nsstring_value_of(core, w0)
+                            .unwrap_or_default()
+                    } else {
+                        decoded
+                    }
                 }
             };
+            if text.is_empty() && (w0 != 0 || w1 != 0) {
+                crate::hle_dispatch::tap_diag(format!(
+                    "BRTOOBJC empty disc={disc:#x} w0={w0:#x} w1={w1:#x} lr={:#x}",
+                    gate.lr
+                ));
+            }
             let addr = cf_make_string(cell, core, &text)?;
             ret(gate, addr);
         }
@@ -35371,40 +35482,63 @@ fn call_libsys_fn_census(
                         };
                         // Inline-layout sources (__SwiftString /
                         // CFString instances) decode directly to
-                        // a small string when they fit.
+                        // a small string when they fit. A zero
+                        // length with a tagged/backing word at
+                        // +24 is not empty (the Button label
+                        // form): inline_small_swift_string
+                        // rejects it so the decoded-text path
+                        // below names the real string instead
+                        // of bridging an empty small string.
                         let inline_small = {
                             let cfinfo = core.read_u64(source + 8).unwrap_or(0);
                             let length = core.read_u64(source + 16).unwrap_or(0) as usize;
-                            if (cfinfo >> 32) != 0
-                                && (cfinfo & 0xffff) == 0
-                                && length <= 15
-                            {
-                                let bytes = core
-                                    .read_bytes(source + 24, length)
-                                    .unwrap_or_default();
-                                if bytes.len() == length
-                                    && std::str::from_utf8(&bytes).is_ok()
-                                {
-                                    let mut w0 = [0u8; 8];
-                                    let mut w1 = [0u8; 8];
-                                    let split = length.min(8);
-                                    w0[..split].copy_from_slice(&bytes[..split]);
-                                    if length > 8 {
-                                        w1[..length - 8]
-                                            .copy_from_slice(&bytes[8..]);
-                                    }
-                                    let g1 = u64::from_le_bytes(w1)
-                                        | ((length as u64) << 56)
-                                        | 0xe000_0000_0000_0000;
-                                    Some((u64::from_le_bytes(w0), g1))
-                                } else {
-                                    None
-                                }
+                            let word24 = core.read_u64(source + 24).unwrap_or(0);
+                            let bytes = if length <= 15 {
+                                core.read_bytes(source + 24, length)
+                                    .unwrap_or_default()
                             } else {
-                                None
-                            }
+                                Vec::new()
+                            };
+                            inline_small_swift_string(
+                                cfinfo, length, word24, &bytes,
+                            )
                         };
-                        let (g0, g1) = match inline_small.or(swift_string_words) {
+                        // Any source our NSString decoder can
+                        // read (tagged __SwiftString, CF
+                        // string, bridge/guest NSString) bridges
+                        // by value: small inline when it fits,
+                        // bridged form (disc 0x8) when longer.
+                        let decoded = {
+                            let cf_text = cf_string_bytes(cell, core, source)
+                                .map(|b| {
+                                    String::from_utf8_lossy(&b).into_owned()
+                                })
+                                .filter(|t| !t.is_empty());
+                            let text = match cf_text {
+                                Some(text) => Some(text),
+                                None => {
+                                    let mut state = cell.borrow_mut();
+                                    state
+                                        .nsstring_value_of(core, source)
+                                        .filter(|t| !t.is_empty())
+                                }
+                            };
+                            text.and_then(|text| {
+                                small_swift_string(text.as_bytes()).or_else(
+                                    || {
+                                        Some((
+                                            source,
+                                            (text.len() as u64)
+                                                | 0x8000_0000_0000_0000,
+                                        ))
+                                    },
+                                )
+                            })
+                        };
+                        let (g0, g1) = match decoded
+                            .or(inline_small)
+                            .or(swift_string_words)
+                        {
                             Some((w0, w1)) => {
                                 if matches!((w1 >> 60) & 0xf, 0xa | 0xb) {
                                     if let Some(retain) =
@@ -35416,11 +35550,39 @@ fn call_libsys_fn_census(
                                 }
                                 (w0, w1)
                             }
-                            None => export("_$ss18_bridgeCocoaStringys01_C4GutsVyXlF")
+                            None => {
+                                let bridged = export(
+                                    "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
+                                )
                                 .and_then(|addr| {
-                                    core.call_guest_fn2(addr, &[source], &[]).ok()
+                                    core.call_guest_fn2(addr, &[source], &[])
+                                        .ok()
                                 })
-                                .unwrap_or((0, 0)),
+                                .unwrap_or((0, 0));
+                                if matches!(
+                                    (bridged.1 >> 60) & 0xf,
+                                    0x8 | 0xa | 0xb | 0xe
+                                ) {
+                                    bridged
+                                } else {
+                                    // (0, 0) is not a valid String;
+                                    // keep the source object in
+                                    // bridged form and name the
+                                    // failure in tapdiag.
+                                    crate::hle_dispatch::tap_diag(format!(
+                                        "BRFROM-STR undecodable source={source:#x} words=[{:#x},{:#x},{:#x},{:#x}]",
+                                        core.read_u64(source + 8)
+                                            .unwrap_or(0),
+                                        core.read_u64(source + 16)
+                                            .unwrap_or(0),
+                                        core.read_u64(source + 24)
+                                            .unwrap_or(0),
+                                        core.read_u64(source + 32)
+                                            .unwrap_or(0),
+                                    ));
+                                    (source, 0x8000_0000_0000_0000)
+                                }
+                            }
                         };
                         ret(gate, g0);
                         gate.x[1] = g1;
@@ -54635,5 +54797,41 @@ mod tests {
         }
         assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
                          [0; 9]), v1 as i64);
+    }
+
+    #[test]
+    fn inline_small_rejects_tagged_label_form() {
+        // v0.251.0 pressed Button label: cfinfo signature,
+        // length 0, tagged/backing word at +24. Decoding
+        // that as an empty small string lost "Increment";
+        // it must fall through to the decoded-text path.
+        assert_eq!(
+            inline_small_swift_string(
+                0x100030000,
+                0,
+                0x4000_000f_0202_4c00,
+                b"",
+            ),
+            None
+        );
+        // A real empty inline string still bridges empty.
+        assert_eq!(
+            inline_small_swift_string(0x100030000, 0, 0, b""),
+            Some((0, 0xe000_0000_0000_0000))
+        );
+        // Inline text bridges by value, count in bits 56..60.
+        let (w0, w1) = inline_small_swift_string(
+            0x100030000,
+            9,
+            u64::from_le_bytes(*b"Incremen"),
+            b"Increment",
+        )
+        .expect("inline label");
+        assert_eq!((w1 >> 60) & 0xf, 0xe);
+        assert_eq!((w1 >> 56) & 0xf, 9);
+        assert_eq!(&w0.to_le_bytes(), b"Incremen");
+        assert_eq!(w1 & 0xff, b't' as u64);
+        // Long text never truncates into a small string.
+        assert_eq!(small_swift_string(b"0123456789abcdef"), None);
     }
 }
