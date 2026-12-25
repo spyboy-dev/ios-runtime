@@ -274,6 +274,8 @@ pub struct Wave2State {
     pub compositional_layout_configurations: HashMap<u64, CompositionalLayoutConfigurationState>,
     pub diffable_data_sources: HashMap<u64, DiffableDataSourceState>,
     pub diffable_data_source_references: HashMap<u64, DiffableDataSourceState>,
+    pub diffable_reordering_handlers: HashMap<u64, ReorderingHandlersState>,
+    pub diffable_section_snapshot_handlers: HashMap<u64, SectionSnapshotHandlersState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2296,6 +2298,35 @@ pub struct DiffableDataSourceState {
     pub section_snapshot: u64,
     pub section_snapshot_section: u64,
     pub animating_differences: bool,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// ReorderingHandlers (gate
+/// widening 218). Real handler
+/// block handles held as given;
+/// no handler is invoked and
+/// no reorder is faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ReorderingHandlersState {
+    pub can_reorder_item_handler: u64,
+    pub will_reorder_handler: u64,
+    pub did_reorder_handler: u64,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// SectionSnapshotHandlers
+/// (gate widening 219). Real
+/// handler block handles held
+/// as given; no handler is
+/// invoked and no expand or
+/// collapse is faked here.
+#[derive(Debug, Clone, Default)]
+pub struct SectionSnapshotHandlersState {
+    pub should_expand_item_handler: u64,
+    pub should_collapse_item_handler: u64,
+    pub snapshot_for_expanding_parent_item_handler: u64,
+    pub will_expand_item_handler: u64,
+    pub will_collapse_item_handler: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7817,6 +7848,10 @@ impl UIKitRuntime {
             Some("UICollectionViewDiffableDataSource")
         } else if w.diffable_data_source_references.contains_key(&handle) {
             Some("UICollectionViewDiffableDataSourceReference")
+        } else if w.diffable_reordering_handlers.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceReorderingHandlers")
+        } else if w.diffable_section_snapshot_handlers.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceSectionSnapshotHandlers")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

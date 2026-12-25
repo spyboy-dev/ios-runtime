@@ -3779,6 +3779,8 @@ impl UIKitRuntime {
             ("UICollectionViewCompositionalLayoutConfiguration", Some("NSObject")),
             ("UICollectionViewDiffableDataSource", Some("NSObject")),
             ("UICollectionViewDiffableDataSourceReference", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceReorderingHandlers", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceSectionSnapshotHandlers", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14460,6 +14462,59 @@ mod tests {
         assert!(rt.dispatch_value(ds, "itemIdentifierFor:", main, &[DispatchArg::Object(1)]).is_err());
         assert_eq!(send(&mut rt, ds, "isEqual:", main, &[DispatchArg::Object(main)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, rf, "hash", refr, &[]), DispatchValue::Int(refr));
+    }
+
+    #[test]
+    fn diffable_handlers_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let rh = "UICollectionViewDiffableDataSourceReorderingHandlers";
+        let sh = "UICollectionViewDiffableDataSourceSectionSnapshotHandlers";
+
+        let reordering = alloc(&mut rt, rh);
+        send(&mut rt, rh, "init", reordering, &[]);
+        for (set, get, val) in [
+            ("setCanReorderItemHandler:", "canReorderItemHandler", 111),
+            ("setWillReorderHandler:", "willReorderHandler", 222),
+            ("setDidReorderHandler:", "didReorderHandler", 333),
+        ] {
+            assert_eq!(send(&mut rt, rh, get, reordering, &[]), DispatchValue::Object(0), "{get}");
+            send(&mut rt, rh, set, reordering, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, rh, get, reordering, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, rh, "setCanReorderItemHandler:", reordering, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rh, "canReorderItemHandler", reordering, &[]), DispatchValue::Object(0));
+
+        let section = alloc(&mut rt, sh);
+        send(&mut rt, sh, "init", section, &[]);
+        for (set, get, val) in [
+            ("setShouldExpandItemHandler:", "shouldExpandItemHandler", 444),
+            ("setShouldCollapseItemHandler:", "shouldCollapseItemHandler", 555),
+            ("setSnapshotForExpandingParentItemHandler:", "snapshotForExpandingParentItemHandler", 666),
+            ("setWillExpandItemHandler:", "willExpandItemHandler", 777),
+            ("setWillCollapseItemHandler:", "willCollapseItemHandler", 888),
+        ] {
+            assert_eq!(send(&mut rt, sh, get, section, &[]), DispatchValue::Object(0), "{get}");
+            send(&mut rt, sh, set, section, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, sh, get, section, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, sh, "setWillExpandItemHandler:", section, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sh, "willExpandItemHandler", section, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, rh, "init", reordering, &[]);
+        assert_eq!(send(&mut rt, rh, "willReorderHandler", reordering, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(rh, "setShouldExpandItemHandler:", reordering, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(sh, "setCanReorderItemHandler:", section, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rh, "copyWithZone:", reordering, &[]).is_err());
+        assert_eq!(send(&mut rt, rh, "isEqual:", reordering, &[DispatchArg::Object(reordering)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sh, "hash", section, &[]), DispatchValue::Int(section));
     }
 
 }

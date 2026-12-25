@@ -6844,6 +6844,91 @@ fn diffable_data_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
     Some(Ok(result))
 }
 
+fn diffable_handlers_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], section: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 218+219.
+    // Real handler block handles
+    // held as given, settable
+    // back to nil; no handler is
+    // invoked and no reorder,
+    // expand or collapse faked.
+    let class_name = if section {
+        "UICollectionViewDiffableDataSourceSectionSnapshotHandlers"
+    } else {
+        "UICollectionViewDiffableDataSourceReorderingHandlers"
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            if section {
+                rt.wave2.diffable_section_snapshot_handlers.insert(handle, SectionSnapshotHandlersState::default());
+            } else {
+                rt.wave2.diffable_reordering_handlers.insert(handle, ReorderingHandlersState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "canReorderItemHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.can_reorder_item_handler),
+        ),
+        "setCanReorderItemHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().can_reorder_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willReorderHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.will_reorder_handler),
+        ),
+        "setWillReorderHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().will_reorder_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "didReorderHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.did_reorder_handler),
+        ),
+        "setDidReorderHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().did_reorder_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "shouldExpandItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.should_expand_item_handler),
+        ),
+        "setShouldExpandItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().should_expand_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "shouldCollapseItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.should_collapse_item_handler),
+        ),
+        "setShouldCollapseItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().should_collapse_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "snapshotForExpandingParentItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.snapshot_for_expanding_parent_item_handler),
+        ),
+        "setSnapshotForExpandingParentItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().snapshot_for_expanding_parent_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willExpandItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.will_expand_item_handler),
+        ),
+        "setWillExpandItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().will_expand_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willCollapseItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.will_collapse_item_handler),
+        ),
+        "setWillCollapseItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().will_collapse_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!("<{class_name}>")),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8443,6 +8528,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DiffableDataSourceState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceReorderingHandlers") {
+        rt.wave2
+            .diffable_reordering_handlers
+            .entry(handle)
+            .or_insert_with(ReorderingHandlersState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceSectionSnapshotHandlers") {
+        rt.wave2
+            .diffable_section_snapshot_handlers
+            .entry(handle)
+            .or_insert_with(SectionSnapshotHandlersState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -9629,6 +9726,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.diffable_data_source_references.contains_key(&object) {
         return diffable_data_source_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.diffable_reordering_handlers.contains_key(&object) {
+        return diffable_handlers_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.diffable_section_snapshot_handlers.contains_key(&object) {
+        return diffable_handlers_dispatch(rt, object, selector, args, true);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -11113,6 +11216,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("indexPathForItemIdentifier:", "@@:@"),
             ("itemIdentifierFor:", "@@:@"),
             ("sectionIdentifierFor:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceReorderingHandlers" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("canReorderItemHandler", "@@:"),
+            ("setCanReorderItemHandler:", "v@:@"),
+            ("willReorderHandler", "@@:"),
+            ("setWillReorderHandler:", "v@:@"),
+            ("didReorderHandler", "@@:"),
+            ("setDidReorderHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceSectionSnapshotHandlers" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("shouldExpandItemHandler", "@@:"),
+            ("setShouldExpandItemHandler:", "v@:@"),
+            ("shouldCollapseItemHandler", "@@:"),
+            ("setShouldCollapseItemHandler:", "v@:@"),
+            ("snapshotForExpandingParentItemHandler", "@@:"),
+            ("setSnapshotForExpandingParentItemHandler:", "v@:@"),
+            ("willExpandItemHandler", "@@:"),
+            ("setWillExpandItemHandler:", "v@:@"),
+            ("willCollapseItemHandler", "@@:"),
+            ("setWillCollapseItemHandler:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
