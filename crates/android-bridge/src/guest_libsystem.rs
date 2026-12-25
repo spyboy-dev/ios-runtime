@@ -3666,7 +3666,25 @@ pub mod libsys_fn {
     // string in a fresh buffer.
     pub const A64L: u32 = 1800;
     pub const L64A: u32 = 1801;
-    pub const LAST: u32 = 1801;
+    // BSD utility trio. getbsize reads the
+    // guest BLOCKSIZE (bytes or K/M/G suffix,
+    // clamped 512..1G, unreasonable values
+    // fall back to 512) and returns the
+    // "<n>[KMG]-blocks" header, filling the
+    // optional length/blocksize out-params.
+    // strmode writes the 11-char ls mode
+    // string plus trailing space and NUL.
+    // fmtcheck returns the suspect format
+    // only when it is valid and consumes the
+    // same argument classes as the default
+    // (int/long/quad/pointer/double/long
+    // double/string/n-pointer, `*` counts as
+    // int); positional forms are rejected to
+    // the default, the safe side.
+    pub const GETBSIZE: u32 = 1802;
+    pub const STRMODE: u32 = 1803;
+    pub const FMTCHECK: u32 = 1804;
+    pub const LAST: u32 = 1804;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4707,6 +4725,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_wcsnrtombs" => f::WCSNRTOMBS,
         "_a64l" => f::A64L,
         "_l64a" => f::L64A,
+        "_getbsize" => f::GETBSIZE,
+        "_strmode" => f::STRMODE,
+        "_fmtcheck" => f::FMTCHECK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -32168,6 +32189,280 @@ fn call_libsys_fn_tail(
                 state.libsys.set_errno(core, errno);
             }
             ret_i64(gate, out);
+        }
+        f::GETBSIZE | f::STRMODE | f::FMTCHECK => {
+            if index == f::STRMODE {
+                let mode = x[0] as u32;
+                if x[1] != 0 {
+                    let mut out = [b'-'; 12];
+                    out[0] = match mode & 0o170000 {
+                        0o040000 => b'd',
+                        0o120000 => b'l',
+                        0o010000 => b'p',
+                        0o140000 => b's',
+                        0o020000 => b'c',
+                        0o060000 => b'b',
+                        0o100000 => b'-',
+                        _ => b'?',
+                    };
+                    for i in 0..9 {
+                        let bit = 0o400 >> i;
+                        out[1 + i] = if mode & bit != 0 {
+                            b"rwxrwxrwx"[i]
+                        } else {
+                            b'-'
+                        };
+                    }
+                    if mode & 0o4000 != 0 {
+                        out[3] = if mode & 0o100 != 0 {
+                            b's'
+                        } else {
+                            b'S'
+                        };
+                    }
+                    if mode & 0o2000 != 0 {
+                        out[6] = if mode & 0o010 != 0 {
+                            b's'
+                        } else {
+                            b'S'
+                        };
+                    }
+                    if mode & 0o1000 != 0 {
+                        out[9] = if mode & 0o001 != 0 {
+                            b't'
+                        } else {
+                            b'T'
+                        };
+                    }
+                    out[10] = b' ';
+                    out[11] = 0;
+                    put_bytes(core, x[1], &out);
+                }
+                ret(gate, 0);
+            } else if index == f::FMTCHECK {
+                fn fmt_types(fmt: &[u8]) -> Option<Vec<u16>> {
+                    // Argument classes: 1 int, 2 long/
+                    // pointer, 3 quad, 4 double, 5 long
+                    // double, 6 char*, 7 wchar*,
+                    // 16+len for %n pointer widths.
+                    let mut types = Vec::new();
+                    let mut i = 0usize;
+                    while i < fmt.len() {
+                        if fmt[i] != b'%' {
+                            i += 1;
+                            continue;
+                        }
+                        i += 1;
+                        // Positional %n$ unsupported.
+                        let mut j = i;
+                        while j < fmt.len()
+                            && fmt[j].is_ascii_digit()
+                        {
+                            j += 1;
+                        }
+                        if j > i && j < fmt.len()
+                            && fmt[j] == b'$'
+                        {
+                            return None;
+                        }
+                        while i < fmt.len() && matches!(
+                            fmt[i],
+                            b'-' | b'+' | b' ' | b'#'
+                                | b'0' | b'\''
+                        ) {
+                            i += 1;
+                        }
+                        if i < fmt.len() && fmt[i] == b'*' {
+                            types.push(1);
+                            i += 1;
+                        } else {
+                            while i < fmt.len()
+                                && fmt[i].is_ascii_digit()
+                            {
+                                i += 1;
+                            }
+                        }
+                        if i < fmt.len() && fmt[i] == b'.' {
+                            i += 1;
+                            if i < fmt.len()
+                                && fmt[i] == b'*'
+                            {
+                                types.push(1);
+                                i += 1;
+                            } else {
+                                while i < fmt.len()
+                                    && fmt[i].is_ascii_digit()
+                                {
+                                    i += 1;
+                                }
+                            }
+                        }
+                        // Length: 0 none, 1 hh, 2 h,
+                        // 3 l, 4 ll/q, 5 j, 6 z, 7 t,
+                        // 8 L.
+                        let mut len = 0u16;
+                        if i + 1 < fmt.len()
+                            && &fmt[i..i + 2] == b"hh"
+                        {
+                            len = 1;
+                            i += 2;
+                        } else if i + 1 < fmt.len()
+                            && &fmt[i..i + 2] == b"ll"
+                        {
+                            len = 4;
+                            i += 2;
+                        } else if i < fmt.len() {
+                            len = match fmt[i] {
+                                b'h' => 2,
+                                b'l' => 3,
+                                b'q' => 4,
+                                b'j' => 5,
+                                b'z' => 6,
+                                b't' => 7,
+                                b'L' => 8,
+                                _ => 0,
+                            };
+                            if len != 0 {
+                                i += 1;
+                            }
+                        }
+                        if i >= fmt.len() {
+                            return None;
+                        }
+                        let conv = fmt[i];
+                        i += 1;
+                        let int_class = match len {
+                            0 | 1 | 2 => 1,
+                            3 | 6 | 7 => 2,
+                            4 | 5 => 3,
+                            _ => return None,
+                        };
+                        match conv {
+                            b'%' if len == 0 => {}
+                            b'd' | b'i' | b'o' | b'u'
+                            | b'x' | b'X' => {
+                                types.push(int_class)
+                            }
+                            b'c' if len == 0 || len == 3 => {
+                                types.push(1)
+                            }
+                            b's' if len == 0 => types.push(6),
+                            b's' if len == 3 => types.push(7),
+                            b'p' if len == 0 => types.push(2),
+                            b'n' if len != 8 => {
+                                types.push(16 + len)
+                            }
+                            b'e' | b'E' | b'f' | b'F'
+                            | b'g' | b'G' | b'a' | b'A' => {
+                                match len {
+                                    0 | 3 => types.push(4),
+                                    8 => types.push(5),
+                                    _ => return None,
+                                }
+                            }
+                            _ => return None,
+                        }
+                    }
+                    Some(types)
+                }
+                let ok = x[0] != 0 && x[1] != 0 && {
+                    let suspect =
+                        read_cstr_bytes(core, x[0], 8192);
+                    let default =
+                        read_cstr_bytes(core, x[1], 8192);
+                    match (fmt_types(&suspect),
+                           fmt_types(&default)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => false,
+                    }
+                };
+                ret(gate, if ok { x[0] } else { x[1] });
+            } else {
+                let env = {
+                    let state = cell.borrow();
+                    state.libsys
+                        .env_value("BLOCKSIZE")
+                        .map(str::to_string)
+                };
+                let (mut n, mut form, mut blocksize) =
+                    (512i64, "", 512i64);
+                if let Some(text) = env
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                {
+                    let bytes = text.as_bytes();
+                    let mut i = 0usize;
+                    while i < bytes.len()
+                        && bytes[i] == b' '
+                    {
+                        i += 1;
+                    }
+                    let neg = i < bytes.len()
+                        && bytes[i] == b'-';
+                    if neg || (i < bytes.len()
+                        && bytes[i] == b'+')
+                    {
+                        i += 1;
+                    }
+                    let start = i;
+                    let mut value: i64 = 0;
+                    while i < bytes.len()
+                        && bytes[i].is_ascii_digit()
+                    {
+                        value = value.saturating_mul(10)
+                            .saturating_add(
+                                i64::from(bytes[i] - b'0'));
+                        i += 1;
+                    }
+                    let suffix = &bytes[i..];
+                    let parsed = if neg || i == start {
+                        None
+                    } else {
+                        let v = if value == 0 { 1 } else { value };
+                        let (mul, f) = match suffix {
+                            b"" => (1i64, ""),
+                            b"K" | b"k" => (1024, "K"),
+                            b"M" | b"m" => {
+                                (1024 * 1024, "M")
+                            }
+                            b"G" | b"g" => {
+                                (1024 * 1024 * 1024, "G")
+                            }
+                            _ => (0, ""),
+                        };
+                        if mul == 0 {
+                            None
+                        } else {
+                            let max =
+                                (1024 * 1024 * 1024) / mul;
+                            let v = v.min(max);
+                            if v * mul < 512 {
+                                None
+                            } else {
+                                Some((v, f, v * mul))
+                            }
+                        }
+                    };
+                    if let Some((v, f, b)) = parsed {
+                        n = v;
+                        form = f;
+                        blocksize = b;
+                    }
+                }
+                let header = format!("{n}{form}-blocks");
+                let addr = core.data_alloc(header.len() + 1, 1);
+                write_cstr(core, addr, &header,
+                           header.len() + 1);
+                if x[0] != 0 {
+                    put_bytes(core, x[0],
+                        &(header.len() as i32).to_le_bytes());
+                }
+                if x[1] != 0 {
+                    put_bytes(core, x[1],
+                        &blocksize.to_le_bytes());
+                }
+                ret(gate, addr);
+            }
         }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
