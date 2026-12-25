@@ -3789,6 +3789,8 @@ impl UIKitRuntime {
             ("UICollectionViewFlowLayoutInvalidationContext", Some("NSObject")),
             ("UICollectionViewFocusUpdateContext", Some("NSObject")),
             ("UICollectionViewListCell", Some("UICollectionViewCell")),
+            ("UICollectionViewTransitionLayout", Some("UICollectionViewLayout")),
+            ("UICollisionBehavior", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14871,6 +14873,142 @@ mod tests {
         assert!(rt.dispatch_value(fc, "copyWithZone:", ctx, &[]).is_err());
         assert_eq!(send(&mut rt, fc, "isEqual:", ctx, &[DispatchArg::Object(ctx)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, lc, "hash", cell, &[]), DispatchValue::Int(cell));
+    }
+
+    #[test]
+    fn transition_layout_and_collision_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tl = "UICollectionViewTransitionLayout";
+        let cb = "UICollisionBehavior";
+
+        let layout = alloc(&mut rt, tl);
+        send(&mut rt, tl, "init", layout, &[]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, tl, "initWithCurrentLayout:nextLayout:", layout,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tl, "nextLayout", layout, &[]), DispatchValue::Object(222));
+        send(&mut rt, tl, "setTransitionProgress:", layout, &[DispatchArg::Number(0.25)]);
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.25));
+        send(&mut rt, tl, "updateValue:forAnimatedKey:", layout,
+            &[DispatchArg::Number(3.5), DispatchArg::Object(333)]);
+        send(&mut rt, tl, "updateValue:forAnimatedKey:", layout,
+            &[DispatchArg::Number(4.5), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, tl, "valueForAnimatedKey:", layout, &[DispatchArg::Object(333)]),
+            DispatchValue::Double(4.5));
+        assert_eq!(send(&mut rt, tl, "valueForAnimatedKey:", layout, &[DispatchArg::Object(444)]),
+            DispatchValue::Double(0.0));
+        // Nil layouts, bad progress/value/key raise, old stays.
+        for (sel, args) in [
+            ("initWithCurrentLayout:nextLayout:", vec![DispatchArg::Object(0), DispatchArg::Object(222)]),
+            ("initWithCurrentLayout:nextLayout:", vec![DispatchArg::Object(111), DispatchArg::Object(0)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(-0.1)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(1.1)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(f64::NAN)]),
+            ("updateValue:forAnimatedKey:", vec![DispatchArg::Number(f64::INFINITY), DispatchArg::Object(333)]),
+            ("updateValue:forAnimatedKey:", vec![DispatchArg::Number(1.0), DispatchArg::Object(0)]),
+            ("valueForAnimatedKey:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(tl, sel, layout, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.25));
+        match send(&mut rt, tl, "description", layout, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("transitionProgress=0.25"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let behavior = alloc(&mut rt, cb);
+        send(&mut rt, cb, "init", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cb, "translatesReferenceBoundsIntoBoundary", behavior, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, cb, "initWithItems:", behavior, &[DispatchArg::Objects(vec![555, 666])]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 666]));
+        send(&mut rt, cb, "addItem:", behavior, &[DispatchArg::Object(777)]);
+        send(&mut rt, cb, "addItem:", behavior, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]),
+            DispatchValue::Objects(vec![555, 666, 777]));
+        send(&mut rt, cb, "removeItem:", behavior, &[DispatchArg::Object(666)]);
+        send(&mut rt, cb, "removeItem:", behavior, &[DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 777]));
+        send(&mut rt, cb, "setCollisionMode:", behavior, &[DispatchArg::Int(1)]);
+        send(&mut rt, cb, "setCollisionDelegate:", behavior, &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "collisionDelegate", behavior, &[]), DispatchValue::Object(888));
+        send(&mut rt, cb, "setTranslatesReferenceBoundsIntoBoundaryWithInsets:", behavior,
+            &[DispatchArg::Insets(1.0, 2.0, 3.0, 4.0)]);
+        assert_eq!(send(&mut rt, cb, "translatesReferenceBoundsIntoBoundary", behavior, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, cb, "addBoundaryWithIdentifier:forPath:", behavior,
+            &[DispatchArg::Object(101), DispatchArg::Object(202)]);
+        send(&mut rt, cb, "addBoundaryWithIdentifier:fromPoint:toPoint:", behavior,
+            &[DispatchArg::Object(303),
+              DispatchArg::Point(coregraphics::CGPoint::new(0.0, 0.0)),
+              DispatchArg::Point(coregraphics::CGPoint::new(10.0, 20.0))]);
+        // Re-adding an identifier replaces its boundary.
+        send(&mut rt, cb, "addBoundaryWithIdentifier:forPath:", behavior,
+            &[DispatchArg::Object(101), DispatchArg::Object(404)]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]),
+            DispatchValue::Objects(vec![303, 101]));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(101)]),
+            DispatchValue::Object(404));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(303)]),
+            DispatchValue::Object(0));
+        send(&mut rt, cb, "removeBoundaryWithIdentifier:", behavior, &[DispatchArg::Object(303)]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]),
+            DispatchValue::Objects(vec![101]));
+        // Nil parts, bad mode, non-finite insets/points raise, old stays.
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![0])]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setCollisionMode:", vec![DispatchArg::Int(4)]),
+            ("setCollisionMode:", vec![DispatchArg::Int(-1)]),
+            ("setTranslatesReferenceBoundsIntoBoundaryWithInsets:",
+                vec![DispatchArg::Insets(f32::INFINITY, 0.0, 0.0, 0.0)]),
+            ("addBoundaryWithIdentifier:forPath:", vec![DispatchArg::Object(0), DispatchArg::Object(202)]),
+            ("addBoundaryWithIdentifier:forPath:", vec![DispatchArg::Object(101), DispatchArg::Object(0)]),
+            ("addBoundaryWithIdentifier:fromPoint:toPoint:",
+                vec![DispatchArg::Object(505),
+                     DispatchArg::Point(coregraphics::CGPoint::new(f32::NAN, 0.0)),
+                     DispatchArg::Point(coregraphics::CGPoint::new(1.0, 1.0))]),
+        ] {
+            let err = rt.dispatch_value(cb, sel, behavior, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 777]));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(101)]),
+            DispatchValue::Object(404));
+        match send(&mut rt, cb, "description", behavior, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("collisionMode=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, cb, "removeAllBoundaries", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]), DispatchValue::Object(0));
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, tl, "init", layout, &[]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(0));
+        send(&mut rt, cb, "init", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(3));
+        assert!(rt.dispatch_value(tl, "collisionMode", layout, &[]).is_err());
+        assert!(rt.dispatch_value(cb, "transitionProgress", behavior, &[]).is_err());
+        assert!(rt.dispatch_value(tl, "copyWithZone:", layout, &[]).is_err());
+        assert_eq!(send(&mut rt, tl, "isEqual:", layout, &[DispatchArg::Object(layout)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "hash", behavior, &[]), DispatchValue::Int(behavior));
     }
 
 }

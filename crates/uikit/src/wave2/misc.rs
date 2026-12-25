@@ -7437,6 +7437,251 @@ fn collection_view_list_cell_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn collection_view_transition_layout_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 228. Real
+    // current/next layout handles,
+    // transition progress and
+    // animated key values held as
+    // given. Nil layouts, progress
+    // outside finite 0-1, non-finite
+    // animated value and nil key
+    // raise NSInvalidArgumentException
+    // and old values stay. No layout
+    // transition performed or faked.
+    let state = rt.wave2.collection_view_transition_layouts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_transition_layouts.insert(handle, CollectionViewTransitionLayoutState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCurrentLayout:nextLayout:" => {
+            let current = object_arg(args, 0);
+            let next = object_arg(args, 1);
+            if current == 0 || next == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout layouts must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_transition_layouts.insert(handle, CollectionViewTransitionLayoutState {
+                current_layout: current,
+                next_layout: next,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "currentLayout" => DispatchValue::Object(state.current_layout),
+        "nextLayout" => DispatchValue::Object(state.next_layout),
+        "transitionProgress" => DispatchValue::Double(state.transition_progress),
+        "setTransitionProgress:" => {
+            let progress = float_arg(args, 0);
+            if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout transitionProgress must be finite 0-1".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_transition_layouts.entry(handle).or_default().transition_progress = progress;
+            DispatchValue::Void
+        }
+        "updateValue:forAnimatedKey:" => {
+            let value = float_arg(args, 0);
+            let key = object_arg(args, 1);
+            if !value.is_finite() || key == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout animated value must be finite with a non-nil key".to_string(),
+                )));
+            }
+            let entry = rt.wave2.collection_view_transition_layouts.entry(handle).or_default();
+            if let Some(pair) = entry.animated_values.iter_mut().find(|(k, _)| *k == key) {
+                pair.1 = value;
+            } else {
+                entry.animated_values.push((key, value));
+            }
+            DispatchValue::Void
+        }
+        "valueForAnimatedKey:" => {
+            let key = object_arg(args, 0);
+            if key == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout animated key must not be nil".to_string(),
+                )));
+            }
+            let value = state.animated_values.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or(0.0);
+            DispatchValue::Double(value)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewTransitionLayout: currentLayout={} nextLayout={} transitionProgress={}>",
+            state.current_layout, state.next_layout, state.transition_progress
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collision_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 229. Real item
+    // and boundary handles, collision
+    // mode, delegate and reference
+    // bounds translation held as
+    // given. Nil item/identifier/path,
+    // non-finite boundary points or
+    // insets and mode outside 0-3
+    // raise NSInvalidArgumentException
+    // and old values stay. Re-adding
+    // a boundary identifier replaces
+    // it. No collision physics
+    // performed or faked.
+    let state = rt.wave2.collision_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UICollisionBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collision_behaviors.insert(handle, CollisionBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = CollisionBehaviorState::default();
+            fresh.items = items;
+            rt.wave2.collision_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.collision_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "collisionMode" => dv_int(state.collision_mode),
+        "setCollisionMode:" => {
+            let mode = int_arg(args, 0);
+            if !(0..=3).contains(&mode) {
+                return invalid("collisionMode must be 0-3");
+            }
+            rt.wave2.collision_behaviors.entry(handle).or_default().collision_mode = mode;
+            DispatchValue::Void
+        }
+        "collisionDelegate" => DispatchValue::Object(state.collision_delegate),
+        "setCollisionDelegate:" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().collision_delegate = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "translatesReferenceBoundsIntoBoundary" => dv_int(i64::from(state.translates_reference_bounds)),
+        "setTranslatesReferenceBoundsIntoBoundary:" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().translates_reference_bounds = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "setTranslatesReferenceBoundsIntoBoundaryWithInsets:"
+        | "setTranslatesReferenceBoundsIntoBoundaryWith:" => {
+            let insets = match args.first() {
+                Some(DispatchArg::Insets(t, l, b, r)) => [*t as f64, *l as f64, *b as f64, *r as f64],
+                _ => return invalid("reference bounds insets must be given"),
+            };
+            if insets.iter().any(|v| !v.is_finite()) {
+                return invalid("reference bounds insets must be finite");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.translates_reference_bounds = true;
+            entry.reference_bounds_insets = insets;
+            DispatchValue::Void
+        }
+        "addBoundaryWithIdentifier:forPath:" => {
+            let identifier = object_arg(args, 0);
+            let path = object_arg(args, 1);
+            if identifier == 0 || path == 0 {
+                return invalid("boundary identifier and path must not be nil");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.boundaries.retain(|b| b.identifier != identifier);
+            entry.boundaries.push(CollisionBoundaryState {
+                identifier,
+                path,
+                ..Default::default()
+            });
+            DispatchValue::Void
+        }
+        "addBoundaryWithIdentifier:fromPoint:toPoint:"
+        | "addBoundaryWithIdentifier:from:to:" => {
+            let identifier = object_arg(args, 0);
+            let from = point_arg(args, 1);
+            let to = point_arg(args, 2);
+            if identifier == 0
+                || !from.x.is_finite() || !from.y.is_finite()
+                || !to.x.is_finite() || !to.y.is_finite()
+            {
+                return invalid("boundary identifier must not be nil and points must be finite");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.boundaries.retain(|b| b.identifier != identifier);
+            entry.boundaries.push(CollisionBoundaryState {
+                identifier,
+                path: 0,
+                from: (from.x as f64, from.y as f64),
+                to: (to.x as f64, to.y as f64),
+                has_points: true,
+            });
+            DispatchValue::Void
+        }
+        "boundaryIdentifiers" => {
+            if state.boundaries.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Objects(state.boundaries.iter().map(|b| b.identifier).collect())
+            }
+        }
+        "boundaryWithIdentifier:" => {
+            let identifier = object_arg(args, 0);
+            let path = state.boundaries.iter()
+                .find(|b| b.identifier == identifier)
+                .map(|b| b.path)
+                .unwrap_or(0);
+            DispatchValue::Object(path)
+        }
+        "removeBoundaryWithIdentifier:" => {
+            let identifier = object_arg(args, 0);
+            rt.wave2.collision_behaviors.entry(handle).or_default()
+                .boundaries.retain(|b| b.identifier != identifier);
+            DispatchValue::Void
+        }
+        "removeAllBoundaries" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().boundaries.clear();
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollisionBehavior: items={} boundaries={} collisionMode={} translatesReferenceBoundsIntoBoundary={}>",
+            state.items.len(), state.boundaries.len(), state.collision_mode,
+            i64::from(state.translates_reference_bounds)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -9106,6 +9351,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CollectionViewListCellState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewTransitionLayout") {
+        rt.wave2
+            .collection_view_transition_layouts
+            .entry(handle)
+            .or_insert_with(CollectionViewTransitionLayoutState::default);
+    }
+    if rt.class_inherits(class_name, "UICollisionBehavior") {
+        rt.wave2
+            .collision_behaviors
+            .entry(handle)
+            .or_insert_with(CollisionBehaviorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10352,6 +10609,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.collection_view_list_cells.contains_key(&object) {
         return collection_view_list_cell_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_transition_layouts.contains_key(&object) {
+        return collection_view_transition_layout_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collision_behaviors.contains_key(&object) {
+        return collision_behavior_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -12005,6 +12268,46 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setIndentationWidth:", "v@:d"),
             ("indentsAccessories", "B@:"),
             ("setIndentsAccessories:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewTransitionLayout" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCurrentLayout:nextLayout:", "@@:@@"),
+            ("currentLayout", "@@:"),
+            ("nextLayout", "@@:"),
+            ("transitionProgress", "d@:"),
+            ("setTransitionProgress:", "v@:d"),
+            ("updateValue:forAnimatedKey:", "v@:d@"),
+            ("valueForAnimatedKey:", "d@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollisionBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("collisionMode", "Q@:"),
+            ("setCollisionMode:", "v@:Q"),
+            ("collisionDelegate", "@@:"),
+            ("setCollisionDelegate:", "v@:@"),
+            ("translatesReferenceBoundsIntoBoundary", "B@:"),
+            ("setTranslatesReferenceBoundsIntoBoundary:", "v@:B"),
+            ("setTranslatesReferenceBoundsIntoBoundaryWithInsets:", "v@:{UIEdgeInsets}"),
+            ("setTranslatesReferenceBoundsIntoBoundaryWith:", "v@:{UIEdgeInsets}"),
+            ("addBoundaryWithIdentifier:forPath:", "v@:@@"),
+            ("addBoundaryWithIdentifier:fromPoint:toPoint:", "v@:@{CGPoint}{CGPoint}"),
+            ("addBoundaryWithIdentifier:from:to:", "v@:@{CGPoint}{CGPoint}"),
+            ("boundaryIdentifiers", "@@:"),
+            ("boundaryWithIdentifier:", "@@:@"),
+            ("removeBoundaryWithIdentifier:", "v@:@"),
+            ("removeAllBoundaries", "v@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -284,6 +284,8 @@ pub struct Wave2State {
     pub flow_layout_invalidation_contexts: HashMap<u64, FlowLayoutInvalidationContextState>,
     pub collection_view_focus_update_contexts: HashMap<u64, CollectionViewFocusUpdateContextState>,
     pub collection_view_list_cells: HashMap<u64, CollectionViewListCellState>,
+    pub collection_view_transition_layouts: HashMap<u64, CollectionViewTransitionLayoutState>,
+    pub collision_behaviors: HashMap<u64, CollisionBehaviorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2488,6 +2490,67 @@ pub struct CollectionViewListCellState {
     pub indentation_level: i64,
     pub indentation_width: f64,
     pub indents_accessories: bool,
+}
+
+/// A UICollectionViewTransitionLayout
+/// (gate widening 228), a
+/// UICollectionViewLayout subclass.
+/// Real current/next layout handles,
+/// transition progress and animated
+/// key values held as given; no
+/// layout transition is performed
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewTransitionLayoutState {
+    pub current_layout: u64,
+    pub next_layout: u64,
+    pub transition_progress: f64,
+    pub animated_values: Vec<(u64, f64)>,
+}
+
+/// One UICollisionBehavior boundary:
+/// identifier and path handles, or
+/// the from/to points as given.
+#[derive(Debug, Clone, Default)]
+pub struct CollisionBoundaryState {
+    pub identifier: u64,
+    pub path: u64,
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub has_points: bool,
+}
+
+/// A UICollisionBehavior (gate
+/// widening 229), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item and
+/// boundary handles, collision mode
+/// (items 1, boundaries 2, everything
+/// 3), delegate handle and reference
+/// bounds translation held as given;
+/// no collision physics is performed
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct CollisionBehaviorState {
+    pub items: Vec<u64>,
+    pub boundaries: Vec<CollisionBoundaryState>,
+    pub collision_mode: i64,
+    pub collision_delegate: u64,
+    pub translates_reference_bounds: bool,
+    pub reference_bounds_insets: [f64; 4],
+}
+
+impl Default for CollisionBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            boundaries: Vec::new(),
+            collision_mode: 3,
+            collision_delegate: 0,
+            translates_reference_bounds: false,
+            reference_bounds_insets: [0.0; 4],
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8021,6 +8084,10 @@ impl UIKitRuntime {
             Some("UICollectionViewFocusUpdateContext")
         } else if w.collection_view_list_cells.contains_key(&handle) {
             Some("UICollectionViewListCell")
+        } else if w.collection_view_transition_layouts.contains_key(&handle) {
+            Some("UICollectionViewTransitionLayout")
+        } else if w.collision_behaviors.contains_key(&handle) {
+            Some("UICollisionBehavior")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
