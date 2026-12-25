@@ -57861,4 +57861,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn daemon_honest_enosys_guest_round_trip() {
+        // daemon was in the registry but unwired.
+        // No fork exists in the guest, so success
+        // would be faked; every flag pair is the
+        // honest -1 ENOSYS with no side effects.
+        assert_eq!(libsys_fn_for_symbol("_daemon"),
+                   Some(libsys_fn::DAEMON));
+        assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+            .contains(&libsys_fn::DAEMON));
+        assert_eq!(libsys_fn::LAST, libsys_fn::DAEMON);
+        // The premise stays true: no child maker,
+        // and closefrom is not a registry symbol.
+        for symbol in ["_fork", "_vfork",
+                       "_posix_spawn", "_closefrom"] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       None, "{symbol}");
+        }
+        // Its partner getdtablesize is wired.
+        assert_eq!(libsys_fn_for_symbol("_getdtablesize"),
+                   Some(libsys_fn::GETDTABLESIZE));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        use libsys_fn as f;
+        let sid = call(&mut core, f::GETSID, [0; 9]);
+        let pgrp = call(&mut core, f::GETPGRP, [0; 9]);
+        let buf = core.data_alloc(1024, 8);
+        assert_ne!(call(&mut core, f::GETCWD,
+                        [buf, 1024, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let cwd = read_cstr_lossy(&core, buf);
+        for nochdir in [0u64, 1, 2, u64::MAX] {
+            for noclose in [0u64, 1, 2, u64::MAX] {
+                assert_eq!(
+                    call(&mut core, f::DAEMON,
+                         [nochdir, noclose, 0, 0, 0, 0, 0, 0, 0]),
+                    -1, "nochdir={nochdir} noclose={noclose}");
+                assert_eq!(errno(&cell, &mut core), ENOSYS);
+            }
+        }
+        // No partial daemonize: session, group,
+        // cwd, and std fds are all untouched, so
+        // a caller taking its error path still
+        // owns the process it started with.
+        assert_eq!(call(&mut core, f::GETSID, [0; 9]), sid);
+        assert_eq!(call(&mut core, f::GETPGRP, [0; 9]), pgrp);
+        assert_ne!(call(&mut core, f::GETCWD,
+                        [buf, 1024, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_cstr_lossy(&core, buf), cwd);
+        assert!(cell.borrow().libsys.closed_fds.is_empty());
+    }
 }
