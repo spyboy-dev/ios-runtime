@@ -56351,4 +56351,124 @@ mod tests {
                        "index {index} c {c}");
         }
     }
+
+    #[test]
+    fn wctype_wctrans_wcwidth_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_wctype", libsys_fn::WCTYPE),
+            ("_iswctype", libsys_fn::ISWCTYPE),
+            ("_wctrans", libsys_fn::WCTRANS),
+            ("_towctrans", libsys_fn::TOWCTRANS),
+            ("_wcwidth", libsys_fn::WCWIDTH),
+            ("_wcswidth", libsys_fn::WCSWIDTH),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSWIDTH);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        let buf = core.data_alloc(1024, 8);
+        let put_cstr = |core: &mut BridgeCore, addr: u64, text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            core.write_bytes(addr, &bytes).unwrap();
+        };
+        // Class descriptors: nonzero, distinct,
+        // unknown and null names answer 0.
+        let mut descs = Vec::new();
+        for (i, name) in ["alnum", "alpha", "blank", "cntrl",
+                          "digit", "graph", "lower", "print",
+                          "punct", "space", "upper", "xdigit"]
+            .iter().enumerate()
+        {
+            put_cstr(&mut core, buf, name);
+            let d = call(&mut core, f::WCTYPE,
+                         [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(d, 0, "{name}");
+            assert!(!descs.contains(&d), "{name}");
+            descs.push(d);
+            let _ = i;
+        }
+        put_cstr(&mut core, buf, "bogus");
+        assert_eq!(call(&mut core, f::WCTYPE,
+                        [buf, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::WCTYPE,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // iswctype through the descriptors.
+        let is = |core: &mut BridgeCore, c: i64, d: i64| {
+            call(core, f::ISWCTYPE,
+                 [c as u64, d as u64, 0, 0, 0, 0, 0, 0, 0])
+        };
+        assert_eq!(is(&mut core, b'A' as i64, descs[1]), 1);
+        assert_eq!(is(&mut core, b'5' as i64, descs[1]), 0);
+        assert_eq!(is(&mut core, b'5' as i64, descs[0]), 1);
+        assert_eq!(is(&mut core, b'\t' as i64, descs[2]), 1);
+        assert_eq!(is(&mut core, 0x7f, descs[3]), 1);
+        assert_eq!(is(&mut core, b'!' as i64, descs[8]), 1);
+        assert_eq!(is(&mut core, b'F' as i64, descs[11]), 1);
+        assert_eq!(is(&mut core, b'g' as i64, descs[11]), 0);
+        assert_eq!(is(&mut core, b'A' as i64, 0), 0);
+        assert_eq!(is(&mut core, b'A' as i64, 999), 0);
+        assert_eq!(is(&mut core, -1, descs[1]), 0);
+        // Transliteration descriptors.
+        put_cstr(&mut core, buf, "tolower");
+        let lo = call(&mut core, f::WCTRANS,
+                      [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+        put_cstr(&mut core, buf, "toupper");
+        let hi = call(&mut core, f::WCTRANS,
+                      [buf, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(lo, 0);
+        assert_ne!(hi, 0);
+        assert_ne!(lo, hi);
+        put_cstr(&mut core, buf, "bogus");
+        assert_eq!(call(&mut core, f::WCTRANS,
+                        [buf, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let tr = |core: &mut BridgeCore, c: i64, d: i64| {
+            call(core, f::TOWCTRANS,
+                 [c as u64, d as u64, 0, 0, 0, 0, 0, 0, 0])
+        };
+        assert_eq!(tr(&mut core, b'Q' as i64, lo), b'q' as i64);
+        assert_eq!(tr(&mut core, b'q' as i64, hi), b'Q' as i64);
+        assert_eq!(tr(&mut core, b'5' as i64, lo), b'5' as i64);
+        assert_eq!(tr(&mut core, b'Q' as i64, 0), b'Q' as i64);
+        assert_eq!(tr(&mut core, -1, lo), -1);
+        // Widths in the C locale.
+        let w = |core: &mut BridgeCore, c: i64| {
+            call(core, f::WCWIDTH,
+                 [c as u64, 0, 0, 0, 0, 0, 0, 0, 0])
+        };
+        assert_eq!(w(&mut core, b'A' as i64), 1);
+        assert_eq!(w(&mut core, b' ' as i64), 1);
+        assert_eq!(w(&mut core, 0), 0);
+        assert_eq!(w(&mut core, b'\t' as i64), -1);
+        assert_eq!(w(&mut core, 0x7f), -1);
+        assert_eq!(w(&mut core, 0x4e2d), -1);
+        assert_eq!(w(&mut core, -1), -1);
+        let wide = buf + 256;
+        write_wide_values(&mut core, wide,
+                          &[b'H' as i32, b'i' as i32, b'!' as i32, 0]);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [wide, 99, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [wide, 2, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [wide, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        write_wide_values(&mut core, wide,
+                          &[b'H' as i32, 0x09, 0]);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [wide, 99, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [wide, 1, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(call(&mut core, f::WCSWIDTH,
+                        [0, 3, 0, 0, 0, 0, 0, 0, 0]), -1);
+    }
 }
