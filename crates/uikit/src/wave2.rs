@@ -264,6 +264,8 @@ pub struct Wave2State {
     pub bar_button_item_badges: HashMap<u64, BarButtonItemBadgeState>,
     pub band_selection_interactions: HashMap<u64, BandSelectionInteractionState>,
     pub arrangement_view_states: HashMap<u64, ArrangementViewStateState>,
+    pub calendar_selections: HashMap<u64, CalendarSelectionState>,
+    pub calendar_view_decorations: HashMap<u64, CalendarViewDecorationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2075,6 +2077,37 @@ pub struct ArrangementViewStateState {
     pub hidden: bool,
     pub split_axis: i64,
     pub z_index: i64,
+}
+
+/// A UICalendarSelection
+/// (gate widening 208). Real
+/// value only: how many times
+/// updateSelectableDates was
+/// sent. No calendar view is
+/// attached, refreshed or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CalendarSelectionState {
+    pub update_count: i64,
+}
+
+/// A UICalendarViewDecoration
+/// (gate widening 209). Real
+/// values only: kind (none 0,
+/// color 1, image 2, custom
+/// view 3), color, image and
+/// custom view provider
+/// handles and size (small 0,
+/// medium 1, large 2) as
+/// given. No decoration is
+/// drawn or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CalendarViewDecorationState {
+    pub kind: i64,
+    pub color: u64,
+    pub image: u64,
+    pub size: i64,
+    pub custom_view_provider: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7576,6 +7609,10 @@ impl UIKitRuntime {
             Some("UIBandSelectionInteraction")
         } else if w.arrangement_view_states.contains_key(&handle) {
             Some("UIArrangementViewState")
+        } else if w.calendar_selections.contains_key(&handle) {
+            Some("UICalendarSelection")
+        } else if w.calendar_view_decorations.contains_key(&handle) {
+            Some("UICalendarViewDecoration")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {

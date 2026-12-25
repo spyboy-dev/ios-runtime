@@ -3769,6 +3769,8 @@ impl UIKitRuntime {
             ("UIBarButtonItemBadge", Some("NSObject")),
             ("UIBandSelectionInteraction", Some("NSObject")),
             ("UIArrangementViewState", Some("NSObject")),
+            ("UICalendarSelection", Some("NSObject")),
+            ("UICalendarViewDecoration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -13303,6 +13305,248 @@ mod tests {
         assert_eq!(
             send(&mut rt, state_cls, "hash", view_state, &[]),
             DispatchValue::Int(view_state)
+        );
+    }
+
+    #[test]
+    fn calendar_selection_and_decoration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sel_cls = "UICalendarSelection";
+        let deco_cls = "UICalendarViewDecoration";
+        let desc = |rt: &mut UIKitRuntime, class: &str, obj: u64| match send(
+            rt,
+            class,
+            "description",
+            obj,
+            &[],
+        ) {
+            DispatchValue::Text(s) => s,
+            other => panic!("description {class}: {other:?}"),
+        };
+
+        // Plain selection: no
+        // updates yet; each
+        // updateSelectableDates
+        // adds exactly one, and a
+        // second selection counts
+        // on its own.
+        let selection = alloc(&mut rt, sel_cls);
+        send(&mut rt, sel_cls, "init", selection, &[]);
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=0"));
+        send(&mut rt, sel_cls, "updateSelectableDates", selection, &[]);
+        send(&mut rt, sel_cls, "updateSelectableDates", selection, &[]);
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=2"));
+        let other_sel = alloc(&mut rt, sel_cls);
+        send(&mut rt, sel_cls, "init", other_sel, &[]);
+        assert!(desc(&mut rt, sel_cls, other_sel).contains("updateCount=0"));
+        send(&mut rt, sel_cls, "updateSelectableDates", other_sel, &[]);
+        assert!(desc(&mut rt, sel_cls, other_sel).contains("updateCount=1"));
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=2"));
+
+        // Plain decoration: kind
+        // none, no handles, size
+        // small.
+        let plain = alloc(&mut rt, deco_cls);
+        send(&mut rt, deco_cls, "init", plain, &[]);
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("kind=0"), "{plain_desc}");
+        assert!(plain_desc.contains("color=0"), "{plain_desc}");
+        assert!(plain_desc.contains("image=0"), "{plain_desc}");
+        assert!(plain_desc.contains("size=0"), "{plain_desc}");
+        assert!(
+            plain_desc.contains("customViewProvider=0"),
+            "{plain_desc}"
+        );
+
+        // Color factory holds
+        // color and large size.
+        let color_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithColor:size:",
+                &[DispatchArg::Object(111), DispatchArg::Int(2)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithColor:size: {other:?}"),
+        };
+        let color_desc = desc(&mut rt, deco_cls, color_deco);
+        assert!(color_desc.contains("kind=1"), "{color_desc}");
+        assert!(color_desc.contains("color=111"), "{color_desc}");
+        assert!(color_desc.contains("size=2"), "{color_desc}");
+
+        // Image factory holds
+        // image, nil color and
+        // medium size; image-only
+        // factory defaults to
+        // medium with no color.
+        let image_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithImage:color:size:",
+                &[
+                    DispatchArg::Object(222),
+                    DispatchArg::Object(0),
+                    DispatchArg::Int(1),
+                ],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithImage:color:size: {other:?}"),
+        };
+        let image_desc = desc(&mut rt, deco_cls, image_deco);
+        assert!(image_desc.contains("kind=2"), "{image_desc}");
+        assert!(image_desc.contains("image=222"), "{image_desc}");
+        assert!(image_desc.contains("color=0"), "{image_desc}");
+        assert!(image_desc.contains("size=1"), "{image_desc}");
+        let image_only = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithImage:",
+                &[DispatchArg::Object(333)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithImage: {other:?}"),
+        };
+        let image_only_desc = desc(&mut rt, deco_cls, image_only);
+        assert!(image_only_desc.contains("image=333"), "{image_only_desc}");
+        assert!(image_only_desc.contains("size=1"), "{image_only_desc}");
+
+        // Custom view provider
+        // factory and init forms
+        // hold the provider.
+        let custom_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithCustomViewProvider:",
+                &[DispatchArg::Object(444)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithCustomViewProvider: {other:?}"),
+        };
+        let custom_desc = desc(&mut rt, deco_cls, custom_deco);
+        assert!(custom_desc.contains("kind=3"), "{custom_desc}");
+        assert!(
+            custom_desc.contains("customViewProvider=444"),
+            "{custom_desc}"
+        );
+        send(
+            &mut rt,
+            deco_cls,
+            "initWithImage:color:size:",
+            plain,
+            &[
+                DispatchArg::Object(555),
+                DispatchArg::Object(666),
+                DispatchArg::Int(0),
+            ],
+        );
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("kind=2"), "{plain_desc}");
+        assert!(plain_desc.contains("image=555"), "{plain_desc}");
+        assert!(plain_desc.contains("color=666"), "{plain_desc}");
+
+        // Nil color, image or
+        // provider and unknown
+        // size raise; the old
+        // values stay.
+        for (sel, args) in [
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(0), DispatchArg::Int(1)],
+            ),
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(111), DispatchArg::Int(3)],
+            ),
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(111), DispatchArg::Int(-1)],
+            ),
+            (
+                "decorationWithImage:color:size:",
+                vec![
+                    DispatchArg::Object(0),
+                    DispatchArg::Object(111),
+                    DispatchArg::Int(1),
+                ],
+            ),
+            (
+                "decorationWithImage:",
+                vec![DispatchArg::Object(0)],
+            ),
+            (
+                "decorationWithCustomViewProvider:",
+                vec![DispatchArg::Object(0)],
+            ),
+        ] {
+            let err = rt.dispatch_class(deco_cls, sel, &args).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        let err = rt
+            .dispatch_value(
+                deco_cls,
+                "initWithCustomViewProvider:",
+                plain,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("image=555"), "{plain_desc}");
+        assert!(plain_desc.contains("color=666"), "{plain_desc}");
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(sel_cls, "copyWithZone:", selection, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(sel_cls, "decorationWithImage:", selection, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(deco_cls, "updateSelectableDates", plain, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                sel_cls,
+                "isEqual:",
+                selection,
+                &[DispatchArg::Object(selection)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, deco_cls, "hash", plain, &[]),
+            DispatchValue::Int(plain)
         );
     }
 

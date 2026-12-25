@@ -6059,6 +6059,124 @@ fn arrangement_view_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector:
     Some(Ok(result))
 }
 
+fn calendar_selection_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 208. Real
+    // update count held as
+    // given; each
+    // updateSelectableDates
+    // adds one. No calendar
+    // view is attached,
+    // refreshed or faked.
+    let state = rt
+        .wave2
+        .calendar_selections
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .calendar_selections
+                .insert(handle, CalendarSelectionState::default());
+            DispatchValue::Object(handle)
+        }
+        "updateSelectableDates" => {
+            rt.wave2
+                .calendar_selections
+                .entry(handle)
+                .or_insert_with(CalendarSelectionState::default)
+                .update_count += 1;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICalendarSelection: updateCount={}>",
+            state.update_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn calendar_view_decoration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 209. Real
+    // kind, color, image, size
+    // and custom view provider
+    // handles held as given; a
+    // nil image or provider or
+    // an unknown size raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Color may be nil on the
+    // image form. No decoration
+    // is drawn or faked.
+    let state = rt
+        .wave2
+        .calendar_view_decorations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .calendar_view_decorations
+                .insert(handle, CalendarViewDecorationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithImage:color:size:" => {
+            let image = object_arg(args, 0);
+            let size = int_arg(args, 2);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    color: object_arg(args, 1),
+                    image,
+                    size,
+                    custom_view_provider: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithCustomViewProvider:" => {
+            let provider = object_arg(args, 0);
+            if provider == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration custom view provider must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 3,
+                    custom_view_provider: provider,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICalendarViewDecoration: kind={} color={} image={} size={} customViewProvider={}>",
+            state.kind, state.color, state.image, state.size, state.custom_view_provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7599,6 +7717,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ArrangementViewStateState::default);
     }
+    if rt.class_inherits(class_name, "UICalendarSelection") {
+        rt.wave2
+            .calendar_selections
+            .entry(handle)
+            .or_insert_with(CalendarSelectionState::default);
+    }
+    if rt.class_inherits(class_name, "UICalendarViewDecoration") {
+        rt.wave2
+            .calendar_view_decorations
+            .entry(handle)
+            .or_insert_with(CalendarViewDecorationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -7745,6 +7875,94 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 handle,
                 BarButtonItemBadgeState {
                     is_indicator: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithColor:size:") => {
+            let color = object_arg(args, 0);
+            let size = int_arg(args, 1);
+            if color == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration color must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 1,
+                    color,
+                    size,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithImage:") => {
+            let image = object_arg(args, 0);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    image,
+                    size: 1,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithImage:color:size:") => {
+            let image = object_arg(args, 0);
+            let size = int_arg(args, 2);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    color: object_arg(args, 1),
+                    image,
+                    size,
+                    custom_view_provider: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithCustomViewProvider:") => {
+            let provider = object_arg(args, 0);
+            if provider == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration custom view provider must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 3,
+                    custom_view_provider: provider,
                     ..Default::default()
                 },
             );
@@ -8707,6 +8925,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.arrangement_view_states.contains_key(&object) {
         return arrangement_view_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.calendar_selections.contains_key(&object) {
+        return calendar_selection_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.calendar_view_decorations.contains_key(&object) {
+        return calendar_view_decoration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -9949,6 +10173,27 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setSplitAxis:", "v@:q"),
             ("zIndex", "q@:"),
             ("setZIndex:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICalendarSelection" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("updateSelectableDates", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICalendarViewDecoration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithImage:color:size:", "@@:@@q"),
+            ("initWithCustomViewProvider:", "@@:@"),
+            ("decorationWithColor:size:", "@@:@q"),
+            ("decorationWithImage:", "@@:@"),
+            ("decorationWithImage:color:size:", "@@:@@q"),
+            ("decorationWithCustomViewProvider:", "@@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
