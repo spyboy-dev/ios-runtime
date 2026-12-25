@@ -3462,7 +3462,33 @@ pub mod libsys_fn {
     // size is unverified, e.g. guarded
     // port). Null/short message is a no-op.
     pub const MACH_MSG_DESTROY: u32 = 1708;
-    pub const LAST: u32 = 1708;
+    // Wire family past mach_msg_destroy so no
+    // existing index moves: thread_wire,
+    // task_wire, vm_wire (mach_vm_wire shares
+    // the vm_wire shape) were registry-only.
+    // thread_wire(host_priv, thread, wired)
+    // and task_wire(host_priv, task, wired)
+    // wire/unwire a thread stack / whole task;
+    // vm_wire(host_priv, task, address, size,
+    // access) wires a range for access
+    // (VM_PROT_READ/WRITE/EXECUTE 1/2/4). The
+    // host port serves as host_priv (the
+    // host_processors rule); a non-host
+    // host_priv is KERN_INVALID_HOST (22).
+    // Non-self thread is
+    // KERN_INVALID_ARGUMENT (4, thread_info
+    // rule), non-self task
+    // KERN_INVALID_TASK (16). vm_wire range
+    // checks follow vm_behavior_set: size 0,
+    // wrap, or access bits outside 1|2|4 is
+    // 4, an unmapped endpoint
+    // KERN_INVALID_ADDRESS (1). No paging
+    // here, so a validated wire/unwire is a
+    // no-op success (vm_behavior_set rule).
+    pub const THREAD_WIRE: u32 = 1709;
+    pub const TASK_WIRE: u32 = 1710;
+    pub const VM_WIRE: u32 = 1711;
+    pub const LAST: u32 = 1711;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4409,6 +4435,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         // lands in the send buffer, as with mach_msg).
         "_mach_msg" | "_mach_msg_trap" | "_mach_msg_overwrite_trap" => f::MACH_MSG,
         "_mach_msg_destroy" => f::MACH_MSG_DESTROY,
+        "_thread_wire" => f::THREAD_WIRE,
+        "_task_wire" => f::TASK_WIRE,
+        "_vm_wire" | "_mach_vm_wire" => f::VM_WIRE,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
@@ -30766,6 +30795,50 @@ fn call_libsys_fn_tail(
                 }
             }
             ret(gate, 0);
+        }
+        f::THREAD_WIRE | f::TASK_WIRE | f::VM_WIRE => {
+            // thread_wire(host_priv, thread,
+            // wired); task_wire(host_priv, task,
+            // wired); vm_wire(host_priv, task,
+            // address, size, access).
+            let host_priv = x[0] as u32;
+            let kr: u32 = if host_priv
+                != darwin_kernel::mach_ipc::HOST_SELF_PORT
+            {
+                22 // KERN_INVALID_HOST
+            } else if index == f::THREAD_WIRE {
+                if x[1] as u32
+                    == darwin_kernel::mach_ipc::THREAD_SELF_PORT
+                {
+                    0
+                } else {
+                    4 // KERN_INVALID_ARGUMENT
+                }
+            } else if x[1] as u32
+                != darwin_kernel::mach_ipc::TASK_SELF_PORT
+            {
+                16 // KERN_INVALID_TASK
+            } else if index == f::TASK_WIRE {
+                0
+            } else {
+                let (addr, size, access) =
+                    (x[2], x[3], x[4] as u32);
+                if size == 0
+                    || addr.checked_add(size).is_none()
+                    || access & !0x7 != 0
+                {
+                    4 // KERN_INVALID_ARGUMENT
+                } else if core.guest_span(addr).is_none()
+                    || core
+                        .guest_span(addr + size - 1)
+                        .is_none()
+                {
+                    1 // KERN_INVALID_ADDRESS
+                } else {
+                    0 // wired: no paging here
+                }
+            };
+            ret(gate, u64::from(kr));
         }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
