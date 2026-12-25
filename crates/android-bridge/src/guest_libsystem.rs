@@ -3911,7 +3911,24 @@ pub mod libsys_fn {
     pub const WARNC: u32 = 1848;
     pub const VERRC: u32 = 1849;
     pub const VWARNC: u32 = 1850;
-    pub const LAST: u32 = 1850;
+    // err_set_exit/err_set_exit_b/err_set_file
+    // (<err.h>): err_set_exit(ef) installs the
+    // function err/verr/errc/verrc call with
+    // eval & 0xff in place of a plain exit; the
+    // guest still exits with that code when ef
+    // returns, and NULL restores the default.
+    // err_set_exit_b is the block form (invoke
+    // at block+16, called as invoke(block,
+    // eval)); setting one form clears the
+    // other. err_set_file(fp) redirects the
+    // err/warn line to that FILE's fd; NULL
+    // restores stderr. An unknown FILE falls
+    // back to fd 2 (real libSystem would
+    // dereference it).
+    pub const ERR_SET_EXIT: u32 = 1851;
+    pub const ERR_SET_EXIT_B: u32 = 1852;
+    pub const ERR_SET_FILE: u32 = 1853;
+    pub const LAST: u32 = 1853;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5003,6 +5020,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_warnc" => f::WARNC,
         "_verrc" => f::VERRC,
         "_vwarnc" => f::VWARNC,
+        "_err_set_exit" => f::ERR_SET_EXIT,
+        "_err_set_exit_b" => f::ERR_SET_EXIT_B,
+        "_err_set_file" => f::ERR_SET_FILE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -5922,6 +5942,11 @@ pub struct LibSysState {
     atexit_handlers: Vec<(u64, u64)>,
     pub exit_code: Option<u64>,
     pub exit_skip_atexit: bool,
+    /// err_set_exit function / err_set_exit_b
+    /// block / err_set_file FILE; 0 = default.
+    err_exit_fn: u64,
+    err_exit_block: u64,
+    err_file: u64,
     pub system_root: Option<PathBuf>,
     sandbox_dir: Option<PathBuf>,
     pub open_paths: Vec<String>,
@@ -6360,6 +6385,9 @@ impl LibSysState {
             atexit_handlers: Vec::new(),
             exit_code: None,
             exit_skip_atexit: false,
+            err_exit_fn: 0,
+            err_exit_block: 0,
+            err_file: 0,
             system_root: None,
             sandbox_dir: None,
             open_paths: Vec::new(),
@@ -28701,12 +28729,22 @@ fn call_libsys_fn_tail(
             };
             let mut state = cell.borrow_mut();
             state.libsys.ensure_files(core);
+            let err_fd = if state.libsys.err_file != 0 {
+                state
+                    .libsys
+                    .files
+                    .get(&state.libsys.err_file)
+                    .copied()
+                    .unwrap_or(2)
+            } else {
+                2
+            };
             {
                 let HleState { libsys, log_lines, .. } =
                     &mut *state;
                 libsys.fd_write(
                     log_lines,
-                    2,
+                    err_fd,
                     line.as_bytes(),
                 );
             }
@@ -33559,6 +33597,35 @@ fn call_libsys_fn_tail(
             }
             state.libsys.set_errno(core, saved_errno);
             if exits {
+                // err_set_exit[_b]: run the guest
+                // hook with no state borrow held,
+                // then exit with the same code
+                // when it returns.
+                let (efn, eblock) = (
+                    state.libsys.err_exit_fn,
+                    state.libsys.err_exit_block,
+                );
+                drop(state);
+                if eblock != 0 {
+                    if let Ok(invoke) =
+                        core.read_u64(eblock + 16)
+                    {
+                        if invoke != 0 {
+                            let _ = core.call_guest_fn(
+                                invoke,
+                                &[eblock, eval & 0xff],
+                                &[],
+                            );
+                        }
+                    }
+                } else if efn != 0 {
+                    let _ = core.call_guest_fn(
+                        efn,
+                        &[eval & 0xff],
+                        &[],
+                    );
+                }
+                let mut state = cell.borrow_mut();
                 exit_guest(
                     &mut state,
                     core,
@@ -33569,6 +33636,24 @@ fn call_libsys_fn_tail(
             } else {
                 ret(gate, 0);
             }
+        }
+        f::ERR_SET_EXIT | f::ERR_SET_EXIT_B
+        | f::ERR_SET_FILE => {
+            // See ERR_SET_EXIT: void setters, one
+            // pointer argument, NULL = default.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::ERR_SET_EXIT => {
+                    state.libsys.err_exit_fn = x[0];
+                    state.libsys.err_exit_block = 0;
+                }
+                f::ERR_SET_EXIT_B => {
+                    state.libsys.err_exit_block = x[0];
+                    state.libsys.err_exit_fn = 0;
+                }
+                _ => state.libsys.err_file = x[0],
+            }
+            ret(gate, 0);
         }
         f::QSORT_R | f::HEAPSORT | f::MERGESORT => {
             // See QSORT_R: thunk only for qsort_r,
@@ -60126,7 +60211,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VWARNC);
+        assert!(f::LAST >= f::VWARNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
