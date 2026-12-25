@@ -30956,6 +30956,7 @@ fn call_libsys_fn_tail(
                     )
                 };
                 let mut state = cell.borrow_mut();
+                state.libsys.ensure_files(core);
                 let HleState {
                     libsys, log_lines, ..
                 } = &mut *state;
@@ -55146,7 +55147,7 @@ mod tests {
         );
         assert_eq!(
             libsys_fn::LAST,
-            libsys_fn::VM_WIRE
+            libsys_fn::MACH_ERROR
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
@@ -55229,7 +55230,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::VM_WIRE);
+        assert_eq!(libsys_fn::LAST, libsys_fn::MACH_ERROR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55285,5 +55286,68 @@ mod tests {
         ] {
             assert_eq!(call(&mut core, index, x), want);
         }
+    }
+
+    #[test]
+    fn mach_voucher_deallocate_and_mach_error_guest_round_trip() {
+        for (symbol, index) in [
+            ("_mach_voucher_deallocate",
+             libsys_fn::MACH_VOUCHER_DEALLOCATE),
+            ("_mach_error", libsys_fn::MACH_ERROR),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::MACH_ERROR);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let out = core.data_alloc(256, 8);
+        // Allocate a name, adopt it as the
+        // current voucher, then deallocate it:
+        // the name dies and current clears.
+        assert_eq!(call(&mut core, libsys_fn::MACH_PORT_ALLOCATE,
+                         [1, 1, out, 0, 0, 0, 0, 0, 0]), 0);
+        let name = u32::from_le_bytes(
+            guest_bytes(&core, out, 4).try_into().unwrap());
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_ADOPT,
+                         [name as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), name as i64);
+        assert_eq!(call(&mut core,
+                         libsys_fn::MACH_VOUCHER_DEALLOCATE,
+                         [name as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::VOUCHER_COPY,
+                         [0; 9]), 0);
+        // Again: unknown name 15. Null and
+        // dead succeed (deallocate rule).
+        assert_eq!(call(&mut core,
+                         libsys_fn::MACH_VOUCHER_DEALLOCATE,
+                         [name as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 15);
+        assert_eq!(call(&mut core,
+                         libsys_fn::MACH_VOUCHER_DEALLOCATE,
+                         [0; 9]), 0);
+        assert_eq!(call(&mut core,
+                         libsys_fn::MACH_VOUCHER_DEALLOCATE,
+                         [0xffff_ffff, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // mach_error writes "str: text" to
+        // guest stderr; null str, text only.
+        put_bytes(&mut core, out + 64, b"boom\0");
+        assert_eq!(call(&mut core, libsys_fn::MACH_ERROR,
+                         [out + 64, 4, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::MACH_ERROR,
+                         [0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let lines = cell.borrow().log_lines.clone();
+        assert!(lines.iter().any(|l|
+            l == "boom: (os/kern) invalid argument"),
+            "{lines:?}");
+        assert!(lines.iter().any(|l|
+            l == "(os/kern) successful"), "{lines:?}");
     }
 }
