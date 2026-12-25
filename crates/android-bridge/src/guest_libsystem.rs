@@ -59579,4 +59579,113 @@ mod tests {
         }
         assert_eq!(one(&mut core, f::SIGSETMASK, 0), 0);
     }
+
+    #[test]
+    fn strsignal_psignal_nsgetprogname_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_strsignal", f::STRSIGNAL),
+            ("_strsignal_r", f::STRSIGNAL_R),
+            ("_psignal", f::PSIGNAL),
+            ("___NSGetProgname", f::NS_GET_PROGNAME),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::NS_GET_PROGNAME);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0]
+        };
+        let one = |core: &mut BridgeCore, index: u32,
+                   arg: u64| -> u64 {
+            call(core, index, [arg, 0, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Darwin text carries the ": <sig>" suffix;
+        // the buffer is stable and reused.
+        let addr = one(&mut core, f::STRSIGNAL, 2);
+        assert_ne!(addr, 0);
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "Interrupt: 2");
+        assert_eq!(one(&mut core, f::STRSIGNAL, 11), addr);
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "Segmentation fault: 11");
+        assert_eq!(one(&mut core, f::STRSIGNAL, 31), addr);
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "User defined signal 2: 31");
+        // Unrecognized signo, both directions.
+        one(&mut core, f::STRSIGNAL, 32);
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "Unknown signal: 32");
+        one(&mut core, f::STRSIGNAL, u64::MAX);
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "Unknown signal: -1");
+        // strsignal_r: 0 / EINVAL / ERANGE, truncated
+        // text stays NUL-terminated.
+        let buf = core.data_alloc(64, 1);
+        assert_eq!(call(&mut core, f::STRSIGNAL_R,
+                        [15, buf, 64, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_cstr_lossy(&core, buf),
+                   "Terminated: 15");
+        assert_eq!(call(&mut core, f::STRSIGNAL_R,
+                        [99, buf, 64, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as u64);
+        assert_eq!(read_cstr_lossy(&core, buf),
+                   "Unknown signal: 99");
+        assert_eq!(call(&mut core, f::STRSIGNAL_R,
+                        [15, buf, 5, 0, 0, 0, 0, 0, 0]),
+                   ERANGE as u64);
+        assert_eq!(read_cstr_lossy(&core, buf), "Term");
+        assert_eq!(call(&mut core, f::STRSIGNAL_R,
+                        [15, buf, 0, 0, 0, 0, 0, 0, 0]),
+                   ERANGE as u64);
+        assert_eq!(call(&mut core, f::STRSIGNAL_R,
+                        [15, 0, 64, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as u64);
+        // psignal writes fd 2: prefix only when the
+        // string is non-NULL and non-empty; unknown
+        // carries no number.
+        let tag = core.data_alloc(8, 1);
+        write_cstr(&mut core, tag, "boom", 8);
+        call(&mut core, f::PSIGNAL,
+             [2, tag, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::PSIGNAL,
+             [9, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let empty = core.data_alloc(1, 1);
+        write_cstr(&mut core, empty, "", 1);
+        call(&mut core, f::PSIGNAL,
+             [40, empty, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(cell.borrow().log_lines, vec![
+            "boom: Interrupt: 2".to_string(),
+            "Killed: 9".to_string(),
+            "Unknown signal".to_string(),
+        ]);
+        // __NSGetProgname: stable char** slot over
+        // the getprogname value, refreshed after
+        // setprogname.
+        let slot = one(&mut core, f::NS_GET_PROGNAME, 0);
+        assert_ne!(slot, 0);
+        let name_addr = core.read_u64(slot).unwrap();
+        assert_eq!(read_cstr_lossy(&core, name_addr),
+                   "GuestApp");
+        assert_eq!(one(&mut core, f::GETPROGNAME, 0),
+                   name_addr);
+        let new_name = core.data_alloc(16, 1);
+        write_cstr(&mut core, new_name, "MyApp", 16);
+        one(&mut core, f::SETPROGNAME, new_name);
+        assert_eq!(one(&mut core, f::NS_GET_PROGNAME, 0),
+                   slot);
+        let name_addr = core.read_u64(slot).unwrap();
+        assert_eq!(read_cstr_lossy(&core, name_addr),
+                   "MyApp");
+    }
 }
