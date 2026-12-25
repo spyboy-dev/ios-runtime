@@ -3976,7 +3976,30 @@ pub mod libsys_fn {
     // invoke(block). NULL block or NULL invoke
     // answers -1, success 0.
     pub const ATEXIT_B: u32 = 1861;
-    pub const LAST: u32 = 1861;
+    // Block-compar sort family (<stdlib.h>,
+    // <dirent.h>): heapsort_b/mergesort_b(base,
+    // nmemb, size, compar) answer 0 or -1/EINVAL
+    // (NULL base/compar block or NULL invoke with
+    // nmemb > 1, size 0 with nmemb > 1, overflow),
+    // array untouched on error; qsort_b is the void
+    // form (invalid arguments sort nothing);
+    // bsearch_b(key, base, nmemb, size, compar)
+    // answers the matching element or NULL (NULL
+    // key/base/compar, nmemb 0, size 0);
+    // scandir_b(dirname, namelist, select, compar)
+    // is scandir with block callbacks, NULL block
+    // = no filter / no sort, a block with NULL
+    // invoke is -1/EINVAL. Compar blocks are
+    // called invoke(block, a, b), select blocks
+    // invoke(block, dirent). heapsort_b/qsort_b
+    // order is unspecified for equal keys;
+    // mergesort_b is stable.
+    pub const HEAPSORT_B: u32 = 1862;
+    pub const MERGESORT_B: u32 = 1863;
+    pub const QSORT_B: u32 = 1864;
+    pub const BSEARCH_B: u32 = 1865;
+    pub const SCANDIR_B: u32 = 1866;
+    pub const LAST: u32 = 1866;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5079,6 +5102,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_strnunvis" => f::STRNUNVIS,
         "_fmtmsg" => f::FMTMSG,
         "_atexit_b" => f::ATEXIT_B,
+        "_heapsort_b" => f::HEAPSORT_B,
+        "_mergesort_b" => f::MERGESORT_B,
+        "_qsort_b" => f::QSORT_B,
+        "_bsearch_b" => f::BSEARCH_B,
+        "_scandir_b" => f::SCANDIR_B,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -23332,9 +23360,25 @@ pub fn call_libsys_fn(
             }
             ret(gate, text.len() as u64 + 1);
         }
-        f::SCANDIR => {
+        f::SCANDIR | f::SCANDIR_B => {
             // scandir(dirname, namelist, select,
             // compar): count or -1 with errno.
+            // scandir_b takes block callbacks; a
+            // non-NULL block with NULL invoke is
+            // EINVAL before anything is allocated.
+            let block_cb = index == f::SCANDIR_B;
+            if block_cb
+                && [x[2], x[3]].iter().any(|&b| {
+                    b != 0
+                        && core.read_u64(b + 16)
+                            .unwrap_or(0)
+                            == 0
+                })
+            {
+                let mut state = cell.borrow_mut();
+                fail(core, &mut state, gate, EINVAL);
+                return Ok(());
+            }
             let path = read_cstr_lossy(core, x[0]);
             let host = {
                 let mut state = cell.borrow_mut();
@@ -23420,7 +23464,13 @@ pub fn call_libsys_fn(
             if x[2] != 0 {
                 let mut kept: Vec<u64> = Vec::new();
                 for addr in blocks {
-                    if core.call_guest_fn(x[2], &[addr], &[])? != 0
+                    let keep = if block_cb {
+                        core.call_guest_block(
+                            x[2], &[addr], &[])?
+                    } else {
+                        core.call_guest_fn(x[2], &[addr], &[])?
+                    };
+                    if keep != 0
                     {
                         kept.push(addr);
                     } else {
@@ -23446,8 +23496,20 @@ pub fn call_libsys_fn(
                         slots + 8,
                         &b.to_le_bytes(),
                     );
-                    match core
-                        .call_guest_fn(x[3], &[slots, slots + 8], &[])
+                    let verdict = if block_cb {
+                        core.call_guest_block(
+                            x[3],
+                            &[slots, slots + 8],
+                            &[],
+                        )
+                    } else {
+                        core.call_guest_fn(
+                            x[3],
+                            &[slots, slots + 8],
+                            &[],
+                        )
+                    };
+                    match verdict
                     {
                         Ok(v) => (v as i64).cmp(&0),
                         Err(e) => {
@@ -25986,16 +26048,37 @@ fn call_libsys_fn_rest(
             }
             ret(gate, 0);
         }
-        f::BSEARCH => {
+        f::BSEARCH | f::BSEARCH_B => {
+            // bsearch_b: compar is a block, called
+            // invoke(block, key, elem); NULL key,
+            // base or compar (or NULL invoke),
+            // nmemb 0 or size 0 answer NULL.
             let (key, base, nmemb, size, compar) =
                 (x[0], x[1], x[2] as usize, x[3] as usize, x[4]);
+            let block_cb = index == f::BSEARCH_B;
+            if key == 0 || base == 0 || compar == 0
+                || size == 0
+                || (block_cb
+                    && core.read_u64(compar + 16)
+                        .unwrap_or(0)
+                        == 0)
+            {
+                ret(gate, 0);
+                return Ok(());
+            }
             let mut lo = 0usize;
             let mut hi = nmemb;
             let mut found = 0u64;
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 let elem = base + (mid * size) as u64;
-                let cmp = core.call_guest_fn(compar, &[key, elem], &[])? as i64;
+                let cmp = if block_cb {
+                    core.call_guest_block(
+                        compar, &[key, elem], &[])?
+                } else {
+                    core.call_guest_fn(
+                        compar, &[key, elem], &[])?
+                } as i64;
                 match cmp.cmp(&0) {
                     std::cmp::Ordering::Equal => {
                         found = elem;
@@ -34183,9 +34266,15 @@ fn call_libsys_fn_tail(
                 ret(gate, 0);
             }
         }
-        f::QSORT_R | f::HEAPSORT | f::MERGESORT => {
+        f::QSORT_R | f::HEAPSORT | f::MERGESORT
+        | f::HEAPSORT_B | f::MERGESORT_B
+        | f::QSORT_B => {
             // See QSORT_R: thunk only for qsort_r,
-            // compar position shifts with it.
+            // compar position shifts with it. The
+            // _b forms take a compar block, called
+            // invoke(block, a, b); qsort_b is void
+            // like qsort_r, heapsort_b/mergesort_b
+            // answer -1/EINVAL like heapsort.
             let (base, nmemb, size) =
                 (x[0], x[1] as usize, x[2] as usize);
             let (thunk, compar) = if index == f::QSORT_R {
@@ -34193,12 +34282,23 @@ fn call_libsys_fn_tail(
             } else {
                 (None, x[3])
             };
+            let block_cb = matches!(
+                index,
+                f::HEAPSORT_B | f::MERGESORT_B
+                    | f::QSORT_B
+            );
             let total = nmemb.checked_mul(size);
-            if nmemb > 1 && size > 0
-                && (compar == 0 || base == 0
-                    || total.is_none())
+            if nmemb > 1
+                && (size == 0 || compar == 0
+                    || base == 0 || total.is_none()
+                    || (block_cb
+                        && core.read_u64(compar + 16)
+                            .unwrap_or(0)
+                            == 0))
             {
-                if index == f::QSORT_R {
+                if index == f::QSORT_R
+                    || index == f::QSORT_B
+                {
                     ret(gate, 0);
                 } else {
                     let mut state = cell.borrow_mut();
@@ -34224,8 +34324,17 @@ fn call_libsys_fn_tail(
                         } else {
                             &argv[1..]
                         };
-                        match core.call_guest_fn(
-                            compar, args, &[]) {
+                        let verdict = if block_cb {
+                            core.call_guest_block(
+                                compar,
+                                &[pa, pb],
+                                &[],
+                            )
+                        } else {
+                            core.call_guest_fn(
+                                compar, args, &[])
+                        };
+                        match verdict {
                             Ok(v) => (v as i64).cmp(&0),
                             Err(e) => {
                                 failure = Some(e);
@@ -34233,7 +34342,10 @@ fn call_libsys_fn_tail(
                             }
                         }
                     };
-                    if index == f::HEAPSORT {
+                    if index == f::HEAPSORT
+                        || index == f::HEAPSORT_B
+                        || index == f::QSORT_B
+                    {
                         indices.sort_unstable_by(&mut cmp);
                     } else {
                         indices.sort_by(&mut cmp);
@@ -60935,7 +61047,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ATEXIT_B);
+        assert_eq!(f::LAST, f::SCANDIR_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61080,7 +61192,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ATEXIT_B);
+        assert_eq!(f::LAST, f::SCANDIR_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61161,5 +61273,234 @@ mod tests {
                    -1);
         assert_eq!(cell.borrow().libsys
                        .atexit_handlers.len(), 1);
+    }
+
+    #[test]
+    fn block_sort_scandir_b_guest_round_trip() {
+        // heapsort_b/mergesort_b/qsort_b/
+        // bsearch_b/scandir_b were registry-only.
+        // Invalid-argument and NULL-block paths
+        // assert everywhere; guest compar blocks
+        // sort/search where guest code can run
+        // (x86_64 host propagates UnsupportedHost,
+        // same as qsort).
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_heapsort_b", f::HEAPSORT_B),
+            ("_mergesort_b", f::MERGESORT_B),
+            ("_qsort_b", f::QSORT_B),
+            ("_bsearch_b", f::BSEARCH_B),
+            ("_scandir_b", f::SCANDIR_B),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::SCANDIR_B);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let base = core.data_alloc(64, 8);
+        let reset = |core: &mut BridgeCore| {
+            for (i, v) in [30u64, 10, 20].iter().enumerate() {
+                core.write_u64(base + (i * 8) as u64, *v);
+            }
+        };
+        let sorted = |core: &BridgeCore| -> Vec<u64> {
+            (0..3).map(|i| core.read_u64(
+                base + (i * 8) as u64).unwrap()).collect()
+        };
+        reset(&mut core);
+        // nmemb 0/1: success, no compar call, even
+        // with a NULL block.
+        for index in [f::HEAPSORT_B, f::MERGESORT_B,
+                      f::QSORT_B] {
+            assert_eq!(call(&mut core, index,
+                            [base, 1, 8, 0,
+                             0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, index,
+                            [base, 0, 8, 0,
+                             0, 0, 0, 0, 0]), 0);
+        }
+        // NULL block / NULL invoke / NULL base /
+        // size 0 with nmemb > 1: -1 EINVAL for
+        // heapsort_b/mergesort_b, void no-op
+        // qsort_b, array untouched either way.
+        let empty_block = core.data_alloc(32, 8);
+        core.write_u64(empty_block + 16, 0);
+        for bad in [[base, 3, 8, 0],
+                    [base, 3, 8, empty_block],
+                    [0, 3, 8, empty_block],
+                    [base, 3, 0, empty_block]] {
+            for index in [f::HEAPSORT_B,
+                          f::MERGESORT_B] {
+                assert_eq!(call(&mut core, index,
+                                [bad[0], bad[1], bad[2],
+                                 bad[3], 0, 0, 0, 0, 0]),
+                           -1);
+                assert_eq!(errno(&cell, &mut core),
+                           EINVAL);
+            }
+            call(&mut core, f::QSORT_B,
+                 [bad[0], bad[1], bad[2], bad[3],
+                  0, 0, 0, 0, 0]);
+            assert_eq!(sorted(&core), vec![30, 10, 20]);
+        }
+        // bsearch_b invalid paths answer NULL.
+        let key = core.data_alloc(8, 8);
+        core.write_u64(key, 20);
+        for bad in [[0, base, 3, 8, empty_block],
+                    [key, 0, 3, 8, empty_block],
+                    [key, base, 3, 8, 0],
+                    [key, base, 3, 8, empty_block],
+                    [key, base, 0, 8, empty_block],
+                    [key, base, 3, 0, empty_block]] {
+            assert_eq!(call(&mut core, f::BSEARCH_B,
+                            [bad[0], bad[1], bad[2],
+                             bad[3], bad[4],
+                             0, 0, 0, 0]), 0);
+        }
+        // scandir_b NULL blocks = scandir with no
+        // filter/sort; NULL-invoke block EINVAL;
+        // missing directory -1.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-scandir-b-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for name in ["b.txt", "a.txt"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let namelist = core.data_alloc(8, 8);
+        let dir = write_cstr(&mut core, ".");
+        assert_eq!(call(&mut core, f::SCANDIR_B,
+                        [dir, namelist, empty_block, 0,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let count = call(&mut core, f::SCANDIR_B,
+                         [dir, namelist, 0, 0,
+                          0, 0, 0, 0, 0]);
+        assert_eq!(count, 5);
+        let vector = core.read_u64(namelist).unwrap();
+        assert_ne!(vector, 0);
+        assert_eq!(core.read_u64(vector + 40).unwrap(), 0);
+        let mut names: Vec<String> = (0..5u64)
+            .map(|k| {
+                let dirent =
+                    core.read_u64(vector + 8 * k).unwrap();
+                String::from_utf8_lossy(
+                    &read_cstr_bytes(&core, dirent + 21,
+                                     1024),
+                )
+                .to_string()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names,
+                   [".", "..", "a.txt", "b.txt", "sub"]);
+        let missing = write_cstr(&mut core, "no-such-dir");
+        assert_eq!(call(&mut core, f::SCANDIR_B,
+                        [missing, namelist, 0, 0,
+                         0, 0, 0, 0, 0]), -1);
+        // Guest compar block: invoke(block, a, b)
+        // ldr x3,[x1]; ldr x4,[x2]; sub x0,x3,x4;
+        // ret.
+        let mk = |core: &mut BridgeCore,
+                  words: &[u32]| -> u64 {
+            let addr =
+                core.data_alloc(4 * words.len() as u64, 8);
+            for (i, w) in words.iter().enumerate() {
+                core.write_bytes(
+                    addr + (i * 4) as u64,
+                    &w.to_le_bytes(),
+                )
+                .unwrap();
+            }
+            addr
+        };
+        let cmp_code = mk(&mut core,
+                          &[0xf940_0023, 0xf940_0044,
+                            0xcb04_0060, 0xd65f_03c0]);
+        let block = core.data_alloc(32, 8);
+        core.write_u64(block + 16, cmp_code);
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::QSORT_B as u64,
+            x: [base, 3, 8, block, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        if call_libsys_fn(&cell, &mut core,
+                          f::QSORT_B, &mut gate).is_ok() {
+            assert_eq!(sorted(&core), vec![10, 20, 30]);
+            reset(&mut core);
+            assert_eq!(call(&mut core, f::HEAPSORT_B,
+                            [base, 3, 8, block,
+                             0, 0, 0, 0, 0]), 0);
+            assert_eq!(sorted(&core), vec![10, 20, 30]);
+            reset(&mut core);
+            assert_eq!(call(&mut core, f::MERGESORT_B,
+                            [base, 3, 8, block,
+                             0, 0, 0, 0, 0]), 0);
+            assert_eq!(sorted(&core), vec![10, 20, 30]);
+            // bsearch_b hit and miss on sorted base.
+            assert_eq!(call(&mut core, f::BSEARCH_B,
+                            [key, base, 3, 8, block,
+                             0, 0, 0, 0]),
+                       base as i64 + 8);
+            core.write_u64(key, 25);
+            assert_eq!(call(&mut core, f::BSEARCH_B,
+                            [key, base, 3, 8, block,
+                             0, 0, 0, 0]), 0);
+            // scandir_b select-all block (mov x0,#1;
+            // ret) + compar block on first d_name
+            // byte: ldr x4,[x1]; ldrb w4,[x4,#21];
+            // ldr x5,[x2]; ldrb w5,[x5,#21];
+            // sub x0,x4,x5; ret.
+            let sel_code = mk(&mut core,
+                              &[0xd280_0020,
+                                0xd65f_03c0]);
+            let sel_block = core.data_alloc(32, 8);
+            core.write_u64(sel_block + 16, sel_code);
+            let name_cmp = mk(&mut core,
+                              &[0xf940_0024, 0x3940_5484,
+                                0xf940_0045, 0x3940_54a5,
+                                0xcb05_0080, 0xd65f_03c0]);
+            let cmp_block = core.data_alloc(32, 8);
+            core.write_u64(cmp_block + 16, name_cmp);
+            let count = call(&mut core, f::SCANDIR_B,
+                             [dir, namelist, sel_block,
+                              cmp_block, 0, 0, 0, 0, 0]);
+            assert_eq!(count, 5);
+            let vector =
+                core.read_u64(namelist).unwrap();
+            let firsts: Vec<u8> = (0..5u64)
+                .map(|k| {
+                    let dirent = core
+                        .read_u64(vector + 8 * k)
+                        .unwrap();
+                    guest_byte(&core, dirent + 21)
+                })
+                .collect();
+            assert!(firsts.windows(2)
+                          .all(|w| w[0] <= w[1]),
+                    "{firsts:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
