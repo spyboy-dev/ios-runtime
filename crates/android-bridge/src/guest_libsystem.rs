@@ -57708,4 +57708,130 @@ mod tests {
         assert_eq!(core.read_bytes(addr, 7).unwrap(), b"zzzzz1\0");
     }
 
+    #[test]
+    fn getbsize_strmode_fmtcheck_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_getbsize", libsys_fn::GETBSIZE),
+            ("_strmode", libsys_fn::STRMODE),
+            ("_fmtcheck", libsys_fn::FMTCHECK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((libsys_fn::FIRST..=libsys_fn::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::FMTCHECK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        let buf = core.data_alloc(8192, 8);
+        let (dst, src, slot) = (buf, buf + 1024, buf + 2048);
+        // strmode: type, perms, s/S/t/T, trailing
+        // space and NUL (12 bytes).
+        for (mode, text) in [
+            (0o040755u64, "drwxr-xr-x "),
+            (0o100644, "-rw-r--r-- "),
+            (0o120777, "lrwxrwxrwx "),
+            (0o104755, "-rwsr-xr-x "),
+            (0o104644, "-rwSr--r-- "),
+            (0o102755, "-rwxr-sr-x "),
+            (0o041777, "drwxrwxrwt "),
+            (0o041776, "drwxrwxrwT "),
+            (0o010600, "prw------- "),
+            (0o140777, "srwxrwxrwx "),
+            (0o020620, "crw--w---- "),
+            (0o060660, "brw-rw---- "),
+            (0o000000, "?--------- "),
+        ] {
+            call(&mut core, f::STRMODE,
+                 [mode, dst, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(core.read_bytes(dst, 12).unwrap(),
+                       [text.as_bytes(), &[0]].concat(),
+                       "mode {mode:o}");
+        }
+        // getbsize: default, suffixes, clamps,
+        // unreasonable values fall back to 512.
+        core.write_bytes(src, b"BLOCKSIZE\0").unwrap();
+        call(&mut core, f::UNSETENV,
+             [src, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let check_bsize = |core: &mut BridgeCore,
+                           header: &str, block: i64| {
+            let addr = call(core, f::GETBSIZE,
+                            [dst, slot, 0, 0, 0, 0, 0, 0, 0])
+                as u64;
+            assert_ne!(addr, 0);
+            assert_eq!(core.read_bytes(addr, header.len() + 1)
+                           .unwrap(),
+                       [header.as_bytes(), &[0]].concat());
+            let len = i32::from_le_bytes(
+                core.read_bytes(dst, 4).unwrap()
+                    .try_into().unwrap());
+            assert_eq!(len as usize, header.len());
+            assert_eq!(core.read_u64(slot).unwrap(),
+                       block as u64);
+        };
+        check_bsize(&mut core, "512-blocks", 512);
+        for (value, header, block) in [
+            ("1K", "1K-blocks", 1024i64),
+            ("2m", "2M-blocks", 2 * 1024 * 1024),
+            ("1024", "1024-blocks", 1024),
+            ("100", "512-blocks", 512),
+            ("12X", "512-blocks", 512),
+            ("-4K", "512-blocks", 512),
+            ("999999G", "1G-blocks", 1024 * 1024 * 1024),
+            ("0K", "1K-blocks", 1024),
+        ] {
+            core.write_bytes(src + 64, value.as_bytes()).unwrap();
+            core.write_bytes(src + 64 + value.len() as u64,
+                             &[0]).unwrap();
+            call(&mut core, f::SETENV,
+                 [src, src + 64, 1, 0, 0, 0, 0, 0, 0]);
+            check_bsize(&mut core, header, block);
+        }
+        // NULL out-params still return the header.
+        let addr = call(&mut core, f::GETBSIZE,
+                        [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(addr, 0);
+        call(&mut core, f::UNSETENV,
+             [src, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // fmtcheck: same argument classes keep the
+        // suspect, anything else gets the default.
+        for (suspect, default, keep) in [
+            ("%d %s", "%i %s", true),
+            ("%o", "%d", true),
+            ("%p", "%lu", true),
+            ("%#llx", "%qd", true),
+            ("%-10.*e", "%.*g", true),
+            ("100%%", "plain", true),
+            ("%30s", "%s", true),
+            ("%s", "%d", false),
+            ("%d %d", "%d", false),
+            ("%y", "%d", false),
+            ("%", "%d", false),
+            ("%2$s %1$d", "%d %s", false),
+            ("%f", "%Lf", false),
+            ("%ls", "%s", false),
+            ("%n", "%ln", false),
+        ] {
+            core.write_bytes(dst, suspect.as_bytes()).unwrap();
+            core.write_bytes(dst + suspect.len() as u64,
+                             &[0]).unwrap();
+            core.write_bytes(src, default.as_bytes()).unwrap();
+            core.write_bytes(src + default.len() as u64,
+                             &[0]).unwrap();
+            let got = call(&mut core, f::FMTCHECK,
+                           [dst, src, 0, 0, 0, 0, 0, 0, 0])
+                as u64;
+            assert_eq!(got, if keep { dst } else { src },
+                       "{suspect:?} vs {default:?}");
+        }
+    }
+
 }
