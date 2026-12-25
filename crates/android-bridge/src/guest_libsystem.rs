@@ -3684,7 +3684,27 @@ pub mod libsys_fn {
     pub const GETBSIZE: u32 = 1802;
     pub const STRMODE: u32 = 1803;
     pub const FMTCHECK: u32 = 1804;
-    pub const LAST: u32 = 1804;
+    // daemon(nochdir, noclose) forks, the parent
+    // exits, the child setsids, chdirs to / unless
+    // nochdir, and redirects 0/1/2 to /dev/null
+    // unless noclose. The guest is one process
+    // with no fork (fork/vfork/posix_spawn stay
+    // unmapped ENOSYS, wait answers ECHILD), so
+    // there is no parent to exit and no child to
+    // detach. Returning 0 in place would fake a
+    // daemon the caller then trusts (pid files,
+    // shell return, double-start guards), and
+    // doing the setsid/chdir/fd half in place
+    // would mutate the only process on a call
+    // that then reports failure. So daemon is
+    // wired to the honest failure: -1 ENOSYS for
+    // every flag pair, with no session, cwd, or
+    // fd side effect. getdtablesize, its usual
+    // partner, is already wired (rlimit family);
+    // closefrom is not in the registry, so it is
+    // not wired here.
+    pub const DAEMON: u32 = 1805;
+    pub const LAST: u32 = 1805;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4728,6 +4748,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getbsize" => f::GETBSIZE,
         "_strmode" => f::STRMODE,
         "_fmtcheck" => f::FMTCHECK,
+        "_daemon" => f::DAEMON,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -32463,6 +32484,12 @@ fn call_libsys_fn_tail(
                 }
                 ret(gate, addr);
             }
+        }
+        f::DAEMON => {
+            // See DAEMON: no fork, no fake success,
+            // no partial side effects.
+            let mut state = cell.borrow_mut();
+            fail(core, &mut state, gate, ENOSYS);
         }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
         | f::TASK_ASSIGN | f::TASK_ASSIGN_DEFAULT
