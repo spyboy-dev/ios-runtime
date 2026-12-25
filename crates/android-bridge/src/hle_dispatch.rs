@@ -34498,6 +34498,26 @@ mod tests {
             c_fn_for_symbol("__UIUpdateCycleEnabled"),
             Some(c_fn::UI_UPDATE_CYCLE_ENABLED)
         );
+        // The handler only runs if the index has a real
+        // C_FN stub slot: at C_FN_SLOTS=1536 these indices
+        // (1800..=1803, libSystem to 1705) aliased bulk-trap
+        // slots and returned 0, so the v0.250.0 tester
+        // never logged the 1.0 handler and the label still
+        // dropped. Pin every assigned table under the slot
+        // count so a future index cannot silently trap.
+        let slots = objc_runtime::direct::C_FN_SLOTS;
+        for index in [
+            c_fn::UI_ANIMATION_DRAG_COEFFICIENT,
+            c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS,
+            c_fn::UI_UPDATE_CYCLE_ENABLED,
+            c_fn::UI_UPDATE_ADAPTIVE_RATE_NEEDED,
+            crate::guest_libsystem::libsys_fn::LAST,
+        ] {
+            assert!(
+                u64::from(index) < slots,
+                "C_FN index {index} has no stub slot (C_FN_SLOTS={slots})"
+            );
+        }
         let (mut bridge, cell) = test_bridge();
         let mut gate = DirectGate {
             kind: kind::C_FN,

@@ -418,10 +418,15 @@ const STUB_FRAME: u32 = 400;
 /// rounded up to a 16-byte slot.
 const STUB_SLOT: usize = 272;
 /// C-function stub slots pre-emitted for the caller's table.
-/// 1536 since the network-egress slice: the libSystem table
-/// filled 396..=989 and the socket family sits at 1024..=1053,
-/// past the QuartzCore/nib/media/metal/swift_once slots.
-pub const C_FN_SLOTS: u64 = 1536;
+/// 2048: the libSystem table grew to 1705 and the private
+/// UIKit update-cycle functions sit at 1800..=1803. At the
+/// old 1536, every index past the table aliased a bulk-trap
+/// slot (index 1800 = bulk 264) and returned 0 without ever
+/// reaching its host handler, so UIAnimationDragCoefficient
+/// stayed 0 on the v0.250.0 tester despite the 1.0 handler.
+/// Any new C_FN index must stay below this count; the
+/// android-bridge test pins the highest assigned indices.
+pub const C_FN_SLOTS: u64 = 2048;
 /// Bulk-trap stub slots pre-emitted for unimplemented imports.
 /// Each slot is assigned to one symbol name at bind time.
 pub const BULK_SLOTS: u64 = 512;
@@ -8143,6 +8148,33 @@ mod tests {
                 core.once_slow_stub_addr(index),
                 "index {index} stays host-only"
             );
+        }
+    }
+
+    #[test]
+    fn c_fn_slots_cover_highest_assigned_indices() {
+        // Index 1803 is the highest assigned C_FN index
+        // (UIUpdateAdaptiveRateNeeded; libSystem ends at
+        // 1705). Its stub must be its own C_FN slot, never
+        // an alias of a bulk-trap slot: at C_FN_SLOTS=1536
+        // index 1800 landed on bulk slot 264 and
+        // UIAnimationDragCoefficient returned trap 0.
+        assert!(C_FN_SLOTS > 1803, "C_FN table covers 1800..=1803");
+        let mut core = BridgeCore::new().unwrap();
+        let bulk = core.bulk_stub_addr("__slot_probe");
+        for index in [1536u64, 1705, 1800, 1801, 1802, 1803] {
+            let addr = core.stub_addr(kind::C_FN, index);
+            assert_eq!(
+                addr,
+                core.stub_base + normal_stub_offset(kind::C_FN, index) as u64,
+                "index {index} normal slot"
+            );
+            assert!(
+                addr < core.stub_base
+                    + normal_stub_offset(kind::BULK_TRAP, 0) as u64,
+                "index {index} must not alias the bulk region"
+            );
+            assert_ne!(addr, bulk, "index {index} is not a bulk trap");
         }
     }
 
