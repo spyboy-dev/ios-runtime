@@ -282,6 +282,8 @@ pub struct Wave2State {
     pub collection_view_drop_placeholders: HashMap<u64, CollectionViewDropPlaceholderState>,
     pub collection_view_drop_proposals: HashMap<u64, CollectionViewDropProposalState>,
     pub flow_layout_invalidation_contexts: HashMap<u64, FlowLayoutInvalidationContextState>,
+    pub collection_view_focus_update_contexts: HashMap<u64, CollectionViewFocusUpdateContextState>,
+    pub collection_view_list_cells: HashMap<u64, CollectionViewListCellState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2444,6 +2446,48 @@ pub struct FlowLayoutInvalidationContextState {
     pub invalidated_items: Vec<u64>,
     pub invalidated_supplementary: Vec<(String, u64)>,
     pub invalidated_decoration: Vec<(String, u64)>,
+}
+
+/// A UICollectionViewFocusUpdateContext
+/// (gate widening 226), a
+/// UIFocusUpdateContext subclass
+/// flattened to NSObject like
+/// guest. Real previously/next
+/// focused index path and view
+/// handles and focus heading
+/// (none 0, up 1, down 2, left 3,
+/// right 4, next 5, previous 6)
+/// held as given, nil paths/views
+/// allowed; no focus update is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewFocusUpdateContextState {
+    pub previously_focused_index_path: u64,
+    pub next_focused_index_path: u64,
+    pub previously_focused_view: u64,
+    pub next_focused_view: u64,
+    pub focus_heading: i64,
+}
+
+/// A UICollectionViewListCell
+/// (gate widening 227), a
+/// UICollectionViewCell subclass.
+/// Real accessories handles,
+/// default content configuration
+/// and separator layout guide
+/// handles, indentation level and
+/// width and indentsAccessories
+/// held as given; no list layout
+/// or separator drawing is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewListCellState {
+    pub accessories: Vec<u64>,
+    pub default_content_configuration: u64,
+    pub separator_layout_guide: u64,
+    pub indentation_level: i64,
+    pub indentation_width: f64,
+    pub indents_accessories: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7973,6 +8017,10 @@ impl UIKitRuntime {
             Some("UICollectionViewDropProposal")
         } else if w.flow_layout_invalidation_contexts.contains_key(&handle) {
             Some("UICollectionViewFlowLayoutInvalidationContext")
+        } else if w.collection_view_focus_update_contexts.contains_key(&handle) {
+            Some("UICollectionViewFocusUpdateContext")
+        } else if w.collection_view_list_cells.contains_key(&handle) {
+            Some("UICollectionViewListCell")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

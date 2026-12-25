@@ -3787,6 +3787,8 @@ impl UIKitRuntime {
             ("UICollectionViewDropPlaceholder", Some("UICollectionViewPlaceholder")),
             ("UICollectionViewDropProposal", Some("NSObject")),
             ("UICollectionViewFlowLayoutInvalidationContext", Some("NSObject")),
+            ("UICollectionViewFocusUpdateContext", Some("NSObject")),
+            ("UICollectionViewListCell", Some("UICollectionViewCell")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -14782,6 +14784,93 @@ mod tests {
         assert!(rt.dispatch_value(dp, "copyWithZone:", proposal, &[]).is_err());
         assert_eq!(send(&mut rt, dp, "isEqual:", proposal, &[DispatchArg::Object(proposal)]), DispatchValue::Int(1));
         assert_eq!(send(&mut rt, fl, "hash", ctx, &[]), DispatchValue::Int(ctx));
+    }
+
+    #[test]
+    fn focus_update_context_and_list_cell_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fc = "UICollectionViewFocusUpdateContext";
+        let lc = "UICollectionViewListCell";
+
+        let ctx = alloc(&mut rt, fc);
+        send(&mut rt, fc, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(0));
+        send(&mut rt, fc, "setPreviouslyFocusedIndexPath:", ctx, &[DispatchArg::Object(111)]);
+        send(&mut rt, fc, "setNextFocusedIndexPath:", ctx, &[DispatchArg::Object(222)]);
+        send(&mut rt, fc, "setPreviouslyFocusedView:", ctx, &[DispatchArg::Object(333)]);
+        send(&mut rt, fc, "setNextFocusedView:", ctx, &[DispatchArg::Object(444)]);
+        send(&mut rt, fc, "setFocusHeading:", ctx, &[DispatchArg::Int(5)]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", ctx, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedView", ctx, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, fc, "nextFocusedView", ctx, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(5));
+        // Nil paths/views allowed, invalid heading raises, old stays.
+        send(&mut rt, fc, "setNextFocusedIndexPath:", ctx, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        for heading in [7, -1] {
+            let err = rt.dispatch_value(fc, "setFocusHeading:", ctx, &[DispatchArg::Int(heading)]).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(5));
+        match send(&mut rt, fc, "description", ctx, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("focusHeading=5"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let cell = alloc(&mut rt, lc);
+        send(&mut rt, lc, "init", cell, &[]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lc, "indentsAccessories", cell, &[]), DispatchValue::Int(0));
+        send(&mut rt, lc, "setAccessories:", cell, &[DispatchArg::Objects(vec![555, 666])]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Objects(vec![555, 666]));
+        send(&mut rt, lc, "setDefaultContentConfiguration:", cell, &[DispatchArg::Object(777)]);
+        send(&mut rt, lc, "setSeparatorLayoutGuide:", cell, &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, lc, "defaultContentConfiguration", cell, &[]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, lc, "separatorLayoutGuide", cell, &[]), DispatchValue::Object(888));
+        send(&mut rt, lc, "setIndentationLevel:", cell, &[DispatchArg::Int(2)]);
+        send(&mut rt, lc, "setIndentationWidth:", cell, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, lc, "setIndentsAccessories:", cell, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, lc, "indentationWidth", cell, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, lc, "indentsAccessories", cell, &[]), DispatchValue::Int(1));
+        // Nil accessories, negative level, invalid width raise, old stays.
+        for (sel, args) in [
+            ("setAccessories:", vec![DispatchArg::Object(0)]),
+            ("setAccessories:", vec![DispatchArg::Objects(vec![0])]),
+            ("setIndentationLevel:", vec![DispatchArg::Int(-1)]),
+            ("setIndentationWidth:", vec![DispatchArg::Number(-1.0)]),
+            ("setIndentationWidth:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_value(lc, sel, cell, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Objects(vec![555, 666]));
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(2));
+        match send(&mut rt, lc, "description", cell, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("indentationLevel=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, fc, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(0));
+        send(&mut rt, lc, "init", cell, &[]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(fc, "indentationLevel", ctx, &[]).is_err());
+        assert!(rt.dispatch_value(lc, "focusHeading", cell, &[]).is_err());
+        assert!(rt.dispatch_value(fc, "copyWithZone:", ctx, &[]).is_err());
+        assert_eq!(send(&mut rt, fc, "isEqual:", ctx, &[DispatchArg::Object(ctx)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, lc, "hash", cell, &[]), DispatchValue::Int(cell));
     }
 
 }

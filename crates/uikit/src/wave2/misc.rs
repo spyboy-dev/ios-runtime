@@ -7292,6 +7292,151 @@ fn flow_layout_invalidation_context_dispatch(rt: &mut UIKitRuntime, handle: u64,
     Some(Ok(result))
 }
 
+fn collection_view_focus_update_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 226. Real
+    // previously/next focused
+    // index paths and views held
+    // as given, nil allowed.
+    // Focus heading must be
+    // none/up/down/left/right/
+    // next/previous (0-6), else
+    // NSInvalidArgumentException
+    // and old value stays. No
+    // focus update performed.
+    let state = rt.wave2.collection_view_focus_update_contexts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_focus_update_contexts.insert(handle, CollectionViewFocusUpdateContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "previouslyFocusedIndexPath" => DispatchValue::Object(state.previously_focused_index_path),
+        "setPreviouslyFocusedIndexPath:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().previously_focused_index_path = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "nextFocusedIndexPath" => DispatchValue::Object(state.next_focused_index_path),
+        "setNextFocusedIndexPath:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().next_focused_index_path = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "previouslyFocusedView" => DispatchValue::Object(state.previously_focused_view),
+        "setPreviouslyFocusedView:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().previously_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "nextFocusedView" => DispatchValue::Object(state.next_focused_view),
+        "setNextFocusedView:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().next_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "focusHeading" => dv_int(state.focus_heading),
+        "setFocusHeading:" => {
+            let heading = int_arg(args, 0);
+            if !(0..=6).contains(&heading) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewFocusUpdateContext focusHeading must be 0-6".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().focus_heading = heading;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewFocusUpdateContext: previouslyFocusedIndexPath={} nextFocusedIndexPath={} focusHeading={}>",
+            state.previously_focused_index_path, state.next_focused_index_path, state.focus_heading
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_list_cell_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 227. Real
+    // accessories, content
+    // configuration and separator
+    // guide handles, indentation
+    // level/width and
+    // indentsAccessories held as
+    // given. Nil accessories,
+    // negative level and negative
+    // or non-finite width raise
+    // NSInvalidArgumentException
+    // and old values stay. No list
+    // layout performed or faked.
+    let state = rt.wave2.collection_view_list_cells.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithFrame:" => {
+            rt.wave2.collection_view_list_cells.insert(handle, CollectionViewListCellState::default());
+            DispatchValue::Object(handle)
+        }
+        "accessories" => {
+            if state.accessories.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.accessories.clone()) }
+        }
+        "setAccessories:" => {
+            let accessories = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell accessories must not be nil".to_string(),
+                ))),
+            };
+            if accessories.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell accessories must not contain nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().accessories = accessories;
+            DispatchValue::Void
+        }
+        "defaultContentConfiguration" => DispatchValue::Object(state.default_content_configuration),
+        "setDefaultContentConfiguration:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().default_content_configuration = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "separatorLayoutGuide" => DispatchValue::Object(state.separator_layout_guide),
+        "setSeparatorLayoutGuide:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().separator_layout_guide = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "indentationLevel" => dv_int(state.indentation_level),
+        "setIndentationLevel:" => {
+            let level = int_arg(args, 0);
+            if level < 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell indentationLevel must not be negative".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indentation_level = level;
+            DispatchValue::Void
+        }
+        "indentationWidth" => DispatchValue::Double(state.indentation_width),
+        "setIndentationWidth:" => {
+            let width = float_arg(args, 0);
+            if !width.is_finite() || width < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell indentationWidth must be finite and not negative".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indentation_width = width;
+            DispatchValue::Void
+        }
+        "indentsAccessories" => dv_int(i64::from(state.indents_accessories)),
+        "setIndentsAccessories:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indents_accessories = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewListCell: accessories={} indentationLevel={} indentationWidth={} indentsAccessories={}>",
+            state.accessories.len(), state.indentation_level, state.indentation_width,
+            i64::from(state.indents_accessories)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -8939,6 +9084,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(FlowLayoutInvalidationContextState::default);
     }
+    if rt.class_inherits(class_name, "UICollectionViewFocusUpdateContext") {
+        rt.wave2
+            .collection_view_focus_update_contexts
+            .entry(handle)
+            .or_insert_with(CollectionViewFocusUpdateContextState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewListCell") {
+        rt.wave2
+            .collection_view_list_cells
+            .entry(handle)
+            .or_insert_with(CollectionViewListCellState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10179,6 +10336,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.flow_layout_invalidation_contexts.contains_key(&object) {
         return flow_layout_invalidation_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_focus_update_contexts.contains_key(&object) {
+        return collection_view_focus_update_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_list_cells.contains_key(&object) {
+        return collection_view_list_cell_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -11795,6 +11958,43 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("invalidatedItemIndexPaths", "@@:"),
             ("invalidatedSupplementaryIndexPaths", "@@:"),
             ("invalidatedDecorationIndexPaths", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewFocusUpdateContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("previouslyFocusedIndexPath", "@@:"),
+            ("setPreviouslyFocusedIndexPath:", "v@:@"),
+            ("nextFocusedIndexPath", "@@:"),
+            ("setNextFocusedIndexPath:", "v@:@"),
+            ("previouslyFocusedView", "@@:"),
+            ("setPreviouslyFocusedView:", "v@:@"),
+            ("nextFocusedView", "@@:"),
+            ("setNextFocusedView:", "v@:@"),
+            ("focusHeading", "q@:"),
+            ("setFocusHeading:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewListCell" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect}"),
+            ("accessories", "@@:"),
+            ("setAccessories:", "v@:@"),
+            ("defaultContentConfiguration", "@@:"),
+            ("setDefaultContentConfiguration:", "v@:@"),
+            ("separatorLayoutGuide", "@@:"),
+            ("setSeparatorLayoutGuide:", "v@:@"),
+            ("indentationLevel", "q@:"),
+            ("setIndentationLevel:", "v@:q"),
+            ("indentationWidth", "d@:"),
+            ("setIndentationWidth:", "v@:d"),
+            ("indentsAccessories", "B@:"),
+            ("setIndentsAccessories:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
