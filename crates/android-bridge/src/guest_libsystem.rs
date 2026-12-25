@@ -3782,7 +3782,38 @@ pub mod libsys_fn {
     pub const STPCPY: u32 = 1825;
     pub const GETW: u32 = 1826;
     pub const PUTW: u32 = 1827;
-    pub const LAST: u32 = 1827;
+    // ptsname/ptsname_r (<stdlib.h>): the guest
+    // has no pty masters, so no fd ever names a
+    // slave: NULL/ENOTTY for an open fd, NULL/
+    // EBADF for unknown/closed (host probe: pipe
+    // ENOTTY, bad fd EBADF); ptsname_r returns
+    // the error number itself, buffer untouched.
+    pub const PTSNAME: u32 = 1828;
+    pub const PTSNAME_R: u32 = 1829;
+    // inet_neta/inet_net_ntop/inet_net_pton
+    // (<arpa/inet.h>, BIND resolver forms):
+    // inet_neta formats a host-order network
+    // number minimal dotted (0xc0a801 is
+    // "192.168.1", 10 is "10", 0 is "0"), NULL/
+    // EMSGSIZE when size cannot hold it.
+    // inet_net_ntop(af, src, bits, dst, size) is
+    // CIDR text over ceil(bits/8) octets (at
+    // least one: bits 0 is "0/0"), AF_INET only
+    // (NULL/EAFNOSUPPORT), bits outside 0..=32
+    // NULL/EINVAL, short dst NULL/EMSGSIZE.
+    // inet_net_pton(af, src, dst, size) parses
+    // legacy-radix dotted parts (each a byte;
+    // a lone 0x value is the whole address)
+    // with optional /bits, writes only the
+    // octets the parts/bits cover, and returns
+    // bits: the /bits value, else classful
+    // (A 8, B 16, C 24, D 4, E 32) widened to
+    // the supplied octets. Invalid is -1/ENOENT,
+    // bits > 32 or a short dst -1/EMSGSIZE.
+    pub const INET_NETA: u32 = 1830;
+    pub const INET_NET_NTOP: u32 = 1831;
+    pub const INET_NET_PTON: u32 = 1832;
+    pub const LAST: u32 = 1832;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4849,6 +4880,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_stpcpy" => f::STPCPY,
         "_getw" => f::GETW,
         "_putw" => f::PUTW,
+        "_ptsname" => f::PTSNAME,
+        "_ptsname_r" => f::PTSNAME_R,
+        "_inet_neta" => f::INET_NETA,
+        "_inet_net_ntop" => f::INET_NET_NTOP,
+        "_inet_net_pton" => f::INET_NET_PTON,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -21456,6 +21492,165 @@ pub fn call_libsys_fn(
             match parsed {
                 Some(value) => ret(gate, value as u64),
                 None => ret(gate, 0xffff_ffff),
+            }
+        }
+        f::PTSNAME => {
+            let mut state = cell.borrow_mut();
+            let e = match tc_tty_guest(&mut state, core, &x) {
+                Ok(_) => ENOTTY,
+                Err(e) => e,
+            };
+            state.libsys.set_errno(core, e);
+            ret(gate, 0);
+        }
+        f::PTSNAME_R => {
+            let mut state = cell.borrow_mut();
+            match tc_tty_guest(&mut state, core, &x) {
+                Ok(_) => ret_i64(gate, i64::from(ENOTTY)),
+                Err(e) => ret_i64(gate, i64::from(e)),
+            }
+        }
+        f::INET_NETA => {
+            // inet_neta(net, dst, size)
+            let net = x[0] as u32;
+            let bytes = net.to_be_bytes();
+            let first = bytes.iter().position(|&b| b != 0)
+                .unwrap_or(3);
+            let text = bytes[first..].iter()
+                .map(|b| b.to_string())
+                .collect::<Vec<_>>().join(".");
+            let mut state = cell.borrow_mut();
+            if x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+            } else if (x[2] as usize) < text.len() + 1 {
+                state.libsys.set_errno(
+                    core, crate::guest_sockets::EMSGSIZE);
+                ret(gate, 0);
+            } else {
+                write_cstr(core, x[1], &text, text.len() + 1);
+                ret(gate, x[1]);
+            }
+        }
+        f::INET_NET_NTOP => {
+            // inet_net_ntop(af, src, bits, dst, size)
+            let mut state = cell.borrow_mut();
+            let bits = x[2] as i32;
+            if x[0] as i32 != 2 {
+                state.libsys.set_errno(
+                    core, crate::guest_sockets::EAFNOSUPPORT);
+                ret(gate, 0);
+            } else if !(0..=32).contains(&bits) {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+            } else if x[1] == 0 || x[3] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+            } else {
+                let octets = ((bits as usize) + 7) / 8;
+                let raw = guest_bytes(core, x[1], octets.max(1));
+                let text = format!("{}/{}", raw[..octets.max(1)]
+                    .iter().map(|b| b.to_string())
+                    .collect::<Vec<_>>().join("."), bits);
+                if (x[4] as usize) < text.len() + 1 {
+                    state.libsys.set_errno(
+                        core, crate::guest_sockets::EMSGSIZE);
+                    ret(gate, 0);
+                } else {
+                    write_cstr(core, x[3], &text, text.len() + 1);
+                    ret(gate, x[3]);
+                }
+            }
+        }
+        f::INET_NET_PTON => {
+            // inet_net_pton(af, src, dst, size)
+            let mut state = cell.borrow_mut();
+            if x[0] as i32 != 2 {
+                fail(core, &mut state, gate,
+                     crate::guest_sockets::EAFNOSUPPORT);
+            } else if x[1] == 0 || x[2] == 0 {
+                fail(core, &mut state, gate, EFAULT);
+            } else {
+                let text = read_cstr_lossy(core, x[1]);
+                let (addr_text, bits_spec) =
+                    match text.split_once('/') {
+                        Some((a, b)) => (a, Some(b)),
+                        None => (text.as_str(), None),
+                    };
+                let parsed: Option<(Vec<u8>, usize)> =
+                    if !addr_text.contains('.') {
+                        // Lone value: 0x form is the
+                        // whole address, else one octet.
+                        let v = parse_inet_network(addr_text)
+                            .map(|v| (vec![v as u8], 1));
+                        v.or_else(|| {
+                            let hex = addr_text.strip_prefix("0x")
+                                .or_else(|| addr_text
+                                    .strip_prefix("0X"))?;
+                            let n = u32::from_str_radix(hex, 16)
+                                .ok()?;
+                            Some((n.to_be_bytes().to_vec(), 4))
+                        })
+                    } else {
+                        parse_inet_network(addr_text).map(|v| {
+                            let parts = addr_text
+                                .matches('.').count() + 1;
+                            (v.to_be_bytes()[4 - parts..]
+                                .to_vec(), parts)
+                        })
+                    };
+                let bits_parsed: Option<Option<i64>> =
+                    match bits_spec {
+                        None => Some(None),
+                        Some(b) if !b.is_empty() && b.bytes()
+                            .all(|c| c.is_ascii_digit()) => {
+                            b.parse::<i64>().ok().map(Some)
+                        }
+                        Some(_) => None,
+                    };
+                match (parsed, bits_parsed) {
+                    (Some((mut bytes, parts)), Some(spec)) => {
+                        let bits = match spec {
+                            Some(b) => b,
+                            None => {
+                                let class = match bytes[0] {
+                                    240..=255 => 32,
+                                    224..=239 => 4,
+                                    192..=223 => 24,
+                                    128..=191 => 16,
+                                    _ => 8,
+                                };
+                                if class >= 8
+                                    && class < (parts * 8) as i64 {
+                                    (parts * 8) as i64
+                                } else {
+                                    class
+                                }
+                            }
+                        };
+                        if bits > 32 {
+                            fail(core, &mut state, gate,
+                                 crate::guest_sockets::EMSGSIZE);
+                        } else {
+                            let want = parts.max(
+                                ((bits as usize) + 7) / 8);
+                            bytes.resize(want, 0);
+                            let size = x[3] as usize;
+                            let n = want.min(size);
+                            if n > 0 {
+                                core.write_bytes(x[2], &bytes[..n])
+                                    .ok();
+                            }
+                            if want > size {
+                                fail(core, &mut state, gate,
+                                     crate::guest_sockets::EMSGSIZE);
+                            } else {
+                                ret_i64(gate, bits);
+                            }
+                        }
+                    }
+                    _ => fail(core, &mut state, gate, ENOENT),
+                }
             }
         }
         f::INDEX | f::RINDEX => {
