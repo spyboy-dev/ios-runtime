@@ -1983,19 +1983,65 @@ impl DirectDispatcher for HleDispatcher {
 }
 
 /// Integer-argument slot (x2-based, doubles travel in v
-/// registers) holding the block for the NSTimer factories
-/// and initializer that store one. `None` for every other
-/// send, including the target/selector timer forms.
-fn timer_block_int_index(class: &str, selector: &str) -> Option<usize> {
-    if class != "NSTimer" {
-        return None;
-    }
-    match selector {
+/// registers) holding the block for Foundation sends that
+/// store one past the call. Real Foundation copies such
+/// blocks; storing the raw argument leaves the record
+/// pointing at a block the caller may release (heap) or
+/// whose frame may return (stack) before it fires. `None`
+/// for every other send, including synchronous
+/// enumeration/completion forms that run the block before
+/// returning and the target/selector timer forms.
+fn stored_block_int_index(class: &str, selector: &str) -> Option<usize> {
+    match (class, selector) {
         // (interval: Double, repeats: Bool, block)
-        "timerWithTimeInterval:repeats:block:"
-        | "scheduledTimerWithTimeInterval:repeats:block:" => Some(1),
+        ("NSTimer", "timerWithTimeInterval:repeats:block:")
+        | ("NSTimer", "scheduledTimerWithTimeInterval:repeats:block:") => Some(1),
         // (fireDate, interval: Double, repeats: Bool, block)
-        "initWithFireDate:interval:repeats:block:" => Some(2),
+        ("NSTimer", "initWithFireDate:interval:repeats:block:") => Some(2),
+        // (name, object, queue, block): held until posted
+        // or the token is removed.
+        ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:") => {
+            Some(3)
+        }
+        // Held until the operation runs; a queue may also
+        // hold it suspended or behind other operations.
+        ("NSBlockOperation", "blockOperationWithBlock:")
+        | ("NSBlockOperation", "addExecutionBlock:")
+        | ("NSOperationQueue", "addOperationWithBlock:")
+        | ("NSOperationQueue", "addBarrierBlock:") => Some(0),
+        // Held until the operation finishes.
+        ("NSOperation", "setCompletionBlock:")
+        | ("NSBlockOperation", "setCompletionBlock:")
+        | ("NSInvocationOperation", "setCompletionBlock:") => Some(0),
+        // (target, handler): held on the undo stack.
+        ("NSUndoManager", "registerUndoWithTarget:handler:") => Some(1),
+        // Held for later evaluation.
+        ("NSPredicate", "predicateWithBlock:") | ("NSPredicate", "initWithBlock:") => {
+            Some(0)
+        }
+        // Held until the thread starts / is detached.
+        ("NSThread", "initWithBlock:") | ("NSThread", "detachNewThreadWithBlock:") => {
+            Some(0)
+        }
+        // Held until cancel/pause/resume.
+        ("NSProgress", "setCancellationHandler:")
+        | ("NSProgress", "setPausingHandler:")
+        | ("NSProgress", "setResumingHandler:") => Some(0),
+        // Recorded until the scheduler grants activity.
+        ("NSBackgroundActivityScheduler", "scheduleWithBlock:")
+        | ("NSBackgroundActivityScheduler", "schedule:") => Some(0),
+        // (url/request/data, completion): held on the task
+        // until it finishes or is cancelled.
+        ("NSURLSession", "dataTaskWithURL:completionHandler:")
+        | ("NSURLSession", "dataTaskWithRequest:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithURL:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithRequest:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithResumeData:completionHandler:") => Some(1),
+        // (request, data/file, completion)
+        ("NSURLSession", "uploadTaskWithRequest:fromData:completionHandler:")
+        | ("NSURLSession", "uploadTaskWithRequest:fromFile:completionHandler:") => {
+            Some(2)
+        }
         _ => None,
     }
 }
@@ -2022,7 +2068,7 @@ pub(crate) fn dispatch_call(
             "life line closed: parent gone, guest session stopping".into(),
         ));
     }
-    // NSTimer copies its block (real Foundation semantics):
+    // Foundation copies blocks it stores (real semantics):
     // the caller may _Block_release its own reference as
     // soon as scheduling returns. OpenSwiftUI's withDelay
     // does exactly that (SwiftUI+0x767478), so storing the
@@ -2040,7 +2086,7 @@ pub(crate) fn dispatch_call(
     // reclaimed, so a release would only run the dispose
     // helper early against a timer record that may still
     // be re-fired or invalidated later.
-    if let Some(index) = timer_block_int_index(&call.class, &call.selector) {
+    if let Some(index) = stored_block_int_index(&call.class, &call.selector) {
         let block = call.args.ints[index];
         if block != 0 {
             let copied = core.copy_block(block)?;
@@ -32276,28 +32322,28 @@ mod tests {
         // freed capture box. The block argument slot map
         // and the stack-to-heap copy are the fix surface.
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_index(
                 "NSTimer",
                 "scheduledTimerWithTimeInterval:repeats:block:"
             ),
             Some(1)
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_index(
                 "NSTimer",
                 "initWithFireDate:interval:repeats:block:"
             ),
             Some(2)
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_index(
                 "NSTimer",
                 "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"
             ),
             None
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_index(
                 "NSDate",
                 "scheduledTimerWithTimeInterval:repeats:block:"
             ),
@@ -32344,6 +32390,110 @@ mod tests {
             0xcafe_f00d,
             "capture word survives the copy"
         );
+    }
+
+    #[test]
+    fn stored_foundation_blocks_are_copied_before_storing() {
+        // Same raw-block pattern as the NSTimer tap crash,
+        // audited across Foundation: notification observers,
+        // operations and queues, undo, predicates, threads,
+        // progress handlers, background activity and URL
+        // session completions all held the raw argument.
+        for (class, selector, index) in [
+            ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", 3),
+            ("NSBlockOperation", "blockOperationWithBlock:", 0),
+            ("NSBlockOperation", "addExecutionBlock:", 0),
+            ("NSOperationQueue", "addOperationWithBlock:", 0),
+            ("NSOperationQueue", "addBarrierBlock:", 0),
+            ("NSOperation", "setCompletionBlock:", 0),
+            ("NSBlockOperation", "setCompletionBlock:", 0),
+            ("NSUndoManager", "registerUndoWithTarget:handler:", 1),
+            ("NSPredicate", "predicateWithBlock:", 0),
+            ("NSThread", "initWithBlock:", 0),
+            ("NSProgress", "setCancellationHandler:", 0),
+            ("NSBackgroundActivityScheduler", "scheduleWithBlock:", 0),
+            ("NSURLSession", "dataTaskWithURL:completionHandler:", 1),
+            ("NSURLSession", "uploadTaskWithRequest:fromData:completionHandler:", 2),
+        ] {
+            assert_eq!(
+                stored_block_int_index(class, selector),
+                Some(index),
+                "{class} {selector}"
+            );
+        }
+        // Synchronous forms run the block before returning
+        // and must not be copied (or retained) here.
+        assert_eq!(
+            stored_block_int_index("NSArray", "enumerateObjectsUsingBlock:"),
+            None
+        );
+        assert_eq!(
+            stored_block_int_index("NSNotificationCenter", "postNotificationName:object:"),
+            None
+        );
+        // Functional: a stack completion block is stored as
+        // its heap copy, captures intact.
+        let (mut bridge, cell) = test_bridge();
+        let (host_block, _) = bridge.core.make_host_block();
+        let invoke = bridge.core.read_u64(host_block + 16).unwrap();
+        let descriptor = bridge.core.data_alloc(32, 8);
+        bridge.core.write_u64(descriptor + 8, 48);
+        let stack_block = bridge.core.data_alloc(48, 8);
+        bridge.core.write_u64(stack_block, 0x5354_4143_4b00);
+        bridge.core.write_u64(stack_block + 8, 0);
+        bridge.core.write_u64(stack_block + 16, invoke);
+        bridge.core.write_u64(stack_block + 24, descriptor);
+        bridge.core.write_u64(stack_block + 32, 0xcafe_f00d);
+        let operation = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                true,
+                None,
+                0,
+                "blockOperationWithBlock:",
+                [stack_block, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let handle = match operation {
+            MsgSendResult::Object { handle, .. } => handle,
+            other => panic!("block operation object expected, got {other:?}"),
+        };
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                false,
+                Some(handle),
+                0,
+                "setCompletionBlock:",
+                [stack_block, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let stored = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                false,
+                Some(handle),
+                0,
+                "completionBlock",
+                [0; 6],
+            ),
+        )
+        .unwrap();
+        let stored = match stored {
+            MsgSendResult::Value(value) => value,
+            other => panic!("completion block value expected, got {other:?}"),
+        };
+        assert_ne!(stored, stack_block, "completion block must be the heap copy");
+        assert_eq!(bridge.core.read_u64(stored + 16).unwrap(), invoke);
+        assert_eq!(bridge.core.read_u64(stored + 32).unwrap(), 0xcafe_f00d);
     }
 
     #[test]
