@@ -6166,10 +6166,27 @@ impl UIKitRuntime {
             // --- UIViewController ---
             "initWithNibName:bundle:" if is_controller => Some((|| {
                 let nib = arg::text_at(args, 0, selector).unwrap_or_default();
-                self.controller_ext_mut(controller).nib_name = nib;
+                self.controller_ext_mut(controller).nib_name = nib.clone();
+                // Gate widening 231: core dispatch runs
+                // before widened, so reset color picker
+                // state here or re-init would not clear.
+                if self.wave2.color_picker_view_controllers.contains_key(&object) {
+                    let mut fresh = ColorPickerViewControllerState::default();
+                    fresh.nib_name = nib;
+                    fresh.nib_bundle = arg::object_at(args, 1, selector).unwrap_or(0);
+                    self.wave2.color_picker_view_controllers.insert(object, fresh);
+                }
                 Ok(DispatchValue::Object(object))
             })()),
-            "initWithCoder:" if is_controller => Some(Ok(DispatchValue::Object(object))),
+            "initWithCoder:" if is_controller => Some((|| {
+                if self.wave2.color_picker_view_controllers.contains_key(&object) {
+                    self.wave2.color_picker_view_controllers.insert(
+                        object,
+                        ColorPickerViewControllerState::default(),
+                    );
+                }
+                Ok(DispatchValue::Object(object))
+            })()),
             "loadView" if is_controller => Some((|| {
                 if self.controllers.get(&controller).and_then(|c| c.view).is_none() {
                     let view = self.alloc_view("UIView")?;
