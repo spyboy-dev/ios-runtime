@@ -2243,6 +2243,7 @@ typedef enum {
 - (id)preferredMode;
 - (UIView *)snapshotViewAfterScreenUpdates:(BOOL)afterUpdates;
 - (UIView *)focusedView;
+- (id)displayLinkWithTarget:(id)target selector:(SEL)selector;
 @end
 
 @interface UIDevice : NSObject {
@@ -2297,7 +2298,43 @@ typedef enum {
 - (void)setWindowLevel:(UIWindowLevel)level;
 - (UIScreen *)screen;
 - (UIWindowScene *)windowScene;
+- (UIWindowScene *)_windowHostingScene;
 - (void)sendEvent:(UIEvent *)event;
+@end
+
+// --- UIScene / UIWindowScene --------------------------------
+// The launcher runs one foreground scene. SwiftUI's hosting
+// view gates its CADisplayLink update cycle on
+// window._windowHostingScene != nil plus the observed
+// scene's activationState == foregroundActive; without a
+// real scene it falls back to timer/async renders and the
+// Button label view is dropped after a tap (v0.248.0).
+
+@interface UIScene : NSObject {
+@public
+    id _delegate;
+    NSString *_title;
+}
+- (NSInteger)activationState;
+- (id)session;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+@end
+
+@interface UIWindowScene : UIScene {
+@public
+    UIWindow *_keyWindow;
+}
++ (UIWindowScene *)gu_sharedScene;
+- (NSArray *)windows;
+- (UIWindow *)keyWindow;
+- (UIScreen *)screen;
+- (NSInteger)interfaceOrientation;
+- (UITraitCollection *)traitCollection;
+- (id)coordinateSpace;
+- (id)fixedCoordinateSpace;
 @end
 
 // --- Bar items (storage only in slice 1) ----------------------

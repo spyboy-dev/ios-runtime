@@ -3709,4 +3709,45 @@ enum {
     }
 }
 
+// CAFrameRateRange: three floats in s0-s2.
+- (struct GQFrameRateRange)preferredFrameRateRange {
+    struct GQFrameRateRange range;
+    range.minimum = 0;
+    range.maximum = 60;
+    range.preferred = (float)_preferredFramesPerSecond;
+    return range;
+}
+
+- (void)setPreferredFrameRateRange:(struct GQFrameRateRange)range {
+    if (range.preferred > 0) {
+        _preferredFramesPerSecond = (NSInteger)range.preferred;
+        _duration = 1.0 / (CFTimeInterval)range.preferred;
+    }
+}
+
+- (void)setHighFrameRateReasons:(const unsigned int *)reasons
+                          count:(NSUInteger)count {
+    (void)reasons;
+    (void)count;
+}
+
+- (id)display {
+    return nil;
+}
+
+- (id)initWithDisplay:(id)display target:(id)target selector:(SEL)selector {
+    (void)display;
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _target = target;
+    _selector = selector;
+    _duration = 1.0 / 60.0;
+    _paused = NO;
+    _preferredFramesPerSecond = 0;
+    _registered = NO;
+    return self;
+}
+
 @end
