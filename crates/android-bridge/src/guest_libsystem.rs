@@ -56130,4 +56130,112 @@ mod tests {
         assert_eq!(tok(&mut core, 0), "");
         assert_eq!(tok(&mut core, 0), "");
     }
+
+    #[test]
+    fn ctype_wctype_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_isalnum", libsys_fn::ISALNUM),
+            ("_isalpha", libsys_fn::ISALPHA),
+            ("_isascii", libsys_fn::ISASCII),
+            ("_isblank", libsys_fn::ISBLANK),
+            ("_iscntrl", libsys_fn::ISCNTRL),
+            ("_isdigit", libsys_fn::ISDIGIT),
+            ("_isgraph", libsys_fn::ISGRAPH),
+            ("_islower", libsys_fn::ISLOWER),
+            ("_isprint", libsys_fn::ISPRINT),
+            ("_ispunct", libsys_fn::ISPUNCT),
+            ("_isspace", libsys_fn::ISSPACE),
+            ("_isupper", libsys_fn::ISUPPER),
+            ("_isxdigit", libsys_fn::ISXDIGIT),
+            ("_toascii", libsys_fn::TOASCII),
+            ("_tolower", libsys_fn::TOLOWER),
+            ("_toupper", libsys_fn::TOUPPER),
+            ("_iswalnum", libsys_fn::ISWALNUM),
+            ("_iswalpha", libsys_fn::ISWALPHA),
+            ("_iswascii", libsys_fn::ISWASCII),
+            ("_iswblank", libsys_fn::ISWBLANK),
+            ("_iswcntrl", libsys_fn::ISWCNTRL),
+            ("_iswdigit", libsys_fn::ISWDIGIT),
+            ("_iswgraph", libsys_fn::ISWGRAPH),
+            ("_iswlower", libsys_fn::ISWLOWER),
+            ("_iswprint", libsys_fn::ISWPRINT),
+            ("_iswpunct", libsys_fn::ISWPUNCT),
+            ("_iswspace", libsys_fn::ISWSPACE),
+            ("_iswupper", libsys_fn::ISWUPPER),
+            ("_iswxdigit", libsys_fn::ISWXDIGIT),
+            ("_towlower", libsys_fn::TOWLOWER),
+            ("_towupper", libsys_fn::TOWUPPER),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::TOWUPPER);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, c: i64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [c as u64, 0, 0, 0, 0, 0, 0, 0, 0],
+                _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        use libsys_fn as f;
+        // (index, input, want) in the C locale.
+        for (index, c, want) in [
+            (f::ISALPHA, b'A' as i64, 1),
+            (f::ISALPHA, b'5' as i64, 0),
+            (f::ISALNUM, b'5' as i64, 1),
+            (f::ISALNUM, b'!' as i64, 0),
+            (f::ISASCII, 0x7f, 1),
+            (f::ISASCII, 0x80, 0),
+            (f::ISBLANK, b'\t' as i64, 1),
+            (f::ISBLANK, b'\n' as i64, 0),
+            (f::ISCNTRL, 0, 1),
+            (f::ISCNTRL, 0x7f, 1),
+            (f::ISCNTRL, b' ' as i64, 0),
+            (f::ISDIGIT, b'9' as i64, 1),
+            (f::ISDIGIT, b'a' as i64, 0),
+            (f::ISGRAPH, b'!' as i64, 1),
+            (f::ISGRAPH, b' ' as i64, 0),
+            (f::ISLOWER, b'z' as i64, 1),
+            (f::ISLOWER, b'Z' as i64, 0),
+            (f::ISPRINT, b' ' as i64, 1),
+            (f::ISPRINT, 0x7f, 0),
+            (f::ISPUNCT, b'!' as i64, 1),
+            (f::ISPUNCT, b'a' as i64, 0),
+            (f::ISSPACE, 0x0b, 1),
+            (f::ISSPACE, b'x' as i64, 0),
+            (f::ISUPPER, b'Z' as i64, 1),
+            (f::ISUPPER, b'z' as i64, 0),
+            (f::ISXDIGIT, b'F' as i64, 1),
+            (f::ISXDIGIT, b'g' as i64, 0),
+            // EOF and out-of-range classify false.
+            (f::ISALPHA, -1, 0),
+            (f::ISPRINT, 0xe9, 0),
+            (f::TOASCII, 0xe9, 0x69),
+            (f::TOASCII, b'A' as i64, b'A' as i64),
+            (f::TOLOWER, b'Q' as i64, b'q' as i64),
+            (f::TOLOWER, -1, -1),
+            (f::TOUPPER, b'q' as i64, b'Q' as i64),
+            (f::TOUPPER, b'5' as i64, b'5' as i64),
+            // Wide spellings share the classes;
+            // non-ASCII wide values are false and
+            // pass through the folds unchanged.
+            (f::ISWALPHA, b'A' as i64, 1),
+            (f::ISWDIGIT, b'0' as i64, 1),
+            (f::ISWSPACE, b' ' as i64, 1),
+            (f::ISWXDIGIT, b'f' as i64, 1),
+            (f::ISWPRINT, 0x4e2d, 0),
+            (f::ISWALPHA, -1, 0),
+            (f::TOWLOWER, b'Q' as i64, b'q' as i64),
+            (f::TOWLOWER, 0x4e2d, 0x4e2d),
+            (f::TOWUPPER, b'q' as i64, b'Q' as i64),
+            (f::TOWUPPER, -1, -1),
+        ] {
+            assert_eq!(call(&mut core, index, c), want,
+                       "index {index} c {c}");
+        }
+    }
 }
