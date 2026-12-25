@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.252.0 (2026-12-25)
+
+SwiftUI Increment label, fourth fix: on the v0.251.0 tester Count went 0 to 1 with Increment absent after the tap, then repeat taps were stuck at 1, so the label and its hit area were both removed. The pressed-label initWithString: argument was our own empty cf_make_string, meaning the text was lost in String bridging before the guest measured it empty. The NSString/String bridge round-trip now decodes inline-small, bridged, CF-string, __SwiftString, and immortal/foreign storage by value instead of answering empty, undecodable inputs log BRTOOBJC/BRFROM-STR to tapdiag, and _bridgeCocoaString failure keeps bridged form instead of the invalid (0,0) String (verify/swiftui-label-drop-v251 at 7c7c2b7b). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.251.0 (2026-12-25)
 
 SwiftUI Increment label, third fix: on the v0.250.0 tester Count went 0 to 1 to 3 and Increment was visible before the tap, but the label still dropped after tapping and tapdiag showed display_links=0. The UIAnimationDragCoefficient handler added in v0.250.0 was registered at C function index 1800, past the C_FN_SLOTS table size of 1536, so it never ran and the bulk trap still returned 0. C_FN_SLOTS is now 2048 so the handler actually runs and returns 1.0 (verify/swiftui-label-drop-v250 at 4b2917bc). Verify CI 51738946494 green. Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
