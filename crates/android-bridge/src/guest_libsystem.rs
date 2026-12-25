@@ -3441,7 +3441,28 @@ pub mod libsys_fn {
     // or name out 4, bad right 17.
     pub const MACH_PORT_ALLOCATE_QOS: u32 = 1706;
     pub const MACH_PORT_ALLOCATE_FULL: u32 = 1707;
-    pub const LAST: u32 = 1707;
+    // mach_msg_destroy(msg) past the allocate
+    // qos family so no existing index moves.
+    // Registry-only. void: drops the rights
+    // the header dispositions name (remote,
+    // local, voucher) and, on a complex
+    // message, every descriptor right plus
+    // OOL memory flagged deallocate.
+    // Header 24 bytes (bits, size, remote,
+    // local, voucher, id); complex bit
+    // 0x80000000, descriptor count at +24.
+    // Port descriptor 12 bytes (name, pad,
+    // pad, disposition, type 0); OOL 16
+    // (address, deallocate, copy, pad,
+    // type 1, size); OOL ports 16 (address,
+    // deallocate, copy, disposition,
+    // type 2, count); OOL volatile type 3
+    // shares the OOL layout. Unknown
+    // descriptor type stops the walk (its
+    // size is unverified, e.g. guarded
+    // port). Null/short message is a no-op.
+    pub const MACH_MSG_DESTROY: u32 = 1708;
+    pub const LAST: u32 = 1708;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4387,6 +4408,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         // overwrite buffer arguments are ignored (receive
         // lands in the send buffer, as with mach_msg).
         "_mach_msg" | "_mach_msg_trap" | "_mach_msg_overwrite_trap" => f::MACH_MSG,
+        "_mach_msg_destroy" => f::MACH_MSG_DESTROY,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
