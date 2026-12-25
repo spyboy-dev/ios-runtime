@@ -15921,3 +15921,157 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 202+203:
+// location descriptor and bar
+// minimization. Real values
+// held; nothing announced,
+// minimized or faked. Nil name
+// init returns nil, unknown
+// behavior refused, old stays.
+
+@implementation UIAccessibilityLocationDescriptor
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _point = CGPointMake(0, 0);
+        _view = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+             point:(CGPoint)point
+            inView:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _point = point;
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithAttributedName:(NSAttributedString *)name
+                       point:(CGPoint)point
+                      inView:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _attributedName = name;
+        _name = [name respondsToSelector:@selector(string)]
+            ? [(id)name string] : (NSString *)name;
+        _point = point;
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+              view:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _point = CGPointMake(0, 0);
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (NSAttributedString *)attributedName {
+    return _attributedName;
+}
+
+- (CGPoint)point {
+    return _point;
+}
+
+- (UIView *)view {
+    return _view;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityLocationDescriptor: name=%@>",
+        _name];
+}
+
+@end
+
+@implementation UIBarMinimization
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimizationBehavior = 0;
+        _restorationBehavior = 0;
+        _safeAreaAdjustment = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)minimizationBehavior {
+    return _minimizationBehavior;
+}
+
+- (void)setMinimizationBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 3) {
+        return;
+    }
+    _minimizationBehavior = behavior;
+}
+
+- (NSInteger)restorationBehavior {
+    return _restorationBehavior;
+}
+
+- (void)setRestorationBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 1) {
+        return;
+    }
+    _restorationBehavior = behavior;
+}
+
+- (NSInteger)safeAreaAdjustment {
+    return _safeAreaAdjustment;
+}
+
+- (void)setSafeAreaAdjustment:(NSInteger)adjustment {
+    if (adjustment < 0 || adjustment > 2) {
+        return;
+    }
+    _safeAreaAdjustment = adjustment;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarMinimization: minimizationBehavior=%ld>",
+        (long)_minimizationBehavior];
+}
+
+@end

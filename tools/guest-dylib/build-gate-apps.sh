@@ -542,3 +542,5 @@ build_one customrotor GateCustomRotorApp com.example.gate.customrotor
 build_one barbuttongroup GateBarButtonGroupApp com.example.gate.barbuttongroup
 build_one rotorresult GateRotorResultApp com.example.gate.rotorresult
 build_one rotorpredicate GateRotorPredicateApp com.example.gate.rotorpredicate
+build_one locationdescriptor GateLocationDescriptorApp com.example.gate.locationdescriptor
+build_one barminimization GateBarMinimizationApp com.example.gate.barminimization

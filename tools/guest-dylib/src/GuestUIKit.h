@@ -4368,4 +4368,58 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 202+203:
+// location descriptor and bar
+// minimization. Real values
+// held in the guest objects;
+// no accessibility location
+// is announced and no bar is
+// minimized or faked. Nil name
+// and unknown behavior raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init returns nil or the
+// setter is refused and the
+// old value stays.
+@interface UIAccessibilityLocationDescriptor : NSObject {
+@public
+    NSString *_name;
+    NSAttributedString *_attributedName;
+    CGPoint _point;
+    UIView *_view;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name
+             point:(CGPoint)point
+            inView:(UIView *)view;
+- (id)initWithAttributedName:(NSAttributedString *)name
+                       point:(CGPoint)point
+                      inView:(UIView *)view;
+- (id)initWithName:(NSString *)name
+              view:(UIView *)view;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (NSAttributedString *)attributedName;
+- (CGPoint)point;
+- (UIView *)view;
+- (NSString *)description;
+@end
+
+@interface UIBarMinimization : NSObject {
+@public
+    NSInteger _minimizationBehavior;
+    NSInteger _restorationBehavior;
+    NSInteger _safeAreaAdjustment;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)minimizationBehavior;
+- (void)setMinimizationBehavior:(NSInteger)behavior;
+- (NSInteger)restorationBehavior;
+- (void)setRestorationBehavior:(NSInteger)behavior;
+- (NSInteger)safeAreaAdjustment;
+- (void)setSafeAreaAdjustment:(NSInteger)adjustment;
+- (NSString *)description;
+@end
+
 #endif
