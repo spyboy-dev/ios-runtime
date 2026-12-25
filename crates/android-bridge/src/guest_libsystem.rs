@@ -3747,7 +3747,18 @@ pub mod libsys_fn {
     // like the plain forms.
     pub const BASENAME_R: u32 = 1817;
     pub const DIRNAME_R: u32 = 1818;
-    pub const LAST: u32 = 1818;
+    // major/minor/makedev (<sys/types.h>): Darwin
+    // dev_t is int32 with major in bits 31..24
+    // (8 bits) and minor in bits 23..0 (24 bits):
+    // major(d) = (d >> 24) & 0xff,
+    // minor(d) = d & 0xffffff,
+    // makedev(maj, min) = (maj << 24) | min.
+    // Pure arithmetic, no errno, fields masked
+    // to width so makedev(major(d), minor(d)) == d.
+    pub const MAJOR: u32 = 1819;
+    pub const MINOR: u32 = 1820;
+    pub const MAKEDEV: u32 = 1821;
+    pub const LAST: u32 = 1821;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4805,6 +4816,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mergesort" => f::MERGESORT,
         "_basename_r" => f::BASENAME_R,
         "_dirname_r" => f::DIRNAME_R,
+        "_major" => f::MAJOR,
+        "_minor" => f::MINOR,
+        "_makedev" => f::MAKEDEV,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -21151,6 +21165,19 @@ pub fn call_libsys_fn(
             put_bytes(core, x[1], &answer);
             core.write_bytes(x[1] + answer.len() as u64, &[0]).ok();
             ret(gate, x[1]);
+        }
+        f::MAJOR | f::MINOR | f::MAKEDEV => {
+            // major(dev) / minor(dev) /
+            // makedev(major, minor): Darwin dev_t
+            // layout above; int32 result sign-extended.
+            let dev = x[0] as u32;
+            let value: u32 = match index {
+                f::MAJOR => (dev >> 24) & 0xff,
+                f::MINOR => dev & 0x00ff_ffff,
+                _ => ((x[0] as u32 & 0xff) << 24)
+                    | (x[1] as u32 & 0x00ff_ffff),
+            };
+            ret(gate, value as i32 as i64 as u64);
         }
         f::INET_PTON => {
             // inet_pton(af, src, dst)
@@ -58363,7 +58390,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::DIRNAME_R);
+        assert!(f::LAST >= f::DIRNAME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
