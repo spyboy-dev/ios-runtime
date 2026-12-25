@@ -294,6 +294,8 @@ pub struct Wave2State {
     pub command_alternates: HashMap<u64, CommandAlternateState>,
     pub content_unavailable_button_properties: HashMap<u64, ContentUnavailableButtonPropertiesState>,
     pub content_unavailable_configurations: HashMap<u64, ContentUnavailableConfigurationState>,
+    pub content_unavailable_configuration_states: HashMap<u64, ContentUnavailableConfigurationStateState>,
+    pub content_unavailable_image_properties: HashMap<u64, ContentUnavailableImagePropertiesState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2787,6 +2789,34 @@ pub struct ContentUnavailableConfigurationState {
     pub text_to_secondary_text_padding: f64,
     pub text_to_button_padding: f64,
     pub button_to_secondary_button_padding: f64,
+}
+
+/// A UIContentUnavailableConfigurationState
+/// (gate widening 238). Real trait
+/// collection handle and search text
+/// held as given; both optional so
+/// nil clears. No unavailable view
+/// or search UI is presented here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableConfigurationStateState {
+    pub trait_collection: u64,
+    pub search_text: String,
+}
+
+/// A UIContentUnavailableImageProperties
+/// (gate widening 239). Real tint
+/// color and symbol configuration
+/// handles, maximum size, corner
+/// radius and invert-colors flag
+/// held as given. No image is
+/// rendered, tinted, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableImagePropertiesState {
+    pub tint_color: u64,
+    pub preferred_symbol_configuration: u64,
+    pub maximum_size: (f64, f64),
+    pub corner_radius: f64,
+    pub accessibility_ignores_invert_colors: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8365,6 +8395,10 @@ impl UIKitRuntime {
             Some("UIContentUnavailableButtonProperties")
         } else if w.content_unavailable_configurations.contains_key(&handle) {
             Some("UIContentUnavailableConfiguration")
+        } else if w.content_unavailable_configuration_states.contains_key(&handle) {
+            Some("UIContentUnavailableConfigurationState")
+        } else if w.content_unavailable_image_properties.contains_key(&handle) {
+            Some("UIContentUnavailableImageProperties")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

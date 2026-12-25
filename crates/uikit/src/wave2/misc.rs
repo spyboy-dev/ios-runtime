@@ -8407,6 +8407,128 @@ fn content_unavailable_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64
     Some(Ok(result))
 }
 
+fn content_unavailable_configuration_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 238. Real trait
+    // collection handle and search
+    // text held as given, nil clears.
+    // Wrong-typed parts raise
+    // NSInvalidArgumentException and
+    // old values stay. No unavailable
+    // view or search UI is faked.
+    let class = "UIContentUnavailableConfigurationState";
+    let state = rt.wave2.content_unavailable_configuration_states.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_configuration_states.insert(handle, ContentUnavailableConfigurationStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTraitCollection:" => {
+            let v = match widen_obj_arg(args, class, "traitCollection") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ContentUnavailableConfigurationStateState::default();
+            fresh.trait_collection = v;
+            rt.wave2.content_unavailable_configuration_states.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "traitCollection" => DispatchValue::Object(state.trait_collection),
+        "setTraitCollection:" => {
+            let v = match widen_obj_arg(args, class, "traitCollection") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configuration_states.entry(handle).or_default().trait_collection = v;
+            DispatchValue::Void
+        }
+        "searchText" => {
+            if state.search_text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.search_text.clone()) }
+        }
+        "setSearchText:" => {
+            let v = match widen_text_arg(args, class, "searchText") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configuration_states.entry(handle).or_default().search_text = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableConfigurationState: searchText={} traitCollection={}>",
+            state.search_text, state.trait_collection
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn content_unavailable_image_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 239. Real tint
+    // color and symbol configuration
+    // handles, maximum size, corner
+    // radius and invert-colors flag
+    // held as given, nil clears.
+    // Wrong-typed parts and negative
+    // or non-finite size or radius
+    // raise NSInvalidArgumentException
+    // and old values stay. No image
+    // is rendered or faked here.
+    let class = "UIContentUnavailableImageProperties";
+    let state = rt.wave2.content_unavailable_image_properties.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_image_properties.insert(handle, ContentUnavailableImagePropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "tintColor" => DispatchValue::Object(state.tint_color),
+        "setTintColor:" => {
+            let v = match widen_obj_arg(args, class, "tintColor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().tint_color = v;
+            DispatchValue::Void
+        }
+        "preferredSymbolConfiguration" => DispatchValue::Object(state.preferred_symbol_configuration),
+        "setPreferredSymbolConfiguration:" => {
+            let v = match widen_obj_arg(args, class, "preferredSymbolConfiguration") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().preferred_symbol_configuration = v;
+            DispatchValue::Void
+        }
+        "maximumSize" => DispatchValue::Size(CGSize::new(state.maximum_size.0 as f32, state.maximum_size.1 as f32)),
+        "setMaximumSize:" => {
+            let (w, h) = match args.first() {
+                Some(DispatchArg::Size(s)) => (s.width as f64, s.height as f64),
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} maximumSize must be a size"
+                )))),
+            };
+            if !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} maximumSize must be finite and non-negative"
+                ))));
+            }
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().maximum_size = (w, h);
+            DispatchValue::Void
+        }
+        "cornerRadius" => DispatchValue::Double(state.corner_radius),
+        "setCornerRadius:" => {
+            let v = match widen_padding_arg(args, class, "cornerRadius") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().corner_radius = v;
+            DispatchValue::Void
+        }
+        "accessibilityIgnoresInvertColors" => dv_int(i64::from(state.accessibility_ignores_invert_colors)),
+        "setAccessibilityIgnoresInvertColors:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} accessibilityIgnoresInvertColors must be a bool"
+                )))),
+            };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().accessibility_ignores_invert_colors = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableImageProperties: cornerRadius={} maximumSize={}x{}>",
+            state.corner_radius, state.maximum_size.0, state.maximum_size.1
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10142,6 +10264,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ContentUnavailableConfigurationState::default);
     }
+    if rt.class_inherits(class_name, "UIContentUnavailableConfigurationState") {
+        rt.wave2
+            .content_unavailable_configuration_states
+            .entry(handle)
+            .or_insert_with(ContentUnavailableConfigurationStateState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableImageProperties") {
+        rt.wave2
+            .content_unavailable_image_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableImagePropertiesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -11371,6 +11505,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.content_unavailable_configuration_states.contains_key(&object) {
+        if let Some(result) = content_unavailable_configuration_state_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_image_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_image_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -11519,6 +11663,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.content_unavailable_configurations.contains_key(&object) {
         return content_unavailable_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_configuration_states.contains_key(&object) {
+        return content_unavailable_configuration_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_image_properties.contains_key(&object) {
+        return content_unavailable_image_properties_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -13371,6 +13521,35 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setTextToButtonPadding:", "v@:d"),
             ("buttonToSecondaryButtonPadding", "d@:"),
             ("setButtonToSecondaryButtonPadding:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableConfigurationState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTraitCollection:", "@@:@"),
+            ("traitCollection", "@@:"),
+            ("setTraitCollection:", "v@:@"),
+            ("searchText", "@@:"),
+            ("setSearchText:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableImageProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("tintColor", "@@:"),
+            ("setTintColor:", "v@:@"),
+            ("preferredSymbolConfiguration", "@@:"),
+            ("setPreferredSymbolConfiguration:", "v@:@"),
+            ("maximumSize", "{CGSize=dd}@:"),
+            ("setMaximumSize:", "v@:{CGSize=dd}"),
+            ("cornerRadius", "d@:"),
+            ("setCornerRadius:", "v@:d"),
+            ("accessibilityIgnoresInvertColors", "B@:"),
+            ("setAccessibilityIgnoresInvertColors:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -3799,6 +3799,8 @@ impl UIKitRuntime {
             ("UICommandAlternate", Some("NSObject")),
             ("UIContentUnavailableButtonProperties", Some("NSObject")),
             ("UIContentUnavailableConfiguration", Some("NSObject")),
+            ("UIContentUnavailableConfigurationState", Some("NSObject")),
+            ("UIContentUnavailableImageProperties", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15460,6 +15462,94 @@ mod tests {
         assert_eq!(send(&mut rt, bp, "isEqual:", props, &[DispatchArg::Object(props)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, cc, "hash", cfg, &[]), DispatchValue::Int(cfg));
+    }
+
+    #[test]
+    fn content_unavailable_state_and_image_properties_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let st = "UIContentUnavailableConfigurationState";
+        let ip = "UIContentUnavailableImageProperties";
+
+        let state = alloc(&mut rt, st);
+        send(&mut rt, st, "initWithTraitCollection:", state, &[DispatchArg::Object(701)]);
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(701));
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Text("cats".into())]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Text("cats".into()));
+        for (sel, args) in [
+            ("setTraitCollection:", vec![DispatchArg::Text("dark".into())]),
+            ("setSearchText:", vec![DispatchArg::Int(3)]),
+            ("initWithTraitCollection:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(st, sel, state, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Text("cats".into()));
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(701));
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        match send(&mut rt, st, "description", state, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("traitCollection=701"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let props = alloc(&mut rt, ip);
+        send(&mut rt, ip, "init", props, &[]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ip, "maximumSize", props, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        send(&mut rt, ip, "setTintColor:", props, &[DispatchArg::Object(801)]);
+        send(&mut rt, ip, "setPreferredSymbolConfiguration:", props, &[DispatchArg::Object(802)]);
+        send(&mut rt, ip, "setMaximumSize:", props, &[DispatchArg::Size(CGSize::new(120.0, 80.0))]);
+        send(&mut rt, ip, "setCornerRadius:", props, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, ip, "setAccessibilityIgnoresInvertColors:", props, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(801));
+        assert_eq!(send(&mut rt, ip, "preferredSymbolConfiguration", props, &[]), DispatchValue::Object(802));
+        assert_eq!(send(&mut rt, ip, "maximumSize", props, &[]),
+            DispatchValue::Size(CGSize::new(120.0, 80.0)));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(1));
+        for (sel, args) in [
+            ("setTintColor:", vec![DispatchArg::Text("red".into())]),
+            ("setPreferredSymbolConfiguration:", vec![DispatchArg::Int(3)]),
+            ("setMaximumSize:", vec![DispatchArg::Size(CGSize::new(-1.0, 80.0))]),
+            ("setMaximumSize:", vec![DispatchArg::Text("big".into())]),
+            ("setCornerRadius:", vec![DispatchArg::Number(-2.0)]),
+            ("setCornerRadius:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setAccessibilityIgnoresInvertColors:", vec![DispatchArg::Text("yes".into())]),
+        ] {
+            let err = rt.dispatch_value(ip, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(801));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(12.5));
+        send(&mut rt, ip, "setTintColor:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Text("dogs".into())]);
+        send(&mut rt, st, "init", state, &[]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(0));
+        send(&mut rt, ip, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(st, "setTintColor:", state, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(st, "cornerRadius", state, &[]).is_err());
+        assert!(rt.dispatch_value(ip, "setSearchText:", props, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ip, "traitCollection", props, &[]).is_err());
+        assert_eq!(send(&mut rt, st, "isEqual:", state, &[DispatchArg::Object(state)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ip, "hash", props, &[]), DispatchValue::Int(props));
     }
 
 }
