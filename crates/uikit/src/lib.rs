@@ -3803,6 +3803,8 @@ impl UIKitRuntime {
             ("UIContentUnavailableImageProperties", Some("NSObject")),
             ("UIContentUnavailableTextProperties", Some("NSObject")),
             ("UIContextMenuInteraction", Some("NSObject")),
+            ("UIContextMenuSystem", Some("NSObject")),
+            ("UIContextualAction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15655,6 +15657,111 @@ mod tests {
         assert_eq!(send(&mut rt, tp, "isEqual:", props, &[DispatchArg::Object(props)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, cm, "hash", menu, &[]), DispatchValue::Int(menu));
+    }
+
+    #[test]
+    fn context_menu_system_and_contextual_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sys = "UIContextMenuSystem";
+        let act = "UIContextualAction";
+
+        let shared1 = match rt.dispatch_class(sys, "shared", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        let shared2 = match rt.dispatch_class(sys, "shared", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        assert_eq!(shared1, shared2);
+        assert_ne!(shared1, 0);
+        send(&mut rt, sys, "setNeedsRebuild", shared1, &[]);
+        send(&mut rt, sys, "setNeedsRebuild", shared1, &[]);
+        match send(&mut rt, sys, "description", shared1, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let own = alloc(&mut rt, sys);
+        send(&mut rt, sys, "init", own, &[]);
+        assert_ne!(own, shared1);
+        match send(&mut rt, sys, "description", own, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let action = alloc(&mut rt, act);
+        send(&mut rt, act, "initWithStyle:title:handler:", action,
+            &[DispatchArg::Int(1), DispatchArg::Text("Delete".into()), DispatchArg::Object(2001)]);
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Delete".into()));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(2001));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setTitle:", action, &[DispatchArg::Text("Remove".into())]);
+        send(&mut rt, act, "setImage:", action, &[DispatchArg::Object(2002)]);
+        send(&mut rt, act, "setBackgroundColor:", action, &[DispatchArg::Object(2003)]);
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(2002));
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(2003));
+
+        let made = match rt.dispatch_class(act, "contextualActionWithStyle:title:handler:",
+            &[DispatchArg::Int(0), DispatchArg::Text("Archive".into()), DispatchArg::Object(2004)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, act, "style", made, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, act, "title", made, &[]), DispatchValue::Text("Archive".into()));
+        assert_eq!(send(&mut rt, act, "handler", made, &[]), DispatchValue::Object(2004));
+
+        for (sel, args) in [
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(2), DispatchArg::Text("X".into()), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(-1), DispatchArg::Text("X".into()), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(0), DispatchArg::Int(3), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(0), DispatchArg::Text("X".into()), DispatchArg::Text("block".into())]),
+            ("setTitle:", vec![DispatchArg::Int(3)]),
+            ("setImage:", vec![DispatchArg::Text("trash".into())]),
+            ("setBackgroundColor:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(act, sel, action, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(act, "contextualActionWithStyle:title:handler:",
+            &[DispatchArg::Int(5), DispatchArg::Text("X".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(2001));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(2002));
+        send(&mut rt, act, "setTitle:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setImage:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setBackgroundColor:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, sys, "initWithCoder:", shared1, &[DispatchArg::Object(0)]);
+        match send(&mut rt, sys, "description", shared1, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, act, "init", action, &[]);
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(sys, "setTitle:", shared1, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sys, "style", shared1, &[]).is_err());
+        assert!(rt.dispatch_value(act, "setNeedsRebuild", action, &[]).is_err());
+        assert!(rt.dispatch_value(act, "shared", action, &[]).is_err());
+        assert_eq!(send(&mut rt, sys, "isEqual:", shared1, &[DispatchArg::Object(shared1)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "hash", action, &[]), DispatchValue::Int(action));
     }
 
 }

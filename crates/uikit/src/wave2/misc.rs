@@ -8686,6 +8686,113 @@ fn context_menu_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selecto
     Some(Ok(result))
 }
 
+fn context_menu_system_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 242. Shared
+    // instance identity held real;
+    // rebuild requests counted.
+    // No context menu is built,
+    // presented, or faked here.
+    let state = rt.wave2.context_menu_systems.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.context_menu_systems.insert(handle, ContextMenuSystemState::default());
+            DispatchValue::Object(handle)
+        }
+        "setNeedsRebuild" => {
+            rt.wave2.context_menu_systems.entry(handle).or_default().rebuild_count += 1;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextMenuSystem: rebuilds={}>",
+            state.rebuild_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn contextual_action_parts(args: &[DispatchArg]) -> Result<ContextualActionState, UIKitError> {
+    let class = "UIContextualAction";
+    let style = widen_enum_arg(args, class, "style", 1)?;
+    let title = match args.get(1) {
+        Some(DispatchArg::Text(t)) => t.clone(),
+        Some(DispatchArg::Object(0)) | None => String::new(),
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} title must be a string or nil"
+        ))),
+    };
+    let handler = match args.get(2) {
+        Some(DispatchArg::Object(o)) => *o,
+        Some(DispatchArg::Guest(g)) => *g,
+        None => 0,
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} handler must be an object or nil"
+        ))),
+    };
+    Ok(ContextualActionState { style, title, handler, image: 0, background_color: 0 })
+}
+
+fn contextual_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 243. Real style,
+    // title, handler, image and
+    // background color held as
+    // given, nil clears title,
+    // image and color. Wrong-typed
+    // parts and style outside 0..=1
+    // raise NSInvalidArgumentException
+    // and old values stay. No swipe
+    // action is shown or faked.
+    let class = "UIContextualAction";
+    let state = rt.wave2.contextual_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.contextual_actions.insert(handle, ContextualActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyle:title:handler:" => {
+            let fresh = match contextual_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "style" => DispatchValue::Int(state.style as u64),
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let v = match widen_text_arg(args, class, "title") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().title = v;
+            DispatchValue::Void
+        }
+        "handler" => DispatchValue::Object(state.handler),
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            let v = match widen_obj_arg(args, class, "image") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().image = v;
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            let v = match widen_obj_arg(args, class, "backgroundColor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().background_color = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextualAction: style={} title={} handler={}>",
+            state.style, state.title, state.handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10445,6 +10552,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ContextMenuInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIContextMenuSystem") {
+        rt.wave2
+            .context_menu_systems
+            .entry(handle)
+            .or_insert_with(ContextMenuSystemState::default);
+    }
+    if rt.class_inherits(class_name, "UIContextualAction") {
+        rt.wave2
+            .contextual_actions
+            .entry(handle)
+            .or_insert_with(ContextualActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10518,6 +10637,20 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UIContextMenuSystem", "shared") => {
+            if rt.wave2.context_menu_system_shared == 0 {
+                let handle = rt.alloc_aux("UIContextMenuSystem");
+                rt.wave2.context_menu_systems.insert(handle, ContextMenuSystemState::default());
+                rt.wave2.context_menu_system_shared = handle;
+            }
+            DispatchValue::Object(rt.wave2.context_menu_system_shared)
+        }
+        ("UIContextualAction", "contextualActionWithStyle:title:handler:") => {
+            let fresh = match contextual_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIContextualAction");
+            rt.wave2.contextual_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
             let Some(DispatchArg::Objects(providers)) = args.first() else {
                 return Some(Err(UIKitError::InvalidState(
@@ -11694,6 +11827,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.context_menu_systems.contains_key(&object) {
+        if let Some(result) = context_menu_system_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.contextual_actions.contains_key(&object) {
+        if let Some(result) = contextual_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -11854,6 +11997,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.context_menu_interactions.contains_key(&object) {
         return context_menu_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.context_menu_systems.contains_key(&object) {
+        return context_menu_system_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.contextual_actions.contains_key(&object) {
+        return contextual_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -13775,6 +13924,32 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("updateVisibleMenu:", "v@:@"),
             ("locationInView:", "{CGPoint=dd}@:@"),
             ("locationIn:", "{CGPoint=dd}@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextMenuSystem" => vec![
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("setNeedsRebuild", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextualAction" => vec![
+            ("contextualActionWithStyle:title:handler:", "@@:q@@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyle:title:handler:", "@@:q@@"),
+            ("style", "q@:"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("handler", "@@:"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

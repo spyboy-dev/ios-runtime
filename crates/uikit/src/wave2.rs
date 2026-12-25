@@ -298,6 +298,9 @@ pub struct Wave2State {
     pub content_unavailable_image_properties: HashMap<u64, ContentUnavailableImagePropertiesState>,
     pub content_unavailable_text_properties: HashMap<u64, ContentUnavailableTextPropertiesState>,
     pub context_menu_interactions: HashMap<u64, ContextMenuInteractionState>,
+    pub context_menu_systems: HashMap<u64, ContextMenuSystemState>,
+    pub context_menu_system_shared: u64,
+    pub contextual_actions: HashMap<u64, ContextualActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2853,6 +2856,33 @@ pub struct ContextMenuInteractionState {
     pub dismiss_count: u64,
     pub update_block: u64,
     pub update_count: u64,
+}
+
+/// A UIContextMenuSystem
+/// (gate widening 242). Shared
+/// instance identity held real;
+/// rebuild requests counted. No
+/// context menu is built,
+/// presented, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextMenuSystemState {
+    pub rebuild_count: u64,
+}
+
+/// A UIContextualAction
+/// (gate widening 243). Real
+/// style, title, handler, image
+/// and background color handles
+/// held as given. No swipe
+/// action is shown, run, or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextualActionState {
+    pub style: i64,
+    pub title: String,
+    pub handler: u64,
+    pub image: u64,
+    pub background_color: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8439,6 +8469,10 @@ impl UIKitRuntime {
             Some("UIContentUnavailableTextProperties")
         } else if w.context_menu_interactions.contains_key(&handle) {
             Some("UIContextMenuInteraction")
+        } else if w.context_menu_systems.contains_key(&handle) {
+            Some("UIContextMenuSystem")
+        } else if w.contextual_actions.contains_key(&handle) {
+            Some("UIContextualAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
