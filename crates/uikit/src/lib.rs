@@ -3771,6 +3771,8 @@ impl UIKitRuntime {
             ("UIArrangementViewState", Some("NSObject")),
             ("UICalendarSelection", Some("NSObject")),
             ("UICalendarViewDecoration", Some("NSObject")),
+            ("UICanvasFeedbackGenerator", Some("UIFeedbackGenerator")),
+            ("UICellAccessory", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -13547,6 +13549,251 @@ mod tests {
         assert_eq!(
             send(&mut rt, deco_cls, "hash", plain, &[]),
             DispatchValue::Int(plain)
+        );
+    }
+
+    #[test]
+    fn canvas_feedback_and_cell_accessory_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let canvas_cls = "UICanvasFeedbackGenerator";
+        let accessory_cls = "UICellAccessory";
+        let desc = |rt: &mut UIKitRuntime, class: &str, obj: u64| match send(
+            rt,
+            class,
+            "description",
+            obj,
+            &[],
+        ) {
+            DispatchValue::Text(s) => s,
+            other => panic!("description {class}: {other:?}"),
+        };
+
+        // Plain canvas generator:
+        // no prepares, alignments
+        // or paths yet.
+        let canvas = alloc(&mut rt, canvas_cls);
+        send(&mut rt, canvas_cls, "init", canvas, &[]);
+        let plain_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(plain_desc.contains("prepareCount=0"), "{plain_desc}");
+        assert!(plain_desc.contains("alignmentCount=0"), "{plain_desc}");
+        assert!(plain_desc.contains("pathCount=0"), "{plain_desc}");
+
+        // Prepare, alignment and
+        // path each add one and
+        // hold the last point.
+        send(&mut rt, canvas_cls, "prepare", canvas, &[]);
+        send(&mut rt, canvas_cls, "prepare", canvas, &[]);
+        send(
+            &mut rt,
+            canvas_cls,
+            "alignmentOccurredAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(12.5, 34.0))],
+        );
+        send(
+            &mut rt,
+            canvas_cls,
+            "pathCompletedAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(56.0, 78.5))],
+        );
+        send(
+            &mut rt,
+            canvas_cls,
+            "pathCompletedAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(90.0, 11.0))],
+        );
+        let canvas_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(canvas_desc.contains("prepareCount=2"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentCount=1"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentX=12.5"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentY=34"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathCount=2"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathX=90"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathY=11"), "{canvas_desc}");
+        let other_canvas = alloc(&mut rt, canvas_cls);
+        send(&mut rt, canvas_cls, "init", other_canvas, &[]);
+        assert!(desc(&mut rt, canvas_cls, other_canvas)
+            .contains("alignmentCount=0"));
+
+        // Non-finite points raise;
+        // the old values stay.
+        for (sel, point) in [
+            ("alignmentOccurredAt:", CGPoint::new(f32::NAN, 1.0)),
+            ("pathCompletedAt:", CGPoint::new(1.0, f32::INFINITY)),
+        ] {
+            let err = rt
+                .dispatch_value(canvas_cls, sel, canvas, &[DispatchArg::Point(point)])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        let canvas_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(canvas_desc.contains("alignmentCount=1"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathCount=2"), "{canvas_desc}");
+
+        // Plain accessory: always
+        // displayed, not hidden,
+        // automatic width, no tint.
+        let accessory = alloc(&mut rt, accessory_cls);
+        send(&mut rt, accessory_cls, "init", accessory, &[]);
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "isHidden", accessory, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "tintColor", accessory, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Setters hold values as
+        // given; tint may go nil.
+        send(
+            &mut rt,
+            accessory_cls,
+            "setDisplayedState:",
+            accessory,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setHidden:",
+            accessory,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setReservedLayoutWidth:",
+            accessory,
+            &[DispatchArg::Number(44.5)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setTintColor:",
+            accessory,
+            &[DispatchArg::Object(777)],
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "hidden", accessory, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(44.5)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "tintColor", accessory, &[]),
+            DispatchValue::Object(777)
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setReservedLayoutWidth:",
+            accessory,
+            &[DispatchArg::Number(-1.0)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setTintColor:",
+            accessory,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+
+        // Unknown displayed state
+        // and invalid widths raise;
+        // the old values stay.
+        for (sel, args) in [
+            ("setDisplayedState:", vec![DispatchArg::Int(3)]),
+            ("setDisplayedState:", vec![DispatchArg::Int(-1)]),
+            ("setReservedLayoutWidth:", vec![DispatchArg::Number(-2.0)]),
+            (
+                "setReservedLayoutWidth:",
+                vec![DispatchArg::Number(f64::NAN)],
+            ),
+            (
+                "setReservedLayoutWidth:",
+                vec![DispatchArg::Number(f64::INFINITY)],
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(accessory_cls, sel, accessory, &args)
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(canvas_cls, "copyWithZone:", canvas, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(canvas_cls, "setDisplayedState:", canvas, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(accessory_cls, "alignmentOccurredAt:", accessory, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                canvas_cls,
+                "isEqual:",
+                canvas,
+                &[DispatchArg::Object(canvas)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "hash", accessory, &[]),
+            DispatchValue::Int(accessory)
         );
     }
 

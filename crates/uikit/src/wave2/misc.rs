@@ -6177,6 +6177,160 @@ fn calendar_view_decoration_dispatch(rt: &mut UIKitRuntime, handle: u64, selecto
     Some(Ok(result))
 }
 
+fn canvas_feedback_generator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 210. Real
+    // prepare, alignment and
+    // path counts and last
+    // points held as given; a
+    // non-finite point raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No haptic is played or
+    // faked.
+    let state = rt
+        .wave2
+        .canvas_feedback_generators
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .canvas_feedback_generators
+                .insert(handle, CanvasFeedbackGeneratorState::default());
+            DispatchValue::Object(handle)
+        }
+        "prepare" => {
+            rt.wave2
+                .canvas_feedback_generators
+                .entry(handle)
+                .or_insert_with(CanvasFeedbackGeneratorState::default)
+                .prepare_count += 1;
+            DispatchValue::Void
+        }
+        "alignmentOccurredAt:" | "pathCompletedAt:" => {
+            let point = point_arg(args, 0);
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICanvasFeedbackGenerator point must be finite".to_string(),
+                )));
+            }
+            let entry = rt
+                .wave2
+                .canvas_feedback_generators
+                .entry(handle)
+                .or_insert_with(CanvasFeedbackGeneratorState::default);
+            if selector == "alignmentOccurredAt:" {
+                entry.alignment_count += 1;
+                entry.alignment_x = point.x as f64;
+                entry.alignment_y = point.y as f64;
+            } else {
+                entry.path_count += 1;
+                entry.path_x = point.x as f64;
+                entry.path_y = point.y as f64;
+            }
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICanvasFeedbackGenerator: prepareCount={} alignmentCount={} alignmentX={} alignmentY={} pathCount={} pathX={} pathY={}>",
+            state.prepare_count, state.alignment_count, state.alignment_x, state.alignment_y,
+            state.path_count, state.path_x, state.path_y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn cell_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 211. Real
+    // displayed state, hidden
+    // flag, reserved layout
+    // width and tint color
+    // handle held as given; an
+    // unknown displayed state
+    // or a reserved width that
+    // is neither automatic (-1)
+    // nor finite and
+    // non-negative raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Tint color may be nil.
+    // No accessory is drawn,
+    // laid out or faked.
+    let state = rt
+        .wave2
+        .cell_accessories
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .cell_accessories
+                .insert(handle, CellAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "displayedState" => dv_int(state.displayed_state),
+        "setDisplayedState:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICellAccessory displayedState is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .displayed_state = value;
+            DispatchValue::Void
+        }
+        "isHidden" | "hidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "reservedLayoutWidth" => DispatchValue::Double(state.reserved_layout_width),
+        "setReservedLayoutWidth:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || (value < 0.0 && value != -1.0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICellAccessory reservedLayoutWidth is invalid".to_string(),
+                )));
+            }
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .reserved_layout_width = value;
+            DispatchValue::Void
+        }
+        "tintColor" => DispatchValue::Object(state.tint_color),
+        "setTintColor:" => {
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .tint_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICellAccessory: displayedState={} hidden={} reservedLayoutWidth={} tintColor={}>",
+            state.displayed_state, i64::from(state.hidden), state.reserved_layout_width, state.tint_color
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -7729,6 +7883,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CalendarViewDecorationState::default);
     }
+    if rt.class_inherits(class_name, "UICanvasFeedbackGenerator") {
+        rt.wave2
+            .canvas_feedback_generators
+            .entry(handle)
+            .or_insert_with(CanvasFeedbackGeneratorState::default);
+    }
+    if rt.class_inherits(class_name, "UICellAccessory") {
+        rt.wave2
+            .cell_accessories
+            .entry(handle)
+            .or_insert_with(CellAccessoryState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -8853,6 +9019,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.renderers.contains_key(&object) {
         return renderer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.canvas_feedback_generators.contains_key(&object) {
+        return canvas_feedback_generator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.cell_accessories.contains_key(&object) {
+        return cell_accessory_dispatch(rt, object, selector, args);
     }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
@@ -10194,6 +10366,32 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("decorationWithImage:", "@@:@"),
             ("decorationWithImage:color:size:", "@@:@@q"),
             ("decorationWithCustomViewProvider:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICanvasFeedbackGenerator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("prepare", "v@:"),
+            ("alignmentOccurredAt:", "v@:{CGPoint=dd}"),
+            ("pathCompletedAt:", "v@:{CGPoint=dd}"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICellAccessory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("displayedState", "q@:"),
+            ("setDisplayedState:", "v@:q"),
+            ("isHidden", "B@:"),
+            ("hidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("reservedLayoutWidth", "d@:"),
+            ("setReservedLayoutWidth:", "v@:d"),
+            ("tintColor", "@@:"),
+            ("setTintColor:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -266,6 +266,8 @@ pub struct Wave2State {
     pub arrangement_view_states: HashMap<u64, ArrangementViewStateState>,
     pub calendar_selections: HashMap<u64, CalendarSelectionState>,
     pub calendar_view_decorations: HashMap<u64, CalendarViewDecorationState>,
+    pub canvas_feedback_generators: HashMap<u64, CanvasFeedbackGeneratorState>,
+    pub cell_accessories: HashMap<u64, CellAccessoryState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2108,6 +2110,54 @@ pub struct CalendarViewDecorationState {
     pub image: u64,
     pub size: i64,
     pub custom_view_provider: u64,
+}
+
+/// A UICanvasFeedbackGenerator
+/// (gate widening 210). Real
+/// values only: prepare,
+/// alignment and path-completed
+/// counts and the last point
+/// given for each. No haptic
+/// is played or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CanvasFeedbackGeneratorState {
+    pub prepare_count: i64,
+    pub alignment_count: i64,
+    pub alignment_x: f64,
+    pub alignment_y: f64,
+    pub path_count: i64,
+    pub path_x: f64,
+    pub path_y: f64,
+}
+
+/// A UICellAccessory
+/// (gate widening 211). Real
+/// values only: displayed
+/// state (always 0, when
+/// editing 1, when not
+/// editing 2), hidden flag,
+/// reserved layout width
+/// (-1 automatic) and tint
+/// color handle as given.
+/// No accessory is drawn,
+/// laid out or faked here.
+#[derive(Debug, Clone)]
+pub struct CellAccessoryState {
+    pub displayed_state: i64,
+    pub hidden: bool,
+    pub reserved_layout_width: f64,
+    pub tint_color: u64,
+}
+
+impl Default for CellAccessoryState {
+    fn default() -> Self {
+        Self {
+            displayed_state: 0,
+            hidden: false,
+            reserved_layout_width: -1.0,
+            tint_color: 0,
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -7613,6 +7663,10 @@ impl UIKitRuntime {
             Some("UICalendarSelection")
         } else if w.calendar_view_decorations.contains_key(&handle) {
             Some("UICalendarViewDecoration")
+        } else if w.canvas_feedback_generators.contains_key(&handle) {
+            Some("UICanvasFeedbackGenerator")
+        } else if w.cell_accessories.contains_key(&handle) {
+            Some("UICellAccessory")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
