@@ -19143,6 +19143,26 @@ fn small_swift_string(bytes: &[u8]) -> Option<(u64, u64)> {
     Some((u64::from_le_bytes(w0), g1))
 }
 
+/// Whether a (w0, w1) pair is a String value this guest
+/// stdlib accepts. Layout (libswiftCore count getter and
+/// _bridgeCocoaString): small w1 disc 0xe; native/shared
+/// w0 = countAndFlags, w1 = storage; bridged w0 = count
+/// (disc 0xc when no UTF-8), w1 = NSString object with
+/// disc 0x4/0x5; immortal w0 disc 0xd | count, w1 =
+/// bytes pointer with the sign bit. The fabricated
+/// (object, count | 0x8000...) form is none of these:
+/// getSharedUTF8Start masks w1 to an object pointer and
+/// dereferences count+24 (v0.252.0 tester SIGSEGV fault
+/// 0x3b, x1 0x8000000000000023).
+fn valid_swift_string_words(w0: u64, w1: u64) -> bool {
+    match (w1 >> 60) & 0xf {
+        0xe | 0x4 | 0x5 => true,
+        0x8 => (w0 >> 60) & 0xf == 0xd,
+        0x0 | 0x2 | 0x3 => w0 != 0 && w1 != 0,
+        _ => false,
+    }
+}
+
 /// Inline CF/__SwiftString layout words (cfinfo at +8,
 /// length at +16, bytes/tagged pointer at +24) as a small
 /// Swift String, or None when the layout does not hold the
@@ -35057,12 +35077,32 @@ fn call_libsys_fn_census(
                     );
                     String::from_utf8_lossy(&bytes).into_owned()
                 }
-                0x8 => {
-                    // Bridged NSString: our own CF string,
-                    // a bridge/guest NSString, or a
-                    // __SwiftString whose storage sits at
-                    // +8. Try each before answering empty.
-                    let cf_text = cf_string_bytes(cell, core, w0)
+                0x4 | 0x5 | 0x8 => {
+                    // Bridged NSString: w0 = count (disc
+                    // 0xc in w0 when no UTF-8), w1 = object
+                    // with disc 0x4/0x5. Immortal: w0 disc
+                    // 0xd | count, w1 = bytes | sign bit.
+                    // Legacy disc 0x8 with a plain w0 named
+                    // the object in w0. Decode the object:
+                    // our own CF string, a bridge/guest
+                    // NSString, or a __SwiftString whose
+                    // storage sits at +8.
+                    if disc == 0x8 && (w0 >> 60) & 0xf == 0xd {
+                        let count = (w0 & 0xffff_ffff_ffff) as usize;
+                        let bytes = core
+                            .read_bytes(
+                                w1 & 0x7fff_ffff_ffff_ffff,
+                                count.min(1 << 20),
+                            )
+                            .unwrap_or_default();
+                        String::from_utf8_lossy(&bytes).into_owned()
+                    } else {
+                    let object = if disc == 0x8 {
+                        w0
+                    } else {
+                        w1 & 0x0fff_ffff_ffff_ffff
+                    };
+                    let cf_text = cf_string_bytes(cell, core, object)
                         .map(|b| String::from_utf8_lossy(&b).into_owned())
                         .filter(|t| !t.is_empty());
                     match cf_text {
@@ -35070,18 +35110,32 @@ fn call_libsys_fn_census(
                         None => {
                             let mut state = cell.borrow_mut();
                             let direct = state
-                                .nsstring_value_of(core, w0)
+                                .nsstring_value_of(core, object)
                                 .unwrap_or_default();
-                            if direct.is_empty() && w0 != 0 {
+                            if direct.is_empty() && object != 0 {
                                 let inner0 =
-                                    core.read_u64(w0 + 8).unwrap_or(0);
+                                    core.read_u64(object + 8).unwrap_or(0);
                                 let inner1 =
-                                    core.read_u64(w0 + 16).unwrap_or(0);
+                                    core.read_u64(object + 16).unwrap_or(0);
                                 decode_swift_string(core, inner0, inner1)
                             } else {
                                 direct
                             }
                         }
+                    }
+                    }
+                }
+                0x0 | 0x2 | 0x3 if w1 != 0 => {
+                    // Native/shared storage in w1, count
+                    // in w0 low 48 bits, bytes at +32.
+                    let count = (w0 & 0xffff_ffff_ffff) as usize;
+                    let bytes = core
+                        .read_bytes(w1 + 32, count.min(1 << 20))
+                        .unwrap_or_default();
+                    if bytes.len() == count {
+                        String::from_utf8_lossy(&bytes).into_owned()
+                    } else {
+                        String::new()
                     }
                 }
                 _ => {
@@ -35506,9 +35560,14 @@ fn call_libsys_fn_census(
                         // Any source our NSString decoder can
                         // read (tagged __SwiftString, CF
                         // string, bridge/guest NSString) bridges
-                        // by value: small inline when it fits,
-                        // bridged form (disc 0x8) when longer.
-                        let decoded = {
+                        // by value when it fits small inline.
+                        // Longer text goes through the guest
+                        // _bridgeCocoaString on a CF string
+                        // holding the decoded text: fabricating
+                        // (source, len | 0x8000...) crashed
+                        // getSharedUTF8Start on the v0.252.0
+                        // tester (fault len+24).
+                        let (decoded, decoded_long) = {
                             let cf_text = cf_string_bytes(cell, core, source)
                                 .map(|b| {
                                     String::from_utf8_lossy(&b).into_owned()
@@ -35523,17 +35582,17 @@ fn call_libsys_fn_census(
                                         .filter(|t| !t.is_empty())
                                 }
                             };
-                            text.and_then(|text| {
-                                small_swift_string(text.as_bytes()).or_else(
-                                    || {
-                                        Some((
-                                            source,
-                                            (text.len() as u64)
-                                                | 0x8000_0000_0000_0000,
-                                        ))
-                                    },
-                                )
-                            })
+                            match text {
+                                Some(text) => {
+                                    match small_swift_string(
+                                        text.as_bytes(),
+                                    ) {
+                                        Some(words) => (Some(words), None),
+                                        None => (None, Some(text)),
+                                    }
+                                }
+                                None => (None, None),
+                            }
                         };
                         let (g0, g1) = match decoded
                             .or(inline_small)
@@ -35551,26 +35610,44 @@ fn call_libsys_fn_census(
                                 (w0, w1)
                             }
                             None => {
+                                // Long decoded text bridges from
+                                // a CF string holding it, so the
+                                // guest constructor builds real
+                                // bridged/native guts; other
+                                // sources bridge as themselves.
+                                let bridge_source = match &decoded_long {
+                                    Some(text) => {
+                                        cf_make_string(cell, core, text)
+                                            .unwrap_or(0)
+                                    }
+                                    None => source,
+                                };
                                 let bridged = export(
                                     "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF",
                                 )
                                 .and_then(|addr| {
-                                    core.call_guest_fn2(addr, &[source], &[])
-                                        .ok()
+                                    core.call_guest_fn2(
+                                        addr,
+                                        &[bridge_source],
+                                        &[],
+                                    )
+                                    .ok()
                                 })
                                 .unwrap_or((0, 0));
-                                if matches!(
-                                    (bridged.1 >> 60) & 0xf,
-                                    0x8 | 0xa | 0xb | 0xe
+                                if valid_swift_string_words(
+                                    bridged.0, bridged.1,
                                 ) {
                                     bridged
                                 } else {
-                                    // (0, 0) is not a valid String;
-                                    // keep the source object in
-                                    // bridged form and name the
-                                    // failure in tapdiag.
+                                    // (0, 0) and the fabricated
+                                    // (object, 0x8000...) form
+                                    // are not valid Strings (the
+                                    // latter SIGSEGVs in
+                                    // getSharedUTF8Start); answer
+                                    // the empty small string and
+                                    // name the failure in tapdiag.
                                     crate::hle_dispatch::tap_diag(format!(
-                                        "BRFROM-STR undecodable source={source:#x} words=[{:#x},{:#x},{:#x},{:#x}]",
+                                        "BRFROM-STR undecodable source={source:#x} words=[{:#x},{:#x},{:#x},{:#x}] bridged=[{:#x},{:#x}]",
                                         core.read_u64(source + 8)
                                             .unwrap_or(0),
                                         core.read_u64(source + 16)
@@ -35579,8 +35656,10 @@ fn call_libsys_fn_census(
                                             .unwrap_or(0),
                                         core.read_u64(source + 32)
                                             .unwrap_or(0),
+                                        bridged.0,
+                                        bridged.1,
                                     ));
-                                    (source, 0x8000_0000_0000_0000)
+                                    (0, 0xe000_0000_0000_0000)
                                 }
                             }
                         };
@@ -54833,5 +54912,31 @@ mod tests {
         assert_eq!(w1 & 0xff, b't' as u64);
         // Long text never truncates into a small string.
         assert_eq!(small_swift_string(b"0123456789abcdef"), None);
+    }
+
+    #[test]
+    fn valid_swift_string_words_rejects_fabricated_bridged() {
+        // v0.252.0 tester crash pair: heap source in w0,
+        // 35 | sign bit in w1; getSharedUTF8Start masked
+        // w1 to 0x23 and dereferenced 0x23+24.
+        assert!(!valid_swift_string_words(
+            0xf_0200_e800,
+            0x8000_0000_0000_0023
+        ));
+        assert!(!valid_swift_string_words(0, 0));
+        // Real forms from _bridgeCocoaString / literals.
+        assert!(valid_swift_string_words(
+            35,
+            0x4000_000f_0200_e800
+        ));
+        assert!(valid_swift_string_words(
+            0xc000_0000_0000_0023,
+            0x5000_000f_0200_e800
+        ));
+        assert!(valid_swift_string_words(
+            0xd000_0000_0000_0023,
+            0x8000_0006_80aa_7320
+        ));
+        assert!(valid_swift_string_words(0, 0xe000_0000_0000_0000));
     }
 }
