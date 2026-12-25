@@ -3505,7 +3505,48 @@ pub mod libsys_fn {
     // just the error text line.
     pub const MACH_VOUCHER_DEALLOCATE: u32 = 1712;
     pub const MACH_ERROR: u32 = 1713;
-    pub const LAST: u32 = 1713;
+    // Wide-string family past mach_error so no
+    // existing index moves: the wcs*/wcp* core
+    // was registry-only (wcscoll/wcsxfrm were
+    // already wired). wchar_t is 32-bit here
+    // (the wcscoll rule); comparisons order by
+    // wchar_t value, case folding is ASCII
+    // only (fixed "C" locale). Standard C/BSD
+    // semantics: wcsncpy NUL-pads to n and may
+    // leave dst unterminated, wcpcpy/wcpncpy
+    // answer the terminator address (dst+n
+    // when wcpncpy writes no terminator),
+    // wcslcpy/wcslcat answer the full length
+    // that would have been built, wcschr finds
+    // the terminator, an empty wcsstr needle
+    // answers the haystack, wcsdup is a
+    // heap_alloc copy for free. The source is
+    // read whole before dst is written, so
+    // overlap cannot corrupt the copy. Null
+    // source reads as empty and a null dst
+    // writes nothing, the bridge string limit.
+    pub const WCSLEN: u32 = 1714;
+    pub const WCSNLEN: u32 = 1715;
+    pub const WCSCMP: u32 = 1716;
+    pub const WCSNCMP: u32 = 1717;
+    pub const WCSCASECMP: u32 = 1718;
+    pub const WCSNCASECMP: u32 = 1719;
+    pub const WCSCPY: u32 = 1720;
+    pub const WCSNCPY: u32 = 1721;
+    pub const WCPCPY: u32 = 1722;
+    pub const WCPNCPY: u32 = 1723;
+    pub const WCSCAT: u32 = 1724;
+    pub const WCSNCAT: u32 = 1725;
+    pub const WCSLCPY: u32 = 1726;
+    pub const WCSLCAT: u32 = 1727;
+    pub const WCSCHR: u32 = 1728;
+    pub const WCSRCHR: u32 = 1729;
+    pub const WCSSTR: u32 = 1730;
+    pub const WCSPBRK: u32 = 1731;
+    pub const WCSSPN: u32 = 1732;
+    pub const WCSCSPN: u32 = 1733;
+    pub const WCSDUP: u32 = 1734;
+    pub const LAST: u32 = 1734;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4458,6 +4499,27 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mach_voucher_deallocate" =>
             f::MACH_VOUCHER_DEALLOCATE,
         "_mach_error" => f::MACH_ERROR,
+        "_wcslen" => f::WCSLEN,
+        "_wcsnlen" => f::WCSNLEN,
+        "_wcscmp" => f::WCSCMP,
+        "_wcsncmp" => f::WCSNCMP,
+        "_wcscasecmp" => f::WCSCASECMP,
+        "_wcsncasecmp" => f::WCSNCASECMP,
+        "_wcscpy" => f::WCSCPY,
+        "_wcsncpy" => f::WCSNCPY,
+        "_wcpcpy" => f::WCPCPY,
+        "_wcpncpy" => f::WCPNCPY,
+        "_wcscat" => f::WCSCAT,
+        "_wcsncat" => f::WCSNCAT,
+        "_wcslcpy" => f::WCSLCPY,
+        "_wcslcat" => f::WCSLCAT,
+        "_wcschr" => f::WCSCHR,
+        "_wcsrchr" => f::WCSRCHR,
+        "_wcsstr" => f::WCSSTR,
+        "_wcspbrk" => f::WCSPBRK,
+        "_wcsspn" => f::WCSSPN,
+        "_wcscspn" => f::WCSCSPN,
+        "_wcsdup" => f::WCSDUP,
         "_mach_msg_send" => f::MACH_MSG_SEND,
         "_mach_msg_receive" => f::MACH_MSG_RECEIVE,
         // mach_vm_* share the vm_* argument shapes
@@ -7545,6 +7607,20 @@ fn read_wide_string(core: &BridgeCore, addr: u64) -> Vec<i32> {
         out.push(wc);
     }
     out
+}
+
+/// Write 32-bit wchar_t values at `addr`, no
+/// terminator added; a null address writes
+/// nothing (the bridge string limit).
+fn write_wide_values(core: &mut BridgeCore, addr: u64, vals: &[i32]) {
+    if addr == 0 {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(vals.len() * 4);
+    for wc in vals {
+        bytes.extend_from_slice(&wc.to_le_bytes());
+    }
+    put_bytes(core, addr, &bytes);
 }
 
 enum FnTok {
@@ -30962,6 +31038,197 @@ fn call_libsys_fn_tail(
                 } = &mut *state;
                 libsys.fd_write(log_lines, 2, line.as_bytes());
                 ret(gate, 0);
+            }
+        }
+        f::WCSLEN | f::WCSNLEN | f::WCSCMP | f::WCSNCMP
+        | f::WCSCASECMP | f::WCSNCASECMP | f::WCSCPY
+        | f::WCSNCPY | f::WCPCPY | f::WCPNCPY
+        | f::WCSCAT | f::WCSNCAT | f::WCSLCPY
+        | f::WCSLCAT | f::WCSCHR | f::WCSRCHR
+        | f::WCSSTR | f::WCSPBRK | f::WCSSPN
+        | f::WCSCSPN | f::WCSDUP => {
+            // Wide strings over 32-bit wchar_t;
+            // see the index comment. Sources are
+            // read whole before any dst write.
+            let a = read_wide_string(core, x[0]);
+            let b = read_wide_string(core, x[1]);
+            let n = x[2] as usize;
+            let fold = |wc: i32| -> i32 {
+                if (b'A' as i32..=b'Z' as i32).contains(&wc) {
+                    wc + 32
+                } else {
+                    wc
+                }
+            };
+            match index {
+                f::WCSLEN => ret(gate, a.len() as u64),
+                f::WCSNLEN => {
+                    ret(gate, a.len().min(x[1] as usize) as u64)
+                }
+                f::WCSCMP | f::WCSNCMP | f::WCSCASECMP
+                | f::WCSNCASECMP => {
+                    let limit = match index {
+                        f::WCSNCMP | f::WCSNCASECMP => n,
+                        _ => usize::MAX,
+                    };
+                    let case = matches!(
+                        index,
+                        f::WCSCASECMP | f::WCSNCASECMP
+                    );
+                    let mut result = 0i64;
+                    for i in 0..limit {
+                        let mut ca =
+                            a.get(i).copied().unwrap_or(0);
+                        let mut cb =
+                            b.get(i).copied().unwrap_or(0);
+                        if case {
+                            ca = fold(ca);
+                            cb = fold(cb);
+                        }
+                        if ca != cb {
+                            result =
+                                i64::from(ca) - i64::from(cb);
+                            break;
+                        }
+                        if ca == 0 {
+                            break;
+                        }
+                    }
+                    ret_i64(gate, result);
+                }
+                f::WCSCPY | f::WCPCPY => {
+                    let mut out = b.clone();
+                    out.push(0);
+                    write_wide_values(core, x[0], &out);
+                    ret(
+                        gate,
+                        if index == f::WCPCPY && x[0] != 0 {
+                            x[0] + 4 * b.len() as u64
+                        } else {
+                            x[0]
+                        },
+                    );
+                }
+                f::WCSNCPY | f::WCPNCPY => {
+                    let copy = b.len().min(n);
+                    let mut out: Vec<i32> = b[..copy].to_vec();
+                    if index == f::WCSNCPY {
+                        out.resize(n, 0);
+                    } else if copy < n {
+                        out.push(0);
+                    }
+                    write_wide_values(core, x[0], &out);
+                    ret(
+                        gate,
+                        if index == f::WCPNCPY && x[0] != 0 {
+                            x[0] + 4 * copy as u64
+                        } else {
+                            x[0]
+                        },
+                    );
+                }
+                f::WCSCAT | f::WCSNCAT => {
+                    let take = if index == f::WCSNCAT {
+                        b.len().min(n)
+                    } else {
+                        b.len()
+                    };
+                    let mut out: Vec<i32> = b[..take].to_vec();
+                    out.push(0);
+                    write_wide_values(
+                        core,
+                        x[0] + 4 * a.len() as u64,
+                        &out,
+                    );
+                    ret(gate, x[0]);
+                }
+                f::WCSLCPY => {
+                    if n > 0 {
+                        let copy = b.len().min(n - 1);
+                        let mut out: Vec<i32> =
+                            b[..copy].to_vec();
+                        out.push(0);
+                        write_wide_values(core, x[0], &out);
+                    }
+                    ret(gate, b.len() as u64);
+                }
+                f::WCSLCAT => {
+                    let dlen = a.len().min(n);
+                    if dlen < n {
+                        let copy = b.len().min(n - dlen - 1);
+                        let mut out: Vec<i32> =
+                            b[..copy].to_vec();
+                        out.push(0);
+                        write_wide_values(
+                            core,
+                            x[0] + 4 * dlen as u64,
+                            &out,
+                        );
+                    }
+                    ret(gate, (dlen + b.len()) as u64);
+                }
+                f::WCSCHR | f::WCSRCHR => {
+                    let want = x[1] as i32;
+                    let found = if index == f::WCSCHR {
+                        a.iter().position(|&wc| wc == want)
+                    } else {
+                        a.iter().rposition(|&wc| wc == want)
+                    };
+                    let at = match found {
+                        Some(i) => x[0] + 4 * i as u64,
+                        None if want == 0 && x[0] != 0 => {
+                            x[0] + 4 * a.len() as u64
+                        }
+                        None => 0,
+                    };
+                    ret(gate, at);
+                }
+                f::WCSSTR => {
+                    let at = if b.is_empty() {
+                        x[0]
+                    } else {
+                        a.windows(b.len())
+                            .position(|w| w == b.as_slice())
+                            .map(|i| x[0] + 4 * i as u64)
+                            .unwrap_or(0)
+                    };
+                    ret(gate, at);
+                }
+                f::WCSPBRK => {
+                    let at = a
+                        .iter()
+                        .position(|wc| b.contains(wc))
+                        .map(|i| x[0] + 4 * i as u64)
+                        .unwrap_or(0);
+                    ret(gate, at);
+                }
+                f::WCSSPN => ret(
+                    gate,
+                    a.iter()
+                        .take_while(|wc| b.contains(wc))
+                        .count() as u64,
+                ),
+                f::WCSCSPN => ret(
+                    gate,
+                    a.iter()
+                        .take_while(|wc| !b.contains(wc))
+                        .count() as u64,
+                ),
+                _ => {
+                    // WCSDUP: heap copy plus terminator.
+                    let addr = {
+                        let mut state = cell.borrow_mut();
+                        state.libsys.heap_alloc(
+                            core,
+                            4 * (a.len() as u64 + 1),
+                            8,
+                        )
+                    };
+                    let mut out = a.clone();
+                    out.push(0);
+                    write_wide_values(core, addr, &out);
+                    ret(gate, addr);
+                }
             }
         }
         f::PROCESSOR_ASSIGN | f::PROCESSOR_GET_ASSIGNMENT
@@ -55230,7 +55497,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MACH_ERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
@@ -55297,7 +55564,7 @@ mod tests {
         ] {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
         }
-        assert_eq!(libsys_fn::LAST, libsys_fn::MACH_ERROR);
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSDUP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
