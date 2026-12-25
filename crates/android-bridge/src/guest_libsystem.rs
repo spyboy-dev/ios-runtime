@@ -59335,4 +59335,77 @@ mod tests {
                    0);
         assert_eq!(sbrk(&mut core, 0) as u64, base + 8192);
     }
+
+    #[test]
+    fn old_sigmask_guest_round_trip() {
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_sigblock", f::SIGBLOCK),
+            ("_sigsetmask", f::SIGSETMASK),
+            ("_sighold", f::SIGHOLD),
+            ("_sigrelse", f::SIGRELSE),
+            ("_sigignore", f::SIGIGNORE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::SIGIGNORE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        let one = |core: &mut BridgeCore, index: u32,
+                   arg: u64| -> i64 {
+            call(core, index, [arg, 0, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Mask starts empty; sigblock ORs in and
+        // returns the previous mask (SIGINT bit 1,
+        // SIGTERM bit 14). SIGKILL/SIGSTOP bits in
+        // the argument are silently cleared.
+        assert_eq!(one(&mut core, f::SIGSETMASK, 0), 0);
+        let int_term = (1u64 << 1) | (1u64 << 14);
+        assert_eq!(one(&mut core, f::SIGBLOCK, int_term), 0);
+        assert_eq!(one(&mut core, f::SIGBLOCK,
+                       (1 << 8) | (1 << 16)),
+                   int_term as i64);
+        assert_eq!(one(&mut core, f::SIGSETMASK, 0),
+                   int_term as i64);
+        // sighold/sigrelse move one signo (SIGUSR1
+        // is 30 on Darwin, bit 29); sigprocmask
+        // query sees the same modelled mask.
+        assert_eq!(one(&mut core, f::SIGHOLD, 30), 0);
+        assert_eq!(one(&mut core, f::SIGHOLD, 9), 0);
+        let slot = core.data_alloc(4, 4);
+        assert_eq!(call(&mut core, f::SIGPROCMASK,
+                        [0, 0, slot, 0, 0, 0, 0, 0, 0]), 0);
+        let seen = u32::from_le_bytes(
+            core.read_bytes(slot, 4).unwrap()
+                .try_into().unwrap());
+        assert_eq!(seen, 1u32 << 29);
+        assert_eq!(one(&mut core, f::SIGRELSE, 30), 0);
+        assert_eq!(one(&mut core, f::SIGSETMASK, 0), 0);
+        // sigignore validates and answers 0.
+        assert_eq!(one(&mut core, f::SIGIGNORE, 2), 0);
+        // Out-of-range signo: -1/EINVAL, mask unmoved.
+        for index in [f::SIGHOLD, f::SIGRELSE, f::SIGIGNORE] {
+            for bad in [0u64, 32, u64::MAX] {
+                assert_eq!(one(&mut core, index, bad), -1,
+                           "{index} {bad}");
+                assert_eq!(errno(&mut core), EINVAL);
+            }
+        }
+        assert_eq!(one(&mut core, f::SIGSETMASK, 0), 0);
+    }
 }
