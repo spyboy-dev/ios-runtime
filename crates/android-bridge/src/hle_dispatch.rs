@@ -2191,6 +2191,30 @@ pub(crate) fn dispatch_call(
                 || sub_class.contains("Button")
                 || sub_class.contains("Control")
                 || sub_class.contains("Platform"));
+        // Display-link creation chain: didMoveToWindow ->
+        // windowScene/activationState (full fidelity) ->
+        // screen displayLinkWithTarget: -> addToRunLoop:.
+        // v0.249.0 tester showed display_links=0 with no
+        // record of which link in this chain never fired.
+        static LINK_CALLS: AtomicUsize = AtomicUsize::new(0);
+        if matches!(
+            call.selector.as_str(),
+            "didMoveToWindow"
+                | "willMoveToWindow:"
+                | "windowScene"
+                | "_windowHostingScene"
+                | "_windowHostingScene_openswiftui_safe_wrapper"
+                | "activationState"
+                | "displayLinkWithTarget:selector:"
+                | "addToRunLoop:forMode:"
+                | "removeFromRunLoop:forMode:"
+        ) && LINK_CALLS.fetch_add(1, Ordering::Relaxed) < 200
+        {
+            tap_diag(format!(
+                "LINKCALL class={} sel={} addr={:#x} cm={}",
+                call.class, call.selector, call.object_addr, call.is_class_method
+            ));
+        }
         let attributed = call.class.contains("AttributedString");
         if (hosting || sub_hosting)
             && HOST_CALLS.fetch_add(1, Ordering::Relaxed) < 600
@@ -14419,6 +14443,13 @@ mod c_fn {
     pub const UI_GRAPHICS_GET_PDF_CONTEXT_BOUNDS: u32 = 272;
     pub const UI_GRAPHICS_POP_CONTEXT: u32 = 273;
     pub const UI_GRAPHICS_PUSH_CONTEXT: u32 = 274;
+    // Private UIKit C functions the guest SwiftUI update
+    // cycle imports. Indices sit clear of the libSystem
+    // table (396..=1705 and growing) and bridge ranges.
+    pub const UI_ANIMATION_DRAG_COEFFICIENT: u32 = 1800;
+    pub const UI_VIEW_IGNORES_TOUCH_EVENTS: u32 = 1801;
+    pub const UI_UPDATE_CYCLE_ENABLED: u32 = 1802;
+    pub const UI_UPDATE_ADAPTIVE_RATE_NEEDED: u32 = 1803;
 }
 
 fn c_fn_for_symbol(name: &str) -> Option<u32> {
@@ -14442,6 +14473,10 @@ fn c_fn_for_symbol(name: &str) -> Option<u32> {
     }
     Some(match name {
         "_UIApplicationMain" => c_fn::UI_APPLICATION_MAIN,
+        "_UIAnimationDragCoefficient" => c_fn::UI_ANIMATION_DRAG_COEFFICIENT,
+        "_UIViewIgnoresTouchEvents" => c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS,
+        "__UIUpdateCycleEnabled" => c_fn::UI_UPDATE_CYCLE_ENABLED,
+        "__UIUpdateAdaptiveRateNeeded" => c_fn::UI_UPDATE_ADAPTIVE_RATE_NEEDED,
         "_NSStringFromClass" => c_fn::NS_STRING_FROM_CLASS,
         "_NSClassFromString" => c_fn::NS_CLASS_FROM_STRING,
         "_CGAffineTransformMakeScale" => c_fn::CG_AFFINE_TRANSFORM_MAKE_SCALE,
@@ -18173,6 +18208,46 @@ fn cg_c_fn(
                 19 => settings.prefers_cross_fade,
                 _ => false,
             });
+        }
+        c_fn::UI_ANIMATION_DRAG_COEFFICIENT => {
+            // Real UIKit returns 1.0 at normal speed (the
+            // simulator slow-animations factor otherwise).
+            // This symbol bound to a bulk trap returning 0,
+            // so SwiftUI's hosting view divided its render
+            // interval by zero: layout rendered at
+            // t = infinity, the Button press animation
+            // completed instantly and dropped the label,
+            // nextUpdate stayed infinite, and no
+            // CADisplayLink was ever created
+            // (tester display_links=0, v0.249.0).
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static LOGGED: AtomicBool = AtomicBool::new(false);
+            if !LOGGED.swap(true, Ordering::Relaxed) {
+                tap_diag(
+                    "UIAnimationDragCoefficient -> 1.0 (was bulk trap 0)".to_string(),
+                );
+            }
+            gate.v[0] = f32::to_bits(1.0) as u128;
+            gate.x[0] = 0;
+        }
+        c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS => {
+            // UIViewIgnoresTouchEvents(view): hidden,
+            // near-transparent, or interaction-disabled
+            // views ignore touches (the hit-test gate).
+            let ignores = state
+                .guest_views
+                .get(&x[0])
+                .and_then(|handle| state.uikit.views.get(&uikit::ViewId(*handle as u32)))
+                .map(|view| {
+                    view.hidden || view.alpha < 0.01 || !view.user_interaction_enabled
+                })
+                .unwrap_or(false);
+            gate.x[0] = u64::from(ignores);
+        }
+        c_fn::UI_UPDATE_CYCLE_ENABLED | c_fn::UI_UPDATE_ADAPTIVE_RATE_NEEDED => {
+            // No UIUpdateSequence support: SwiftUI must use
+            // its CADisplayLink path, not the update cycle.
+            gate.x[0] = 0;
         }
         c_fn::CG_NOOP => {
             gate.x[0] = 0;
@@ -34403,6 +34478,71 @@ mod tests {
                 .as_deref(),
             Some("UILabel")
         );
+    }
+
+    #[test]
+    fn ui_animation_drag_coefficient_is_one_not_trap_zero() {
+        // SwiftUI's hosting view divides its render interval
+        // by UIAnimationDragCoefficient(); the bulk trap
+        // returned 0, rendering at t = infinity and never
+        // creating its CADisplayLink (display_links=0).
+        assert_eq!(
+            c_fn_for_symbol("_UIAnimationDragCoefficient"),
+            Some(c_fn::UI_ANIMATION_DRAG_COEFFICIENT)
+        );
+        assert_eq!(
+            c_fn_for_symbol("_UIViewIgnoresTouchEvents"),
+            Some(c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS)
+        );
+        assert_eq!(
+            c_fn_for_symbol("__UIUpdateCycleEnabled"),
+            Some(c_fn::UI_UPDATE_CYCLE_ENABLED)
+        );
+        let (mut bridge, cell) = test_bridge();
+        let mut gate = DirectGate {
+            kind: kind::C_FN,
+            index: c_fn::UI_ANIMATION_DRAG_COEFFICIENT as u64,
+            x: [0; 9],
+            _pad: 0,
+            v: [0; 8],
+            sp: 0,
+            lr: 0,
+        };
+        call_c_fn(
+            &cell,
+            &mut bridge.core,
+            c_fn::UI_ANIMATION_DRAG_COEFFICIENT,
+            &mut gate,
+        )
+        .unwrap();
+        assert_eq!(f32::from_bits(gate.v[0] as u32), 1.0);
+        // Unknown view does not ignore touches; the update
+        // cycle stays off so SwiftUI uses CADisplayLink.
+        let mut gate = DirectGate {
+            kind: kind::C_FN,
+            index: c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS as u64,
+            x: [0; 9],
+            _pad: 0,
+            v: [0; 8],
+            sp: 0,
+            lr: 0,
+        };
+        call_c_fn(
+            &cell,
+            &mut bridge.core,
+            c_fn::UI_VIEW_IGNORES_TOUCH_EVENTS,
+            &mut gate,
+        )
+        .unwrap();
+        assert_eq!(gate.x[0], 0);
+        call_c_fn(
+            &cell,
+            &mut bridge.core,
+            c_fn::UI_UPDATE_CYCLE_ENABLED,
+            &mut gate,
+        )
+        .unwrap();
+        assert_eq!(gate.x[0], 0);
     }
 
     // --- Wave 1 bridge tests ---
