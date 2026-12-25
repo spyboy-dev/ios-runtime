@@ -55905,4 +55905,85 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::WCSLEN,
                         [0; 9]), 0);
     }
+
+    #[test]
+    fn wmem_wcstok_family_guest_round_trip() {
+        for (symbol, index) in [
+            ("_wmemchr", libsys_fn::WMEMCHR),
+            ("_wmemcmp", libsys_fn::WMEMCMP),
+            ("_wmemcpy", libsys_fn::WMEMCPY),
+            ("_wmemmove", libsys_fn::WMEMMOVE),
+            ("_wmemset", libsys_fn::WMEMSET),
+            ("_wcstok", libsys_fn::WCSTOK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+        }
+        assert_eq!(libsys_fn::LAST, libsys_fn::WCSTOK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0, v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let buf = core.data_alloc(1024, 8);
+        let (s1, s2, dst, save) = (buf, buf + 256, buf + 512, buf + 768);
+        let put = |core: &mut BridgeCore, addr: u64, vals: &[i32]| {
+            write_wide_values(core, addr, vals);
+        };
+        // Embedded terminator is a value for wmem*.
+        put(&mut core, s1, &[b'a' as i32, 0, b'b' as i32, b'c' as i32]);
+        put(&mut core, s2, &[b'a' as i32, 0, b'x' as i32, b'c' as i32]);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCHR,
+                        [s1, 0, 4, 0, 0, 0, 0, 0, 0]),
+                   (s1 + 4) as i64);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCHR,
+                        [s1, b'b' as u64, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCMP,
+                        [s1, s2, 4, 0, 0, 0, 0, 0, 0]),
+                   b'b' as i64 - b'x' as i64);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCMP,
+                        [s1, s2, 2, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCMP,
+                        [s1, s2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, libsys_fn::WMEMCPY,
+                        [dst, s1, 4, 0, 0, 0, 0, 0, 0]), dst as i64);
+        assert_eq!(read_wide_values(&core, dst, 4),
+                   vec![b'a' as i32, 0, b'b' as i32, b'c' as i32]);
+        // Overlapping move right by one.
+        assert_eq!(call(&mut core, libsys_fn::WMEMMOVE,
+                        [dst + 4, dst, 3, 0, 0, 0, 0, 0, 0]),
+                   (dst + 4) as i64);
+        assert_eq!(read_wide_values(&core, dst, 4),
+                   vec![b'a' as i32, b'a' as i32, 0, b'b' as i32]);
+        assert_eq!(call(&mut core, libsys_fn::WMEMSET,
+                        [dst, b'z' as u64, 3, 0, 0, 0, 0, 0, 0]),
+                   dst as i64);
+        assert_eq!(read_wide_values(&core, dst, 4),
+                   vec![b'z' as i32, b'z' as i32, b'z' as i32, b'b' as i32]);
+        // wcstok: ",one,,two;" with ",;" delimiters.
+        let text: Vec<i32> = ",one,,two;".chars()
+            .map(|c| c as i32).chain([0]).collect();
+        put(&mut core, s1, &text);
+        let delims: Vec<i32> = ",;".chars()
+            .map(|c| c as i32).chain([0]).collect();
+        put(&mut core, s2, &delims);
+        put_bytes(&mut core, save, &0u64.to_le_bytes());
+        let tok = |core: &mut BridgeCore, first: u64| -> String {
+            let at = call(core, libsys_fn::WCSTOK,
+                          [first, s2, save, 0, 0, 0, 0, 0, 0]);
+            if at == 0 { String::new() } else {
+                read_wide_string(core, at as u64).iter()
+                    .map(|&wc| char::from_u32(wc as u32).unwrap())
+                    .collect()
+            }
+        };
+        assert_eq!(tok(&mut core, s1), "one");
+        assert_eq!(tok(&mut core, 0), "two");
+        assert_eq!(tok(&mut core, 0), "");
+        assert_eq!(tok(&mut core, 0), "");
+    }
 }
