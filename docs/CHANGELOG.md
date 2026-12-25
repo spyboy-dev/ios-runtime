@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.255.0 (2026-12-26)
+
+SwiftUI launch crash fix, third round: on the v0.254.0 tester the SwiftUI fixture SIGSEGVed at launch (fault 0x0) right after the Increment attributed-string calls, with no Count or Increment rendered, while UIKit and Calculator passed. Bridged String guts whose object was a guest __SwiftString (copyWithZone: returns self) or any object our dispatch does not answer _fastCStringContents: for handed the stdlib a null fast-contents buffer, which _StringGutsSlice._fastNFCCheck dereferenced while hashing. Bridged guts are now accepted only when hash-safe (object resolves to an HLE NSString/NSMutableString and the count matches the known text); known long text bridges from a real HLE NSString first (verify/swiftui-nfc-hash-v254b at 5cfda700). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.254.0 (2026-12-25)
 
 SwiftUI launch crash fix, second round: on the v0.253.0 tester the SwiftUI fixture still SIGSEGVed at launch (then SIGABRT, Cannot process signal 11) with no Count or Increment, while UIKit and Calculator passed. The v0.253.0 fix bridged long decoded text through the guest _bridgeCocoaString on a CF string copy, but the guest constructor sends copyWithZone: to its source and a raw CF struct has no HLE object behind it, so bridging the 35-byte UIWindowSceneSessionRoleApplication left invalid guts. Long strings now bridge from the source itself, falling back to a real HLE NSString holding the decoded text only when the source cannot be copied (verify/swiftui-bridge-long-v253 at 658e5669). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
