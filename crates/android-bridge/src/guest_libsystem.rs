@@ -58026,4 +58026,98 @@ mod tests {
         assert_eq!(read_cstr_lossy(&core, buf), cwd);
         assert!(cell.borrow().libsys.closed_fds.is_empty());
     }
+
+    #[test]
+    fn err_warn_family_guest_round_trip() {
+        // err/warn family was registry-only. Real
+        // BSD lines to guest fd 2, errno preserved
+        // on warn forms, err forms exit(eval).
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_err", f::ERR), ("_errx", f::ERRX),
+            ("_warn", f::WARN), ("_warnx", f::WARNX),
+            ("_verr", f::VERR), ("_verrx", f::VERRX),
+            ("_vwarn", f::VWARN),
+            ("_vwarnx", f::VWARNX),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::VWARNX);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9], sp: u64| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let prog = write_cstr(&mut core, "mytool");
+        call(&mut core, f::SETPROGNAME,
+             [prog, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        let set_errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                         core: &mut BridgeCore, e: i32| {
+            cell.borrow_mut().libsys.set_errno(core, e);
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore| -> i32 {
+            cell.borrow_mut().libsys.errno_value(core)
+        };
+        // Stack varargs: "%s=%d" with ("count", 42).
+        let fmt = write_cstr(&mut core, "%s=%d");
+        let word = write_cstr(&mut core, "count");
+        let slots = core.data_alloc(16, 8);
+        core.write_u64(slots, word).unwrap();
+        core.write_u64(slots + 8, 42).unwrap();
+        set_errno(&cell, &mut core, ENOENT);
+        call(&mut core, f::WARN,
+             [fmt, 0, 0, 0, 0, 0, 0, 0, 0], slots);
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(cell.borrow().libsys.exit_code, None);
+        call(&mut core, f::WARNX,
+             [fmt, 0, 0, 0, 0, 0, 0, 0, 0], slots);
+        // NULL fmt: warn keeps strerror, warnx bare.
+        call(&mut core, f::WARN, [0; 9], 0);
+        call(&mut core, f::WARNX, [0; 9], 0);
+        // v forms take the va_list pointer.
+        call(&mut core, f::VWARN,
+             [fmt, slots, 0, 0, 0, 0, 0, 0, 0], 0);
+        call(&mut core, f::VWARNX,
+             [fmt, slots, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(cell.borrow().log_lines, vec![
+            "mytool: count=42: No such file or directory",
+            "mytool: count=42",
+            "mytool: No such file or directory",
+            "mytool: ",
+            "mytool: count=42: No such file or directory",
+            "mytool: count=42",
+        ]);
+        // err exits with eval, atexit not skipped,
+        // errno line uses the saved errno.
+        set_errno(&cell, &mut core, EINVAL);
+        call(&mut core, f::ERR,
+             [3, fmt, 0, 0, 0, 0, 0, 0, 0], slots);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(3));
+        assert!(!cell.borrow().libsys.exit_skip_atexit);
+        call(&mut core, f::ERRX,
+             [0x105, fmt, 0, 0, 0, 0, 0, 0, 0], slots);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(5));
+        call(&mut core, f::VERR,
+             [7, fmt, slots, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(7));
+        call(&mut core, f::VERRX,
+             [9, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(cell.borrow().libsys.exit_code, Some(9));
+        assert_eq!(cell.borrow().log_lines[6..], [
+            "mytool: count=42: Invalid argument",
+            "mytool: count=42",
+            "mytool: count=42: Invalid argument",
+            "mytool: ",
+        ]);
+    }
 }
