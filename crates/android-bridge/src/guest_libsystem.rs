@@ -3999,7 +3999,37 @@ pub mod libsys_fn {
     pub const QSORT_B: u32 = 1864;
     pub const BSEARCH_B: u32 = 1865;
     pub const SCANDIR_B: u32 = 1866;
-    pub const LAST: u32 = 1866;
+    // Legacy conversion family (<stdlib.h>):
+    // ecvt(value, ndigit, &decpt, &sign) answers a
+    // static digit string of ndigit significant
+    // digits (no point or sign; a rounding carry
+    // past a power of ten keeps the extra trailing
+    // zero, dtoa-style), *decpt is the decimal
+    // point position (value = 0.digits * 10^decpt,
+    // zero answers decpt 1), *sign is nonzero for
+    // negative values including -0. ndigit <= 0
+    // answers the empty string with decpt still
+    // set. fcvt(value, ndigit, &decpt, &sign) is
+    // the fixed form: ndigit digits after the
+    // point (negative ndigit rounds left of the
+    // point), leading zeros stripped, decpt
+    // adjusted; zero keeps 1 + ndigit zeros.
+    // gcvt(value, ndigit, buf) writes the %.*g
+    // form (ndigit significant digits, trailing
+    // zeros stripped, scientific outside
+    // -4 <= exponent < ndigit) into buf and
+    // answers buf; NULL buf answers NULL/EFAULT.
+    // inf/nan spell lowercase in all three, with
+    // decpt 0 for ecvt/fcvt. NULL decpt/sign
+    // pointers are skipped rather than faulting.
+    // rpmatch(response) answers 1 for a leading
+    // y/Y, 0 for n/N, -1 otherwise (C locale
+    // YESEXPR/NOEXPR), NULL included.
+    pub const ECVT: u32 = 1867;
+    pub const FCVT: u32 = 1868;
+    pub const GCVT: u32 = 1869;
+    pub const RPMATCH: u32 = 1870;
+    pub const LAST: u32 = 1870;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5107,6 +5137,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_qsort_b" => f::QSORT_B,
         "_bsearch_b" => f::BSEARCH_B,
         "_scandir_b" => f::SCANDIR_B,
+        "_ecvt" => f::ECVT,
+        "_fcvt" => f::FCVT,
+        "_gcvt" => f::GCVT,
+        "_rpmatch" => f::RPMATCH,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -10407,6 +10441,124 @@ fn guest_dirname(path: &[u8]) -> Vec<u8> {
         return b"/".to_vec();
     }
     path[..dir_end].to_vec()
+}
+
+/// ecvt core: (digits, decpt, sign) for a finite
+/// or non-finite value; see the ECVT index note.
+fn ecvt_digits(value: f64, ndigit: i32) -> (String, i32, i32) {
+    let sign = i32::from(value.is_sign_negative());
+    if value.is_nan() {
+        return ("nan".into(), 0, sign);
+    }
+    if value.is_infinite() {
+        return ("inf".into(), 0, sign);
+    }
+    let abs = value.abs();
+    if abs == 0.0 {
+        let n = ndigit.clamp(0, 1024) as usize;
+        return ("0".repeat(n), 1, sign);
+    }
+    // Unrounded exponent, for the dtoa carry rule.
+    let raw = format!("{abs:e}");
+    let raw_exp: i32 = raw.rsplit('e').next()
+        .and_then(|e| e.parse().ok()).unwrap_or(0);
+    if ndigit <= 0 {
+        return (String::new(), raw_exp + 1, sign);
+    }
+    let n = ndigit.min(1024) as usize;
+    let text = format!("{:.*e}", n - 1, abs);
+    let (mantissa, exp) = text.split_once('e')
+        .unwrap_or((text.as_str(), "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let mut digits: String = mantissa.chars()
+        .filter(|c| c.is_ascii_digit()).collect();
+    if exp > raw_exp {
+        // 9.99 with ndigit 2 answers "100", not "10".
+        digits.push('0');
+    }
+    (digits, exp + 1, sign)
+}
+
+/// fcvt core: (digits, decpt, sign); see ECVT note.
+fn fcvt_digits(value: f64, ndigit: i32) -> (String, i32, i32) {
+    let sign = i32::from(value.is_sign_negative());
+    if value.is_nan() {
+        return ("nan".into(), 0, sign);
+    }
+    if value.is_infinite() {
+        return ("inf".into(), 0, sign);
+    }
+    let abs = value.abs();
+    let nd = ndigit.clamp(-400, 1024);
+    let text = if nd >= 0 {
+        format!("{:.*}", nd as usize, abs)
+    } else {
+        let scale = 10f64.powi(-nd);
+        format!("{:.0}", (abs / scale).round() * scale)
+    };
+    let (int_part, frac_part) = match text.split_once('.') {
+        Some((i, fr)) => (i, fr),
+        None => (text.as_str(), ""),
+    };
+    let raw = format!("{int_part}{frac_part}");
+    if abs == 0.0 {
+        return (raw, 1, sign);
+    }
+    let stripped = raw.trim_start_matches('0');
+    let lead = (raw.len() - stripped.len()) as i32;
+    let digits = if stripped.is_empty() {
+        // Rounded to zero, e.g. fcvt(0.001, 2).
+        "0".to_string()
+    } else {
+        stripped.to_string()
+    };
+    (digits, int_part.len() as i32 - lead, sign)
+}
+
+/// gcvt core: the %.*g spelling; see ECVT note.
+fn gcvt_text(value: f64, ndigit: i32) -> String {
+    if value.is_nan() || value.is_infinite() {
+        let word = if value.is_nan() { "nan" } else { "inf" };
+        return if value.is_sign_negative() {
+            format!("-{word}")
+        } else {
+            word.into()
+        };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
+    }
+    let prec = ndigit.clamp(1, 1024);
+    let (digits, decpt, sign) = ecvt_digits(value, prec);
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let exp = decpt - 1;
+    let body = if (-4..prec).contains(&exp) {
+        if decpt <= 0 {
+            format!("0.{}{}", "0".repeat((-decpt) as usize),
+                    digits)
+        } else if (decpt as usize) >= digits.len() {
+            format!("{}{}", digits,
+                    "0".repeat(decpt as usize - digits.len()))
+        } else {
+            format!("{}.{}", &digits[..decpt as usize],
+                    &digits[decpt as usize..])
+        }
+    } else if digits.len() == 1 {
+        format!("{}e{:+03}", digits, exp)
+    } else {
+        format!("{}.{}e{:+03}", &digits[..1], &digits[1..],
+                exp)
+    };
+    if sign != 0 {
+        format!("-{body}")
+    } else {
+        body
+    }
 }
 
 fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize {
@@ -22048,6 +22200,56 @@ pub fn call_libsys_fn(
             core.write_bytes(x[0] + src.len() as u64,
                              &[0]).ok();
             ret(gate, x[0] + src.len() as u64);
+        }
+        f::ECVT | f::FCVT => {
+            // ecvt/fcvt(value, ndigit, &decpt, &sign):
+            // value in d0, the rest in x0..x2.
+            let value = arg_f64(gate, 0);
+            let ndigit = x[0] as i32;
+            let (digits, decpt, sign) =
+                if index == f::ECVT {
+                    ecvt_digits(value, ndigit)
+                } else {
+                    fcvt_digits(value, ndigit)
+                };
+            if x[1] != 0 {
+                core.write_bytes(x[1],
+                                 &decpt.to_le_bytes()).ok();
+            }
+            if x[2] != 0 {
+                core.write_bytes(x[2],
+                                 &sign.to_le_bytes()).ok();
+            }
+            let addr = core.data_alloc(digits.len() + 1, 1);
+            write_cstr(core, addr, &digits,
+                       digits.len() + 1);
+            ret(gate, addr);
+        }
+        f::GCVT => {
+            // gcvt(value, ndigit, buf): d0, x0, x1.
+            if x[1] == 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+            } else {
+                let text = gcvt_text(arg_f64(gate, 0),
+                                     x[0] as i32);
+                write_cstr(core, x[1], &text,
+                           text.len() + 1);
+                ret(gate, x[1]);
+            }
+        }
+        f::RPMATCH => {
+            let answer = if x[0] == 0 {
+                -1
+            } else {
+                match guest_byte(core, x[0]) {
+                    b'y' | b'Y' => 1,
+                    b'n' | b'N' => 0,
+                    _ => -1,
+                }
+            };
+            ret_i64(gate, answer);
         }
         f::GETW => {
             let mut buf = [0u8; 4];
@@ -61047,7 +61249,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SCANDIR_B);
+        assert_eq!(f::LAST, f::RPMATCH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61192,7 +61394,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SCANDIR_B);
+        assert_eq!(f::LAST, f::RPMATCH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61296,7 +61498,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SCANDIR_B);
+        assert_eq!(f::LAST, f::RPMATCH);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61502,5 +61704,152 @@ mod tests {
                     "{firsts:?}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ecvt_fcvt_gcvt_rpmatch_guest_round_trip() {
+        // ecvt/fcvt/gcvt/rpmatch were registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ecvt", f::ECVT),
+            ("_fcvt", f::FCVT),
+            ("_gcvt", f::GCVT),
+            ("_rpmatch", f::RPMATCH),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::RPMATCH);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let decpt = core.data_alloc(4, 4);
+        let sign = core.data_alloc(4, 4);
+        let buf = core.data_alloc(128, 8);
+        let mut call_f = |core: &mut BridgeCore,
+                          index: u32, value: f64,
+                          x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [value.to_bits() as u128, 0, 0, 0,
+                    0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate).unwrap();
+            gate.x[0]
+        };
+        let read_i32 = |core: &BridgeCore, addr: u64| {
+            i32::from_le_bytes(
+                guest_bytes(core, addr, 4)
+                    .try_into().unwrap())
+        };
+        let cvt = |core: &mut BridgeCore,
+                   call_f: &mut dyn FnMut(
+                       &mut BridgeCore, u32, f64,
+                       [u64; 9]) -> u64,
+                   index: u32, value: f64,
+                   ndigit: i64| -> (String, i32, i32) {
+            let addr = call_f(core, index, value,
+                              [ndigit as u64, decpt,
+                               sign, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(addr, 0);
+            (String::from_utf8_lossy(
+                 &read_cstr_bytes(core, addr, 4096))
+                 .to_string(),
+             read_i32(core, decpt),
+             read_i32(core, sign))
+        };
+        // ecvt: significant digits, dtoa carry,
+        // zero, ndigit <= 0, inf/nan, -0 sign.
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       123.456, 5),
+                   ("12346".into(), 3, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       -0.00123, 4),
+                   ("1230".into(), -2, 1));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       9.99, 2),
+                   ("100".into(), 2, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       0.0, 3),
+                   ("000".into(), 1, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       -0.0, 3),
+                   ("000".into(), 1, 1));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       123.456, 0),
+                   (String::new(), 3, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       f64::INFINITY, 5),
+                   ("inf".into(), 0, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::ECVT,
+                       f64::NAN, 5).0, "nan");
+        // NULL decpt/sign pointers do not fault.
+        assert_ne!(call_f(&mut core, f::ECVT, 1.5,
+                          [2, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        // fcvt: fixed digits, leading zeros
+        // stripped, zero, negative ndigit.
+        assert_eq!(cvt(&mut core, &mut call_f, f::FCVT,
+                       123.456, 5),
+                   ("12345600".into(), 3, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::FCVT,
+                       -0.00123, 4),
+                   ("12".into(), -2, 1));
+        assert_eq!(cvt(&mut core, &mut call_f, f::FCVT,
+                       0.0999, 2),
+                   ("10".into(), 0, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::FCVT,
+                       0.0, 3),
+                   ("0000".into(), 1, 0));
+        assert_eq!(cvt(&mut core, &mut call_f, f::FCVT,
+                       123.456, -1),
+                   ("120".into(), 3, 0));
+        // gcvt: %.*g spelling into the guest buf.
+        for (value, ndigit, want) in [
+            (123.456, 5, "123.46"),
+            (-0.00123, 4, "-0.00123"),
+            (0.0, 3, "0"),
+            (-0.0, 3, "-0"),
+            (1234567.0, 5, "1.2346e+06"),
+            (0.0000123, 3, "1.23e-05"),
+            (0.0001, 3, "0.0001"),
+            (100000.0, 5, "1e+05"),
+            (100.0, 5, "100"),
+            (f64::INFINITY, 5, "inf"),
+        ] {
+            let addr = call_f(&mut core, f::GCVT, value,
+                              [ndigit as u64, buf,
+                               0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(addr, buf);
+            assert_eq!(
+                String::from_utf8_lossy(
+                    &read_cstr_bytes(&core, buf, 128)),
+                want, "{value} {ndigit}");
+        }
+        // NULL buf answers NULL/EFAULT.
+        assert_eq!(call_f(&mut core, f::GCVT, 1.5,
+                          [3, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(cell.borrow_mut().libsys
+                       .errno_value(&mut core),
+                   EFAULT);
+        // rpmatch: C-locale yes/no first letter.
+        for (text, want) in [("y", 1), ("yes", 1),
+                             ("YES", 1), ("n", 0),
+                             ("no", 0), ("No", 0),
+                             ("maybe", -1), ("", -1),
+                             (" y", -1)] {
+            let addr = write_cstr(&mut core, text);
+            assert_eq!(call_f(&mut core, f::RPMATCH,
+                              0.0,
+                              [addr, 0, 0, 0, 0, 0,
+                               0, 0, 0]) as i64,
+                       want, "{text}");
+        }
+        assert_eq!(call_f(&mut core, f::RPMATCH, 0.0,
+                          [0; 9]) as i64, -1);
     }
 }
