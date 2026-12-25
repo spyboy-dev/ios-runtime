@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.249.0 (2026-12-25)
+
+SwiftUI Increment label: on the v0.248.0 tester Count went 0 to 1 to 3 with no hang or crash, but the Increment label dropped after the first tap. Guest UIKit had no UIScene/UIWindowScene, so the OpenSwiftUI hosting view saw a nil scene activation state, never created its CADisplayLink, and fell back to a timer/async render path whose first post-tap layout deleted the label. Guest UIKit now provides a shared foreground-active UIWindowScene returned from UIWindow windowScene/_windowHostingScene, UIScreen displayLinkWithTarget:selector: forwards to CADisplayLink, and CADisplayLink gains the frame-rate/display surface the hosting view uses (verify/swiftui-label-drop-v248 at 4e6896b2). Verify CI 51714945798 green on rerun attempt 2 (attempt 1 failed only host-tests bridge, flake). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.248.0 (2026-12-25)
 
 SwiftUI launch hang diagnostics: on the v0.247.0 tester the SwiftUI fixture hung during guest launch (no Count/Increment rendered, watchdog ring frozen at depth 8, no crash), while UIKit and Calculator passed. The watchdog now reports the current trampoline entry depth and lock owner, a cross-thread trampoline lock wait names its waiter and owner after 5s, and per-call DRAWCTX stderr logging is removed (verify/swiftui-launch-hang-v247 at 40db9be7). This is not a proven fix; the tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
