@@ -32461,7 +32461,7 @@ mod tests {
             MsgSendResult::Object { handle, .. } => handle,
             other => panic!("block operation object expected, got {other:?}"),
         };
-        let addr = cell.borrow_mut().addr_of(&mut bridge.core, handle);
+        let addr = cell.borrow_mut().addr_of(&mut bridge.core, ObjectId(handle));
         dispatch_call(
             &cell,
             &mut bridge.core,
