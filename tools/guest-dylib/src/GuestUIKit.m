@@ -18504,3 +18504,100 @@ static double gu_atan2(double y, double x) {
         _kind, (long)_alignment];
 }
 @end
+
+@implementation UIContentUnavailableConfigurationState
+- (void)gu_stateReset {
+    _traitCollection = nil;
+    _searchText = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_stateReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTraitCollection:(id)collection {
+    if (collection != nil &&
+        ([collection isKindOfClass:[NSString class]] ||
+         [collection isKindOfClass:[NSNumber class]]))
+        return [self init];
+    self = [super init];
+    if (self) {
+        [self gu_stateReset];
+        _traitCollection = collection;
+    }
+    return self;
+}
+- (id)traitCollection { return _traitCollection; }
+- (void)setTraitCollection:(id)collection {
+    if (collection != nil &&
+        ([collection isKindOfClass:[NSString class]] ||
+         [collection isKindOfClass:[NSNumber class]]))
+        return;
+    _traitCollection = collection;
+}
+- (id)searchText { return _searchText; }
+- (void)setSearchText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _searchText = text;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableConfigurationState: searchText=%@>",
+        _searchText];
+}
+@end
+
+@implementation UIContentUnavailableImageProperties
+- (void)gu_imagePropertiesReset {
+    _tintColor = nil;
+    _preferredSymbolConfiguration = nil;
+    _maximumSize = CGSizeMake(0, 0);
+    _cornerRadius = 0;
+    _accessibilityIgnoresInvertColors = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_imagePropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)tintColor { return _tintColor; }
+- (void)setTintColor:(id)color {
+    if (color != nil &&
+        ![color isKindOfClass:[UIColor class]]) return;
+    _tintColor = color;
+}
+- (id)preferredSymbolConfiguration {
+    return _preferredSymbolConfiguration;
+}
+- (void)setPreferredSymbolConfiguration:(id)config {
+    if (config != nil &&
+        ![config isKindOfClass:
+            [UIImageSymbolConfiguration class]]) return;
+    _preferredSymbolConfiguration = config;
+}
+- (CGSize)maximumSize { return _maximumSize; }
+- (void)setMaximumSize:(CGSize)size {
+    if (!(size.width >= 0 && size.width < 1e308)) return;
+    if (!(size.height >= 0 && size.height < 1e308)) return;
+    _maximumSize = size;
+}
+- (CGFloat)cornerRadius { return _cornerRadius; }
+- (void)setCornerRadius:(CGFloat)radius {
+    if (!(radius >= 0 && radius < 1e308)) return;
+    _cornerRadius = radius;
+}
+- (BOOL)accessibilityIgnoresInvertColors {
+    return _accessibilityIgnoresInvertColors;
+}
+- (void)setAccessibilityIgnoresInvertColors:(BOOL)flag {
+    _accessibilityIgnoresInvertColors = flag;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableImageProperties: cornerRadius=%f>",
+        _cornerRadius];
+}
+@end

@@ -5446,4 +5446,48 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 238+239: content
+// unavailable configuration state
+// and image properties. Values
+// held as given, invalid parts
+// refused; no unavailable view,
+// search, or image shown or faked.
+@interface UIContentUnavailableConfigurationState : NSObject {
+@public
+    id _traitCollection;
+    id _searchText;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTraitCollection:(id)collection;
+- (id)traitCollection;
+- (void)setTraitCollection:(id)collection;
+- (id)searchText;
+- (void)setSearchText:(id)text;
+- (NSString *)description;
+@end
+
+@interface UIContentUnavailableImageProperties : NSObject {
+@public
+    id _tintColor;
+    id _preferredSymbolConfiguration;
+    CGSize _maximumSize;
+    CGFloat _cornerRadius;
+    BOOL _accessibilityIgnoresInvertColors;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)tintColor;
+- (void)setTintColor:(id)color;
+- (id)preferredSymbolConfiguration;
+- (void)setPreferredSymbolConfiguration:(id)config;
+- (CGSize)maximumSize;
+- (void)setMaximumSize:(CGSize)size;
+- (CGFloat)cornerRadius;
+- (void)setCornerRadius:(CGFloat)radius;
+- (BOOL)accessibilityIgnoresInvertColors;
+- (void)setAccessibilityIgnoresInvertColors:(BOOL)flag;
+- (NSString *)description;
+@end
+
 #endif
