@@ -550,3 +550,5 @@ build_one bandselection GateBandSelectionApp com.example.gate.bandselection
 build_one arrangementviewstate GateArrangementViewStateApp com.example.gate.arrangementviewstate
 build_one calendarselection GateCalendarSelectionApp com.example.gate.calendarselection
 build_one calendarviewdecoration GateCalendarViewDecorationApp com.example.gate.calendarviewdecoration
+build_one canvasfeedback GateCanvasFeedbackApp com.example.gate.canvasfeedback
+build_one cellaccessory GateCellAccessoryApp com.example.gate.cellaccessory

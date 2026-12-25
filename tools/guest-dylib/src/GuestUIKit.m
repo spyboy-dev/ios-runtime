@@ -16525,3 +16525,135 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// Gate widening 210+211:
+// canvas feedback generator
+// and cell accessory. Real
+// values held; nothing
+// played, drawn or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICanvasFeedbackGenerator
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _prepareCount = 0;
+        _alignmentCount = 0;
+        _alignmentX = 0;
+        _alignmentY = 0;
+        _pathCount = 0;
+        _pathX = 0;
+        _pathY = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (void)prepare {
+    _prepareCount += 1;
+}
+
+- (void)alignmentOccurredAt:(CGPoint)point {
+    if ((point.x - point.x) != 0 ||
+        (point.y - point.y) != 0) {
+        return;
+    }
+    _alignmentCount += 1;
+    _alignmentX = point.x;
+    _alignmentY = point.y;
+}
+
+- (void)pathCompletedAt:(CGPoint)point {
+    if ((point.x - point.x) != 0 ||
+        (point.y - point.y) != 0) {
+        return;
+    }
+    _pathCount += 1;
+    _pathX = point.x;
+    _pathY = point.y;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICanvasFeedbackGenerator: prepareCount=%ld alignmentCount=%ld pathCount=%ld>",
+        (long)_prepareCount,
+        (long)_alignmentCount,
+        (long)_pathCount];
+}
+
+@end
+
+@implementation UICellAccessory
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _displayedState = 0;
+        _hidden = NO;
+        _reservedLayoutWidth = -1;
+        _tintColor = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)displayedState {
+    return _displayedState;
+}
+
+- (void)setDisplayedState:(NSInteger)state {
+    if (state < 0 || state > 2) {
+        return;
+    }
+    _displayedState = state;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (BOOL)hidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (double)reservedLayoutWidth {
+    return _reservedLayoutWidth;
+}
+
+- (void)setReservedLayoutWidth:(double)width {
+    if ((width - width) != 0 ||
+        (width < 0 && width != -1)) {
+        return;
+    }
+    _reservedLayoutWidth = width;
+}
+
+- (id)tintColor {
+    return _tintColor;
+}
+
+- (void)setTintColor:(id)color {
+    _tintColor = color;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICellAccessory: displayedState=%ld hidden=%ld reservedLayoutWidth=%f>",
+        (long)_displayedState,
+        (long)_hidden,
+        _reservedLayoutWidth];
+}
+
+@end

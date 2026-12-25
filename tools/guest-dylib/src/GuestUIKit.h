@@ -4585,4 +4585,58 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 210+211:
+// canvas feedback generator
+// and cell accessory. Real
+// values held in the guest
+// objects; no haptic is
+// played and no accessory is
+// drawn or faked. A
+// non-finite point, unknown
+// displayed state and
+// invalid reserved width
+// raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICanvasFeedbackGenerator : NSObject {
+@public
+    NSInteger _prepareCount;
+    NSInteger _alignmentCount;
+    double _alignmentX;
+    double _alignmentY;
+    NSInteger _pathCount;
+    double _pathX;
+    double _pathY;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)prepare;
+- (void)alignmentOccurredAt:(CGPoint)point;
+- (void)pathCompletedAt:(CGPoint)point;
+- (NSString *)description;
+@end
+
+@interface UICellAccessory : NSObject {
+@public
+    NSInteger _displayedState;
+    BOOL _hidden;
+    double _reservedLayoutWidth;
+    id _tintColor;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)displayedState;
+- (void)setDisplayedState:(NSInteger)state;
+- (BOOL)isHidden;
+- (BOOL)hidden;
+- (void)setHidden:(BOOL)hidden;
+- (double)reservedLayoutWidth;
+- (void)setReservedLayoutWidth:(double)width;
+- (id)tintColor;
+- (void)setTintColor:(id)color;
+- (NSString *)description;
+@end
+
 #endif
