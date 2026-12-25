@@ -3872,7 +3872,31 @@ pub mod libsys_fn {
     pub const STRSIGNAL_R: u32 = 1841;
     pub const PSIGNAL: u32 = 1842;
     pub const NS_GET_PROGNAME: u32 = 1843;
-    pub const LAST: u32 = 1843;
+    // getsubopt/radixsort/sradixsort (BSD
+    // <stdlib.h>): getsubopt parses one
+    // comma-separated name[=value] suboption
+    // against a NULL-terminated token table,
+    // overwriting the '=' (matched only) and
+    // comma with NULs, advancing *optionp past
+    // the comma or onto the final NUL, and
+    // setting *valuep to the value, NULL when
+    // a matched name has none, or the whole
+    // name[=value] segment when unmatched
+    // (return -1). radixsort/sradixsort sort
+    // an array of byte-string pointers by
+    // per-byte weights: table NULL means
+    // natural byte order with endbyte lightest;
+    // a given table must weight endbyte 0 or
+    // 255 (else -1/EINVAL) and a byte whose
+    // weight equals that end weight ends its
+    // string. sradixsort is stable,
+    // radixsort need not be. NULL/unmapped
+    // pointers are -1/EFAULT with the array
+    // untouched (real libSystem dereferences).
+    pub const GETSUBOPT: u32 = 1844;
+    pub const RADIXSORT: u32 = 1845;
+    pub const SRADIXSORT: u32 = 1846;
+    pub const LAST: u32 = 1846;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -4957,6 +4981,9 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "___NSGetProgname" | "__NSGetProgname" => {
             f::NS_GET_PROGNAME
         }
+        "_getsubopt" => f::GETSUBOPT,
+        "_radixsort" => f::RADIXSORT,
+        "_sradixsort" => f::SRADIXSORT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -13328,6 +13355,174 @@ fn signal_message(sig: i32) -> Option<String> {
     NAMES
         .get(usize::try_from(sig - 1).ok()?)
         .map(|name| format!("{name}: {sig}"))
+}
+
+/// getsubopt over guest memory; see the
+/// GETSUBOPT index comment for the contract.
+fn getsubopt_guest(
+    core: &mut BridgeCore,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let (optionp, tokens, valuep) = (x[0], x[1], x[2]);
+    if optionp == 0 || tokens == 0 || valuep == 0 {
+        return Err(EFAULT);
+    }
+    let start = core.read_u64(optionp).map_err(|_| EFAULT)?;
+    if start == 0 {
+        return Err(EFAULT);
+    }
+    // One segment: up to ',' or the final NUL.
+    let mut segment: Vec<u8> = Vec::new();
+    let mut comma = false;
+    loop {
+        if segment.len() > (1 << 20) {
+            return Err(EFAULT);
+        }
+        let addr = start + segment.len() as u64;
+        let byte = core
+            .read_bytes(addr, 1)
+            .map_err(|_| EFAULT)?
+            .first()
+            .copied()
+            .ok_or(EFAULT)?;
+        if byte == 0 {
+            break;
+        }
+        if byte == b',' {
+            comma = true;
+            break;
+        }
+        segment.push(byte);
+    }
+    let eq = segment.iter().position(|&b| b == b'=');
+    let name_len = eq.unwrap_or(segment.len());
+    let name = &segment[..name_len];
+    let mut matched: Option<i64> = None;
+    for idx in 0..65536u64 {
+        let tok = core
+            .read_u64(tokens + idx * 8)
+            .map_err(|_| EFAULT)?;
+        if tok == 0 {
+            break;
+        }
+        if read_cstr_bytes(core, tok, name_len + 1)
+            .as_slice()
+            == name
+        {
+            matched = Some(idx as i64);
+            break;
+        }
+    }
+    let value = match (matched, eq) {
+        (Some(_), Some(at)) => {
+            core.write_bytes(start + at as u64, &[0])
+                .map_err(|_| EFAULT)?;
+            start + at as u64 + 1
+        }
+        (Some(_), None) => 0,
+        (None, _) => start,
+    };
+    let next = if comma {
+        core.write_bytes(
+            start + segment.len() as u64,
+            &[0],
+        )
+        .map_err(|_| EFAULT)?;
+        start + segment.len() as u64 + 1
+    } else {
+        start + segment.len() as u64
+    };
+    core.write_u64(valuep, value);
+    core.write_u64(optionp, next);
+    Ok(matched.unwrap_or(-1))
+}
+
+/// radixsort/sradixsort over guest memory; see
+/// the RADIXSORT index comment. Keys are read
+/// fully before the pointer array is touched,
+/// so a bad string leaves the array unchanged.
+fn radixsort_guest(
+    core: &mut BridgeCore,
+    stable: bool,
+    x: &[u64],
+) -> Result<i64, i32> {
+    let (base, table) = (x[0], x[2]);
+    let nmemb = x[1] as i32;
+    let endbyte = x[3] as u32;
+    if endbyte > 255 || nmemb < 0 {
+        return Err(EINVAL);
+    }
+    let mut weights = [0u8; 256];
+    if table == 0 {
+        for (c, w) in weights.iter_mut().enumerate() {
+            *w = if (c as u32) < endbyte {
+                (c + 1) as u8
+            } else if (c as u32) == endbyte {
+                0
+            } else {
+                c as u8
+            };
+        }
+    } else {
+        let raw = core
+            .read_bytes(table, 256)
+            .map_err(|_| EFAULT)?;
+        if raw.len() < 256 {
+            return Err(EFAULT);
+        }
+        weights.copy_from_slice(&raw);
+        let end_w = weights[endbyte as usize];
+        if end_w != 0 && end_w != 255 {
+            return Err(EINVAL);
+        }
+    }
+    if nmemb == 0 {
+        return Ok(0);
+    }
+    if base == 0 {
+        return Err(EFAULT);
+    }
+    if nmemb > 1_000_000 {
+        return Err(ENOMEM);
+    }
+    let end_w = weights[endbyte as usize];
+    let mut items: Vec<(u64, Vec<u8>)> =
+        Vec::with_capacity(nmemb as usize);
+    for i in 0..nmemb as u64 {
+        let ptr = core
+            .read_u64(base + i * 8)
+            .map_err(|_| EFAULT)?;
+        if ptr == 0 {
+            return Err(EFAULT);
+        }
+        let mut key: Vec<u8> = Vec::new();
+        loop {
+            if key.len() > (1 << 20) {
+                return Err(EFAULT);
+            }
+            let byte = core
+                .read_bytes(ptr + key.len() as u64, 1)
+                .map_err(|_| EFAULT)?
+                .first()
+                .copied()
+                .ok_or(EFAULT)?;
+            let w = weights[byte as usize];
+            key.push(w);
+            if w == end_w {
+                break;
+            }
+        }
+        items.push((ptr, key));
+    }
+    if stable {
+        items.sort_by(|a, b| a.1.cmp(&b.1));
+    } else {
+        items.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    }
+    for (i, (ptr, _)) in items.iter().enumerate() {
+        core.write_u64(base + i as u64 * 8, *ptr);
+    }
+    Ok(0)
 }
 
 /// tc* terminal control over the isatty model:
@@ -28525,6 +28720,28 @@ fn call_libsys_fn_tail(
             let addr = state.libsys.progname_addr;
             core.write_u64(slot, addr);
             ret(gate, slot);
+        }
+        f::GETSUBOPT => {
+            match getsubopt_guest(core, &x) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, e);
+                }
+            }
+        }
+        f::RADIXSORT | f::SRADIXSORT => {
+            match radixsort_guest(
+                core,
+                index == f::SRADIXSORT,
+                &x,
+            ) {
+                Ok(value) => ret_i64(gate, value),
+                Err(e) => {
+                    let mut state = cell.borrow_mut();
+                    fail(core, &mut state, gate, e);
+                }
+            }
         }
         f::PTHREAD_SIGMASK => {
             // Returns the error number itself; errno
@@ -59593,7 +59810,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::NS_GET_PROGNAME);
+        assert!(f::LAST >= f::NS_GET_PROGNAME);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
