@@ -61424,7 +61424,7 @@ mod tests {
         let mk = |core: &mut BridgeCore,
                   words: &[u32]| -> u64 {
             let addr =
-                core.data_alloc(4 * words.len() as u64, 8);
+                core.data_alloc(4 * words.len(), 8);
             for (i, w) in words.iter().enumerate() {
                 core.write_bytes(
                     addr + (i * 4) as u64,
