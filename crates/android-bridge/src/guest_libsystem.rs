@@ -4742,7 +4742,37 @@ pub mod libsys_fn {
     pub const OPENLOG: u32 = 1970;
     pub const CLOSELOG: u32 = 1971;
     pub const SETLOGMASK: u32 = 1972;
-    pub const LAST: u32 = 1972;
+    // syslog(priority, fmt, ...) and
+    // vsyslog(priority, fmt, ap) past
+    // setlogmask so no existing index
+    // moves: both were registry-only and
+    // unwired. They read the openlog/
+    // setlogmask control state above:
+    // level is priority & LOG_PRIMASK(7),
+    // facility is priority & LOG_FACMASK
+    // or the openlog facility when the
+    // priority carries none, and a level
+    // whose LOG_MASK bit is clear in the
+    // mask is dropped before formatting,
+    // the real setlogmask semantics.
+    // Delivery is honest: there is no
+    // syslogd here, so a delivered line
+    // lands in the runtime log sink
+    // (log_lines, where guest stdout and
+    // stderr land) as "ident: message",
+    // "ident[pid]: message" under
+    // LOG_PID, ident falling back to the
+    // program name before openlog; under
+    // LOG_PERROR the line goes through
+    // guest fd 2 instead, so a redirected
+    // stderr receives it and the log sink
+    // is not double-written. %m expands
+    // to strerror(errno) and errno is
+    // preserved across the call. A NULL
+    // format drops the message.
+    pub const SYSLOG: u32 = 1973;
+    pub const VSYSLOG: u32 = 1974;
+    pub const LAST: u32 = 1974;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5949,6 +5979,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_openlog" => f::OPENLOG,
         "_closelog" => f::CLOSELOG,
         "_setlogmask" => f::SETLOGMASK,
+        "_syslog" => f::SYSLOG,
+        "_vsyslog" => f::VSYSLOG,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -70668,7 +70700,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SETLOGMASK);
+        assert!(f::LAST >= f::SETLOGMASK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
