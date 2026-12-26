@@ -13163,6 +13163,152 @@ fn scroll_edge_element_container_interaction_dispatch(rt: &mut UIKitRuntime, han
     Some(Ok(result))
 }
 
+fn search_container_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 302.
+    // searchController held real
+    // from initWithSearchController:;
+    // wrong types raise, old
+    // value stays. No search UI
+    // is presented or faked.
+    let state = rt.wave2.search_container_view_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchContainerViewController {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithNibName:bundle:" => {
+            rt.wave2.search_container_view_controllers.insert(handle, SearchContainerViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSearchController:" => {
+            let search_controller = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                _ => return invalid("searchController must be an object or nil"),
+            };
+            rt.wave2.search_container_view_controllers.insert(handle, SearchContainerViewControllerState { search_controller });
+            DispatchValue::Object(handle)
+        }
+        "searchController" => DispatchValue::Object(state.search_controller),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchContainerViewController: searchController={}>",
+            state.search_controller
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn search_display_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 303.
+    // searchBar, contents controller,
+    // delegate, data source, results
+    // delegate, title, active and
+    // displays-in-nav-bar held real;
+    // wrong types raise, old values
+    // stay. No search UI presented.
+    let state = rt.wave2.search_display_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchDisplayController {what}"
+        ))))
+    };
+    let obj = |args: &[DispatchArg], i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        _ => None,
+    };
+    let boolean = |args: &[DispatchArg], i: usize| match args.get(i) {
+        Some(DispatchArg::Bool(b)) => Some(*b),
+        Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_display_controllers.insert(handle, SearchDisplayControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSearchBar:contentsController:" => {
+            let (Some(search_bar), Some(contents)) = (obj(args, 0), obj(args, 1)) else {
+                return invalid("searchBar and contentsController must be objects or nil");
+            };
+            rt.wave2.search_display_controllers.insert(handle, SearchDisplayControllerState {
+                search_bar,
+                search_contents_controller: contents,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "searchBar" => DispatchValue::Object(state.search_bar),
+        "searchContentsController" => DispatchValue::Object(state.search_contents_controller),
+        "navigationItem" => DispatchValue::Object(0),
+        "searchResultsTableView" => DispatchValue::Object(0),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = obj(args, 0) else { return invalid("delegate must be an object or nil"); };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "searchResultsDataSource" => DispatchValue::Object(state.search_results_data_source),
+        "setSearchResultsDataSource:" => {
+            let Some(v) = obj(args, 0) else { return invalid("searchResultsDataSource must be an object or nil"); };
+            let mut fresh = state.clone(); fresh.search_results_data_source = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "searchResultsDelegate" => DispatchValue::Object(state.search_results_delegate),
+        "setSearchResultsDelegate:" => {
+            let Some(v) = obj(args, 0) else { return invalid("searchResultsDelegate must be an object or nil"); };
+            let mut fresh = state.clone(); fresh.search_results_delegate = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "searchResultsTitle" => DispatchValue::Text(state.search_results_title.clone()),
+        "setSearchResultsTitle:" => {
+            let title = match args.get(0) {
+                Some(DispatchArg::Text(t)) => t.clone(),
+                Some(DispatchArg::Object(0)) => String::new(),
+                _ => return invalid("searchResultsTitle must be a string or nil"),
+            };
+            let mut fresh = state.clone(); fresh.search_results_title = title;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isActive" | "active" => dv_int(i64::from(state.is_active)),
+        "setActive:" => {
+            let Some(v) = boolean(args, 0) else { return invalid("active must be BOOL"); };
+            let mut fresh = state.clone(); fresh.is_active = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "setActive:animated:" => {
+            let (Some(v), Some(_animated)) = (boolean(args, 0), boolean(args, 1)) else {
+                return invalid("active and animated must be BOOL");
+            };
+            let mut fresh = state.clone(); fresh.is_active = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "displaysSearchBarInNavigationBar" => dv_int(i64::from(state.displays_search_bar_in_navigation_bar)),
+        "setDisplaysSearchBarInNavigationBar:" => {
+            let Some(v) = boolean(args, 0) else { return invalid("displaysSearchBarInNavigationBar must be BOOL"); };
+            let mut fresh = state.clone(); fresh.displays_search_bar_in_navigation_bar = v;
+            rt.wave2.search_display_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchDisplayController: searchBar={} isActive={} searchResultsTitle={}>",
+            state.search_bar, state.is_active, state.search_results_title
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15281,6 +15427,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ScrollEdgeElementContainerInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UISearchContainerViewController") {
+        rt.wave2
+            .search_container_view_controllers
+            .entry(handle)
+            .or_insert_with(SearchContainerViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UISearchDisplayController") {
+        rt.wave2
+            .search_display_controllers
+            .entry(handle)
+            .or_insert_with(SearchDisplayControllerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -17101,6 +17259,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.search_container_view_controllers.contains_key(&object) {
+        if let Some(result) = search_container_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.search_display_controllers.contains_key(&object) {
+        if let Some(result) = search_display_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17441,6 +17609,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scroll_edge_element_container_interactions.contains_key(&object) {
         return scroll_edge_element_container_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_container_view_controllers.contains_key(&object) {
+        return search_container_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_display_controllers.contains_key(&object) {
+        return search_display_controller_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -20427,6 +20601,42 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("initWithScrollView:edge:", "@@:@Q"),
             ("scrollView", "@@:"),
             ("edge", "Q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchContainerViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithNibName:bundle:", "@@:@@"),
+            ("initWithSearchController:", "@@:@"),
+            ("searchController", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchDisplayController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSearchBar:contentsController:", "@@:@@"),
+            ("searchBar", "@@:"),
+            ("searchContentsController", "@@:"),
+            ("navigationItem", "@@:"),
+            ("searchResultsTableView", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("searchResultsDataSource", "@@:"),
+            ("setSearchResultsDataSource:", "v@:@"),
+            ("searchResultsDelegate", "@@:"),
+            ("setSearchResultsDelegate:", "v@:@"),
+            ("searchResultsTitle", "@@:"),
+            ("setSearchResultsTitle:", "v@:@"),
+            ("isActive", "B@:"),
+            ("active", "B@:"),
+            ("setActive:", "v@:B"),
+            ("setActive:animated:", "v@:BB"),
+            ("displaysSearchBarInNavigationBar", "B@:"),
+            ("setDisplaysSearchBarInNavigationBar:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

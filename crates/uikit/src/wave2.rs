@@ -359,6 +359,8 @@ pub struct Wave2State {
     pub scribble_interactions: HashMap<u64, ScribbleInteractionState>,
     pub scroll_edge_effects: HashMap<u64, ScrollEdgeEffectState>,
     pub scroll_edge_element_container_interactions: HashMap<u64, ScrollEdgeElementContainerInteractionState>,
+    pub search_container_view_controllers: HashMap<u64, SearchContainerViewControllerState>,
+    pub search_display_controllers: HashMap<u64, SearchDisplayControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3939,6 +3941,34 @@ pub struct ScrollEdgeEffectState {
 pub struct ScrollEdgeElementContainerInteractionState {
     pub scroll_view: u64,
     pub edge: i64,
+}
+
+/// A UISearchContainerViewController
+/// (gate widening 302).
+/// searchController held real;
+/// no search UI is presented.
+#[derive(Debug, Clone, Default)]
+pub struct SearchContainerViewControllerState {
+    pub search_controller: u64,
+}
+
+/// A UISearchDisplayController
+/// (gate widening 303).
+/// searchBar, contents controller,
+/// delegate, data source, results
+/// delegate, title, active and
+/// displays-in-nav-bar held real;
+/// no search UI is presented.
+#[derive(Debug, Clone, Default)]
+pub struct SearchDisplayControllerState {
+    pub search_bar: u64,
+    pub search_contents_controller: u64,
+    pub delegate: u64,
+    pub search_results_data_source: u64,
+    pub search_results_delegate: u64,
+    pub search_results_title: String,
+    pub is_active: bool,
+    pub displays_search_bar_in_navigation_bar: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9645,6 +9675,10 @@ impl UIKitRuntime {
             Some("UIScrollEdgeEffect")
         } else if w.scroll_edge_element_container_interactions.contains_key(&handle) {
             Some("UIScrollEdgeElementContainerInteraction")
+        } else if w.search_container_view_controllers.contains_key(&handle) {
+            Some("UISearchContainerViewController")
+        } else if w.search_display_controllers.contains_key(&handle) {
+            Some("UISearchDisplayController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
