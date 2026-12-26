@@ -4246,7 +4246,7 @@ pub mod libsys_fn {
     pub const TTYSLOT: u32 = 1890;
     pub const GETTTYENT: u32 = 1891;
     pub const GETTTYNAM: u32 = 1892;
-    pub const SETTTYENT: u32 = 1893;
+    pub const SETTYENT: u32 = 1893;
     pub const ENDTTYENT: u32 = 1894;
     pub const LAST: u32 = 1894;
 }
@@ -64594,6 +64594,169 @@ mod tests {
             call(&mut core, f::CGETNEXT,
                  [0, db, 0, 0, 0, 0, 0, 0, 0]) as i64,
             -1
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ttyslot_getttyent_family_guest_round_trip() {
+        // ttyslot/getttyent/getttynam/setttyent/
+        // endttyent were registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ttyslot", f::TTYSLOT),
+            ("_getttyent", f::GETTTYENT),
+            ("_getttynam", f::GETTTYNAM),
+            ("_setttyent", f::SETTYENT),
+            ("_endttyent", f::ENDTTYENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ENDTTYENT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-ttys-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // No guest /etc/ttys: the modelled console
+        // line alone, then NULL; setttyent rewinds.
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::SETTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        let ent = call(&mut core, f::GETTTYENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        let field = |core: &BridgeCore, off: u64| -> String {
+            let ptr = core.read_u64(ent + off).unwrap();
+            if ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, ptr)
+            }
+        };
+        assert_eq!(field(&core, 0), "console");
+        assert_eq!(field(&core, 8),
+                   "/usr/libexec/getty std.9600");
+        assert_eq!(field(&core, 16), "vt100");
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 3);
+        assert_eq!(core.read_u64(ent + 32).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 40).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // ttyslot: no controlling terminal, and it
+        // closes the iteration, so the next
+        // getttyent reopens from the top.
+        assert_eq!(
+            call(&mut core, f::TTYSLOT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "console");
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // A present guest /etc/ttys is parsed:
+        // quoted getty/window, keywords, comment,
+        // and a bare line with NULL fields.
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::write(
+            root.join("etc/ttys"),
+            "# guest ttys\n\
+             console \"/usr/libexec/getty std.9600\" vt100 on secure\n\
+             ttyv0 \"/usr/libexec/getty Pc\" xterm off insecure \"/usr/bin/xdm -nodaemon\" # windowed\n\
+             \n\
+             ttys000\n",
+        )
+        .unwrap();
+        assert_eq!(
+            call(&mut core, f::SETTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "console");
+        // getttynam rewinds and scans; the
+        // iteration then continues past the match.
+        let ttyv0 = write_cstr(&mut core, "ttyv0");
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [ttyv0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "ttyv0");
+        assert_eq!(field(&core, 8), "/usr/libexec/getty Pc");
+        assert_eq!(field(&core, 16), "xterm");
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 0);
+        assert_eq!(field(&core, 32), "/usr/bin/xdm -nodaemon");
+        assert_eq!(field(&core, 40), "windowed");
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "ttys000");
+        assert_eq!(core.read_u64(ent + 8).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 16).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Unknown and NULL names answer NULL.
+        let nope = write_cstr(&mut core, "nope");
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [nope, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
         );
         let _ = std::fs::remove_dir_all(&root);
     }
