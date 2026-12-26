@@ -4119,7 +4119,61 @@ pub mod libsys_fn {
     // directory).
     pub const FPARSELN: u32 = 1876;
     pub const GLOB_B: u32 = 1877;
-    pub const LAST: u32 = 1877;
+    // getcap family + pwcache names past glob_b so
+    // no existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // cgetent(buf, db_array, name) extracts the
+    // named record from the NULL-terminated guest
+    // file array (ASCII capability databases in
+    // the guest filesystem view; hashed .db files
+    // are not read, a named limit): blank and '#'
+    // lines are comments, a trailing backslash
+    // continues the logical line, the first field
+    // holds '|'-separated names, and tc=name
+    // fields splice in the named record searched
+    // from the declaring file onward. Returns 0
+    // with a heap copy in *buf (caller frees), 1
+    // when a tc= could not be resolved (the field
+    // stays), -1 not found, -2 system error with
+    // errno (no database file could be opened, a
+    // NULL argument is EFAULT), -3 on a tc=
+    // reference loop past 32 expansions.
+    // cgetcap(buf, cap, type) answers a pointer
+    // into buf at the value of the first cap field
+    // whose type character matches (':' searches
+    // the typeless boolean form and answers the
+    // terminating ':' or NUL); a cap@ field hides
+    // every later cap and cap<type>@ hides that
+    // type, both answering NULL, as does no match.
+    // cgetnum reads the cap#number form (0x hex,
+    // leading-0 octal, else decimal) into *num,
+    // 0 or -1. cgetstr decodes the cap=string
+    // form (^X control, backslash escapes b/t/n/
+    // f/r/e/c, backslash, caret and up to three
+    // octal digits; any other escaped character
+    // stands for itself) into a heap copy in
+    // *str and answers its length, -1 not found,
+    // -2 allocation failure. cgetclose closes
+    // sequential access; this bridge holds none
+    // (cgetfirst/cgetnext stay unwired), so it
+    // answers 0 with nothing to free.
+    // user_from_uid(uid, nouser) and
+    // group_from_gid(gid, nogroup) answer the
+    // modelled database name (mobile for 501,
+    // staff for 20, the same entries getpwuid/
+    // getgrgid publish) in a static buffer; an
+    // unknown id answers its decimal string, or
+    // NULL when the nouser/nogroup argument is
+    // nonzero. No other user or group exists in
+    // the guest, so none is invented.
+    pub const CGETENT: u32 = 1878;
+    pub const CGETCAP: u32 = 1879;
+    pub const CGETNUM: u32 = 1880;
+    pub const CGETSTR: u32 = 1881;
+    pub const CGETCLOSE: u32 = 1882;
+    pub const USER_FROM_UID: u32 = 1883;
+    pub const GROUP_FROM_GID: u32 = 1884;
+    pub const LAST: u32 = 1884;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5238,6 +5292,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getdate" => f::GETDATE,
         "_fparseln" => f::FPARSELN,
         "_glob_b" => f::GLOB_B,
+        "_cgetent" => f::CGETENT,
+        "_cgetcap" => f::CGETCAP,
+        "_cgetnum" => f::CGETNUM,
+        "_cgetstr" => f::CGETSTR,
+        "_cgetclose" => f::CGETCLOSE,
+        "_user_from_uid" => f::USER_FROM_UID,
+        "_group_from_gid" => f::GROUP_FROM_GID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6289,6 +6350,10 @@ pub struct LibSysState {
     grent_cursor: usize,
     passwd_addr: u64,
     group_addr: u64,
+    /// user_from_uid/group_from_gid static name
+    /// buffers, allocated once; 0 until first use.
+    user_from_uid_addr: u64,
+    group_from_gid_addr: u64,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6681,6 +6746,8 @@ impl LibSysState {
             grent_cursor: 0,
             passwd_addr: 0,
             group_addr: 0,
+            user_from_uid_addr: 0,
+            group_from_gid_addr: 0,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -10933,6 +11000,206 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// Logical records of one ASCII capability database:
+/// blank and '#'-led lines are comments, a trailing
+/// backslash joins the next physical line (the
+/// backslash and newline drop out). See CGETENT.
+fn cget_records(text: &str) -> Vec<String> {
+    let mut records = Vec::new();
+    let mut current: Option<String> = None;
+    for physical in text.lines() {
+        match &mut current {
+            Some(line) => line.push_str(physical),
+            None => {
+                if physical.trim().is_empty()
+                    || physical.starts_with('#')
+                {
+                    continue;
+                }
+                current = Some(physical.to_string());
+            }
+        }
+        let line = current.as_mut().unwrap();
+        if line.ends_with('\\') {
+            line.pop();
+        } else {
+            records.push(current.take().unwrap());
+        }
+    }
+    if let Some(line) = current {
+        records.push(line);
+    }
+    records
+}
+
+/// True when `name` is one of the '|'-separated names
+/// in the record's first field.
+fn cget_match(record: &str, name: &str) -> bool {
+    let names = record.split(':').next().unwrap_or("");
+    names
+        .split('|')
+        .any(|candidate| candidate.trim() == name)
+}
+
+/// Expand tc=name fields of `record` (found in file
+/// `file_idx` of `files`) in place. Answers the
+/// expanded record and whether a tc= stayed
+/// unresolved; Err(()) is a reference loop.
+fn cget_expand(
+    record: &str,
+    files: &[Vec<String>],
+    file_idx: usize,
+    depth: usize,
+) -> Result<(String, bool), ()> {
+    if depth > 32 {
+        return Err(());
+    }
+    let fields: Vec<&str> = record.split(':').collect();
+    let mut out: Vec<String> = vec![fields[0].to_string()];
+    let mut unresolved = false;
+    for field in &fields[1..] {
+        let trimmed = field.trim();
+        let Some(target) = trimmed.strip_prefix("tc=") else {
+            out.push(field.to_string());
+            continue;
+        };
+        let target = target.trim();
+        let mut found: Option<(usize, &String)> = None;
+        for (idx, records) in
+            files.iter().enumerate().skip(file_idx)
+        {
+            if let Some(hit) =
+                records.iter().find(|r| cget_match(r, target))
+            {
+                found = Some((idx, hit));
+                break;
+            }
+        }
+        match found {
+            Some((idx, hit)) => {
+                let (expanded, sub_unresolved) =
+                    cget_expand(hit, files, idx, depth + 1)?;
+                unresolved |= sub_unresolved;
+                // Splice the target's capability fields,
+                // dropping its name field.
+                let mut parts = expanded.split(':');
+                parts.next();
+                out.extend(parts.map(str::to_string));
+            }
+            None => {
+                unresolved = true;
+                out.push(field.to_string());
+            }
+        }
+    }
+    Ok((out.join(":"), unresolved))
+}
+
+/// Offset into `buf` of the value of capability `cap`
+/// with type character `ty`, or None. See CGETCAP:
+/// the first matching or hiding field wins.
+fn cget_cap_offset(buf: &[u8], cap: &[u8], ty: u8) -> Option<usize> {
+    if cap.is_empty() || cap.contains(&b':') {
+        return None;
+    }
+    let mut pos = buf.iter().position(|&b| b == b':')? + 1;
+    loop {
+        let field_end = buf[pos..]
+            .iter()
+            .position(|&b| b == b':')
+            .map(|off| pos + off)
+            .unwrap_or(buf.len());
+        let mut start = pos;
+        while start < field_end
+            && matches!(buf[start], b' ' | b'\t')
+        {
+            start += 1;
+        }
+        let field = &buf[start..field_end];
+        if field.starts_with(cap) {
+            let rest = &field[cap.len()..];
+            if rest == b"@" {
+                return None;
+            }
+            if ty == b':' {
+                if rest.is_empty() {
+                    return Some(field_end);
+                }
+            } else if rest.first() == Some(&ty) {
+                if rest.get(1) == Some(&b'@')
+                    && rest.len() == 2
+                {
+                    return None;
+                }
+                return Some(start + cap.len() + 1);
+            }
+        }
+        if field_end >= buf.len() {
+            return None;
+        }
+        pos = field_end + 1;
+    }
+}
+
+/// Decode a cgetstr string capability value. See
+/// CGETSTR for the escape table.
+fn cget_decode(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'^' if i + 1 < raw.len() => {
+                out.push(raw[i + 1] & 0x1f);
+                i += 2;
+            }
+            b'\\' if i + 1 < raw.len() => {
+                let next = raw[i + 1];
+                let decoded = match next {
+                    b'b' | b'B' => Some(0x08),
+                    b't' | b'T' => Some(0x09),
+                    b'n' | b'N' => Some(0x0a),
+                    b'f' | b'F' => Some(0x0c),
+                    b'r' | b'R' => Some(0x0d),
+                    b'e' | b'E' => Some(0x1b),
+                    b'c' | b'C' => Some(b':'),
+                    b'\\' => Some(b'\\'),
+                    b'^' => Some(b'^'),
+                    b'0'..=b'7' => {
+                        let mut value = 0u32;
+                        let mut digits = 0;
+                        while digits < 3
+                            && i + 1 + digits < raw.len()
+                            && matches!(
+                                raw[i + 1 + digits],
+                                b'0'..=b'7'
+                            )
+                        {
+                            value = value * 8
+                                + u32::from(
+                                    raw[i + 1 + digits] - b'0',
+                                );
+                            digits += 1;
+                        }
+                        out.push(value as u8);
+                        i += 1 + digits;
+                        None
+                    }
+                    other => Some(other),
+                };
+                if let Some(byte) = decoded {
+                    out.push(byte);
+                    i += 2;
+                }
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// One vis(3) encoding, C-locale graphic set.
@@ -22811,6 +23078,232 @@ pub fn call_libsys_fn(
                 core.write_u64(x[1], out.len() as u64);
             }
             ret(gate, addr);
+        }
+        f::CGETENT => {
+            // cgetent(buf, db_array, name): see the
+            // CGETENT index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 || x[2] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -2);
+                return Ok(());
+            }
+            let name = read_cstr_lossy(core, x[2]);
+            let mut paths: Vec<String> = Vec::new();
+            for slot in 0..256u64 {
+                let ptr = core
+                    .read_u64(x[1] + slot * 8)
+                    .unwrap_or(0);
+                if ptr == 0 {
+                    break;
+                }
+                paths.push(read_cstr_lossy(core, ptr));
+            }
+            let mut files: Vec<Vec<String>> = Vec::new();
+            let mut opened_any = false;
+            let mut last_errno = ENOENT;
+            for path in &paths {
+                match state.libsys.resolve_path_checked(path, true)
+                {
+                    Ok((host, _)) => {
+                        match std::fs::read_to_string(&host) {
+                            Ok(text) => {
+                                opened_any = true;
+                                files.push(cget_records(&text));
+                            }
+                            Err(e) => {
+                                last_errno = errno_of(&e);
+                                files.push(Vec::new());
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        last_errno = e;
+                        files.push(Vec::new());
+                    }
+                }
+            }
+            let mut hit: Option<(usize, String)> = None;
+            for (idx, records) in files.iter().enumerate() {
+                if let Some(record) =
+                    records.iter().find(|r| cget_match(r, &name))
+                {
+                    hit = Some((idx, record.clone()));
+                    break;
+                }
+            }
+            let Some((idx, record)) = hit else {
+                if opened_any || paths.is_empty() {
+                    ret_i64(gate, -1);
+                } else {
+                    state.libsys.set_errno(core, last_errno);
+                    ret_i64(gate, -2);
+                }
+                return Ok(());
+            };
+            match cget_expand(&record, &files, idx, 0) {
+                Ok((expanded, unresolved)) => {
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        expanded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state.libsys.set_errno(core, ENOMEM);
+                        ret_i64(gate, -2);
+                        return Ok(());
+                    }
+                    put_bytes(core, addr, expanded.as_bytes());
+                    put_bytes(
+                        core,
+                        addr + expanded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[0], addr);
+                    ret_i64(gate, i64::from(unresolved));
+                }
+                Err(()) => ret_i64(gate, -3),
+            }
+        }
+        f::CGETCAP | f::CGETNUM | f::CGETSTR => {
+            // cgetcap/cgetnum/cgetstr(buf, cap, ...):
+            // see the CGETENT index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                if index == f::CGETCAP {
+                    ret(gate, 0);
+                } else {
+                    ret_i64(gate, -1);
+                }
+                return Ok(());
+            }
+            let buf = read_cstr_lossy(core, x[0]);
+            let cap = read_cstr_lossy(core, x[1]);
+            let ty = match index {
+                f::CGETCAP => x[2] as u8,
+                f::CGETNUM => b'#',
+                _ => b'=',
+            };
+            let Some(offset) =
+                cget_cap_offset(buf.as_bytes(), cap.as_bytes(), ty)
+            else {
+                if index == f::CGETCAP {
+                    ret(gate, 0);
+                } else {
+                    ret_i64(gate, -1);
+                }
+                return Ok(());
+            };
+            let value = &buf.as_bytes()[offset..];
+            let value = &value[..value
+                .iter()
+                .position(|&b| b == b':')
+                .unwrap_or(value.len())];
+            match index {
+                f::CGETCAP => ret(gate, x[0] + offset as u64),
+                f::CGETNUM => {
+                    if x[2] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let text = String::from_utf8_lossy(value);
+                    let text = text.trim();
+                    let (sign, digits) =
+                        match text.strip_prefix('-') {
+                            Some(rest) => (-1i64, rest),
+                            None => (
+                                1i64,
+                                text.strip_prefix('+')
+                                    .unwrap_or(text),
+                            ),
+                        };
+                    let parsed = if let Some(hex) = digits
+                        .strip_prefix("0x")
+                        .or_else(|| digits.strip_prefix("0X"))
+                    {
+                        i64::from_str_radix(hex, 16).ok()
+                    } else if digits.len() > 1
+                        && digits.starts_with('0')
+                    {
+                        i64::from_str_radix(digits, 8).ok()
+                    } else {
+                        digits.parse::<i64>().ok()
+                    };
+                    match parsed {
+                        Some(number) => {
+                            core.write_u64(
+                                x[2],
+                                (sign * number) as u64,
+                            );
+                            ret_i64(gate, 0);
+                        }
+                        None => ret_i64(gate, -1),
+                    }
+                }
+                _ => {
+                    if x[2] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let decoded = cget_decode(value);
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        decoded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state.libsys.set_errno(core, ENOMEM);
+                        ret_i64(gate, -2);
+                        return Ok(());
+                    }
+                    put_bytes(core, addr, &decoded);
+                    put_bytes(
+                        core,
+                        addr + decoded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[2], addr);
+                    ret_i64(gate, decoded.len() as i64);
+                }
+            }
+        }
+        f::CGETCLOSE => {
+            // cgetclose(): no sequential access is
+            // held, so nothing to close or free.
+            ret_i64(gate, 0);
+        }
+        f::USER_FROM_UID | f::GROUP_FROM_GID => {
+            // user_from_uid/group_from_gid(id, noname):
+            // see the CGETENT index note.
+            let mut state = cell.borrow_mut();
+            let id = x[0] as u32;
+            let known = if index == f::USER_FROM_UID {
+                (id == 501).then(|| "mobile".to_string())
+            } else {
+                (id == 20).then(|| "staff".to_string())
+            };
+            let text = match known {
+                Some(name) => name,
+                None if x[1] as i32 != 0 => {
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                None => id.to_string(),
+            };
+            let slot = if index == f::USER_FROM_UID {
+                &mut state.libsys.user_from_uid_addr
+            } else {
+                &mut state.libsys.group_from_gid_addr
+            };
+            if *slot == 0 {
+                *slot = core.data_alloc(64, 1);
+            }
+            let buf = *slot;
+            write_cstr(core, buf, &text, 64);
+            ret(gate, buf);
         }
         f::GETW => {
             let mut buf = [0u8; 4];
