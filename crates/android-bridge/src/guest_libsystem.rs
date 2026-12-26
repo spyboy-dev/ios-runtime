@@ -4312,7 +4312,58 @@ pub mod libsys_fn {
     pub const PUTUTXLINE: u32 = 1900;
     pub const UTMPXNAME: u32 = 1901;
     pub const LOGWTMP: u32 = 1902;
-    pub const LAST: u32 = 1902;
+    // wtmp/lastlog family past logwtmp so no
+    // existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // The wtmp history is the modelled guest log
+    // at wtmpxname's path, default /var/log/wtmpx
+    // (the file logwtmp appends), in the same
+    // 628-byte slots as utmpx; no sessions are
+    // invented, so a missing file reads empty.
+    // setutxent_wtmp(forward) snapshots it:
+    // nonzero reads chronological file order,
+    // zero reverse chronological (newest first,
+    // the last(1) order); getutxent_wtmp returns
+    // the next record in the shared static utmpx
+    // buffer, skipping EMPTY and SIGNATURE slots,
+    // auto-opening reverse when closed, NULL at
+    // the end; endutxent_wtmp closes.
+    // wtmpxname(path) saves a new log path and
+    // closes any open iteration, answering 1, or
+    // 0/EINVAL when empty or not ending in 'x'
+    // (0/ENAMETOOLONG past 1023 bytes); NULL
+    // resets to the default log, the guest shape
+    // of Darwin's read-from-asl default. It does
+    // not open the file, and logwtmp still
+    // appends the default log.
+    // getlastlogx(uid, ll) and
+    // getlastlogxbyname(name, ll) answer the
+    // latest USER_PROCESS record for that user
+    // in the modelled log (Darwin's lastlog
+    // facility equivalent), as struct lastlogx:
+    // ll_tv at 0 (i64 sec, i32 usec), ll_line
+    // [32] at 16, ll_host[256] at 48, 304 bytes.
+    // Only uid 501 (mobile) is a modelled user;
+    // an unknown uid or name, or no matching
+    // record, is NULL/ENOENT, a NULL name
+    // NULL/EFAULT. A non-NULL ll is filled and
+    // returned; NULL ll allocates a fresh guest
+    // buffer the caller owns (free() shape).
+    // login_tty(fd) would setsid, claim fd as
+    // controlling terminal and dup it onto
+    // 0/1/2, but no fd on this bridge is a
+    // terminal (the tc*/ttyname verdict), so it
+    // answers -1 with EBADF for an unknown or
+    // closed fd and ENOTTY for an open one, with
+    // no session or descriptor side effects.
+    pub const GETUTXENT_WTMP: u32 = 1903;
+    pub const SETUTXENT_WTMP: u32 = 1904;
+    pub const ENDUTXENT_WTMP: u32 = 1905;
+    pub const WTMPXNAME: u32 = 1906;
+    pub const GETLASTLOGX: u32 = 1907;
+    pub const GETLASTLOGXBYNAME: u32 = 1908;
+    pub const LOGIN_TTY: u32 = 1909;
+    pub const LAST: u32 = 1909;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5456,6 +5507,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_pututxline" => f::PUTUTXLINE,
         "_utmpxname" => f::UTMPXNAME,
         "_logwtmp" => f::LOGWTMP,
+        "_getutxent_wtmp" => f::GETUTXENT_WTMP,
+        "_setutxent_wtmp" => f::SETUTXENT_WTMP,
+        "_endutxent_wtmp" => f::ENDUTXENT_WTMP,
+        "_wtmpxname" => f::WTMPXNAME,
+        "_getlastlogx" => f::GETLASTLOGX,
+        "_getlastlogxbyname" => f::GETLASTLOGXBYNAME,
+        "_login_tty" => f::LOGIN_TTY,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6533,6 +6591,13 @@ pub struct LibSysState {
     utmpx_entries: Option<Vec<UtmpxEnt>>,
     utmpx_cursor: usize,
     utmpx_addr: u64,
+    /// wtmp log path saved by wtmpxname (None is
+    /// the default /var/log/wtmpx), snapshot in
+    /// traversal order and iteration cursor
+    /// (None when closed). See GETUTXENT_WTMP.
+    wtmpx_path: Option<String>,
+    wtmpx_entries: Option<Vec<UtmpxEnt>>,
+    wtmpx_cursor: usize,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6937,6 +7002,9 @@ impl LibSysState {
             utmpx_entries: None,
             utmpx_cursor: 0,
             utmpx_addr: 0,
+            wtmpx_path: None,
+            wtmpx_entries: None,
+            wtmpx_cursor: 0,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -11333,7 +11401,16 @@ fn utmpx_load(
         .utmpx_path
         .clone()
         .unwrap_or_else(|| "/var/run/utmpx".to_string());
-    match libsys.resolve_path_checked(&path, true) {
+    utmpx_load_path(libsys, &path)
+}
+
+/// Read a modelled utmpx-slot file at `path`: a
+/// missing guest file is an empty database.
+fn utmpx_load_path(
+    libsys: &mut LibSysState,
+    path: &str,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    match libsys.resolve_path_checked(path, true) {
         Ok((host, _)) => match std::fs::read(&host) {
             Ok(bytes) => Ok(utmpx_parse(&bytes)),
             Err(e) => Err(errno_of(&e)),
@@ -11341,6 +11418,33 @@ fn utmpx_load(
         Err(ENOENT) => Ok(Vec::new()),
         Err(e) => Err(e),
     }
+}
+
+/// Read the modelled wtmp log: wtmpxname's path,
+/// default /var/log/wtmpx. See GETUTXENT_WTMP.
+fn wtmpx_load(
+    libsys: &mut LibSysState,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    let path = libsys
+        .wtmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/log/wtmpx".to_string());
+    utmpx_load_path(libsys, &path)
+}
+
+/// Write `ent` as a struct lastlogx (304-byte
+/// arm64 layout, see GETUTXENT_WTMP) at `buf`.
+fn lastlogx_write_guest(
+    core: &mut BridgeCore,
+    buf: u64,
+    ent: &UtmpxEnt,
+) {
+    let mut raw = [0u8; 304];
+    raw[0..8].copy_from_slice(&ent.tv_sec.to_le_bytes());
+    raw[8..12].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    raw[16..48].copy_from_slice(&ent.line);
+    raw[48..304].copy_from_slice(&ent.host);
+    put_bytes(core, buf, &raw);
 }
 
 /// Write the modelled utmpx database back to its
@@ -24417,6 +24521,197 @@ pub fn call_libsys_fn(
                 if index != f::GETUTXENT {
                     state.libsys.set_errno(core, ENOENT);
                 }
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.utmpx_addr == 0 {
+                state.libsys.utmpx_addr =
+                    core.data_alloc(640, 8);
+            }
+            let buf = state.libsys.utmpx_addr;
+            utmpx_write_guest(core, buf, &ent);
+            ret(gate, buf);
+        }
+        f::GETUTXENT_WTMP | f::SETUTXENT_WTMP
+        | f::ENDUTXENT_WTMP | f::WTMPXNAME
+        | f::GETLASTLOGX | f::GETLASTLOGXBYNAME
+        | f::LOGIN_TTY => {
+            // wtmp/lastlog family; see
+            // GETUTXENT_WTMP.
+            let mut state = cell.borrow_mut();
+            if index == f::LOGIN_TTY {
+                // No fd is a terminal here, so the
+                // tc* verdict is the whole answer
+                // and nothing is dup'd or claimed.
+                match tc_tty_guest(&mut state, core, &x) {
+                    Ok(_) => ret_i64(gate, -1),
+                    Err(e) => {
+                        fail(core, &mut state, gate, e)
+                    }
+                }
+                return Ok(());
+            }
+            if index == f::ENDUTXENT_WTMP {
+                state.libsys.wtmpx_entries = None;
+                state.libsys.wtmpx_cursor = 0;
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::WTMPXNAME {
+                if x[0] == 0 {
+                    // NULL resets to the default
+                    // log (Darwin: read from asl).
+                    state.libsys.wtmpx_path = None;
+                    state.libsys.wtmpx_entries = None;
+                    state.libsys.wtmpx_cursor = 0;
+                    ret_i64(gate, 1);
+                    return Ok(());
+                }
+                let name = read_cstr_lossy(core, x[0]);
+                if name.len() > 1023 {
+                    state
+                        .libsys
+                        .set_errno(core, ENAMETOOLONG);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                if name.is_empty() || !name.ends_with('x') {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.wtmpx_path = Some(name);
+                state.libsys.wtmpx_entries = None;
+                state.libsys.wtmpx_cursor = 0;
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            if index == f::GETLASTLOGX
+                || index == f::GETLASTLOGXBYNAME
+            {
+                let (user, ll) =
+                    if index == f::GETLASTLOGX {
+                        let user = if x[0] as u32 == 501 {
+                            Some("mobile".to_string())
+                        } else {
+                            None
+                        };
+                        (user, x[1])
+                    } else {
+                        if x[0] == 0 {
+                            state
+                                .libsys
+                                .set_errno(core, EFAULT);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        (
+                            Some(read_cstr_lossy(
+                                core, x[0],
+                            )),
+                            x[1],
+                        )
+                    };
+                let Some(user) = user else {
+                    state.libsys.set_errno(core, ENOENT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let entries =
+                    match wtmpx_load(&mut state.libsys) {
+                        Ok(entries) => entries,
+                        Err(e) => {
+                            state
+                                .libsys
+                                .set_errno(core, e);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                // Latest USER_PROCESS for the user;
+                // file order breaks a time tie, so
+                // the last append wins.
+                let mut best: Option<UtmpxEnt> = None;
+                for ent in entries {
+                    if ent.ty != 7
+                        || utmpx_field(&ent.user)
+                            != user.as_bytes()
+                    {
+                        continue;
+                    }
+                    let newer = best
+                        .as_ref()
+                        .map(|b| {
+                            (ent.tv_sec, ent.tv_usec)
+                                >= (b.tv_sec, b.tv_usec)
+                        })
+                        .unwrap_or(true);
+                    if newer {
+                        best = Some(ent);
+                    }
+                }
+                let Some(ent) = best else {
+                    state.libsys.set_errno(core, ENOENT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let buf = if ll == 0 {
+                    core.data_alloc(304, 8)
+                } else {
+                    ll
+                };
+                lastlogx_write_guest(core, buf, &ent);
+                ret(gate, buf);
+                return Ok(());
+            }
+            // setutxent_wtmp(forward) snapshots in
+            // traversal order; getutxent_wtmp
+            // auto-opens reverse when closed.
+            if index == f::SETUTXENT_WTMP
+                || state.libsys.wtmpx_entries.is_none()
+            {
+                let forward = index == f::SETUTXENT_WTMP
+                    && x[0] as i32 != 0;
+                match wtmpx_load(&mut state.libsys) {
+                    Ok(mut entries) => {
+                        if !forward {
+                            entries.reverse();
+                        }
+                        state.libsys.wtmpx_entries =
+                            Some(entries);
+                        state.libsys.wtmpx_cursor = 0;
+                    }
+                    Err(e) => {
+                        state.libsys.wtmpx_entries = None;
+                        state.libsys.wtmpx_cursor = 0;
+                        state.libsys.set_errno(core, e);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETUTXENT_WTMP {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .wtmpx_entries
+                .clone()
+                .unwrap_or_default();
+            let mut pos = state.libsys.wtmpx_cursor;
+            let mut found: Option<UtmpxEnt> = None;
+            while pos < entries.len() {
+                let ent = &entries[pos];
+                pos += 1;
+                if ent.ty == 0 || ent.ty == 10 {
+                    continue;
+                }
+                found = Some(ent.clone());
+                break;
+            }
+            state.libsys.wtmpx_cursor = pos;
+            let Some(ent) = found else {
                 ret(gate, 0);
                 return Ok(());
             };
@@ -65397,7 +65692,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::LOGWTMP);
+        assert!(f::LAST >= f::LOGWTMP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
