@@ -4119,7 +4119,91 @@ pub mod libsys_fn {
     // directory).
     pub const FPARSELN: u32 = 1876;
     pub const GLOB_B: u32 = 1877;
-    pub const LAST: u32 = 1877;
+    // getcap family + pwcache names past glob_b so
+    // no existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // cgetent(buf, db_array, name) extracts the
+    // named record from the NULL-terminated guest
+    // file array (ASCII capability databases in
+    // the guest filesystem view; hashed .db files
+    // are not read, a named limit): blank and '#'
+    // lines are comments, a trailing backslash
+    // continues the logical line, the first field
+    // holds '|'-separated names, and tc=name
+    // fields splice in the named record searched
+    // from the declaring file onward. Returns 0
+    // with a heap copy in *buf (caller frees), 1
+    // when a tc= could not be resolved (the field
+    // stays), -1 not found, -2 system error with
+    // errno (no database file could be opened, a
+    // NULL argument is EFAULT), -3 on a tc=
+    // reference loop past 32 expansions.
+    // cgetcap(buf, cap, type) answers a pointer
+    // into buf at the value of the first cap field
+    // whose type character matches (':' searches
+    // the typeless boolean form and answers the
+    // terminating ':' or NUL); a cap@ field hides
+    // every later cap and cap<type>@ hides that
+    // type, both answering NULL, as does no match.
+    // cgetnum reads the cap#number form (0x hex,
+    // leading-0 octal, else decimal) into *num,
+    // 0 or -1. cgetstr decodes the cap=string
+    // form (^X control, backslash escapes b/t/n/
+    // f/r/e/c, backslash, caret and up to three
+    // octal digits; any other escaped character
+    // stands for itself) into a heap copy in
+    // *str and answers its length, -1 not found,
+    // -2 allocation failure. cgetclose closes
+    // sequential access (see below) and answers
+    // 0; it does not erase a cgetset entry.
+    // user_from_uid(uid, nouser) and
+    // group_from_gid(gid, nogroup) answer the
+    // modelled database name (mobile for 501,
+    // staff for 20, the same entries getpwuid/
+    // getgrgid publish) in a static buffer; an
+    // unknown id answers its decimal string, or
+    // NULL when the nouser/nogroup argument is
+    // nonzero. No other user or group exists in
+    // the guest, so none is invented.
+    pub const CGETENT: u32 = 1878;
+    pub const CGETCAP: u32 = 1879;
+    pub const CGETNUM: u32 = 1880;
+    pub const CGETSTR: u32 = 1881;
+    pub const CGETCLOSE: u32 = 1882;
+    pub const USER_FROM_UID: u32 = 1883;
+    pub const GROUP_FROM_GID: u32 = 1884;
+    // Rest of the getcap family past
+    // group_from_gid, registry-only before:
+    // cgetmatch(buf, name) answers 0 when name is
+    // one of the record's '|'-separated names,
+    // -1 otherwise (NULL is -1/EFAULT).
+    // cgetustr is cgetstr without escape decoding:
+    // the literal capability string in a heap
+    // copy, length / -1 / -2 ENOMEM.
+    // cgetset(ent) prepends one caller record as
+    // the first database file for cgetent and
+    // sequential access; NULL removes it; it
+    // fails -1 while sequential access is open
+    // (call cgetclose first), else 0.
+    // cgetfirst/cgetnext(buf, db_array) walk the
+    // cgetset entry then every record of every
+    // readable file in array order, tc-expanded
+    // like cgetent, heap copy in *buf: 1 for a
+    // record with possibly more remaining, 2
+    // when its tc= stayed unresolved, 0 at
+    // completion (state closed, next call starts
+    // over), -1 system error with errno (no file
+    // could be opened, NULL argument EFAULT, or
+    // allocation failure), -2 tc reference loop.
+    // The database is snapshotted on the first
+    // sequential call; hashed .db files are not
+    // read, the same named limit as cgetent.
+    pub const CGETMATCH: u32 = 1885;
+    pub const CGETUSTR: u32 = 1886;
+    pub const CGETSET: u32 = 1887;
+    pub const CGETFIRST: u32 = 1888;
+    pub const CGETNEXT: u32 = 1889;
+    pub const LAST: u32 = 1889;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5238,6 +5322,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getdate" => f::GETDATE,
         "_fparseln" => f::FPARSELN,
         "_glob_b" => f::GLOB_B,
+        "_cgetent" => f::CGETENT,
+        "_cgetcap" => f::CGETCAP,
+        "_cgetnum" => f::CGETNUM,
+        "_cgetstr" => f::CGETSTR,
+        "_cgetclose" => f::CGETCLOSE,
+        "_user_from_uid" => f::USER_FROM_UID,
+        "_group_from_gid" => f::GROUP_FROM_GID,
+        "_cgetmatch" => f::CGETMATCH,
+        "_cgetustr" => f::CGETUSTR,
+        "_cgetset" => f::CGETSET,
+        "_cgetfirst" => f::CGETFIRST,
+        "_cgetnext" => f::CGETNEXT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6289,6 +6385,17 @@ pub struct LibSysState {
     grent_cursor: usize,
     passwd_addr: u64,
     group_addr: u64,
+    /// user_from_uid/group_from_gid static name
+    /// buffers, allocated once; 0 until first use.
+    user_from_uid_addr: u64,
+    group_from_gid_addr: u64,
+    /// getcap cgetset entry (searched first) and
+    /// cgetfirst/cgetnext sequential snapshot:
+    /// per-file records plus the next (file,
+    /// record) cursor; None when closed.
+    cget_set_entry: Option<String>,
+    cget_seq_files: Option<Vec<Vec<String>>>,
+    cget_seq_cursor: (usize, usize),
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6681,6 +6788,11 @@ impl LibSysState {
             grent_cursor: 0,
             passwd_addr: 0,
             group_addr: 0,
+            user_from_uid_addr: 0,
+            group_from_gid_addr: 0,
+            cget_set_entry: None,
+            cget_seq_files: None,
+            cget_seq_cursor: (0, 0),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -10933,6 +11045,206 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// Logical records of one ASCII capability database:
+/// blank and '#'-led lines are comments, a trailing
+/// backslash joins the next physical line (the
+/// backslash and newline drop out). See CGETENT.
+fn cget_records(text: &str) -> Vec<String> {
+    let mut records = Vec::new();
+    let mut current: Option<String> = None;
+    for physical in text.lines() {
+        match &mut current {
+            Some(line) => line.push_str(physical),
+            None => {
+                if physical.trim().is_empty()
+                    || physical.starts_with('#')
+                {
+                    continue;
+                }
+                current = Some(physical.to_string());
+            }
+        }
+        let line = current.as_mut().unwrap();
+        if line.ends_with('\\') {
+            line.pop();
+        } else {
+            records.push(current.take().unwrap());
+        }
+    }
+    if let Some(line) = current {
+        records.push(line);
+    }
+    records
+}
+
+/// True when `name` is one of the '|'-separated names
+/// in the record's first field.
+fn cget_match(record: &str, name: &str) -> bool {
+    let names = record.split(':').next().unwrap_or("");
+    names
+        .split('|')
+        .any(|candidate| candidate.trim() == name)
+}
+
+/// Expand tc=name fields of `record` (found in file
+/// `file_idx` of `files`) in place. Answers the
+/// expanded record and whether a tc= stayed
+/// unresolved; Err(()) is a reference loop.
+fn cget_expand(
+    record: &str,
+    files: &[Vec<String>],
+    file_idx: usize,
+    depth: usize,
+) -> Result<(String, bool), ()> {
+    if depth > 32 {
+        return Err(());
+    }
+    let fields: Vec<&str> = record.split(':').collect();
+    let mut out: Vec<String> = vec![fields[0].to_string()];
+    let mut unresolved = false;
+    for field in &fields[1..] {
+        let trimmed = field.trim();
+        let Some(target) = trimmed.strip_prefix("tc=") else {
+            out.push(field.to_string());
+            continue;
+        };
+        let target = target.trim();
+        let mut found: Option<(usize, &String)> = None;
+        for (idx, records) in
+            files.iter().enumerate().skip(file_idx)
+        {
+            if let Some(hit) =
+                records.iter().find(|r| cget_match(r, target))
+            {
+                found = Some((idx, hit));
+                break;
+            }
+        }
+        match found {
+            Some((idx, hit)) => {
+                let (expanded, sub_unresolved) =
+                    cget_expand(hit, files, idx, depth + 1)?;
+                unresolved |= sub_unresolved;
+                // Splice the target's capability fields,
+                // dropping its name field.
+                let mut parts = expanded.split(':');
+                parts.next();
+                out.extend(parts.map(str::to_string));
+            }
+            None => {
+                unresolved = true;
+                out.push(field.to_string());
+            }
+        }
+    }
+    Ok((out.join(":"), unresolved))
+}
+
+/// Offset into `buf` of the value of capability `cap`
+/// with type character `ty`, or None. See CGETCAP:
+/// the first matching or hiding field wins.
+fn cget_cap_offset(buf: &[u8], cap: &[u8], ty: u8) -> Option<usize> {
+    if cap.is_empty() || cap.contains(&b':') {
+        return None;
+    }
+    let mut pos = buf.iter().position(|&b| b == b':')? + 1;
+    loop {
+        let field_end = buf[pos..]
+            .iter()
+            .position(|&b| b == b':')
+            .map(|off| pos + off)
+            .unwrap_or(buf.len());
+        let mut start = pos;
+        while start < field_end
+            && matches!(buf[start], b' ' | b'\t')
+        {
+            start += 1;
+        }
+        let field = &buf[start..field_end];
+        if field.starts_with(cap) {
+            let rest = &field[cap.len()..];
+            if rest == b"@" {
+                return None;
+            }
+            if ty == b':' {
+                if rest.is_empty() {
+                    return Some(field_end);
+                }
+            } else if rest.first() == Some(&ty) {
+                if rest.get(1) == Some(&b'@')
+                    && rest.len() == 2
+                {
+                    return None;
+                }
+                return Some(start + cap.len() + 1);
+            }
+        }
+        if field_end >= buf.len() {
+            return None;
+        }
+        pos = field_end + 1;
+    }
+}
+
+/// Decode a cgetstr string capability value. See
+/// CGETSTR for the escape table.
+fn cget_decode(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'^' if i + 1 < raw.len() => {
+                out.push(raw[i + 1] & 0x1f);
+                i += 2;
+            }
+            b'\\' if i + 1 < raw.len() => {
+                let next = raw[i + 1];
+                let decoded = match next {
+                    b'b' | b'B' => Some(0x08),
+                    b't' | b'T' => Some(0x09),
+                    b'n' | b'N' => Some(0x0a),
+                    b'f' | b'F' => Some(0x0c),
+                    b'r' | b'R' => Some(0x0d),
+                    b'e' | b'E' => Some(0x1b),
+                    b'c' | b'C' => Some(b':'),
+                    b'\\' => Some(b'\\'),
+                    b'^' => Some(b'^'),
+                    b'0'..=b'7' => {
+                        let mut value = 0u32;
+                        let mut digits = 0;
+                        while digits < 3
+                            && i + 1 + digits < raw.len()
+                            && matches!(
+                                raw[i + 1 + digits],
+                                b'0'..=b'7'
+                            )
+                        {
+                            value = value * 8
+                                + u32::from(
+                                    raw[i + 1 + digits] - b'0',
+                                );
+                            digits += 1;
+                        }
+                        out.push(value as u8);
+                        i += 1 + digits;
+                        None
+                    }
+                    other => Some(other),
+                };
+                if let Some(byte) = decoded {
+                    out.push(byte);
+                    i += 2;
+                }
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// One vis(3) encoding, C-locale graphic set.
@@ -23005,6 +23317,400 @@ pub fn call_libsys_fn(
                 core.write_u64(x[1], out.len() as u64);
             }
             ret(gate, addr);
+        }
+        f::CGETENT => {
+            // cgetent(buf, db_array, name): see the
+            // CGETENT index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 || x[2] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -2);
+                return Ok(());
+            }
+            let name = read_cstr_lossy(core, x[2]);
+            let mut paths: Vec<String> = Vec::new();
+            for slot in 0..256u64 {
+                let ptr = core
+                    .read_u64(x[1] + slot * 8)
+                    .unwrap_or(0);
+                if ptr == 0 {
+                    break;
+                }
+                paths.push(read_cstr_lossy(core, ptr));
+            }
+            let mut files: Vec<Vec<String>> = Vec::new();
+            let mut opened_any = false;
+            let mut last_errno = ENOENT;
+            if let Some(entry) =
+                &state.libsys.cget_set_entry
+            {
+                opened_any = true;
+                files.push(vec![entry.clone()]);
+            }
+            for path in &paths {
+                match state.libsys.resolve_path_checked(path, true)
+                {
+                    Ok((host, _)) => {
+                        match std::fs::read_to_string(&host) {
+                            Ok(text) => {
+                                opened_any = true;
+                                files.push(cget_records(&text));
+                            }
+                            Err(e) => {
+                                last_errno = errno_of(&e);
+                                files.push(Vec::new());
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        last_errno = e;
+                        files.push(Vec::new());
+                    }
+                }
+            }
+            let mut hit: Option<(usize, String)> = None;
+            for (idx, records) in files.iter().enumerate() {
+                if let Some(record) =
+                    records.iter().find(|r| cget_match(r, &name))
+                {
+                    hit = Some((idx, record.clone()));
+                    break;
+                }
+            }
+            let Some((idx, record)) = hit else {
+                if opened_any || paths.is_empty() {
+                    ret_i64(gate, -1);
+                } else {
+                    state.libsys.set_errno(core, last_errno);
+                    ret_i64(gate, -2);
+                }
+                return Ok(());
+            };
+            match cget_expand(&record, &files, idx, 0) {
+                Ok((expanded, unresolved)) => {
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        expanded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state.libsys.set_errno(core, ENOMEM);
+                        ret_i64(gate, -2);
+                        return Ok(());
+                    }
+                    put_bytes(core, addr, expanded.as_bytes());
+                    put_bytes(
+                        core,
+                        addr + expanded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[0], addr);
+                    ret_i64(gate, i64::from(unresolved));
+                }
+                Err(()) => ret_i64(gate, -3),
+            }
+        }
+        f::CGETCAP | f::CGETNUM | f::CGETSTR
+        | f::CGETUSTR => {
+            // cgetcap/cgetnum/cgetstr(buf, cap, ...):
+            // see the CGETENT index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                if index == f::CGETCAP {
+                    ret(gate, 0);
+                } else {
+                    ret_i64(gate, -1);
+                }
+                return Ok(());
+            }
+            let buf = read_cstr_lossy(core, x[0]);
+            let cap = read_cstr_lossy(core, x[1]);
+            let ty = match index {
+                f::CGETCAP => x[2] as u8,
+                f::CGETNUM => b'#',
+                _ => b'=',
+            };
+            let Some(offset) =
+                cget_cap_offset(buf.as_bytes(), cap.as_bytes(), ty)
+            else {
+                if index == f::CGETCAP {
+                    ret(gate, 0);
+                } else {
+                    ret_i64(gate, -1);
+                }
+                return Ok(());
+            };
+            let value = &buf.as_bytes()[offset..];
+            let value = &value[..value
+                .iter()
+                .position(|&b| b == b':')
+                .unwrap_or(value.len())];
+            match index {
+                f::CGETCAP => ret(gate, x[0] + offset as u64),
+                f::CGETNUM => {
+                    if x[2] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let text = String::from_utf8_lossy(value);
+                    let text = text.trim();
+                    let (sign, digits) =
+                        match text.strip_prefix('-') {
+                            Some(rest) => (-1i64, rest),
+                            None => (
+                                1i64,
+                                text.strip_prefix('+')
+                                    .unwrap_or(text),
+                            ),
+                        };
+                    let parsed = if let Some(hex) = digits
+                        .strip_prefix("0x")
+                        .or_else(|| digits.strip_prefix("0X"))
+                    {
+                        i64::from_str_radix(hex, 16).ok()
+                    } else if digits.len() > 1
+                        && digits.starts_with('0')
+                    {
+                        i64::from_str_radix(digits, 8).ok()
+                    } else {
+                        digits.parse::<i64>().ok()
+                    };
+                    match parsed {
+                        Some(number) => {
+                            core.write_u64(
+                                x[2],
+                                (sign * number) as u64,
+                            );
+                            ret_i64(gate, 0);
+                        }
+                        None => ret_i64(gate, -1),
+                    }
+                }
+                _ => {
+                    if x[2] == 0 {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let decoded =
+                        if index == f::CGETUSTR {
+                            value.to_vec()
+                        } else {
+                            cget_decode(value)
+                        };
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        decoded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state.libsys.set_errno(core, ENOMEM);
+                        ret_i64(gate, -2);
+                        return Ok(());
+                    }
+                    put_bytes(core, addr, &decoded);
+                    put_bytes(
+                        core,
+                        addr + decoded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[2], addr);
+                    ret_i64(gate, decoded.len() as i64);
+                }
+            }
+        }
+        f::CGETCLOSE => {
+            // cgetclose(): reset sequential access;
+            // a cgetset entry survives.
+            let mut state = cell.borrow_mut();
+            state.libsys.cget_seq_files = None;
+            state.libsys.cget_seq_cursor = (0, 0);
+            ret_i64(gate, 0);
+        }
+        f::CGETMATCH => {
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let buf = read_cstr_lossy(core, x[0]);
+            let name = read_cstr_lossy(core, x[1]);
+            ret_i64(
+                gate,
+                if cget_match(&buf, &name) { 0 } else { -1 },
+            );
+        }
+        f::CGETSET => {
+            let mut state = cell.borrow_mut();
+            if state.libsys.cget_seq_files.is_some() {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            state.libsys.cget_set_entry = if x[0] == 0 {
+                None
+            } else {
+                Some(read_cstr_lossy(core, x[0]))
+            };
+            ret_i64(gate, 0);
+        }
+        f::CGETFIRST | f::CGETNEXT => {
+            // cgetfirst/cgetnext(buf, db_array): see
+            // the CGETMATCH index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            if index == f::CGETFIRST
+                || state.libsys.cget_seq_files.is_none()
+            {
+                let mut paths: Vec<String> = Vec::new();
+                for slot in 0..256u64 {
+                    let ptr = core
+                        .read_u64(x[1] + slot * 8)
+                        .unwrap_or(0);
+                    if ptr == 0 {
+                        break;
+                    }
+                    paths.push(read_cstr_lossy(core, ptr));
+                }
+                let mut files: Vec<Vec<String>> =
+                    Vec::new();
+                let mut opened_any = false;
+                let mut last_errno = ENOENT;
+                if let Some(entry) =
+                    &state.libsys.cget_set_entry
+                {
+                    opened_any = true;
+                    files.push(vec![entry.clone()]);
+                }
+                for path in &paths {
+                    match state
+                        .libsys
+                        .resolve_path_checked(path, true)
+                    {
+                        Ok((host, _)) => {
+                            match std::fs::read_to_string(
+                                &host,
+                            ) {
+                                Ok(text) => {
+                                    opened_any = true;
+                                    files.push(
+                                        cget_records(&text),
+                                    );
+                                }
+                                Err(e) => {
+                                    last_errno =
+                                        errno_of(&e);
+                                    files.push(Vec::new());
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            last_errno = e;
+                            files.push(Vec::new());
+                        }
+                    }
+                }
+                if !opened_any && !paths.is_empty() {
+                    state.libsys.set_errno(
+                        core, last_errno,
+                    );
+                    ret_i64(gate, -1);
+                    return Ok(());
+                }
+                state.libsys.cget_seq_files = Some(files);
+                state.libsys.cget_seq_cursor = (0, 0);
+            }
+            let files = state
+                .libsys
+                .cget_seq_files
+                .clone()
+                .unwrap_or_default();
+            let (mut file_idx, mut rec_idx) =
+                state.libsys.cget_seq_cursor;
+            while file_idx < files.len()
+                && rec_idx >= files[file_idx].len()
+            {
+                file_idx += 1;
+                rec_idx = 0;
+            }
+            if file_idx >= files.len() {
+                state.libsys.cget_seq_files = None;
+                state.libsys.cget_seq_cursor = (0, 0);
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            let record = files[file_idx][rec_idx].clone();
+            state.libsys.cget_seq_cursor =
+                (file_idx, rec_idx + 1);
+            match cget_expand(&record, &files, file_idx, 0)
+            {
+                Ok((expanded, unresolved)) => {
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        expanded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state
+                            .libsys
+                            .set_errno(core, ENOMEM);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    put_bytes(
+                        core,
+                        addr,
+                        expanded.as_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        addr + expanded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[0], addr);
+                    ret_i64(
+                        gate,
+                        if unresolved { 2 } else { 1 },
+                    );
+                }
+                Err(()) => ret_i64(gate, -2),
+            }
+        }
+        f::USER_FROM_UID | f::GROUP_FROM_GID => {
+            // user_from_uid/group_from_gid(id, noname):
+            // see the CGETENT index note.
+            let mut state = cell.borrow_mut();
+            let id = x[0] as u32;
+            let known = if index == f::USER_FROM_UID {
+                (id == 501).then(|| "mobile".to_string())
+            } else {
+                (id == 20).then(|| "staff".to_string())
+            };
+            let text = match known {
+                Some(name) => name,
+                None if x[1] as i32 != 0 => {
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                None => id.to_string(),
+            };
+            let slot = if index == f::USER_FROM_UID {
+                &mut state.libsys.user_from_uid_addr
+            } else {
+                &mut state.libsys.group_from_gid_addr
+            };
+            if *slot == 0 {
+                *slot = core.data_alloc(64, 1);
+            }
+            let buf = *slot;
+            write_cstr(core, buf, &text, 64);
+            ret(gate, buf);
         }
         f::GETW => {
             let mut buf = [0u8; 4];
@@ -63794,6 +64500,457 @@ mod tests {
         assert_eq!(rc, -3);
         call(&mut core, f::GLOBFREE,
              [pglob, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgetent_user_group_from_id_guest_round_trip() {
+        // cget*/user_from_uid/group_from_gid were
+        // registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_cgetent", f::CGETENT),
+            ("_cgetcap", f::CGETCAP),
+            ("_cgetnum", f::CGETNUM),
+            ("_cgetstr", f::CGETSTR),
+            ("_cgetclose", f::CGETCLOSE),
+            ("_user_from_uid", f::USER_FROM_UID),
+            ("_group_from_gid", f::GROUP_FROM_GID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert!((f::FIRST..=f::LAST).contains(&f::GROUP_FROM_GID));
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cgetent-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("termcap"),
+            "# comment\n\
+             vt|vt100|test term:\\\n\
+             \t:am:co#80:li#010:cl=\\E[H\\E[2J:bs=^H:tc=base:\n\
+             base|base term:\\\n\
+             \t:am@:co#40:xx=hi\\040there\\ccolon:yy#0x10:\n\
+             loop|loop term:\\\n\
+             \t:tc=loop:\n\
+             part|partial:\\\n\
+             \t:tc=missing:zz=1:\n\
+             hidden|hidden:\\\n\
+             \t:am@:am:co#@:co#99:ss=@:ss=later:\n",
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let dbpath = write_cstr(&mut core, "/termcap");
+        let missing = write_cstr(&mut core, "/no-such-db");
+        let db = core.data_alloc(24, 8);
+        core.write_u64(db, missing);
+        core.write_u64(db + 8, dbpath);
+        core.write_u64(db + 16, 0);
+        let bufp = core.data_alloc(8, 8);
+        let mut getent = |core: &mut BridgeCore,
+                          db: u64, name: &str|
+         -> (i64, u64) {
+            let name = write_cstr(core, name);
+            core.write_u64(bufp, 0);
+            let rc = call(
+                core,
+                f::CGETENT,
+                [bufp, db, name, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            (rc, core.read_u64(bufp).unwrap())
+        };
+        // A missing first file does not stop the
+        // search; tc=base splices base caps after
+        // vt's own, so vt values win.
+        let (rc, record) = getent(&mut core, db, "vt100");
+        assert_eq!(rc, 0);
+        assert_ne!(record, 0);
+        let text = read_cstr_lossy(&core, record);
+        assert!(text.starts_with("vt|vt100|test term:"));
+        assert!(text.contains(":xx=hi"));
+        let cap = |core: &mut BridgeCore, name: &str| {
+            write_cstr(core, name)
+        };
+        // Boolean cap answers the terminating ':'.
+        let am = cap(&mut core, "am");
+        let ptr = call(
+            &mut core,
+            f::CGETCAP,
+            [record, am, u64::from(b':'), 0, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(ptr, 0);
+        assert_eq!(core.read_bytes(ptr, 1).unwrap(), b":");
+        // String cap answers a pointer at the value.
+        let cl = cap(&mut core, "cl");
+        let ptr = call(
+            &mut core,
+            f::CGETCAP,
+            [record, cl, u64::from(b'='), 0, 0, 0, 0, 0, 0],
+        );
+        assert!(read_cstr_lossy(&core, ptr)
+            .starts_with("\\E[H"));
+        let nope = cap(&mut core, "nope");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETCAP,
+                [record, nope, u64::from(b':'),
+                 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        // Numbers: decimal wins over tc, octal and
+        // hex bases decode.
+        let nump = core.data_alloc(8, 8);
+        for (name, want) in
+            [("co", 80i64), ("li", 8), ("yy", 16)]
+        {
+            let name = cap(&mut core, name);
+            let rc = call(
+                &mut core,
+                f::CGETNUM,
+                [record, name, nump, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            assert_eq!(rc, 0);
+            assert_eq!(core.read_u64(nump).unwrap() as i64,
+                       want);
+        }
+        let nope = cap(&mut core, "nope");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETNUM,
+                [record, nope, nump, 0, 0, 0, 0, 0, 0],
+            ) as i64,
+            -1
+        );
+        // Strings decode escapes and control chars.
+        let strp = core.data_alloc(8, 8);
+        for (name, want) in [
+            ("xx", "hi there:colon"),
+            ("bs", "\u{8}"),
+        ] {
+            let name = cap(&mut core, name);
+            let rc = call(
+                &mut core,
+                f::CGETSTR,
+                [record, name, strp, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            assert_eq!(rc, want.len() as i64);
+            let addr = core.read_u64(strp).unwrap();
+            assert_eq!(read_cstr_lossy(&core, addr), want);
+        }
+        let cl = cap(&mut core, "cl");
+        let rc = call(
+            &mut core,
+            f::CGETSTR,
+            [record, cl, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 7);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(core.read_bytes(addr, 1).unwrap(),
+                   [0x1b]);
+        // Hiding fields: am@, co#@ and ss=@ hide the
+        // definitions after them.
+        let (rc, hidden) = getent(&mut core, db, "hidden");
+        assert_eq!(rc, 0);
+        let am = cap(&mut core, "am");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETCAP,
+                [hidden, am, u64::from(b':'),
+                 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        for (name, index, out) in [
+            ("co", f::CGETNUM, nump),
+            ("ss", f::CGETSTR, strp),
+        ] {
+            let name = cap(&mut core, name);
+            assert_eq!(
+                call(
+                    &mut core,
+                    index,
+                    [hidden, name, out, 0, 0, 0, 0, 0, 0],
+                ) as i64,
+                -1
+            );
+        }
+        // Not found, unresolved tc, tc loop, and
+        // database-open failures keep their codes.
+        assert_eq!(getent(&mut core, db, "absent").0, -1);
+        let (rc, part) = getent(&mut core, db, "part");
+        assert_eq!(rc, 1);
+        assert!(read_cstr_lossy(&core, part)
+            .contains("tc=missing"));
+        assert_eq!(getent(&mut core, db, "loop").0, -3);
+        let only_missing = core.data_alloc(16, 8);
+        core.write_u64(only_missing, missing);
+        core.write_u64(only_missing + 8, 0);
+        assert_eq!(
+            getent(&mut core, only_missing, "vt").0,
+            -2
+        );
+        let empty = core.data_alloc(8, 8);
+        core.write_u64(empty, 0);
+        assert_eq!(getent(&mut core, empty, "vt").0, -1);
+        assert_eq!(getent(&mut core, 0, "vt").0, -2);
+        assert_eq!(
+            call(&mut core, f::CGETCLOSE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        // Modelled names, numeric fallback, and the
+        // noname NULL form.
+        for (index, id, noname, want) in [
+            (f::USER_FROM_UID, 501u64, 0u64, Some("mobile")),
+            (f::USER_FROM_UID, 1234, 0, Some("1234")),
+            (f::USER_FROM_UID, 1234, 1, None),
+            (f::GROUP_FROM_GID, 20, 0, Some("staff")),
+            (f::GROUP_FROM_GID, 99, 0, Some("99")),
+            (f::GROUP_FROM_GID, 99, 1, None),
+        ] {
+            let addr = call(
+                &mut core,
+                index,
+                [id, noname, 0, 0, 0, 0, 0, 0, 0],
+            );
+            match want {
+                Some(text) => {
+                    assert_ne!(addr, 0);
+                    assert_eq!(read_cstr_lossy(&core, addr),
+                               text);
+                }
+                None => assert_eq!(addr, 0),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgetmatch_ustr_set_first_next_guest_round_trip() {
+        // cgetmatch/cgetustr/cgetset/cgetfirst/
+        // cgetnext were registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_cgetmatch", f::CGETMATCH),
+            ("_cgetustr", f::CGETUSTR),
+            ("_cgetset", f::CGETSET),
+            ("_cgetfirst", f::CGETFIRST),
+            ("_cgetnext", f::CGETNEXT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::CGETNEXT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cgetseq-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("capdb"),
+            "alpha|a:co#1:xx=hi\\040there:tc=beta:\n\
+             beta|b:co#2:yy=2:\n\
+             part|p:tc=missing:\n\
+             loop|l:tc=loop:\n",
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let dbpath = write_cstr(&mut core, "/capdb");
+        let db = core.data_alloc(16, 8);
+        core.write_u64(db, dbpath);
+        core.write_u64(db + 8, 0);
+        let bufp = core.data_alloc(8, 8);
+        // cgetset entry is searched before the file.
+        let entry = write_cstr(
+            &mut core,
+            "alpha|a:co#99:xx=hi\\040there:",
+        );
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [entry, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let name = write_cstr(&mut core, "alpha");
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETENT,
+                 [bufp, db, name, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let record = core.read_u64(bufp).unwrap();
+        assert!(read_cstr_lossy(&core, record)
+            .contains("co#99"));
+        // cgetmatch: either name hits, others miss.
+        for (probe, want) in
+            [("alpha", 0i64), ("a", 0), ("beta", -1)]
+        {
+            let probe = write_cstr(&mut core, probe);
+            assert_eq!(
+                call(&mut core, f::CGETMATCH,
+                     [record, probe, 0, 0, 0, 0, 0, 0, 0])
+                    as i64,
+                want
+            );
+        }
+        assert_eq!(
+            call(&mut core, f::CGETMATCH,
+                 [0, name, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        // cgetustr keeps escapes literal; cgetstr
+        // decodes the same value.
+        let xx = write_cstr(&mut core, "xx");
+        let strp = core.data_alloc(8, 8);
+        let rc = call(
+            &mut core,
+            f::CGETUSTR,
+            [record, xx, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 11);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "hi\\040there");
+        let rc = call(
+            &mut core,
+            f::CGETSTR,
+            [record, xx, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 8);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "hi there");
+        let nope = write_cstr(&mut core, "nope");
+        assert_eq!(
+            call(&mut core, f::CGETUSTR,
+                 [record, nope, strp, 0, 0, 0, 0, 0, 0])
+                as i64,
+            -1
+        );
+        // Sequential walk: set entry, then file
+        // records in order with tc expansion,
+        // unresolved tc answers 2, loop -2, EOF 0.
+        let mut seq = |core: &mut BridgeCore, index: u32|
+         -> (i64, String) {
+            core.write_u64(bufp, 0);
+            let rc = call(
+                core,
+                index,
+                [bufp, db, 0, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            let addr = core.read_u64(bufp).unwrap();
+            let text = if addr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, addr)
+            };
+            (rc, text)
+        };
+        let (rc, text) = seq(&mut core, f::CGETFIRST);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        // cgetset fails while sequential access open.
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [entry, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.starts_with("alpha|a:co#1"));
+        assert!(text.contains("yy=2"));
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!((rc, text.starts_with("beta|b")), (1, true));
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 2);
+        assert!(text.contains("tc=missing"));
+        assert_eq!(seq(&mut core, f::CGETNEXT).0, -2);
+        assert_eq!(seq(&mut core, f::CGETNEXT).0, 0);
+        // After completion the next call restarts;
+        // cgetclose resets mid-walk without erasing
+        // the cgetset entry.
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        assert_eq!(
+            call(&mut core, f::CGETCLOSE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        call(&mut core, f::CGETCLOSE,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // NULL removes the set entry; file record
+        // answers again.
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETENT,
+                 [bufp, db, name, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let record = core.read_u64(bufp).unwrap();
+        assert!(read_cstr_lossy(&core, record)
+            .contains("co#1"));
+        // No file openable is a system error; NULL
+        // arguments likewise.
+        let missing = write_cstr(&mut core, "/no-such-db");
+        let only_missing = core.data_alloc(16, 8);
+        core.write_u64(only_missing, missing);
+        core.write_u64(only_missing + 8, 0);
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETFIRST,
+                 [bufp, only_missing, 0, 0, 0, 0, 0, 0, 0])
+                as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, f::CGETNEXT,
+                 [0, db, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
