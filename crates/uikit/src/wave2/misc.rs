@@ -10613,6 +10613,78 @@ fn hover_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args
     Some(Ok(result))
 }
 
+fn hover_effect_layer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 266.
+    // Container/style handles
+    // held real; copy keeps
+    // them, re-init clears.
+    // No layer drawn/composited.
+    let state = rt.wave2.hover_effect_layers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hover_effect_layers.insert(handle, HoverEffectLayerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContainerView:style:" => {
+            rt.wave2.hover_effect_layers.insert(handle, HoverEffectLayerState {
+                container_view: object_arg(args, 0),
+                hover_style: object_arg(args, 1),
+            });
+            DispatchValue::Object(handle)
+        }
+        "containerView" => DispatchValue::Object(state.container_view),
+        "hoverStyle" => DispatchValue::Object(state.hover_style),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIHoverEffectLayer");
+            rt.wave2.hover_effect_layers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHoverEffectLayer: containerView={} hoverStyle={}>",
+            state.container_view, state.hover_style
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pencil_hover_pose_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 267.
+    // Read-only pose values
+    // held real; plain init
+    // zeros, copy keeps them.
+    // No pencil is tracked.
+    let state = rt.wave2.pencil_hover_poses.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pencil_hover_poses.insert(handle, PencilHoverPoseState::default());
+            DispatchValue::Object(handle)
+        }
+        "location" => DispatchValue::Point(CGPoint::new(state.location_x as f32, state.location_y as f32)),
+        "zOffset" => DispatchValue::Double(state.z_offset),
+        "altitudeAngle" => DispatchValue::Double(state.altitude_angle),
+        "azimuthAngle" => DispatchValue::Double(state.azimuth_angle),
+        "azimuthUnitVector" => DispatchValue::Point(CGPoint::new(state.azimuth_x as f32, state.azimuth_y as f32)),
+        "rollAngle" => DispatchValue::Double(state.roll_angle),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPencilHoverPose");
+            rt.wave2.pencil_hover_poses.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPencilHoverPose: location=({},{}) zOffset={} altitudeAngle={} azimuthAngle={} rollAngle={}>",
+            state.location_x, state.location_y, state.z_offset,
+            state.altitude_angle, state.azimuth_angle, state.roll_angle
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12515,6 +12587,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(HoverStyleState::default);
     }
+    if rt.class_inherits(class_name, "UIHoverEffectLayer") {
+        rt.wave2
+            .hover_effect_layers
+            .entry(handle)
+            .or_insert_with(HoverEffectLayerState::default);
+    }
+    if rt.class_inherits(class_name, "UIPencilHoverPose") {
+        rt.wave2
+            .pencil_hover_poses
+            .entry(handle)
+            .or_insert_with(PencilHoverPoseState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13990,6 +14074,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.hover_effect_layers.contains_key(&object) {
+        if let Some(result) = hover_effect_layer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pencil_hover_poses.contains_key(&object) {
+        if let Some(result) = pencil_hover_pose_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14222,6 +14316,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.hover_styles.contains_key(&object) {
         return hover_style_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hover_effect_layers.contains_key(&object) {
+        return hover_effect_layer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pencil_hover_poses.contains_key(&object) {
+        return pencil_hover_pose_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16590,6 +16690,33 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("shape", "@@:"),
             ("isEnabled", "B@:"),
             ("setEnabled:", "v@:B"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverEffectLayer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerView:style:", "@@:@@"),
+            ("containerView", "@@:"),
+            ("hoverStyle", "@@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPencilHoverPose" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("location", "{CGPoint=dd}@:"),
+            ("zOffset", "d@:"),
+            ("altitudeAngle", "d@:"),
+            ("azimuthAngle", "d@:"),
+            ("azimuthUnitVector", "{CGPoint=dd}@:"),
+            ("rollAngle", "d@:"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

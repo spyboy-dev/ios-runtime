@@ -323,6 +323,8 @@ pub struct Wave2State {
     pub hover_highlight_effects: HashMap<u64, HoverEffectState>,
     pub hover_lift_effects: HashMap<u64, HoverEffectState>,
     pub hover_styles: HashMap<u64, HoverStyleState>,
+    pub hover_effect_layers: HashMap<u64, HoverEffectLayerState>,
+    pub pencil_hover_poses: HashMap<u64, PencilHoverPoseState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3376,6 +3378,35 @@ impl Default for HoverStyleState {
     fn default() -> Self {
         Self { effect: 0, shape: 0, enabled: true }
     }
+}
+
+/// A UIHoverEffectLayer
+/// (gate widening 266).
+/// Container view and hover
+/// style handles held as
+/// given (0 = none). No layer
+/// is drawn or composited.
+#[derive(Debug, Clone, Default)]
+pub struct HoverEffectLayerState {
+    pub container_view: u64,
+    pub hover_style: u64,
+}
+
+/// A UIPencilHoverPose
+/// (gate widening 267).
+/// Read-only pose values;
+/// plain init holds zeros.
+/// No pencil is tracked.
+#[derive(Debug, Clone, Default)]
+pub struct PencilHoverPoseState {
+    pub location_x: f64,
+    pub location_y: f64,
+    pub z_offset: f64,
+    pub altitude_angle: f64,
+    pub azimuth_angle: f64,
+    pub azimuth_x: f64,
+    pub azimuth_y: f64,
+    pub roll_angle: f64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9010,6 +9041,10 @@ impl UIKitRuntime {
             Some("UIHoverLiftEffect")
         } else if w.hover_styles.contains_key(&handle) {
             Some("UIHoverStyle")
+        } else if w.hover_effect_layers.contains_key(&handle) {
+            Some("UIHoverEffectLayer")
+        } else if w.pencil_hover_poses.contains_key(&handle) {
+            Some("UIPencilHoverPose")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

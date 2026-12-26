@@ -3827,6 +3827,8 @@ impl UIKitRuntime {
             ("UIHoverHighlightEffect", Some("NSObject")),
             ("UIHoverLiftEffect", Some("NSObject")),
             ("UIHoverStyle", Some("NSObject")),
+            ("UIHoverEffectLayer", Some("CALayer")),
+            ("UIPencilHoverPose", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16850,6 +16852,78 @@ mod tests {
         assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(h)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, high, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn hover_effect_layer_and_pencil_hover_pose_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let layer = "UIHoverEffectLayer";
+        let pose = "UIPencilHoverPose";
+
+        let l = alloc(&mut rt, layer);
+        send(&mut rt, layer, "initWithContainerView:style:", l,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, layer, "containerView", l, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", l, &[]), DispatchValue::Object(222));
+        let lcopy = match send(&mut rt, layer, "copy", l, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(lcopy, l);
+        assert_eq!(send(&mut rt, layer, "containerView", lcopy, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", lcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, layer, "description", l, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverEffectLayer") && t.contains("containerView=111"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Pose is read-only; plain init holds zero values.
+        let p = alloc(&mut rt, pose);
+        send(&mut rt, pose, "init", p, &[]);
+        assert_eq!(send(&mut rt, pose, "zOffset", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "altitudeAngle", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "azimuthAngle", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "rollAngle", p, &[]), DispatchValue::Double(0.0));
+        match send(&mut rt, pose, "location", p, &[]) {
+            DispatchValue::Point(pt) => assert_eq!((pt.x, pt.y), (0.0, 0.0)),
+            other => panic!("location: {other:?}"),
+        }
+        match send(&mut rt, pose, "azimuthUnitVector", p, &[]) {
+            DispatchValue::Point(pt) => assert_eq!((pt.x, pt.y), (0.0, 0.0)),
+            other => panic!("azimuthUnitVector: {other:?}"),
+        }
+        let pcopy = match send(&mut rt, pose, "copy", p, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, p);
+        assert_eq!(send(&mut rt, pose, "zOffset", pcopy, &[]), DispatchValue::Double(0.0));
+        match send(&mut rt, pose, "description", p, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPencilHoverPose"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears layer; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, layer, "init", l, &[]);
+        assert_eq!(send(&mut rt, layer, "containerView", l, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", l, &[]), DispatchValue::Object(0));
+        send(&mut rt, pose, "initWithCoder:", p, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pose, "rollAngle", p, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(layer, "zOffset", l, &[]).is_err());
+        assert!(rt.dispatch_value(pose, "containerView", p, &[]).is_err());
+        assert_eq!(send(&mut rt, layer, "isEqual:", l, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pose, "isEqual:", p, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pose, "hash", p, &[]), DispatchValue::Int(p));
     }
 
     #[test]
