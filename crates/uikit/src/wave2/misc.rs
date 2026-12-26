@@ -10771,6 +10771,81 @@ fn pointer_hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
     Some(Ok(result))
 }
 
+
+fn pointer_highlight_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 270.
+    // Preview handle held
+    // real; copy keeps it,
+    // re-init clears it.
+    // Nothing is highlighted.
+    let state = rt.wave2.pointer_highlight_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_highlight_effects.insert(handle, PointerHighlightEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithPreview:" => {
+            rt.wave2.pointer_highlight_effects.insert(handle, PointerHighlightEffectState { preview: object_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        "preview" => DispatchValue::Object(state.preview),
+        "setPreview:" => {
+            rt.wave2.pointer_highlight_effects.entry(handle).or_default().preview = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerHighlightEffect");
+            rt.wave2.pointer_highlight_effects.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerHighlightEffect: preview={}>",
+            state.preview
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pointer_lift_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 271.
+    // Preview handle held
+    // real; copy keeps it,
+    // re-init clears it.
+    // Nothing is lifted.
+    let state = rt.wave2.pointer_lift_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_lift_effects.insert(handle, PointerLiftEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithPreview:" => {
+            rt.wave2.pointer_lift_effects.insert(handle, PointerLiftEffectState { preview: object_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        "preview" => DispatchValue::Object(state.preview),
+        "setPreview:" => {
+            rt.wave2.pointer_lift_effects.entry(handle).or_default().preview = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerLiftEffect");
+            rt.wave2.pointer_lift_effects.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerLiftEffect: preview={}>",
+            state.preview
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12697,6 +12772,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PointerHoverEffectState::default);
     }
+    if rt.class_inherits(class_name, "UIPointerHighlightEffect") {
+        rt.wave2
+            .pointer_highlight_effects
+            .entry(handle)
+            .or_insert_with(PointerHighlightEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIPointerLiftEffect") {
+        rt.wave2
+            .pointer_lift_effects
+            .entry(handle)
+            .or_insert_with(PointerLiftEffectState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12831,6 +12918,16 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UICornerRadius");
             rt.wave2.corner_radii.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerHighlightEffect", "effectWithPreview:") => {
+            let handle = rt.alloc_aux("UIPointerHighlightEffect");
+            rt.wave2.pointer_highlight_effects.insert(handle, PointerHighlightEffectState { preview: object_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerLiftEffect", "effectWithPreview:") => {
+            let handle = rt.alloc_aux("UIPointerLiftEffect");
+            rt.wave2.pointer_lift_effects.insert(handle, PointerLiftEffectState { preview: object_arg(args, 0) });
             DispatchValue::Object(handle)
         }
         ("UIEditMenuConfiguration", "configurationWithIdentifier:sourcePoint:") => {
@@ -14192,6 +14289,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.pointer_highlight_effects.contains_key(&object) {
+        if let Some(result) = pointer_highlight_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pointer_lift_effects.contains_key(&object) {
+        if let Some(result) = pointer_lift_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14436,6 +14543,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.pointer_hover_effects.contains_key(&object) {
         return pointer_hover_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_highlight_effects.contains_key(&object) {
+        return pointer_highlight_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_lift_effects.contains_key(&object) {
+        return pointer_lift_effect_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16862,6 +16975,32 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setPrefersShadow:", "v@:B"),
             ("prefersScaledContent", "B@:"),
             ("setPrefersScaledContent:", "v@:B"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerHighlightEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPreview:", "@@:@"),
+            ("effectWithPreview:", "@@:@"),
+            ("preview", "@@:"),
+            ("setPreview:", "v@:@"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerLiftEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPreview:", "@@:@"),
+            ("effectWithPreview:", "@@:@"),
+            ("preview", "@@:"),
+            ("setPreview:", "v@:@"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

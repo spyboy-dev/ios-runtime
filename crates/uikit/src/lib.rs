@@ -3827,6 +3827,8 @@ impl UIKitRuntime {
             ("UIHoverEffectLayer", Some("CALayer")),
             ("UIPencilHoverPose", Some("NSObject")),
             ("UIPointerHoverEffect", Some("UIPointerEffect")),
+            ("UIPointerHighlightEffect", Some("UIPointerEffect")),
+            ("UIPointerLiftEffect", Some("UIPointerEffect")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17001,6 +17003,76 @@ mod tests {
         assert_eq!(send(&mut rt, effect, "isEqual:", e, &[DispatchArg::Object(g)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, effect, "hash", e, &[]), DispatchValue::Int(e));
+    }
+
+
+    #[test]
+    fn pointer_highlight_effect_and_pointer_lift_effect_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let highlight = "UIPointerHighlightEffect";
+        let lift = "UIPointerLiftEffect";
+
+        // Superclass UIPointerEffect is registry-only, so alloc
+        // goes through the aux path like the bridge.
+        let h = rt.alloc_aux(highlight);
+        rt.setup_aux_state(h, highlight);
+        send(&mut rt, highlight, "init", h, &[]);
+        assert_eq!(send(&mut rt, highlight, "preview", h, &[]), DispatchValue::Object(0));
+        send(&mut rt, highlight, "setPreview:", h, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, highlight, "preview", h, &[]), DispatchValue::Object(111));
+        let hcopy = match send(&mut rt, highlight, "copy", h, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(hcopy, h);
+        assert_eq!(send(&mut rt, highlight, "preview", hcopy, &[]), DispatchValue::Object(111));
+        match send(&mut rt, highlight, "description", h, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerHighlightEffect") && t.contains("preview=111"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Class factory holds the preview as given.
+        let hmade = match rt.dispatch_class(highlight, "effectWithPreview:", &[DispatchArg::Object(333)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("effectWithPreview: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, highlight, "preview", hmade, &[]), DispatchValue::Object(333));
+
+        let l = rt.alloc_aux(lift);
+        rt.setup_aux_state(l, lift);
+        send(&mut rt, lift, "initWithPreview:", l, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, lift, "preview", l, &[]), DispatchValue::Object(222));
+        let lcopy = match send(&mut rt, lift, "copyWithZone:", l, &[DispatchArg::Object(0)]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copyWithZone: {other:?}"),
+        };
+        assert_ne!(lcopy, l);
+        assert_eq!(send(&mut rt, lift, "preview", lcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, lift, "description", l, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerLiftEffect") && t.contains("preview=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let lmade = match rt.dispatch_class(lift, "effectWithPreview:", &[DispatchArg::Object(444)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("effectWithPreview: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, lift, "preview", lmade, &[]), DispatchValue::Object(444));
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak to hover-only preferences.
+        send(&mut rt, highlight, "init", h, &[]);
+        assert_eq!(send(&mut rt, highlight, "preview", h, &[]), DispatchValue::Object(0));
+        send(&mut rt, lift, "initWithCoder:", l, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, lift, "preview", l, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(highlight, "preferredTintMode", h, &[]).is_err());
+        assert!(rt.dispatch_value(lift, "prefersShadow", l, &[]).is_err());
+        assert_eq!(send(&mut rt, highlight, "isEqual:", h, &[DispatchArg::Object(h)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, lift, "isEqual:", l, &[DispatchArg::Object(h)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lift, "hash", l, &[]), DispatchValue::Int(l));
     }
 
     #[test]
