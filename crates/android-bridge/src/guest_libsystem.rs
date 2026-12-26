@@ -65377,4 +65377,346 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+    #[test]
+    fn utmpx_family_guest_round_trip() {
+        // getutxent/setutxent/endutxent/getutxid/
+        // getutxline/pututxline/utmpxname/logwtmp
+        // were registry-only; setlogin was already
+        // wired with getlogin.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getutxent", f::GETUTXENT),
+            ("_setutxent", f::SETUTXENT),
+            ("_endutxent", f::ENDUTXENT),
+            ("_getutxid", f::GETUTXID),
+            ("_getutxline", f::GETUTXLINE),
+            ("_pututxline", f::PUTUTXLINE),
+            ("_utmpxname", f::UTMPXNAME),
+            ("_logwtmp", f::LOGWTMP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::LOGWTMP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-utmpx-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // No guest database file: empty, no
+        // invented login sessions.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // utmpxname: must end in 'x', NULL refused.
+        let bad = write_cstr(&mut core, "/tmp/guest-utmp");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [bad, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EFAULT
+        );
+        let db = write_cstr(&mut core, "/tmp/guest-utmpx");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [db, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // Build a guest struct utmpx at the arm64
+        // offsets: user 0, id 256, line 260, pid
+        // 292, type 296, tv 304/312, host 320.
+        let mut make_ent = |core: &mut BridgeCore,
+                            user: &str, id: &str,
+                            line: &str, pid: i32,
+                            ty: i16, sec: i64,
+                            usec: i32, host: &str|
+         -> u64 {
+            let addr = core.data_alloc(640, 8);
+            core.write_bytes(addr, &[0u8; 640]).ok();
+            core.write_bytes(addr, user.as_bytes()).ok();
+            core.write_bytes(addr + 256, id.as_bytes())
+                .ok();
+            core.write_bytes(addr + 260, line.as_bytes())
+                .ok();
+            core.write_bytes(
+                addr + 292,
+                &pid.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(addr + 296, &ty.to_le_bytes())
+                .ok();
+            core.write_bytes(
+                addr + 304,
+                &sec.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(
+                addr + 312,
+                &usec.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(addr + 320, host.as_bytes())
+                .ok();
+            addr
+        };
+        // Bounded field read: a full ut_id[4]
+        // carries no NUL terminator.
+        let field = |core: &BridgeCore, ent: u64,
+                     off: u64, width: usize| -> String {
+            let raw = guest_bytes(core, ent + off, width);
+            String::from_utf8_lossy(utmpx_field(&raw))
+                .into_owned()
+        };
+        let i32_at = |core: &BridgeCore, ent: u64,
+                      off: u64| -> i32 {
+            let b = guest_bytes(core, ent + off, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+        // pututxline writes the guest file and
+        // answers a copy in the static buffer.
+        let first = make_ent(
+            &mut core, "mobile", "s000", "ttys000",
+            4242, 7, 1_700_000_000, 123, "example",
+        );
+        let ent = call(&mut core, f::PUTUTXLINE,
+                       [first, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 256, 4), "s000");
+        assert_eq!(field(&core, ent, 260, 32), "ttys000");
+        assert_eq!(i32_at(&core, ent, 292), 4242);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 7);
+        assert_eq!(
+            core.read_u64(ent + 304).unwrap(),
+            1_700_000_000
+        );
+        assert_eq!(i32_at(&core, ent, 312), 123);
+        assert_eq!(field(&core, ent, 320, 256), "example");
+        assert_eq!(core.read_u64(ent + 576).unwrap(), 0);
+        let raw =
+            std::fs::read(root.join("tmp/guest-utmpx"))
+                .unwrap();
+        assert_eq!(raw.len(), 628 * 2);
+        assert_eq!(&raw[0..10], b"utmpx-1.00");
+        assert_eq!(
+            i32::from_le_bytes(
+                raw[628 + 292..628 + 296]
+                    .try_into()
+                    .unwrap()
+            ),
+            4242
+        );
+        // A second entry with zero pid/tv is
+        // stamped with the guest pid and clock.
+        let second = make_ent(
+            &mut core, "login", "", "ttys001",
+            0, 6, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [second, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 256, 4), "s001");
+        assert_eq!(
+            i32_at(&core, ent, 292),
+            std::process::id() as i32
+        );
+        assert!(core.read_u64(ent + 304).unwrap() > 0);
+        // Rewriting id s000 as DEAD_PROCESS
+        // replaces in place, no third entry.
+        let dead = make_ent(
+            &mut core, "", "s000", "ttys000",
+            4242, 8, 1_700_000_100, 0, "",
+        );
+        call(&mut core, f::PUTUTXLINE,
+             [dead, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            std::fs::metadata(root.join("tmp/guest-utmpx"))
+                .unwrap()
+                .len(),
+            628 * 3
+        );
+        // Sequential read: dead, login, NULL.
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(field(&core, ent, 260, 32), "ttys000");
+        call(&mut core, f::GETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "login");
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // getutxid by process id, getutxline by
+        // line (LOGIN/USER only, so the dead
+        // ttys000 entry does not match).
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let want_id = make_ent(
+            &mut core, "", "s001", "", 0, 7, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [want_id, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 260, 32), "ttys001");
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let want_line = make_ent(
+            &mut core, "", "", "ttys000", 0, 0, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::GETUTXLINE,
+                 [want_line, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        let want_boot = make_ent(
+            &mut core, "", "", "", 0, 2, 0, 0, "",
+        );
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [want_boot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // NULL and invalid writes are refused.
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let bogus = make_ent(
+            &mut core, "x", "s009", "ttys009",
+            1, 99, 1, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [bogus, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // logwtmp appends USER then DEAD records
+        // to the modelled guest log, readable
+        // back through utmpxname.
+        let line = write_cstr(&mut core, "ttys002");
+        let name = write_cstr(&mut core, "mobile");
+        let host = write_cstr(&mut core, "host.example");
+        call(&mut core, f::LOGWTMP,
+             [line, name, host, 0, 0, 0, 0, 0, 0]);
+        let empty = write_cstr(&mut core, "");
+        call(&mut core, f::LOGWTMP,
+             [line, empty, empty, 0, 0, 0, 0, 0, 0]);
+        let log =
+            std::fs::read(root.join("var/log/wtmpx"))
+                .unwrap();
+        assert_eq!(log.len(), 628 * 3);
+        assert_eq!(
+            i16::from_le_bytes(
+                log[628 + 296..628 + 298]
+                    .try_into()
+                    .unwrap()
+            ),
+            7
+        );
+        assert_eq!(
+            i16::from_le_bytes(
+                log[628 * 2 + 296..628 * 2 + 298]
+                    .try_into()
+                    .unwrap()
+            ),
+            8
+        );
+        let log_path =
+            write_cstr(&mut core, "/var/log/wtmpx");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [log_path, 0, 0, 0, 0, 0, 0, 0, 0])
+                as i64,
+            1
+        );
+        // Auto-open on first read after close.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 260, 32), "ttys002");
+        assert_eq!(field(&core, ent, 320, 256), "host.example");
+        call(&mut core, f::GETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
