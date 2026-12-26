@@ -22252,3 +22252,83 @@ static BOOL guestWidenFinite(double v) {
         (int)_openInPlace, _eventAttribution];
 }
 @end
+
+@implementation UISceneSizeRestrictions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimumSize = CGSizeMake(0, 0);
+        _maximumSize = CGSizeMake(0, 0);
+        _allowsFullScreen = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGSize)minimumSize { return _minimumSize; }
+- (void)setMinimumSize:(CGSize)value {
+    if (!guestWidenFinite(value.width)
+        || !guestWidenFinite(value.height)
+        || value.width < 0 || value.height < 0) return;
+    _minimumSize = value;
+}
+- (CGSize)maximumSize { return _maximumSize; }
+- (void)setMaximumSize:(CGSize)value {
+    if (!guestWidenFinite(value.width)
+        || !guestWidenFinite(value.height)
+        || value.width < 0 || value.height < 0) return;
+    _maximumSize = value;
+}
+- (BOOL)allowsFullScreen { return _allowsFullScreen; }
+- (void)setAllowsFullScreen:(BOOL)value {
+    _allowsFullScreen = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneSizeRestrictions *copy =
+        [[UISceneSizeRestrictions alloc] init];
+    copy->_minimumSize = _minimumSize;
+    copy->_maximumSize = _maximumSize;
+    copy->_allowsFullScreen = _allowsFullScreen;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneSizeRestrictions: minimumSize=%gx%g maximumSize=%gx%g allowsFullScreen=%d>",
+        _minimumSize.width, _minimumSize.height,
+        _maximumSize.width, _maximumSize.height,
+        (int)_allowsFullScreen];
+}
+@end
+
+@implementation UISceneWindowingBehaviors
+- (id)init {
+    self = [super init];
+    if (self) {
+        _closable = NO;
+        _miniaturizable = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isClosable { return _closable; }
+- (BOOL)closable { return _closable; }
+- (void)setClosable:(BOOL)value { _closable = value; }
+- (BOOL)isMiniaturizable { return _miniaturizable; }
+- (BOOL)miniaturizable { return _miniaturizable; }
+- (void)setMiniaturizable:(BOOL)value {
+    _miniaturizable = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneWindowingBehaviors *copy =
+        [[UISceneWindowingBehaviors alloc] init];
+    copy->_closable = _closable;
+    copy->_miniaturizable = _miniaturizable;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneWindowingBehaviors: closable=%d miniaturizable=%d>",
+        (int)_closable, (int)_miniaturizable];
+}
+@end

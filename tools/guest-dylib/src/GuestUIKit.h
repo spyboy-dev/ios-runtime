@@ -6688,6 +6688,43 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISceneSizeRestrictions : NSObject {
+@public
+    CGSize _minimumSize;
+    CGSize _maximumSize;
+    BOOL _allowsFullScreen;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGSize)minimumSize;
+- (void)setMinimumSize:(CGSize)value;
+- (CGSize)maximumSize;
+- (void)setMaximumSize:(CGSize)value;
+- (BOOL)allowsFullScreen;
+- (void)setAllowsFullScreen:(BOOL)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneWindowingBehaviors : NSObject {
+@public
+    BOOL _closable;
+    BOOL _miniaturizable;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isClosable;
+- (BOOL)closable;
+- (void)setClosable:(BOOL)value;
+- (BOOL)isMiniaturizable;
+- (BOOL)miniaturizable;
+- (void)setMiniaturizable:(BOOL)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
