@@ -28428,8 +28428,15 @@ pub fn call_libsys_fn(
         | f::ACL_GET_QUALIFIER
         | f::ACL_SET_QUALIFIER
         | f::ACL_GET_PERMSET
-        | f::ACL_SET_PERMSET => {
-            // ACL core family; see ACL_INIT.
+        | f::ACL_SET_PERMSET
+        | f::ACL_ADD_PERM | f::ACL_CLEAR_PERMS
+        | f::ACL_DELETE_PERM
+        | f::ACL_GET_PERM_NP
+        | f::ACL_GET_PERMSET_MASK_NP
+        | f::ACL_SET_PERMSET_MASK_NP
+        | f::ACL_MAXIMAL_PERMSET_MASK_NP => {
+            // ACL core and perm families;
+            // see ACL_INIT and ACL_ADD_PERM.
             let mut state = cell.borrow_mut();
             let read_word = |core: &BridgeCore,
                              addr: u64|
@@ -28845,7 +28852,7 @@ pub fn call_libsys_fn(
                         }
                     }
                 }
-                _ => {
+                f::ACL_SET_PERMSET => {
                     // acl_set_permset(entry, permset):
                     // copy the mask into the
                     // entry's own permset.
@@ -28872,6 +28879,120 @@ pub fn call_libsys_fn(
                             EINVAL,
                         ),
                     }
+                }
+                f::ACL_ADD_PERM
+                | f::ACL_DELETE_PERM
+                | f::ACL_GET_PERM_NP => {
+                    // One valid perm bit only;
+                    // see ACL_ADD_PERM.
+                    let perm = x[1] as u32;
+                    let valid = perm != 0
+                        && perm & (perm - 1) == 0
+                        && perm
+                            & !ACL_PERM_MAXIMAL_MASK
+                            == 0;
+                    match state
+                        .libsys
+                        .acl_permsets
+                        .get_mut(&x[0])
+                    {
+                        Some(mask) if valid => {
+                            if index
+                                == f::ACL_ADD_PERM
+                            {
+                                *mask |= perm;
+                                ret(gate, 0);
+                            } else if index
+                                == f::ACL_DELETE_PERM
+                            {
+                                *mask &= !perm;
+                                ret(gate, 0);
+                            } else {
+                                ret(
+                                    gate,
+                                    u64::from(
+                                        *mask & perm
+                                            != 0,
+                                    ),
+                                );
+                            }
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_CLEAR_PERMS => {
+                    match state
+                        .libsys
+                        .acl_permsets
+                        .get_mut(&x[0])
+                    {
+                        Some(mask) => {
+                            *mask = 0;
+                            ret(gate, 0);
+                        }
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_GET_PERMSET_MASK_NP => {
+                    match state
+                        .libsys
+                        .acl_permsets
+                        .get(&x[0])
+                        .copied()
+                    {
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                        Some(_) if x[1] == 0 => fail(
+                            core, &mut state, gate,
+                            EFAULT,
+                        ),
+                        Some(mask) => {
+                            put_bytes(
+                                core,
+                                x[1],
+                                &mask.to_le_bytes(),
+                            );
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::ACL_SET_PERMSET_MASK_NP => {
+                    let mask = x[1] as u32;
+                    match state
+                        .libsys
+                        .acl_permsets
+                        .get_mut(&x[0])
+                    {
+                        Some(stored)
+                            if mask
+                                & !ACL_PERM_MAXIMAL_MASK
+                                == 0 =>
+                        {
+                            *stored = mask;
+                            ret(gate, 0);
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                _ => {
+                    // acl_maximal_permset_mask_np
+                    ret(
+                        gate,
+                        u64::from(
+                            ACL_PERM_MAXIMAL_MASK,
+                        ),
+                    );
                 }
             }
         }
@@ -72979,5 +73100,317 @@ mod tests {
         assert_eq!(call(&mut core, f::ACL_DUP,
                         [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]),
                    0);
+    }
+    #[test]
+    fn acl_perm_family_guest_round_trip() {
+        // All seven were registry-only and
+        // unwired: stored permset mask only,
+        // no file ACL enforcement faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_acl_add_perm", f::ACL_ADD_PERM),
+            ("_acl_clear_perms",
+             f::ACL_CLEAR_PERMS),
+            ("_acl_delete_perm",
+             f::ACL_DELETE_PERM),
+            ("_acl_get_perm_np",
+             f::ACL_GET_PERM_NP),
+            ("_acl_get_permset_mask_np",
+             f::ACL_GET_PERMSET_MASK_NP),
+            ("_acl_set_permset_mask_np",
+             f::ACL_SET_PERMSET_MASK_NP),
+            ("_acl_maximal_permset_mask_np",
+             f::ACL_MAXIMAL_PERMSET_MASK_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(
+            f::LAST,
+            f::ACL_MAXIMAL_PERMSET_MASK_NP
+        );
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let mut errno = |core: &mut BridgeCore| -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let word_cell = |core: &mut BridgeCore,
+                         value: u64|
+         -> u64 {
+            let addr = core.data_alloc(8, 8);
+            core.write_u64(addr, value);
+            addr
+        };
+        let read_word = |core: &BridgeCore,
+                         addr: u64|
+         -> u64 {
+            u64::from_le_bytes(
+                core.read_bytes(addr, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // Darwin acl_perm_t bits.
+        const READ: u64 = 1 << 1;
+        const WRITE: u64 = 1 << 2;
+        const EXEC: u64 = 1 << 3;
+        const OWNER: u64 = 1 << 13;
+        const SYNC: u64 = 1 << 20;
+        const MAXIMAL: u64 = 0x0010_3ffe;
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_MAXIMAL_PERMSET_MASK_NP,
+                 [0; 9]),
+            MAXIMAL as i64
+        );
+        // One acl, two entries, their own
+        // permsets from the core family.
+        let acl = call(&mut core, f::ACL_INIT,
+                       [2, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        let acl_cell = word_cell(&mut core, acl);
+        let entry_cell = word_cell(&mut core, 0);
+        let perm_cell = word_cell(&mut core, 0);
+        let mut permset_of =
+            |core: &mut BridgeCore,
+             call: &mut dyn FnMut(
+                &mut BridgeCore, u32, [u64; 9],
+            ) -> i64|
+             -> (u64, u64) {
+                assert_eq!(
+                    call(core, f::ACL_CREATE_ENTRY,
+                         [acl_cell, entry_cell, 0,
+                          0, 0, 0, 0, 0, 0]),
+                    0);
+                let entry = read_word(core, entry_cell);
+                assert_eq!(
+                    call(core, f::ACL_GET_PERMSET,
+                         [entry, perm_cell, 0, 0,
+                          0, 0, 0, 0, 0]),
+                    0);
+                (entry, read_word(core, perm_cell))
+            };
+        let (entry1, perm1) =
+            permset_of(&mut core, &mut call);
+        let (entry2, perm2) =
+            permset_of(&mut core, &mut call);
+        assert!(perm1 > 0 && perm2 > 0
+                && perm1 != perm2);
+        let mask_cell = core.data_alloc(4, 4);
+        let mask_of = |core: &BridgeCore| -> u32 {
+            u32::from_le_bytes(
+                core.read_bytes(mask_cell, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // Empty at first.
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm1, READ, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [perm1, mask_cell, 0, 0, 0, 0,
+                  0, 0, 0]),
+            0);
+        assert_eq!(mask_of(&core), 0);
+        // Add three perms; re-adding is a
+        // no-op, mask is their union.
+        for perm in [READ, EXEC, SYNC, READ] {
+            assert_eq!(
+                call(&mut core, f::ACL_ADD_PERM,
+                     [perm1, perm, 0, 0, 0, 0, 0,
+                      0, 0]),
+                0);
+        }
+        for perm in [READ, EXEC, SYNC] {
+            assert_eq!(
+                call(&mut core, f::ACL_GET_PERM_NP,
+                     [perm1, perm, 0, 0, 0, 0, 0,
+                      0, 0]),
+                1);
+        }
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm1, WRITE, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [perm1, mask_cell, 0, 0, 0, 0,
+                  0, 0, 0]),
+            0);
+        assert_eq!(mask_of(&core) as u64,
+                   READ | EXEC | SYNC);
+        // Undefined, combined, out-of-mask
+        // and unknown-handle calls fail and
+        // leave the mask alone.
+        for (handle, perm) in [
+            (perm1, 0),
+            (perm1, READ | WRITE),
+            (perm1, 1),
+            (perm1, 1 << 14),
+            (0xdead, READ),
+        ] {
+            assert_eq!(
+                call(&mut core, f::ACL_ADD_PERM,
+                     [handle, perm, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+            assert_eq!(errno(&mut core), EINVAL);
+            assert_eq!(
+                call(&mut core,
+                     f::ACL_DELETE_PERM,
+                     [handle, perm, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+            assert_eq!(
+                call(&mut core, f::ACL_GET_PERM_NP,
+                     [handle, perm, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+        }
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [perm1, mask_cell, 0, 0, 0, 0,
+                  0, 0, 0]),
+            0);
+        assert_eq!(mask_of(&core) as u64,
+                   READ | EXEC | SYNC);
+        // Delete one, delete an absent one.
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_PERM,
+                        [perm1, READ, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_PERM,
+                        [perm1, WRITE, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm1, READ, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        // Set the whole maximal mask, then
+        // an out-of-mask set is rejected
+        // with the mask unchanged.
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_SET_PERMSET_MASK_NP,
+                 [perm1, MAXIMAL, 0, 0, 0, 0,
+                  0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm1, OWNER, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   1);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_SET_PERMSET_MASK_NP,
+                 [perm1, (1 << 14) | READ, 0, 0,
+                  0, 0, 0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_SET_PERMSET_MASK_NP,
+                 [0xdead, READ, 0, 0, 0, 0, 0,
+                  0, 0]),
+            -1);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [perm1, mask_cell, 0, 0, 0, 0,
+                  0, 0, 0]),
+            0);
+        assert_eq!(mask_of(&core) as u64, MAXIMAL);
+        // NULL mask out is EFAULT, unknown
+        // handle EINVAL.
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [perm1, 0, 0, 0, 0, 0, 0, 0,
+                  0]),
+            -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_GET_PERMSET_MASK_NP,
+                 [0xdead, mask_cell, 0, 0, 0, 0,
+                  0, 0, 0]),
+            -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // acl_set_permset copies the mask
+        // into entry2; clearing perm1 then
+        // leaves perm2 alone.
+        assert_eq!(
+            call(&mut core,
+                 f::ACL_SET_PERMSET_MASK_NP,
+                 [perm1, READ | WRITE, 0, 0, 0,
+                  0, 0, 0, 0]),
+            0);
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_PERMSET,
+                        [entry2, perm1, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_PERMS,
+                        [perm1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm1, READ, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERM_NP,
+                        [perm2, READ, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   1);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_PERMS,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        let _ = entry1;
+        // Freeing the acl invalidates its
+        // permsets for the whole family.
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_ADD_PERM,
+                        [perm1, READ, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_PERMS,
+                        [perm2, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
     }
 }
