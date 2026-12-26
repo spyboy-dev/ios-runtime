@@ -3838,6 +3838,8 @@ impl UIKitRuntime {
             ("UIPopoverController", Some("NSObject")),
             ("UIPressesEvent", Some("UIEvent")),
             ("UIPreviewAction", Some("NSObject")),
+            ("UIPreviewActionGroup", Some("NSObject")),
+            ("UIPreviewInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17400,6 +17402,119 @@ mod tests {
         assert_eq!(send(&mut rt, pa, "isEqual:", a, &[DispatchArg::Object(e)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pa, "hash", a, &[]), DispatchValue::Int(a));
+    }
+
+    #[test]
+    fn preview_action_group_and_preview_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pg = "UIPreviewActionGroup";
+        let pi = "UIPreviewInteraction";
+
+        let g = rt.alloc_aux(pg);
+        rt.setup_aux_state(g, pg);
+        send(&mut rt, pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("More".into()), DispatchArg::Int(1),
+              DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text("More".into()));
+        assert_eq!(send(&mut rt, pg, "style", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pg, "actions", g, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        // Empty title / bad style / empty or nil actions raise, old stays.
+        let err = rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text(String::new()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![1])]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(3),
+              DispatchArg::Objects(vec![1])]).is_err());
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![])]).is_err());
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![0])]).is_err());
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text("More".into()));
+        // Factory holds the same real values; invalid factory raises.
+        let made = match rt.dispatch_class(pg, "actionGroupWithTitle:style:actions:",
+            &[DispatchArg::Text("Share".into()), DispatchArg::Int(2),
+              DispatchArg::Objects(vec![333])]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("actionGroupWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pg, "title", made, &[]),
+            DispatchValue::Text("Share".into()));
+        assert_eq!(send(&mut rt, pg, "actions", made, &[]),
+            DispatchValue::Objects(vec![333]));
+        assert!(rt.dispatch_class(pg, "actionGroupWithTitle:style:actions:",
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(9),
+              DispatchArg::Objects(vec![1])]).is_err());
+        let gcopy = match send(&mut rt, pg, "copy", g, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(gcopy, g);
+        assert_eq!(send(&mut rt, pg, "actions", gcopy, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        match send(&mut rt, pg, "description", g, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewActionGroup")
+                && t.contains("actions=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let i = rt.alloc_aux(pi);
+        rt.setup_aux_state(i, pi);
+        send(&mut rt, pi, "initWithView:", i, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(0));
+        send(&mut rt, pi, "setDelegate:", i, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(555));
+        // No preview started: location zero, cancel records only.
+        assert_eq!(send(&mut rt, pi, "locationInCoordinateSpace:", i,
+            &[DispatchArg::Object(444)]),
+            DispatchValue::Point(coregraphics::CGPoint::new(0.0, 0.0)));
+        send(&mut rt, pi, "cancelInteraction", i, &[]);
+        match send(&mut rt, pi, "description", i, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewInteraction")
+                && t.contains("cancelled=true"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Nil view / nil space raise, old stays; nil delegate clears.
+        let err = rt.dispatch_value(pi, "initWithView:", i,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pi, "locationInCoordinateSpace:", i,
+            &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(444));
+        send(&mut rt, pi, "setDelegate:", i, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(0));
+        let icopy = match send(&mut rt, pi, "copy", i, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(icopy, i);
+        assert_eq!(send(&mut rt, pi, "view", icopy, &[]), DispatchValue::Object(444));
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pg, "init", g, &[]);
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pg, "actions", g, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, pi, "initWithCoder:", i, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pg, "view", g, &[]).is_err());
+        assert!(rt.dispatch_value(pi, "actions", i, &[]).is_err());
+        assert_eq!(send(&mut rt, pg, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pi, "isEqual:", i, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pi, "hash", i, &[]), DispatchValue::Int(i));
     }
 
     #[test]

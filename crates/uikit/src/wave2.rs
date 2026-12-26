@@ -335,6 +335,8 @@ pub struct Wave2State {
     pub popover_controllers: HashMap<u64, PopoverControllerState>,
     pub presses_events: HashMap<u64, PressesEventState>,
     pub preview_actions: HashMap<u64, PreviewActionState>,
+    pub preview_action_groups: HashMap<u64, PreviewActionGroupState>,
+    pub preview_interactions: HashMap<u64, PreviewInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3587,6 +3589,34 @@ pub struct PreviewActionState {
     pub title: String,
     pub style: i64,
     pub handler: u64,
+}
+
+/// A UIPreviewActionGroup
+/// (gate widening 278).
+/// Title, style and action
+/// handles held as given.
+/// Actions are never run.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewActionGroupState {
+    pub title: String,
+    pub style: i64,
+    pub actions: Vec<u64>,
+}
+
+/// A UIPreviewInteraction
+/// (gate widening 279).
+/// View and delegate handles
+/// held as given; location
+/// is the last held point
+/// (zero until set by a real
+/// preview, which never
+/// starts here). Cancel is
+/// a recorded no-op.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewInteractionState {
+    pub view: u64,
+    pub delegate: u64,
+    pub cancelled: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9245,6 +9275,10 @@ impl UIKitRuntime {
             Some("UIPressesEvent")
         } else if w.preview_actions.contains_key(&handle) {
             Some("UIPreviewAction")
+        } else if w.preview_action_groups.contains_key(&handle) {
+            Some("UIPreviewActionGroup")
+        } else if w.preview_interactions.contains_key(&handle) {
+            Some("UIPreviewInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

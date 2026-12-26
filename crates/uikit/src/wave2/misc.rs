@@ -11324,6 +11324,138 @@ fn preview_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, a
     Some(Ok(result))
 }
 
+fn preview_action_group_parts(args: &[DispatchArg]) -> Result<PreviewActionGroupState, UIKitError> {
+    let title = match args.first() {
+        Some(DispatchArg::Text(t)) if !t.is_empty() => t.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup title must be a non-empty string".into())),
+    };
+    let style = match args.get(1) {
+        Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 && (0.0..=2.0).contains(v) => *v as i64,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup style must be default, selected or destructive".into())),
+    };
+    let actions = match args.get(2) {
+        Some(DispatchArg::Objects(v)) if !v.is_empty() && v.iter().all(|o| *o != 0) => v.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup actions must be a non-empty array".into())),
+    };
+    Ok(PreviewActionGroupState { title, style, actions })
+}
+
+fn preview_action_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 278. Title,
+    // style and actions held
+    // real. Empty title, bad
+    // style or empty/nil
+    // actions raise
+    // NSInvalidArgument-
+    // Exception, old values
+    // stay. Actions not run.
+    let state = rt.wave2.preview_action_groups.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_action_groups.insert(handle, PreviewActionGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:style:actions:" => {
+            let fresh = match preview_action_group_parts(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.preview_action_groups.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "style" => dv_int(state.style),
+        "actions" => DispatchValue::Objects(state.actions.clone()),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewActionGroup");
+            rt.wave2.preview_action_groups.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewActionGroup: title={} style={} actions={}>",
+            state.title, state.style, state.actions.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn preview_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 279. View
+    // and delegate held real.
+    // Nil view on init or nil
+    // coordinate space raises
+    // NSInvalidArgument-
+    // Exception, old values
+    // stay; nil delegate
+    // clears. No preview is
+    // started or faked, so
+    // location stays zero and
+    // cancel only records.
+    let state = rt.wave2.preview_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPreviewInteraction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_interactions.insert(handle, PreviewInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" => {
+            let view = match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => *o,
+                _ => return invalid("view must not be nil"),
+            };
+            rt.wave2.preview_interactions.insert(handle, PreviewInteractionState {
+                view, delegate: 0, cancelled: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut fresh = state.clone();
+            fresh.delegate = object_arg(args, 0);
+            rt.wave2.preview_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "cancelInteraction" | "cancel" => {
+            let mut fresh = state.clone();
+            fresh.cancelled = true;
+            rt.wave2.preview_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "locationInCoordinateSpace:" | "locationIn:" => {
+            match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => {}
+                _ => return invalid("coordinate space must not be nil"),
+            }
+            DispatchValue::Point(coregraphics::CGPoint::new(0.0, 0.0))
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewInteraction");
+            rt.wave2.preview_interactions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewInteraction: view={} delegate={} cancelled={}>",
+            state.view, state.delegate, state.cancelled
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13298,6 +13430,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PreviewActionState::default);
     }
+    if rt.class_inherits(class_name, "UIPreviewActionGroup") {
+        rt.wave2
+            .preview_action_groups
+            .entry(handle)
+            .or_insert_with(PreviewActionGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UIPreviewInteraction") {
+        rt.wave2
+            .preview_interactions
+            .entry(handle)
+            .or_insert_with(PreviewInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13398,6 +13542,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match preview_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIPreviewAction");
             rt.wave2.preview_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPreviewActionGroup", "actionGroupWithTitle:style:actions:") => {
+            let fresh = match preview_action_group_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIPreviewActionGroup");
+            rt.wave2.preview_action_groups.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -14907,6 +15057,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.preview_action_groups.contains_key(&object) {
+        if let Some(result) = preview_action_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.preview_interactions.contains_key(&object) {
+        if let Some(result) = preview_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15175,6 +15335,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.preview_actions.contains_key(&object) {
         return preview_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_action_groups.contains_key(&object) {
+        return preview_action_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_interactions.contains_key(&object) {
+        return preview_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17762,6 +17928,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("title", "@@:"),
             ("style", "q@:"),
             ("handler", "@@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewActionGroup" => vec![
+            ("actionGroupWithTitle:style:actions:", "@@:@q@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:style:actions:", "@@:@q@"),
+            ("title", "@@:"),
+            ("style", "q@:"),
+            ("actions", "@@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("view", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("cancelInteraction", "v@:"),
+            ("cancel", "v@:"),
+            ("locationInCoordinateSpace:", "{CGPoint=dd}@:@"),
+            ("locationIn:", "{CGPoint=dd}@:@"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),
