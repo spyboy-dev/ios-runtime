@@ -25085,6 +25085,10 @@ pub fn call_libsys_fn(
         | f::AIO_SUSPEND | f::AIO_FSYNC => {
             // aio_* family; see AIO_READ.
             let mut state = cell.borrow_mut();
+            // Std fds exist only after ensure_files,
+            // so an aiocb on stdin/stdout reads as a
+            // non-file fd (ESPIPE), not EBADF.
+            state.libsys.ensure_files(core);
             // aiocb head: fd, offset, buf, nbytes.
             let aiocb_head = |core: &BridgeCore,
                               cb: u64|
@@ -66599,7 +66603,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::MBR_IDENTIFIER_TO_UUID);
+        assert_eq!(f::LAST, f::AIO_FSYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -66903,7 +66907,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::MBR_IDENTIFIER_TO_UUID);
+        assert_eq!(f::LAST, f::AIO_FSYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67052,6 +67056,207 @@ mod tests {
         assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
                         [0, 0, 4, out, 0, 0, 0, 0, 0]),
                    i64::from(EFAULT));
+    }
+
+
+    #[test]
+    fn aio_family_guest_round_trip() {
+        // aio_* were registry-only. Operations
+        // complete synchronously: submission
+        // answers 0, aio_error/aio_return read
+        // the stored completion.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_aio_read", f::AIO_READ),
+            ("_aio_write", f::AIO_WRITE),
+            ("_aio_error", f::AIO_ERROR),
+            ("_aio_return", f::AIO_RETURN),
+            ("_aio_cancel", f::AIO_CANCEL),
+            ("_aio_suspend", f::AIO_SUSPEND),
+            ("_aio_fsync", f::AIO_FSYNC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::AIO_FSYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // Real sandbox file via the guest open.
+        let path_text = format!(
+            "/tmp/aio-family-test-{}\0", std::process::id());
+        let name = core.data_alloc(64, 8);
+        put_bytes(&mut core, name, path_text.as_bytes());
+        // Darwin O_RDWR|O_CREAT|O_TRUNC.
+        let fd = call(&mut core, f::OPEN,
+                      [name, 0x0602, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        // aiocb head: fd 0, offset 8, buf 16,
+        // nbytes 24.
+        let make_cb = |core: &mut BridgeCore, fd: i64,
+                       offset: i64, buf: u64, nbytes: u64|
+         -> u64 {
+            let cb = core.data_alloc(64, 8);
+            core.write_bytes(cb, &(fd as i32).to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 8, &offset.to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 16, &buf.to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 24, &nbytes.to_le_bytes())
+                .unwrap();
+            cb
+        };
+        let buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, buf, b"hello aio");
+        let wcb = make_cb(&mut core, fd, 0, buf, 9);
+        assert_eq!(call(&mut core, f::AIO_WRITE,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 9);
+        // Completion is kept until resubmission.
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 9);
+        // Nothing pending: AIO_ALLDONE, per-aiocb
+        // and whole-fd.
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, wcb, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // Positioned read back, then past EOF.
+        let out = core.data_alloc(16, 8);
+        let rcb = make_cb(&mut core, fd, 6, out, 3);
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(guest_bytes(&core, out, 3), b"aio");
+        let ecb = make_cb(&mut core, fd, 100, out, 4);
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [ecb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [ecb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Suspend: NULL entries skipped, a
+        // submitted entry answers at once.
+        let list = core.data_alloc(16, 8);
+        core.write_bytes(list, &0u64.to_le_bytes()).unwrap();
+        core.write_bytes(list + 8, &rcb.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_SUSPEND,
+                        [list, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let unknown = make_cb(&mut core, fd, 0, out, 1);
+        core.write_bytes(list, &unknown.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_SUSPEND,
+                        [list, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for x in [[0, 1, 0, 0, 0, 0, 0, 0, 0],
+                  [list, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::AIO_SUSPEND, x), -1);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // fsync both ops; a bad op stores no
+        // completion.
+        let scb = make_cb(&mut core, fd, 0, 0, 0);
+        for op in [0x80u64, 0x40_0000] {
+            assert_eq!(call(&mut core, f::AIO_FSYNC,
+                            [op, scb, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_ERROR,
+                            [scb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_RETURN,
+                            [scb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        let bad_op = make_cb(&mut core, fd, 0, 0, 0);
+        assert_eq!(call(&mut core, f::AIO_FSYNC,
+                        [1, bad_op, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [bad_op, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        // Failed operations complete with the
+        // errno: unknown fd, non-file fd,
+        // negative offset, NULL buf.
+        for (cb, want) in [
+            (make_cb(&mut core, 9999, 0, out, 1), EBADF),
+            (make_cb(&mut core, 0, 0, out, 1), ESPIPE),
+            (make_cb(&mut core, fd, -1, out, 1), EINVAL),
+            (make_cb(&mut core, fd, 0, 0, 1), EFAULT),
+        ] {
+            assert_eq!(call(&mut core, f::AIO_READ,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_ERROR,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       i64::from(want));
+            assert_eq!(call(&mut core, f::AIO_RETURN,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+        let bad_sync = make_cb(&mut core, 9999, 0, 0, 0);
+        assert_eq!(call(&mut core, f::AIO_FSYNC,
+                        [0x80, bad_sync, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [bad_sync, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EBADF));
+        // NULL aiocb at submission, never-
+        // submitted aiocb, mismatched/closed fd.
+        for (index, x) in [
+            (f::AIO_READ, [0; 9]),
+            (f::AIO_WRITE, [0; 9]),
+            (f::AIO_FSYNC, [0x80, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [unknown, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, unknown, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [(fd + 100) as u64, wcb, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // Resubmitting an aiocb replaces its
+        // completion.
+        core.write_bytes(wcb + 16, &out.to_le_bytes())
+            .unwrap();
+        core.write_bytes(wcb + 24, &5u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(guest_bytes(&core, out, 5), b"hello");
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::UNLINK,
+                        [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
