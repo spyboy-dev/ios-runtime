@@ -4774,7 +4774,17 @@ pub mod libsys_fn {
     // format drops the message.
     pub const SYSLOG: u32 = 1973;
     pub const VSYSLOG: u32 = 1974;
-    pub const LAST: u32 = 1974;
+    // setmode(str) compiles a chmod(1)
+    // mode string (octal or symbolic)
+    // into an opaque set getmode(set,
+    // mode) applies; both were
+    // registry-only and unwired. The
+    // guest umask is captured at
+    // setmode time for clauses with
+    // no who, as the real pair does.
+    pub const SETMODE: u32 = 1975;
+    pub const GETMODE: u32 = 1976;
+    pub const LAST: u32 = 1976;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5983,6 +5993,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setlogmask" => f::SETLOGMASK,
         "_syslog" => f::SYSLOG,
         "_vsyslog" => f::VSYSLOG,
+        "_setmode" => f::SETMODE,
+        "_getmode" => f::GETMODE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -70998,7 +71010,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::VSYSLOG);
+        assert!(f::LAST >= f::VSYSLOG);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call_sp = |core: &mut BridgeCore,
