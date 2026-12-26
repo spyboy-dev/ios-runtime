@@ -6209,6 +6209,310 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPopoverBackgroundView : UIView {
+@public
+    NSInteger _arrowDirection;
+    double _arrowOffset;
+    BOOL _wantsDefaultContentAppearance;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (NSInteger)arrowDirection;
+- (void)setArrowDirection:(NSInteger)direction;
+- (double)arrowOffset;
+- (void)setArrowOffset:(double)offset;
+- (BOOL)wantsDefaultContentAppearance;
+- (void)setWantsDefaultContentAppearance:(BOOL)wants;
++ (double)arrowBase;
++ (double)arrowHeight;
++ (UIEdgeInsets)contentViewInsets;
+- (double)arrowBase;
+- (double)arrowHeight;
+- (UIEdgeInsets)contentViewInsets;
+- (NSString *)description;
+@end
+
+@interface UIPopoverController : NSObject {
+@public
+    id _contentViewController;
+    id _contentView;
+    id _delegate;
+    id _backgroundColor;
+    id _backgroundViewClass;
+    id _passthroughViews;
+    CGSize _popoverContentSize;
+    UIEdgeInsets _popoverLayoutMargins;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentViewController:(id)controller;
+- (id)contentViewController;
+- (void)setContentViewController:(id)controller;
+- (void)setContentViewController:(id)controller animated:(BOOL)animated;
+- (id)contentView;
+- (void)setContentView:(id)view animated:(BOOL)animated;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)popoverBackgroundViewClass;
+- (id)backgroundViewClass;
+- (void)setPopoverBackgroundViewClass:(id)cls;
+- (id)passthroughViews;
+- (void)setPassthroughViews:(id)views;
+- (CGSize)popoverContentSize;
+- (CGSize)contentSize;
+- (void)setPopoverContentSize:(CGSize)size;
+- (void)setPopoverContentSize:(CGSize)size animated:(BOOL)animated;
+- (void)setContentSize:(CGSize)size animated:(BOOL)animated;
+- (UIEdgeInsets)popoverLayoutMargins;
+- (UIEdgeInsets)layoutMargins;
+- (void)setPopoverLayoutMargins:(UIEdgeInsets)margins;
+- (NSInteger)popoverArrowDirection;
+- (NSInteger)arrowDirection;
+- (BOOL)isPopoverVisible;
+- (BOOL)popoverVisible;
+- (void)presentPopoverFromRect:(CGRect)rect inView:(id)view
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated;
+- (void)presentPopoverFromBarButtonItem:(id)item
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated;
+- (void)dismissPopoverAnimated:(BOOL)animated;
+- (void)dismissAnimated:(BOOL)animated;
+- (NSString *)description;
+@end
+
+@interface UIPressesEvent : NSObject {
+@public
+    id _presses;
+    double _timestamp;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)type;
+- (NSInteger)subtype;
+- (double)timestamp;
+- (id)allPresses;
+- (id)pressesForGestureRecognizer:(id)recognizer;
+- (id)pressesFor:(id)recognizer;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewAction : NSObject {
+@public
+    id _title;
+    NSInteger _style;
+    id _handler;
+}
++ (id)actionWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)title;
+- (NSInteger)style;
+- (id)handler;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewActionGroup : NSObject {
+@public
+    id _title;
+    NSInteger _style;
+    id _actions;
+}
++ (id)actionGroupWithTitle:(id)title style:(NSInteger)style actions:(id)actions;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title style:(NSInteger)style actions:(id)actions;
+- (id)title;
+- (NSInteger)style;
+- (id)actions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewInteraction : NSObject {
+@public
+    id _view;
+    id _delegate;
+    BOOL _cancelled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)view;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)cancelInteraction;
+- (void)cancel;
+- (CGPoint)locationInCoordinateSpace:(id)space;
+- (CGPoint)locationIn:(id)space;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrintPageRenderer : NSObject {
+@public
+    double _headerHeight;
+    double _footerHeight;
+    id _formatters;
+    id _formatterStartPages;
+    NSRange _preparedRange;
+    NSInteger _drawnPages;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)headerHeight;
+- (void)setHeaderHeight:(double)height;
+- (double)footerHeight;
+- (void)setFooterHeight:(double)height;
+- (CGRect)paperRect;
+- (CGRect)printableRect;
+- (NSInteger)numberOfPages;
+- (id)printFormatters;
+- (void)setPrintFormatters:(id)formatters;
+- (void)addPrintFormatter:(id)formatter startingAtPageAtIndex:(NSInteger)index;
+- (void)addPrintFormatter:(id)formatter startingAtPageAt:(NSInteger)index;
+- (id)printFormattersForPageAtIndex:(NSInteger)index;
+- (id)printFormattersForPageAt:(NSInteger)index;
+- (void)prepareForDrawingPages:(NSRange)range;
+- (void)drawPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawContentForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawContentForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawHeaderForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawHeaderForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawFooterForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawFooterForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawPrintFormatter:(id)formatter forPageAtIndex:(NSInteger)index;
+- (void)drawPrintFormatter:(id)formatter forPageAt:(NSInteger)index;
+- (NSInteger)currentRenderingQualityForRequestedRenderingQuality:(NSInteger)quality;
+- (NSInteger)currentRenderingQualityForRequested:(NSInteger)quality;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrintPaper : NSObject {
+@public
+    CGSize _paperSize;
+    CGRect _printableRect;
+}
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFromArray:(id)papers;
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFrom:(id)papers;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGSize)paperSize;
+- (CGRect)printableRect;
+- (CGRect)printRect;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrintServiceExtension : NSObject {
+@public
+    NSInteger _queries;
+    id _lastPrintInfo;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)printerDestinationsForPrintInfo:(id)printInfo;
+- (id)printerDestinationsFor:(id)printInfo;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrinter : NSObject {
+@public
+    id _url;
+    NSInteger _contacts;
+    id _lastContactHandler;
+}
++ (id)printerWithURL:(id)url;
++ (id)printerWithUrl:(id)url;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)url;
+- (id)URL;
+- (NSString *)displayName;
+- (NSString *)displayLocation;
+- (NSString *)makeAndModel;
+- (BOOL)supportsColor;
+- (BOOL)supportsDuplex;
+- (NSUInteger)supportedJobTypes;
+- (void)contactPrinter:(id)handler;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+
+@interface UIPrinterDestination : NSObject {
+@public
+    id _url;
+    NSString *_displayName;
+    id _txtRecord;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)url;
+- (id)URL;
+- (void)setURL:(id)url;
+- (void)setUrl:(id)url;
+- (NSString *)displayName;
+- (void)setDisplayName:(NSString *)name;
+- (id)txtRecord;
+- (void)setTxtRecord:(id)record;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrinterPickerController : NSObject {
+@public
+    id _selectedPrinter;
+    id _delegate;
+    NSInteger _presentations;
+    NSInteger _dismissals;
+    id _lastPresenter;
+    id _lastCompletionHandler;
+    BOOL _lastAnimated;
+}
++ (id)printerPickerControllerWithInitiallySelectedPrinter:(id)printer;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInitiallySelectedPrinter:(id)printer;
+- (id)selectedPrinter;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)presentAnimated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFrom:(id)presenter in:(id)container
+    animated:(BOOL)animated completionHandler:(id)handler;
+- (void)presentFromBarButtonItem:(id)item animated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFromRect:(CGRect)rect inView:(id)view
+    animated:(BOOL)animated completionHandler:(id)handler;
+- (void)dismissAnimated:(BOOL)animated;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

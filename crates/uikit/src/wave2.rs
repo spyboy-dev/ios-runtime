@@ -331,6 +331,18 @@ pub struct Wave2State {
     pub pointer_lift_effects: HashMap<u64, PointerLiftEffectState>,
     pub pointer_shapes: HashMap<u64, PointerShapeState>,
     pub pointer_styles: HashMap<u64, PointerStyleState>,
+    pub popover_background_views: HashMap<u64, PopoverBackgroundViewState>,
+    pub popover_controllers: HashMap<u64, PopoverControllerState>,
+    pub presses_events: HashMap<u64, PressesEventState>,
+    pub preview_actions: HashMap<u64, PreviewActionState>,
+    pub preview_action_groups: HashMap<u64, PreviewActionGroupState>,
+    pub preview_interactions: HashMap<u64, PreviewInteractionState>,
+    pub print_page_renderers: HashMap<u64, PrintPageRendererState>,
+    pub print_papers: HashMap<u64, PrintPaperState>,
+    pub print_service_extensions: HashMap<u64, PrintServiceExtensionState>,
+    pub printers: HashMap<u64, PrinterState>,
+    pub printer_destinations: HashMap<u64, PrinterDestinationState>,
+    pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3498,6 +3510,212 @@ pub struct PointerStyleState {
     pub hidden: bool,
     pub system: bool,
     pub accessories: Vec<u64>,
+}
+
+/// A UIPopoverBackgroundView
+/// (gate widening 274).
+/// Arrow direction is a
+/// UIPopoverArrowDirection
+/// mask (up 1, down 2, left
+/// 4, right 8, any 15,
+/// unknown -1), offset and
+/// frame held as given.
+/// Nothing is drawn.
+#[derive(Debug, Clone)]
+pub struct PopoverBackgroundViewState {
+    pub arrow_direction: i64,
+    pub arrow_offset: f64,
+    pub wants_default_content_appearance: bool,
+    pub frame_x: f64,
+    pub frame_y: f64,
+    pub frame_width: f64,
+    pub frame_height: f64,
+}
+impl Default for PopoverBackgroundViewState {
+    fn default() -> Self {
+        Self { arrow_direction: -1, arrow_offset: 0.0,
+            wants_default_content_appearance: true,
+            frame_x: 0.0, frame_y: 0.0, frame_width: 0.0, frame_height: 0.0 }
+    }
+}
+
+/// A UIPopoverController
+/// (gate widening 275).
+/// Content, delegate, color,
+/// background class, views,
+/// size and margins held as
+/// given. Never presented:
+/// visible stays false and
+/// arrow direction unknown.
+#[derive(Debug, Clone)]
+pub struct PopoverControllerState {
+    pub content_view_controller: u64,
+    pub content_view: u64,
+    pub delegate: u64,
+    pub background_color: u64,
+    pub background_view_class: u64,
+    pub passthrough_views: Vec<u64>,
+    pub content_width: f32,
+    pub content_height: f32,
+    pub layout_margins: (f32, f32, f32, f32),
+    pub arrow_direction: i64,
+}
+impl Default for PopoverControllerState {
+    fn default() -> Self {
+        Self { content_view_controller: 0, content_view: 0, delegate: 0,
+            background_color: 0, background_view_class: 0,
+            passthrough_views: Vec::new(), content_width: 0.0,
+            content_height: 0.0, layout_margins: (0.0, 0.0, 0.0, 0.0),
+            arrow_direction: -1 }
+    }
+}
+
+/// A UIPressesEvent
+/// (gate widening 276).
+/// Press handles and
+/// timestamp held as given;
+/// type is presses (3),
+/// subtype none (0). No
+/// press is synthesized.
+#[derive(Debug, Clone, Default)]
+pub struct PressesEventState {
+    pub presses: Vec<u64>,
+    pub timestamp: f64,
+}
+
+/// A UIPreviewAction
+/// (gate widening 277).
+/// Title, style (default 0,
+/// selected 1, destructive
+/// 2) and handler handle
+/// held as given. Handler
+/// is never invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewActionState {
+    pub title: String,
+    pub style: i64,
+    pub handler: u64,
+}
+
+/// A UIPreviewActionGroup
+/// (gate widening 278).
+/// Title, style and action
+/// handles held as given.
+/// Actions are never run.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewActionGroupState {
+    pub title: String,
+    pub style: i64,
+    pub actions: Vec<u64>,
+}
+
+/// A UIPreviewInteraction
+/// (gate widening 279).
+/// View and delegate handles
+/// held as given; location
+/// is the last held point
+/// (zero until set by a real
+/// preview, which never
+/// starts here). Cancel is
+/// a recorded no-op.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewInteractionState {
+    pub view: u64,
+    pub delegate: u64,
+    pub cancelled: bool,
+}
+
+/// A UIPrintPageRenderer
+/// (gate widening 280).
+/// Header/footer heights and
+/// formatters with their start
+/// pages held real. No paper
+/// is assigned by a printer
+/// here, so paper/printable
+/// rects stay zero and draw
+/// calls only record; nothing
+/// is printed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPageRendererState {
+    pub header_height: f64,
+    pub footer_height: f64,
+    pub formatters: Vec<(u64, i64)>,
+    pub prepared_range: (u64, u64),
+    pub drawn_pages: i64,
+}
+
+/// A UIPrintPaper
+/// (gate widening 281).
+/// Paper size and printable
+/// rect held real; plain init
+/// is zero because papers are
+/// normally supplied by a
+/// printer, which is not faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPaperState {
+    pub paper_size: (f64, f64),
+    pub printable_rect: (f64, f64, f64, f64),
+}
+
+/// A UIPrintServiceExtension
+/// (gate widening 282). Base
+/// class queries recorded; no
+/// print service exists here,
+/// so no destinations are
+/// returned or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintServiceExtensionState {
+    pub queries: i64,
+    pub last_print_info: u64,
+}
+
+/// A UIPrinter (gate widening
+/// 283). URL held real;
+/// capabilities stay unknown
+/// (NO/0/empty) until a real
+/// printer is contacted, which
+/// never happens or is faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterState {
+    pub url: u64,
+    pub url_text: String,
+    pub contacts: i64,
+    pub last_contact_handler: u64,
+}
+
+/// A UIPrinterDestination
+/// (gate widening 284). URL,
+/// display name override and
+/// TXT record held real;
+/// display name falls back to
+/// the URL host when unset.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterDestinationState {
+    pub url: u64,
+    pub url_text: String,
+    pub display_name: String,
+    pub has_display_name: bool,
+    pub txt_record: u64,
+    pub txt_record_text: String,
+}
+
+/// A UIPrinterPickerController
+/// (gate widening 285).
+/// Initially selected printer
+/// and delegate held real;
+/// present/dismiss only record,
+/// no picker UI is shown and
+/// no handler/delegate call is
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterPickerControllerState {
+    pub selected_printer: u64,
+    pub delegate: u64,
+    pub presentations: i64,
+    pub dismissals: i64,
+    pub last_presenter: u64,
+    pub last_completion_handler: u64,
+    pub last_animated: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9154,6 +9372,30 @@ impl UIKitRuntime {
             Some("UIPointerShape")
         } else if w.pointer_styles.contains_key(&handle) {
             Some("UIPointerStyle")
+        } else if w.popover_background_views.contains_key(&handle) {
+            Some("UIPopoverBackgroundView")
+        } else if w.popover_controllers.contains_key(&handle) {
+            Some("UIPopoverController")
+        } else if w.presses_events.contains_key(&handle) {
+            Some("UIPressesEvent")
+        } else if w.preview_actions.contains_key(&handle) {
+            Some("UIPreviewAction")
+        } else if w.preview_action_groups.contains_key(&handle) {
+            Some("UIPreviewActionGroup")
+        } else if w.preview_interactions.contains_key(&handle) {
+            Some("UIPreviewInteraction")
+        } else if w.print_page_renderers.contains_key(&handle) {
+            Some("UIPrintPageRenderer")
+        } else if w.print_papers.contains_key(&handle) {
+            Some("UIPrintPaper")
+        } else if w.print_service_extensions.contains_key(&handle) {
+            Some("UIPrintServiceExtension")
+        } else if w.printers.contains_key(&handle) {
+            Some("UIPrinter")
+        } else if w.printer_destinations.contains_key(&handle) {
+            Some("UIPrinterDestination")
+        } else if w.printer_picker_controllers.contains_key(&handle) {
+            Some("UIPrinterPickerController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
