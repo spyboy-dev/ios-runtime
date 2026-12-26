@@ -4618,7 +4618,48 @@ pub mod libsys_fn {
     pub const CACHE_CB_RELEASE_FREE: u32 = 1949;
     pub const CACHE_CB_MAKE_PURGEABLE: u32 = 1950;
     pub const CACHE_CB_MAKE_NONPURGEABLE: u32 = 1951;
-    pub const LAST: u32 = 1951;
+    // getfsent family and chroot past the cache
+    // family so no existing index moves: all six
+    // registry symbols were unwired. getfsent,
+    // getfsfile, getfsspec, setfsent and
+    // endfsent walk the guest /etc/fstab when
+    // present (fs_spec fs_file fs_vfstype
+    // fs_mntops fs_freq fs_passno per line, #
+    // comments and blank lines skipped, lines
+    // with fewer than four fields skipped,
+    // missing freq/passno read as 0), else a
+    // modelled root line alone
+    // (/dev/disk0s1 / apfs rw 0 1, matching
+    // the getmntinfo volume). Results live in
+    // one static struct fstab buffer (arm64
+    // layout fs_spec 0, fs_file 8, fs_vfstype
+    // 16, fs_mntops 24, fs_type 32, fs_freq
+    // 40, fs_passno 44); fs_type is derived
+    // from fs_mntops the BSD way (ro -> "ro",
+    // rw -> "rw", sw -> "sw", xx -> "xx",
+    // otherwise "rw"). setfsent reopens and
+    // rewinds (1, or 0 with errno when a
+    // present fstab cannot be read);
+    // getfsent auto-opens when closed and
+    // answers NULL at the end; getfsfile and
+    // getfsspec reopen, scan for an exact
+    // fs_file/fs_spec match (NULL and ENOENT
+    // when absent, NULL argument EFAULT) and
+    // leave the cursor past the match;
+    // endfsent closes. chroot(path) never
+    // succeeds for the modelled uid 501
+    // guest: NULL or unreadable is EFAULT, a
+    // missing path ENOENT, a non-directory
+    // ENOTDIR, and an existing directory
+    // EPERM (chroot is superuser-only); no
+    // root change is faked.
+    pub const GETFSENT: u32 = 1952;
+    pub const GETFSFILE: u32 = 1953;
+    pub const GETFSSPEC: u32 = 1954;
+    pub const SETFSENT: u32 = 1955;
+    pub const ENDFSENT: u32 = 1956;
+    pub const CHROOT: u32 = 1957;
+    pub const LAST: u32 = 1957;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5804,6 +5845,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_cache_remove_all" => f::CACHE_REMOVE_ALL,
         "_cache_release_value" => f::CACHE_RELEASE_VALUE,
         "_cache_hash_byte_string" => f::CACHE_HASH_BYTE_STRING,
+        "_getfsent" => f::GETFSENT,
+        "_getfsfile" => f::GETFSFILE,
+        "_getfsspec" => f::GETFSSPEC,
+        "_setfsent" => f::SETFSENT,
+        "_endfsent" => f::ENDFSENT,
+        "_chroot" => f::CHROOT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6929,6 +6976,13 @@ pub struct LibSysState {
     /// symbol addresses; see CACHE_CREATE.
     caches: HashMap<u64, CacheObject>,
     cache_cb_addrs: [u64; 7],
+    /// fstab snapshot and iteration cursor;
+    /// None when closed, plus the static
+    /// struct fstab result buffer, 0 until
+    /// first use. See GETFSENT.
+    fsent_entries: Option<Vec<FsEnt>>,
+    fsent_cursor: usize,
+    fsent_addr: u64,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7340,6 +7394,9 @@ impl LibSysState {
             asl_objects: HashMap::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
+            fsent_entries: None,
+            fsent_cursor: 0,
+            fsent_addr: 0,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -11620,6 +11677,76 @@ fn ttyent_defaults() -> Vec<TtyEnt> {
     }]
 }
 
+
+/// One parsed /etc/fstab line; see GETFSENT.
+#[derive(Clone)]
+struct FsEnt {
+    spec: String,
+    file: String,
+    vfstype: String,
+    mntops: String,
+    freq: i32,
+    passno: i32,
+}
+
+/// Modelled /etc/fstab when the guest view has
+/// no such file: the root volume alone, as
+/// getmntinfo reports it. See GETFSENT.
+fn fsent_defaults() -> Vec<FsEnt> {
+    vec![FsEnt {
+        spec: "/dev/disk0s1".to_string(),
+        file: "/".to_string(),
+        vfstype: "apfs".to_string(),
+        mntops: "rw".to_string(),
+        freq: 0,
+        passno: 1,
+    }]
+}
+
+/// Parse /etc/fstab text; see GETFSENT.
+fn fsent_parse(text: &str) -> Vec<FsEnt> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> =
+            line.split_whitespace().collect();
+        if fields.len() < 4 {
+            continue;
+        }
+        out.push(FsEnt {
+            spec: fields[0].to_string(),
+            file: fields[1].to_string(),
+            vfstype: fields[2].to_string(),
+            mntops: fields[3].to_string(),
+            freq: fields
+                .get(4)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            passno: fields
+                .get(5)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+        });
+    }
+    out
+}
+
+/// fs_type derived from fs_mntops; see GETFSENT.
+fn fsent_type(mntops: &str) -> &'static str {
+    for opt in mntops.split(',') {
+        match opt {
+            "ro" => return "ro",
+            "rw" => return "rw",
+            "sw" => return "sw",
+            "xx" => return "xx",
+            _ => {}
+        }
+    }
+    "rw"
+}
 
 /// One utmpx record; see GETUTXENT for the
 /// on-disk and in-memory layouts. String fields
