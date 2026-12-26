@@ -22105,3 +22105,74 @@ static BOOL guestWidenFinite(double v) {
 }
 @end
 
+@implementation UISceneDestructionCondition
++ (id)systemDisconnection {
+    UISceneDestructionCondition *condition =
+        [[UISceneDestructionCondition alloc] init];
+    condition->_kind = 1;
+    return condition;
+}
++ (id)userInitiatedDismissal {
+    UISceneDestructionCondition *condition =
+        [[UISceneDestructionCondition alloc] init];
+    condition->_kind = 2;
+    return condition;
+}
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)copyWithZone:(void *)zone {
+    UISceneDestructionCondition *copy =
+        [[UISceneDestructionCondition alloc] init];
+    copy->_kind = _kind;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (!other || [other class] != [self class]) return NO;
+    return ((UISceneDestructionCondition *)other)->_kind == _kind;
+}
+- (NSUInteger)hash { return (NSUInteger)(2920 + _kind); }
+- (NSString *)description {
+    NSString *name = _kind == 1 ? @"systemDisconnection"
+        : (_kind == 2 ? @"userInitiatedDismissal" : @"unspecified");
+    return [NSString stringWithFormat:
+        @"<UISceneDestructionCondition: %@>", name];
+}
+@end
+
+@implementation UISceneDestructionRequestOptions
+- (id)init {
+    self = [super init];
+    if (self) _conditions = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithConditions:(id)conditions {
+    if (!conditions) return nil;
+    self = [self init];
+    if (self) _conditions = conditions;
+    return self;
+}
+- (id)conditions { return _conditions; }
+- (void)setConditions:(id)conditions {
+    if (!conditions) return;
+    _conditions = conditions;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneDestructionRequestOptions *copy =
+        [[UISceneDestructionRequestOptions alloc] init];
+    copy->_conditions = _conditions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneDestructionRequestOptions: conditions=%@>",
+        _conditions];
+}
+@end

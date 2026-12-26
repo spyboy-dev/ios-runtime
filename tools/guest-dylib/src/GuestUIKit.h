@@ -6621,6 +6621,35 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISceneDestructionCondition : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)systemDisconnection;
++ (id)userInitiatedDismissal;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
+@interface UISceneDestructionRequestOptions : NSObject {
+@public
+    id _conditions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithConditions:(id)conditions;
+- (id)conditions;
+- (void)setConditions:(id)conditions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
