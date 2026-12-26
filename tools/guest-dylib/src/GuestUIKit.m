@@ -21873,3 +21873,135 @@ static BOOL guestWidenFinite(double v) {
         _boundingRect.size.height];
 }
 @end
+
+@implementation UISceneAccessory
++ (id)cameraCaptureSceneConfiguration:(id)configuration {
+    return [[UISceneAccessory alloc]
+        initWithCameraCaptureSceneConfiguration:configuration];
+}
++ (id)cameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [[UISceneAccessory alloc]
+        initWithCameraCaptureSceneConfiguration:configuration
+        userInfo:userInfo];
+}
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration {
+    return [[UISceneAccessory alloc]
+        initWithExternalNonInteractiveSceneConfiguration:configuration];
+}
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [[UISceneAccessory alloc]
+        initWithExternalNonInteractiveSceneConfiguration:configuration
+        userInfo:userInfo];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _sceneConfiguration = nil;
+        _userInfo = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithKind:(NSInteger)kind
+    sceneConfiguration:(id)configuration userInfo:(id)userInfo {
+    if (!configuration) return nil;
+    self = [self init];
+    if (self) {
+        _kind = kind;
+        _sceneConfiguration = configuration;
+        _userInfo = userInfo;
+    }
+    return self;
+}
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration {
+    return [self initWithKind:1
+        sceneConfiguration:configuration userInfo:nil];
+}
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [self initWithKind:1
+        sceneConfiguration:configuration userInfo:userInfo];
+}
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration {
+    return [self initWithKind:2
+        sceneConfiguration:configuration userInfo:nil];
+}
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [self initWithKind:2
+        sceneConfiguration:configuration userInfo:userInfo];
+}
+- (NSInteger)kind { return _kind; }
+- (NSInteger)accessoryKind { return _kind; }
+- (BOOL)isCameraCapture { return _kind == 1; }
+- (BOOL)isExternalNonInteractive { return _kind == 2; }
+- (id)sceneConfiguration { return _sceneConfiguration; }
+- (void)setSceneConfiguration:(id)configuration {
+    if (!configuration) return;
+    _sceneConfiguration = configuration;
+}
+- (id)userInfo { return _userInfo; }
+- (void)setUserInfo:(id)userInfo { _userInfo = userInfo; }
+- (id)copyWithZone:(void *)zone {
+    UISceneAccessory *copy = [[UISceneAccessory alloc] init];
+    copy->_kind = _kind;
+    copy->_sceneConfiguration = _sceneConfiguration;
+    copy->_userInfo = _userInfo;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneAccessory: kind=%ld>",
+        (long)_kind];
+}
+@end
+
+@implementation UISceneAccessoryRegistration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _available = NO;
+        _enabled = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAvailable:(BOOL)available enabled:(BOOL)enabled {
+    if (enabled && !available) return nil;
+    self = [self init];
+    if (self) {
+        _available = available;
+        _enabled = enabled;
+    }
+    return self;
+}
+- (BOOL)isAvailable { return _available; }
+- (BOOL)available { return _available; }
+- (void)setAvailable:(BOOL)available {
+    _available = available;
+    if (!available) _enabled = NO;
+}
+- (BOOL)isEnabled { return _enabled; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled {
+    if (enabled && !_available) return;
+    _enabled = enabled;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneAccessoryRegistration *copy =
+        [[UISceneAccessoryRegistration alloc] init];
+    copy->_available = _available;
+    copy->_enabled = _enabled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneAccessoryRegistration: available=%d enabled=%d>",
+        (int)_available, (int)_enabled];
+}
+@end

@@ -6529,6 +6529,58 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISceneAccessory : NSObject {
+@public
+    NSInteger _kind;
+    id _sceneConfiguration;
+    id _userInfo;
+}
++ (id)cameraCaptureSceneConfiguration:(id)configuration;
++ (id)cameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration;
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration;
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration;
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (NSInteger)kind;
+- (NSInteger)accessoryKind;
+- (BOOL)isCameraCapture;
+- (BOOL)isExternalNonInteractive;
+- (id)sceneConfiguration;
+- (void)setSceneConfiguration:(id)configuration;
+- (id)userInfo;
+- (void)setUserInfo:(id)userInfo;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneAccessoryRegistration : NSObject {
+@public
+    BOOL _available;
+    BOOL _enabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAvailable:(BOOL)available enabled:(BOOL)enabled;
+- (BOOL)isAvailable;
+- (BOOL)available;
+- (void)setAvailable:(BOOL)available;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -628,3 +628,5 @@ build_one printerdestination GatePrinterDestinationApp com.example.gate.printerd
 build_one printerpickercontroller GatePrinterPickerControllerApp com.example.gate.printerpickercontroller
 build_one region GateRegionApp com.example.gate.region
 build_one resolvedshape GateResolvedShapeApp com.example.gate.resolvedshape
+build_one sceneaccessory GateSceneAccessoryApp com.example.gate.sceneaccessory
+build_one sceneaccessoryregistration GateSceneAccessoryRegistrationApp com.example.gate.sceneaccessoryregistration
