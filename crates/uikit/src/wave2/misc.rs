@@ -11733,6 +11733,190 @@ fn printer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[
     Some(Ok(result))
 }
 
+fn printer_destination_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 284. URL,
+    // display-name override and
+    // TXT record held real.
+    // Nil/empty URL and wrong
+    // types raise, old values
+    // stay; nil name/TXT clears.
+    let state = rt.wave2.printer_destinations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrinterDestination {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printer_destinations.insert(handle, PrinterDestinationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = PrinterDestinationState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "setURL:" | "setUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = state.clone();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "displayName" => {
+            if state.has_display_name {
+                DispatchValue::Text(state.display_name.clone())
+            } else {
+                let host = state.url_text.split("://").nth(1)
+                    .unwrap_or(&state.url_text)
+                    .split(['/', ':', '?', '#']).next().unwrap_or("");
+                DispatchValue::Text(host.to_string())
+            }
+        }
+        "setDisplayName:" => {
+            let (obj, text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "displayName") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            if obj == 0 && text.is_empty() {
+                fresh.display_name = String::new();
+                fresh.has_display_name = false;
+            } else {
+                fresh.display_name = text;
+                fresh.has_display_name = true;
+            }
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "txtRecord" => {
+            if !state.txt_record_text.is_empty() {
+                DispatchValue::Text(state.txt_record_text.clone())
+            } else {
+                DispatchValue::Object(state.txt_record)
+            }
+        }
+        "setTxtRecord:" => {
+            let (obj, text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "txtRecord") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            fresh.txt_record = obj;
+            fresh.txt_record_text = text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinterDestination");
+            rt.wave2.printer_destinations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinterDestination: url={} displayName={}>",
+            state.url_text,
+            if state.has_display_name { state.display_name.clone() } else { String::new() }
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn printer_picker_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 285. Selected
+    // printer and delegate held
+    // real (nil allowed/clears).
+    // Present/dismiss only
+    // record; no picker UI is
+    // shown and completion or
+    // delegate calls never fake.
+    let state = rt.wave2.printer_picker_controllers.get(&handle).cloned().unwrap_or_default();
+    let present = |rt: &mut UIKitRuntime, presenter: u64, animated: bool, handler: u64| {
+        let mut fresh = state.clone();
+        fresh.presentations += 1;
+        fresh.last_presenter = presenter;
+        fresh.last_animated = animated;
+        fresh.last_completion_handler = handler;
+        rt.wave2.printer_picker_controllers.insert(handle, fresh);
+        DispatchValue::Object(0)
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printer_picker_controllers.insert(handle, PrinterPickerControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInitiallySelectedPrinter:" => {
+            let mut fresh = PrinterPickerControllerState::default();
+            fresh.selected_printer = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "selectedPrinter" => DispatchValue::Object(state.selected_printer),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut fresh = state.clone();
+            fresh.delegate = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "presentAnimated:completionHandler:" =>
+            present(rt, 0, bool_arg(args, 0), object_arg(args, 1)),
+        "presentFrom:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 1), object_arg(args, 2)),
+        "presentFrom:in:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 2), object_arg(args, 3)),
+        "presentFromBarButtonItem:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 1), object_arg(args, 2)),
+        "presentFromRect:inView:animated:completionHandler:" =>
+            present(rt, object_arg(args, 1), bool_arg(args, 2), object_arg(args, 3)),
+        "dismissAnimated:" => {
+            let mut fresh = state.clone();
+            fresh.dismissals += 1;
+            fresh.last_animated = bool_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinterPickerController");
+            rt.wave2.printer_picker_controllers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinterPickerController: selectedPrinter={} presentations={} dismissals={}>",
+            state.selected_printer, state.presentations, state.dismissals
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13743,6 +13927,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PrinterState::default);
     }
+    if rt.class_inherits(class_name, "UIPrinterDestination") {
+        rt.wave2
+            .printer_destinations
+            .entry(handle)
+            .or_insert_with(PrinterDestinationState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrinterPickerController") {
+        rt.wave2
+            .printer_picker_controllers
+            .entry(handle)
+            .or_insert_with(PrinterPickerControllerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13895,6 +14091,13 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             fresh.url = url;
             fresh.url_text = url_text;
             rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPrinterPickerController", "printerPickerControllerWithInitiallySelectedPrinter:") => {
+            let handle = rt.alloc_aux("UIPrinterPickerController");
+            let mut fresh = PrinterPickerControllerState::default();
+            fresh.selected_printer = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -15434,6 +15637,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.printer_destinations.contains_key(&object) {
+        if let Some(result) = printer_destination_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.printer_picker_controllers.contains_key(&object) {
+        if let Some(result) = printer_picker_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15720,6 +15933,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.printers.contains_key(&object) {
         return printer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printer_destinations.contains_key(&object) {
+        return printer_destination_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printer_picker_controllers.contains_key(&object) {
+        return printer_picker_controller_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -18420,6 +18639,45 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("supportsDuplex", "B@:"),
             ("supportedJobTypes", "Q@:"),
             ("contactPrinter:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinterDestination" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("setURL:", "v@:@"),
+            ("setUrl:", "v@:@"),
+            ("displayName", "@@:"),
+            ("setDisplayName:", "v@:@"),
+            ("txtRecord", "@@:"),
+            ("setTxtRecord:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinterPickerController" => vec![
+            ("printerPickerControllerWithInitiallySelectedPrinter:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInitiallySelectedPrinter:", "@@:@"),
+            ("selectedPrinter", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("presentAnimated:completionHandler:", "v@:B@"),
+            ("presentFrom:animated:completionHandler:", "v@:@B@"),
+            ("presentFrom:in:animated:completionHandler:", "v@:@@B@"),
+            ("presentFromBarButtonItem:animated:completionHandler:", "v@:@B@"),
+            ("presentFromRect:inView:animated:completionHandler:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@B@"),
+            ("dismissAnimated:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

@@ -341,6 +341,8 @@ pub struct Wave2State {
     pub print_papers: HashMap<u64, PrintPaperState>,
     pub print_service_extensions: HashMap<u64, PrintServiceExtensionState>,
     pub printers: HashMap<u64, PrinterState>,
+    pub printer_destinations: HashMap<u64, PrinterDestinationState>,
+    pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3679,6 +3681,41 @@ pub struct PrinterState {
     pub url_text: String,
     pub contacts: i64,
     pub last_contact_handler: u64,
+}
+
+/// A UIPrinterDestination
+/// (gate widening 284). URL,
+/// display name override and
+/// TXT record held real;
+/// display name falls back to
+/// the URL host when unset.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterDestinationState {
+    pub url: u64,
+    pub url_text: String,
+    pub display_name: String,
+    pub has_display_name: bool,
+    pub txt_record: u64,
+    pub txt_record_text: String,
+}
+
+/// A UIPrinterPickerController
+/// (gate widening 285).
+/// Initially selected printer
+/// and delegate held real;
+/// present/dismiss only record,
+/// no picker UI is shown and
+/// no handler/delegate call is
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterPickerControllerState {
+    pub selected_printer: u64,
+    pub delegate: u64,
+    pub presentations: i64,
+    pub dismissals: i64,
+    pub last_presenter: u64,
+    pub last_completion_handler: u64,
+    pub last_animated: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9349,6 +9386,10 @@ impl UIKitRuntime {
             Some("UIPrintServiceExtension")
         } else if w.printers.contains_key(&handle) {
             Some("UIPrinter")
+        } else if w.printer_destinations.contains_key(&handle) {
+            Some("UIPrinterDestination")
+        } else if w.printer_picker_controllers.contains_key(&handle) {
+            Some("UIPrinterPickerController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

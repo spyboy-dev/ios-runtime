@@ -3844,6 +3844,8 @@ impl UIKitRuntime {
             ("UIPrintPaper", Some("NSObject")),
             ("UIPrintServiceExtension", Some("NSObject")),
             ("UIPrinter", Some("NSObject")),
+            ("UIPrinterDestination", Some("NSObject")),
+            ("UIPrinterPickerController", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17790,6 +17792,131 @@ mod tests {
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, up, "hash", printer, &[]),
             DispatchValue::Int(printer));
+    }
+
+    #[test]
+    fn printer_destination_and_picker_controller_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pd = "UIPrinterDestination";
+        let pc = "UIPrinterPickerController";
+
+        let dest = rt.alloc_aux(pd);
+        rt.setup_aux_state(dest, pd);
+        send(&mut rt, pd, "init", dest, &[]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pd, "initWithURL:", dest,
+            &[DispatchArg::Text("ipp://dest-printer.local:631/ipp/print".into())]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Text("ipp://dest-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, pd, "URL", dest, &[]),
+            DispatchValue::Text("ipp://dest-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("dest-printer.local".into()));
+        send(&mut rt, pd, "setDisplayName:", dest,
+            &[DispatchArg::Text("Office Printer".into())]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("Office Printer".into()));
+        send(&mut rt, pd, "setDisplayName:", dest,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("dest-printer.local".into()));
+        send(&mut rt, pd, "setTxtRecord:", dest,
+            &[DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(4242));
+        send(&mut rt, pd, "setTxtRecord:", dest,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pd, "setURL:", dest,
+            &[DispatchArg::Text("ipp://other.local/ipp".into())]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("other.local".into()));
+        let err = rt.dispatch_value(pd, "initWithURL:", dest,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pd, "setURL:", dest,
+            &[DispatchArg::Text("  ".into())]).is_err());
+        assert!(rt.dispatch_value(pd, "setDisplayName:", dest,
+            &[DispatchArg::Int(3)]).is_err());
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("other.local".into()));
+        let dcopy = match send(&mut rt, pd, "copy", dest, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(dcopy, dest);
+        assert_eq!(send(&mut rt, pd, "displayName", dcopy, &[]),
+            DispatchValue::Text("other.local".into()));
+
+        let picker = rt.alloc_aux(pc);
+        rt.setup_aux_state(picker, pc);
+        send(&mut rt, pc, "initWithInitiallySelectedPrinter:", picker,
+            &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", picker, &[]),
+            DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "setDelegate:", picker,
+            &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(888));
+        send(&mut rt, pc, "presentAnimated:completionHandler:", picker,
+            &[DispatchArg::Bool(true), DispatchArg::Object(999)]);
+        send(&mut rt, pc, "presentFromBarButtonItem:animated:completionHandler:", picker,
+            &[DispatchArg::Object(111), DispatchArg::Bool(false), DispatchArg::Object(0)]);
+        send(&mut rt, pc, "dismissAnimated:", picker,
+            &[DispatchArg::Bool(true)]);
+        match send(&mut rt, pc, "description", picker, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrinterPickerController")
+                && t.contains("selectedPrinter=777")
+                && t.contains("presentations=2")
+                && t.contains("dismissals=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let made = rt.dispatch_class(pc,
+            "printerPickerControllerWithInitiallySelectedPrinter:",
+            &[DispatchArg::Object(0)]).unwrap();
+        let made = match made {
+            DispatchValue::Object(c) => c,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", made, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "setDelegate:", picker,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(0));
+        let pcopy = match send(&mut rt, pc, "copy", picker, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, picker);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", pcopy, &[]),
+            DispatchValue::Object(777));
+
+        send(&mut rt, pd, "initWithCoder:", dest, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "initWithCoder:", picker, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", picker, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pd, "selectedPrinter", dest, &[]).is_err());
+        assert!(rt.dispatch_value(pc, "displayName", picker, &[]).is_err());
+        assert_eq!(send(&mut rt, pd, "isEqual:", dest, &[DispatchArg::Object(dest)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pc, "isEqual:", picker, &[DispatchArg::Object(dest)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pc, "hash", picker, &[]),
+            DispatchValue::Int(picker));
     }
 
     #[test]
