@@ -4529,7 +4529,39 @@ pub mod libsys_fn {
     pub const ACCT: u32 = 1927;
     pub const BINDRESVPORT: u32 = 1928;
     pub const BINDRESVPORT_SA: u32 = 1929;
-    pub const LAST: u32 = 1929;
+    // ASL message dictionary family past
+    // bindresvport_sa so no existing index
+    // moves: all seven were registry symbols
+    // only, no alias or handler. asl_new(type)
+    // allocates an opaque object for
+    // ASL_TYPE_MSG (0), ASL_TYPE_QUERY (1) or
+    // ASL_TYPE_LIST (2), NULL for any other
+    // type. MSG and QUERY objects are ordered
+    // key/value dictionaries: asl_set creates
+    // or replaces a pair in place (0, or -1
+    // for an unknown/list object or a NULL
+    // or unreadable key/value), asl_get
+    // answers the stored value string or
+    // NULL when the key is absent, asl_unset
+    // removes a pair (0, or -1 when absent),
+    // asl_count answers the number of keys
+    // (list items for a LIST, 0 for an
+    // unknown object), and asl_key answers
+    // the nth key in insertion order or NULL
+    // past the end. asl_free releases the
+    // object (NULL/unknown is a no-op); the
+    // guest handle is never reused, so a
+    // freed handle stays unknown. Sending,
+    // searching and list append are later
+    // slices; nothing here fakes a syslogd.
+    pub const ASL_NEW: u32 = 1930;
+    pub const ASL_SET: u32 = 1931;
+    pub const ASL_GET: u32 = 1932;
+    pub const ASL_UNSET: u32 = 1933;
+    pub const ASL_COUNT: u32 = 1934;
+    pub const ASL_KEY: u32 = 1935;
+    pub const ASL_FREE: u32 = 1936;
+    pub const LAST: u32 = 1936;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5700,6 +5732,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acct" => f::ACCT,
         "_bindresvport" => f::BINDRESVPORT,
         "_bindresvport_sa" => f::BINDRESVPORT_SA,
+        "_asl_new" => f::ASL_NEW,
+        "_asl_set" => f::ASL_SET,
+        "_asl_get" => f::ASL_GET,
+        "_asl_unset" => f::ASL_UNSET,
+        "_asl_count" => f::ASL_COUNT,
+        "_asl_key" => f::ASL_KEY,
+        "_asl_free" => f::ASL_FREE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6459,6 +6498,17 @@ struct GuestMapping {
     rx_subranges: Vec<(u64, u64)>,
 }
 
+/// One asl_object_t: bridge-held behind the
+/// guest handle asl_new hands out. Entries
+/// keep insertion order with guest copies of
+/// key and value so asl_key/asl_get answer
+/// stable pointers. kind is ASL_TYPE_MSG (0),
+/// ASL_TYPE_QUERY (1) or ASL_TYPE_LIST (2).
+struct AslObject {
+    kind: u32,
+    entries: Vec<(String, String, u64, u64)>,
+}
+
 pub struct LibSysState {
     /// Live guest mmap regions by base address.
     mappings: HashMap<u64, GuestMapping>,
@@ -6790,6 +6840,9 @@ pub struct LibSysState {
     /// an entry exists only once done. See
     /// AIO_READ.
     aio_done: HashMap<u64, (i32, i64, i32)>,
+    /// asl_object_t objects by guest handle;
+    /// see ASL_NEW.
+    asl_objects: HashMap<u64, AslObject>,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7198,6 +7251,7 @@ impl LibSysState {
             wtmpx_entries: None,
             wtmpx_cursor: 0,
             aio_done: HashMap::new(),
+            asl_objects: HashMap::new(),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -25764,6 +25818,167 @@ pub fn call_libsys_fn(
                             fail(core, &mut state, gate, e)
                         }
                     }
+                }
+            }
+        }
+        f::ASL_NEW | f::ASL_SET | f::ASL_GET
+        | f::ASL_UNSET | f::ASL_COUNT | f::ASL_KEY
+        | f::ASL_FREE => {
+            // ASL message dictionary; see ASL_NEW.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::ASL_NEW => {
+                    let kind = x[0];
+                    if kind > 2 {
+                        fail(core, &mut state, gate, EINVAL);
+                        gate.x[0] = 0;
+                    } else {
+                        let handle = core.data_alloc(16, 8);
+                        state.libsys.asl_objects.insert(
+                            handle,
+                            AslObject {
+                                kind: kind as u32,
+                                entries: Vec::new(),
+                            },
+                        );
+                        ret(gate, handle);
+                    }
+                }
+                f::ASL_FREE => {
+                    state.libsys.asl_objects.remove(&x[0]);
+                    ret(gate, 0);
+                }
+                f::ASL_COUNT => {
+                    let n = state
+                        .libsys
+                        .asl_objects
+                        .get(&x[0])
+                        .map_or(0, |obj| obj.entries.len());
+                    ret(gate, n as u64);
+                }
+                f::ASL_KEY => {
+                    let addr = state
+                        .libsys
+                        .asl_objects
+                        .get(&x[0])
+                        .filter(|obj| obj.kind != 2)
+                        .and_then(|obj| {
+                            obj.entries.get(x[1] as usize)
+                        })
+                        .map_or(0, |entry| entry.2);
+                    ret(gate, addr);
+                }
+                f::ASL_GET => {
+                    let key = if x[1] == 0 {
+                        None
+                    } else {
+                        core.read_cstr(x[1]).ok()
+                    };
+                    let addr = key.and_then(|key| {
+                        state
+                            .libsys
+                            .asl_objects
+                            .get(&x[0])
+                            .filter(|obj| obj.kind != 2)
+                            .and_then(|obj| {
+                                obj.entries
+                                    .iter()
+                                    .find(|e| e.0 == key)
+                            })
+                            .map(|entry| entry.3)
+                    });
+                    ret(gate, addr.unwrap_or(0));
+                }
+                f::ASL_UNSET => {
+                    let key = if x[1] == 0 {
+                        None
+                    } else {
+                        core.read_cstr(x[1]).ok()
+                    };
+                    let removed = key.and_then(|key| {
+                        let obj = state
+                            .libsys
+                            .asl_objects
+                            .get_mut(&x[0])
+                            .filter(|obj| obj.kind != 2)?;
+                        let pos = obj
+                            .entries
+                            .iter()
+                            .position(|e| e.0 == key)?;
+                        obj.entries.remove(pos);
+                        Some(())
+                    });
+                    ret_i64(
+                        gate,
+                        if removed.is_some() { 0 } else { -1 },
+                    );
+                }
+                _ => {
+                    // asl_set(msg, key, value)
+                    let pair = if x[1] == 0 || x[2] == 0 {
+                        None
+                    } else {
+                        match (
+                            core.read_cstr(x[1]),
+                            core.read_cstr(x[2]),
+                        ) {
+                            (Ok(k), Ok(v)) if !k.is_empty() => {
+                                Some((k, v))
+                            }
+                            _ => None,
+                        }
+                    };
+                    let Some((key, value)) = pair else {
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    };
+                    if !state
+                        .libsys
+                        .asl_objects
+                        .get(&x[0])
+                        .is_some_and(|obj| obj.kind != 2)
+                    {
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    let mut alloc_cstr =
+                        |core: &mut BridgeCore,
+                         text: &str|
+                         -> Option<u64> {
+                            let addr = core
+                                .data_alloc(text.len() + 1, 1);
+                            let mut raw =
+                                text.as_bytes().to_vec();
+                            raw.push(0);
+                            core.write_bytes(addr, &raw)
+                                .ok()
+                                .map(|()| addr)
+                        };
+                    let (Some(key_addr), Some(val_addr)) = (
+                        alloc_cstr(core, &key),
+                        alloc_cstr(core, &value),
+                    ) else {
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    };
+                    let obj = state
+                        .libsys
+                        .asl_objects
+                        .get_mut(&x[0])
+                        .unwrap();
+                    if let Some(entry) = obj
+                        .entries
+                        .iter_mut()
+                        .find(|e| e.0 == key)
+                    {
+                        entry.1 = value;
+                        entry.3 = val_addr;
+                    } else {
+                        obj.entries.push((
+                            key, value, key_addr, val_addr,
+                        ));
+                    }
+                    ret_i64(gate, 0);
                 }
             }
         }
@@ -67077,7 +67292,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
+        assert_eq!(f::LAST, f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67552,7 +67767,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
+        assert_eq!(f::LAST, f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67753,7 +67968,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
+        assert_eq!(f::LAST, f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67988,6 +68203,144 @@ mod tests {
                         [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(call(&mut core, f::UNLINK,
                         [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn asl_dictionary_guest_round_trip() {
+        // All seven were registry-only. A MSG
+        // dictionary sets/gets/replaces/unsets
+        // pairs in insertion order, QUERY works
+        // the same, LIST counts zero items and
+        // rejects dictionary calls, unknown and
+        // freed handles stay unknown.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_asl_new", f::ASL_NEW),
+            ("_asl_set", f::ASL_SET),
+            ("_asl_get", f::ASL_GET),
+            ("_asl_unset", f::ASL_UNSET),
+            ("_asl_count", f::ASL_COUNT),
+            ("_asl_key", f::ASL_KEY),
+            ("_asl_free", f::ASL_FREE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ASL_FREE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        // Bad type is NULL; MSG/QUERY/LIST alloc.
+        assert_eq!(call(&mut core, f::ASL_NEW,
+                        [99, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_NEW,
+                        [1 << 32, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let msg = call(&mut core, f::ASL_NEW,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(msg > 0);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let k_msg = cstr(&mut core, "Message");
+        let v_hello = cstr(&mut core, "hello");
+        let k_level = cstr(&mut core, "Level");
+        let v_3 = cstr(&mut core, "3");
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [msg, k_msg, v_hello, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [msg, k_level, v_3, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        let got = call(&mut core, f::ASL_GET,
+                       [msg, k_msg, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(got > 0);
+        assert_eq!(core.read_cstr(got as u64).unwrap(),
+                   "hello");
+        // Replace keeps count and key position.
+        let v_world = cstr(&mut core, "world");
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [msg, k_msg, v_world, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        let k0 = call(&mut core, f::ASL_KEY,
+                      [msg, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_cstr(k0 as u64).unwrap(),
+                   "Message");
+        let k1 = call(&mut core, f::ASL_KEY,
+                      [msg, 1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_cstr(k1 as u64).unwrap(),
+                   "Level");
+        assert_eq!(call(&mut core, f::ASL_KEY,
+                        [msg, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let got = call(&mut core, f::ASL_GET,
+                       [msg, k_msg, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_cstr(got as u64).unwrap(),
+                   "world");
+        // Missing key, NULL value, unknown handle.
+        let k_nope = cstr(&mut core, "Nope");
+        assert_eq!(call(&mut core, f::ASL_GET,
+                        [msg, k_nope, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [msg, k_msg, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [0xdead, k_msg, v_hello, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Unset removes once, then fails.
+        assert_eq!(call(&mut core, f::ASL_UNSET,
+                        [msg, k_level, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_UNSET,
+                        [msg, k_level, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        // QUERY dictionary, LIST rejects dict calls.
+        let query = call(&mut core, f::ASL_NEW,
+                         [1, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [query, k_msg, v_hello, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [query, 0, 0, 0, 0, 0, 0, 0, 0]), 1);
+        let list = call(&mut core, f::ASL_NEW,
+                        [2, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [list, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_SET,
+                        [list, k_msg, v_hello, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        // Free: handle stays unknown, NULL no-op.
+        call(&mut core, f::ASL_FREE,
+             [msg, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::ASL_COUNT,
+                        [msg, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::ASL_GET,
+                        [msg, k_msg, 0, 0, 0, 0, 0, 0, 0]), 0);
+        call(&mut core, f::ASL_FREE,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ASL_FREE,
+             [query, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::ASL_FREE,
+             [list, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
 }
