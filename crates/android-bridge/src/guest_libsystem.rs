@@ -63610,4 +63610,247 @@ mod tests {
              [pglob, 0, 0, 0, 0, 0, 0, 0, 0]);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn cgetent_user_group_from_id_guest_round_trip() {
+        // cget*/user_from_uid/group_from_gid were
+        // registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_cgetent", f::CGETENT),
+            ("_cgetcap", f::CGETCAP),
+            ("_cgetnum", f::CGETNUM),
+            ("_cgetstr", f::CGETSTR),
+            ("_cgetclose", f::CGETCLOSE),
+            ("_user_from_uid", f::USER_FROM_UID),
+            ("_group_from_gid", f::GROUP_FROM_GID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::GROUP_FROM_GID);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cgetent-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("termcap"),
+            "# comment\n\
+             vt|vt100|test term:\\\n\
+             \t:am:co#80:li#010:cl=\\E[H\\E[2J:bs=^H:tc=base:\n\
+             base|base term:\\\n\
+             \t:am@:co#40:xx=hi\\040there\\ccolon:yy#0x10:\n\
+             loop|loop term:\\\n\
+             \t:tc=loop:\n\
+             part|partial:\\\n\
+             \t:tc=missing:zz=1:\n\
+             hidden|hidden:\\\n\
+             \t:am@:am:co#@:co#99:ss=@:ss=later:\n",
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let dbpath = write_cstr(&mut core, "/termcap");
+        let missing = write_cstr(&mut core, "/no-such-db");
+        let db = core.data_alloc(24, 8);
+        core.write_u64(db, missing);
+        core.write_u64(db + 8, dbpath);
+        core.write_u64(db + 16, 0);
+        let bufp = core.data_alloc(8, 8);
+        let mut getent = |core: &mut BridgeCore,
+                          db: u64, name: &str|
+         -> (i64, u64) {
+            let name = write_cstr(core, name);
+            core.write_u64(bufp, 0);
+            let rc = call(
+                core,
+                f::CGETENT,
+                [bufp, db, name, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            (rc, core.read_u64(bufp).unwrap())
+        };
+        // A missing first file does not stop the
+        // search; tc=base splices base caps after
+        // vt's own, so vt values win.
+        let (rc, record) = getent(&mut core, db, "vt100");
+        assert_eq!(rc, 0);
+        assert_ne!(record, 0);
+        let text = read_cstr_lossy(&core, record);
+        assert!(text.starts_with("vt|vt100|test term:"));
+        assert!(text.contains(":xx=hi"));
+        let cap = |core: &mut BridgeCore, name: &str| {
+            write_cstr(core, name)
+        };
+        // Boolean cap answers the terminating ':'.
+        let am = cap(&mut core, "am");
+        let ptr = call(
+            &mut core,
+            f::CGETCAP,
+            [record, am, u64::from(b':'), 0, 0, 0, 0, 0, 0],
+        );
+        assert_ne!(ptr, 0);
+        assert_eq!(core.read_bytes(ptr, 1).unwrap(), b":");
+        // String cap answers a pointer at the value.
+        let cl = cap(&mut core, "cl");
+        let ptr = call(
+            &mut core,
+            f::CGETCAP,
+            [record, cl, u64::from(b'='), 0, 0, 0, 0, 0, 0],
+        );
+        assert!(read_cstr_lossy(&core, ptr)
+            .starts_with("\\E[H"));
+        let nope = cap(&mut core, "nope");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETCAP,
+                [record, nope, u64::from(b':'),
+                 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        // Numbers: decimal wins over tc, octal and
+        // hex bases decode.
+        let nump = core.data_alloc(8, 8);
+        for (name, want) in
+            [("co", 80i64), ("li", 8), ("yy", 16)]
+        {
+            let name = cap(&mut core, name);
+            let rc = call(
+                &mut core,
+                f::CGETNUM,
+                [record, name, nump, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            assert_eq!(rc, 0);
+            assert_eq!(core.read_u64(nump).unwrap() as i64,
+                       want);
+        }
+        let nope = cap(&mut core, "nope");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETNUM,
+                [record, nope, nump, 0, 0, 0, 0, 0, 0],
+            ) as i64,
+            -1
+        );
+        // Strings decode escapes and control chars.
+        let strp = core.data_alloc(8, 8);
+        for (name, want) in [
+            ("xx", "hi there:colon"),
+            ("bs", "\u{8}"),
+        ] {
+            let name = cap(&mut core, name);
+            let rc = call(
+                &mut core,
+                f::CGETSTR,
+                [record, name, strp, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            assert_eq!(rc, want.len() as i64);
+            let addr = core.read_u64(strp).unwrap();
+            assert_eq!(read_cstr_lossy(&core, addr), want);
+        }
+        let cl = cap(&mut core, "cl");
+        let rc = call(
+            &mut core,
+            f::CGETSTR,
+            [record, cl, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 7);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(core.read_bytes(addr, 1).unwrap(),
+                   [0x1b]);
+        // Hiding fields: am@, co#@ and ss=@ hide the
+        // definitions after them.
+        let (rc, hidden) = getent(&mut core, db, "hidden");
+        assert_eq!(rc, 0);
+        let am = cap(&mut core, "am");
+        assert_eq!(
+            call(
+                &mut core,
+                f::CGETCAP,
+                [hidden, am, u64::from(b':'),
+                 0, 0, 0, 0, 0, 0],
+            ),
+            0
+        );
+        for (name, index, out) in [
+            ("co", f::CGETNUM, nump),
+            ("ss", f::CGETSTR, strp),
+        ] {
+            let name = cap(&mut core, name);
+            assert_eq!(
+                call(
+                    &mut core,
+                    index,
+                    [hidden, name, out, 0, 0, 0, 0, 0, 0],
+                ) as i64,
+                -1
+            );
+        }
+        // Not found, unresolved tc, tc loop, and
+        // database-open failures keep their codes.
+        assert_eq!(getent(&mut core, db, "absent").0, -1);
+        let (rc, part) = getent(&mut core, db, "part");
+        assert_eq!(rc, 1);
+        assert!(read_cstr_lossy(&core, part)
+            .contains("tc=missing"));
+        assert_eq!(getent(&mut core, db, "loop").0, -3);
+        let only_missing = core.data_alloc(16, 8);
+        core.write_u64(only_missing, missing);
+        core.write_u64(only_missing + 8, 0);
+        assert_eq!(
+            getent(&mut core, only_missing, "vt").0,
+            -2
+        );
+        let empty = core.data_alloc(8, 8);
+        core.write_u64(empty, 0);
+        assert_eq!(getent(&mut core, empty, "vt").0, -1);
+        assert_eq!(getent(&mut core, 0, "vt").0, -2);
+        assert_eq!(
+            call(&mut core, f::CGETCLOSE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        // Modelled names, numeric fallback, and the
+        // noname NULL form.
+        for (index, id, noname, want) in [
+            (f::USER_FROM_UID, 501u64, 0u64, Some("mobile")),
+            (f::USER_FROM_UID, 1234, 0, Some("1234")),
+            (f::USER_FROM_UID, 1234, 1, None),
+            (f::GROUP_FROM_GID, 20, 0, Some("staff")),
+            (f::GROUP_FROM_GID, 99, 0, Some("99")),
+            (f::GROUP_FROM_GID, 99, 1, None),
+        ] {
+            let addr = call(
+                &mut core,
+                index,
+                [id, noname, 0, 0, 0, 0, 0, 0, 0],
+            );
+            match want {
+                Some(text) => {
+                    assert_ne!(addr, 0);
+                    assert_eq!(read_cstr_lossy(&core, addr),
+                               text);
+                }
+                None => assert_eq!(addr, 0),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
