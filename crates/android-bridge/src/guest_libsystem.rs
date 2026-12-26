@@ -62056,4 +62056,223 @@ mod tests {
         assert_eq!(call_f(&mut core, f::RPMATCH, 0.0,
                           [0; 9]) as i64, -1);
     }
+
+    #[test]
+    fn tsearch_tfind_tdelete_twalk_guest_round_trip() {
+        // tsearch/tfind/tdelete/twalk were
+        // registry-only. NULL-argument paths assert
+        // everywhere; guest compar/action run where
+        // guest code can run (x86_64 host propagates
+        // UnsupportedHost, same as qsort).
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_tsearch", f::TSEARCH),
+            ("_tfind", f::TFIND),
+            ("_tdelete", f::TDELETE),
+            ("_twalk", f::TWALK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::TWALK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, index: u32,
+                    x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let rootp = core.data_alloc(8, 8);
+        core.write_u64(rootp, 0);
+        let keys = core.data_alloc(8 * 9, 8);
+        for (i, v) in [50u64, 30, 70, 20, 40, 60, 80, 35, 99]
+            .iter().enumerate()
+        {
+            core.write_u64(keys + (i * 8) as u64, *v);
+        }
+        let key = |v: u64| -> u64 {
+            let i = [50u64, 30, 70, 20, 40, 60, 80, 35, 99]
+                .iter().position(|k| *k == v).unwrap();
+            keys + (i * 8) as u64
+        };
+        // compar(key, node_key): ldr x2,[x0];
+        // ldr x3,[x1]; sub x0,x2,x3; ret.
+        let compar = core.data_alloc(16, 8);
+        for (i, w) in [0xf940_0002u32, 0xf940_0023,
+                       0xcb03_0040, 0xd65f_03c0]
+            .iter().enumerate()
+        {
+            core.write_bytes(compar + (i * 4) as u64,
+                             &w.to_le_bytes()).unwrap();
+        }
+        // NULL rootp/compar answer NULL; empty tree
+        // find/delete answer NULL without calling
+        // compar; NULL twalk root/action is a no-op.
+        for index in [f::TSEARCH, f::TFIND, f::TDELETE] {
+            assert_eq!(call(&mut core, index,
+                            [key(50), 0, compar,
+                             0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, index,
+                            [key(50), rootp, 0,
+                             0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(50), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(50), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::TWALK, [0; 9]), 0);
+        // Inserting the root needs no compar call.
+        let root_node = call(&mut core, f::TSEARCH,
+                             [key(50), rootp, compar,
+                              0, 0, 0, 0, 0, 0]);
+        assert_ne!(root_node, 0);
+        assert_eq!(core.read_u64(rootp).unwrap(), root_node);
+        assert_eq!(core.read_u64(root_node).unwrap(), key(50));
+        assert_eq!(call(&mut core, f::TWALK,
+                        [root_node, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        // Probe guest compar execution via tfind.
+        let mut gate = DirectGate {
+            kind: objc_runtime::direct::kind::C_FN,
+            index: f::TFIND as u64,
+            x: [key(50), rootp, compar, 0, 0, 0, 0, 0, 0],
+            _pad: 0, v: [0; 8], sp: 0, lr: 0,
+        };
+        if call_libsys_fn(&cell, &mut core, f::TFIND, &mut gate)
+            .is_err()
+        {
+            return;
+        }
+        assert_eq!(gate.x[0], root_node);
+        // Build 50(30(20,40(35,-)),70(60,80)).
+        let mut node = std::collections::HashMap::new();
+        node.insert(50u64, root_node);
+        for v in [30u64, 70, 20, 40, 60, 80, 35] {
+            let n = call(&mut core, f::TSEARCH,
+                         [key(v), rootp, compar,
+                          0, 0, 0, 0, 0, 0]);
+            assert_ne!(n, 0, "{v}");
+            assert_eq!(core.read_u64(n).unwrap(), key(v));
+            node.insert(v, n);
+        }
+        // Re-search and find answer the same node;
+        // a miss inserts nothing.
+        assert_eq!(call(&mut core, f::TSEARCH,
+                        [key(40), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), node[&40]);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(35), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), node[&35]);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(99), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        // twalk action records {key value, visit,
+        // depth} into guest memory after its code:
+        // adr x3,data; ldr x4,[x3]; add x5,x3,#8;
+        // mov x6,#24; madd x5,x4,x6,x5; ldr x7,[x0];
+        // ldr x7,[x7]; str x7,[x5]; str x1,[x5,#8];
+        // str x2,[x5,#16]; add x4,x4,#1; str x4,[x3];
+        // ret; nop x3; data: count, records.
+        let action = core.data_alloc(64 + 8 + 24 * 64, 8);
+        for (i, w) in [0x1000_0203u32, 0xf940_0064,
+                       0x9100_2065, 0xd280_0306,
+                       0x9b06_1485, 0xf940_0007,
+                       0xf940_00e7, 0xf900_00a7,
+                       0xf900_04a1, 0xf900_08a2,
+                       0x9100_0484, 0xf900_0064,
+                       0xd65f_03c0, 0xd503_201f,
+                       0xd503_201f, 0xd503_201f]
+            .iter().enumerate()
+        {
+            core.write_bytes(action + (i * 4) as u64,
+                             &w.to_le_bytes()).unwrap();
+        }
+        core.write_u64(action + 64, 0);
+        call(&mut core, f::TWALK,
+             [root_node, action, 0, 0, 0, 0, 0, 0, 0]);
+        let count = core.read_u64(action + 64).unwrap();
+        let visits: Vec<(u64, u64, u64)> = (0..count)
+            .map(|i| {
+                let rec = action + 72 + i * 24;
+                (core.read_u64(rec).unwrap(),
+                 core.read_u64(rec + 8).unwrap(),
+                 core.read_u64(rec + 16).unwrap())
+            })
+            .collect();
+        // preorder 0, postorder 1, endorder 2, leaf 3.
+        assert_eq!(visits, vec![
+            (50, 0, 0), (30, 0, 1), (20, 3, 2),
+            (30, 1, 1), (40, 0, 2), (35, 3, 3),
+            (40, 1, 2), (40, 2, 2), (30, 2, 1),
+            (50, 1, 0), (70, 0, 1), (60, 3, 2),
+            (70, 1, 1), (80, 3, 2), (70, 2, 1),
+            (50, 2, 0),
+        ]);
+        // Delete a leaf: answers its parent.
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(20), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), node[&30]);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(20), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        // Delete a one-child node (40, left 35):
+        // 35 is spliced into 40's slot under 30.
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(40), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), node[&30]);
+        assert_eq!(core.read_u64(node[&30] + 16).unwrap(),
+                   node[&35]);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(35), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), node[&35]);
+        // Delete the two-child root: answers NULL,
+        // successor 60 takes the root slot with
+        // every other key still findable.
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(50), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(rootp).unwrap(), node[&60]);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(50), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        for v in [30u64, 35, 60, 70, 80] {
+            assert_eq!(call(&mut core, f::TFIND,
+                            [key(v), rootp, compar,
+                             0, 0, 0, 0, 0, 0]),
+                       node[&v], "{v}");
+        }
+        // Absent delete answers NULL, tree intact.
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(99), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        // Two-child root whose successor is its
+        // direct right child (60 -> 70).
+        assert_eq!(call(&mut core, f::TDELETE,
+                        [key(60), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(rootp).unwrap(), node[&70]);
+        for v in [30u64, 35, 70, 80] {
+            assert_eq!(call(&mut core, f::TFIND,
+                            [key(v), rootp, compar,
+                             0, 0, 0, 0, 0, 0]),
+                       node[&v], "{v}");
+        }
+        // Reinsertion after delete works.
+        let again = call(&mut core, f::TSEARCH,
+                         [key(50), rootp, compar,
+                          0, 0, 0, 0, 0, 0]);
+        assert_ne!(again, 0);
+        assert_eq!(call(&mut core, f::TFIND,
+                        [key(50), rootp, compar,
+                         0, 0, 0, 0, 0, 0]), again);
+    }
 }
