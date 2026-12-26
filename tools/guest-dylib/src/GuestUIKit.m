@@ -2718,21 +2718,31 @@ static void gu_imageViewSyncImage(id view, UIImage *image,
     return nil;
 }
 
-+ (UIColor *)blackColor { return gu_color_rgb(0, 0, 0, 1); }
-+ (UIColor *)whiteColor { return gu_color_rgb(1, 1, 1, 1); }
-+ (UIColor *)clearColor { return gu_color_rgb(0, 0, 0, 0); }
-+ (UIColor *)redColor { return gu_color_rgb(1, 0, 0, 1); }
-+ (UIColor *)greenColor { return gu_color_rgb(0, 1, 0, 1); }
-+ (UIColor *)blueColor { return gu_color_rgb(0, 0, 1, 1); }
-+ (UIColor *)cyanColor { return gu_color_rgb(0, 1, 1, 1); }
-+ (UIColor *)magentaColor { return gu_color_rgb(1, 0, 1, 1); }
-+ (UIColor *)yellowColor { return gu_color_rgb(1, 1, 0, 1); }
-+ (UIColor *)orangeColor { return gu_color_rgb(1, 0.5, 0, 1); }
-+ (UIColor *)purpleColor { return gu_color_rgb(0.5, 0, 0.5, 1); }
-+ (UIColor *)brownColor { return gu_color_rgb(0.6, 0.4, 0.2, 1); }
-+ (UIColor *)grayColor { return gu_color_rgb(0.5, 0.5, 0.5, 1); }
-+ (UIColor *)darkGrayColor { return gu_color_rgb(1.0 / 3, 1.0 / 3, 1.0 / 3, 1); }
-+ (UIColor *)lightGrayColor { return gu_color_rgb(0.667, 0.667, 0.667, 1); }
+// Named colors are cached singletons, as in UIKit: two
+// [UIColor redColor] calls answer the same object, so
+// identity comparisons against a stored color hold.
+#define GU_NAMED_COLOR(name, r, g, b, a) \
+    + (UIColor *)name { \
+        static UIColor *cached = nil; \
+        if (!cached) { cached = gu_color_rgb(r, g, b, a); } \
+        return cached; \
+    }
+GU_NAMED_COLOR(blackColor, 0, 0, 0, 1)
+GU_NAMED_COLOR(whiteColor, 1, 1, 1, 1)
+GU_NAMED_COLOR(clearColor, 0, 0, 0, 0)
+GU_NAMED_COLOR(redColor, 1, 0, 0, 1)
+GU_NAMED_COLOR(greenColor, 0, 1, 0, 1)
+GU_NAMED_COLOR(blueColor, 0, 0, 1, 1)
+GU_NAMED_COLOR(cyanColor, 0, 1, 1, 1)
+GU_NAMED_COLOR(magentaColor, 1, 0, 1, 1)
+GU_NAMED_COLOR(yellowColor, 1, 1, 0, 1)
+GU_NAMED_COLOR(orangeColor, 1, 0.5, 0, 1)
+GU_NAMED_COLOR(purpleColor, 0.5, 0, 0.5, 1)
+GU_NAMED_COLOR(brownColor, 0.6, 0.4, 0.2, 1)
+GU_NAMED_COLOR(grayColor, 0.5, 0.5, 0.5, 1)
+GU_NAMED_COLOR(darkGrayColor, 1.0 / 3, 1.0 / 3, 1.0 / 3, 1)
+GU_NAMED_COLOR(lightGrayColor, 0.667, 0.667, 0.667, 1)
+#undef GU_NAMED_COLOR
 
 + (UIColor *)labelColor {
     return gu_color_dynamic(gu_color_rgb255(0, 0, 0, 1),
@@ -17018,7 +17028,7 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 
 - (NSString *)description {
     return [NSString stringWithFormat:
-        @"<UICollectionViewCellRegistration: cellClass=%@ cellNib=%@>",
+        @"<UICollectionViewCellRegistration: cellClass=%p cellNib=%p>",
         _cellClass, _cellNib];
 }
 
@@ -17216,7 +17226,7 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 - (NSString *)description {
     return [NSString stringWithFormat:
-        @"<UICollectionViewDiffableDataSource: collectionView=%@ snapshot=%@>",
+        @"<UICollectionViewDiffableDataSource: collectionView=%p snapshot=%p>",
         _collectionView, _snapshot];
 }
 @end

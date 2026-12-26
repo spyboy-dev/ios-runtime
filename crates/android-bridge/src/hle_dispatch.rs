@@ -14728,11 +14728,15 @@ mod c_fn {
     pub const UI_GRAPHICS_PUSH_CONTEXT: u32 = 274;
     // Private UIKit C functions the guest SwiftUI update
     // cycle imports. Indices sit clear of the libSystem
-    // table (396..=1705 and growing) and bridge ranges.
-    pub const UI_ANIMATION_DRAG_COEFFICIENT: u32 = 1800;
-    pub const UI_VIEW_IGNORES_TOUCH_EVENTS: u32 = 1801;
-    pub const UI_UPDATE_CYCLE_ENABLED: u32 = 1802;
-    pub const UI_UPDATE_ADAPTIVE_RATE_NEEDED: u32 = 1803;
+    // table (396..=1877 and growing) and bridge ranges:
+    // at 1800..=1803 they collided with libSystem
+    // a64l/l64a/getbsize/strmode once LAST passed 1799,
+    // and libSystem routing won, so the drag coefficient
+    // read 0 again. Keep these near the C_FN slot top.
+    pub const UI_ANIMATION_DRAG_COEFFICIENT: u32 = 4000;
+    pub const UI_VIEW_IGNORES_TOUCH_EVENTS: u32 = 4001;
+    pub const UI_UPDATE_CYCLE_ENABLED: u32 = 4002;
+    pub const UI_UPDATE_ADAPTIVE_RATE_NEEDED: u32 = 4003;
 }
 
 fn c_fn_for_symbol(name: &str) -> Option<u32> {
@@ -35026,7 +35030,7 @@ mod tests {
         );
         // The handler only runs if the index has a real
         // C_FN stub slot: at C_FN_SLOTS=1536 these indices
-        // (1800..=1803, libSystem to 1705) aliased bulk-trap
+        // (then 1800..=1803) aliased bulk-trap
         // slots and returned 0, so the v0.250.0 tester
         // never logged the 1.0 handler and the label still
         // dropped. Pin every assigned table under the slot
