@@ -20276,3 +20276,168 @@ static double gu_atan2(double y, double x) {
         (long)_kind, (long)_position, _cornerRadius];
 }
 @end
+
+@implementation UIFocusMovementHint
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (BOOL)gu_vectorRefused:(CGVector)vector {
+    return ![self gu_finite:vector.dx] ||
+        ![self gu_finite:vector.dy];
+}
+- (BOOL)gu_transformRefused:(CATransform3D)t {
+    double values[16] = {
+        t.m11, t.m12, t.m13, t.m14,
+        t.m21, t.m22, t.m23, t.m24,
+        t.m31, t.m32, t.m33, t.m34,
+        t.m41, t.m42, t.m43, t.m44
+    };
+    for (int i = 0; i < 16; i++) {
+        if (![self gu_finite:values[i]]) return YES;
+    }
+    return NO;
+}
+- (void)gu_hintReset {
+    _directionX = 0;
+    _directionY = 0;
+    _translationX = 0;
+    _translationY = 0;
+    _rotationX = 0;
+    _rotationY = 0;
+    _interactionTransform = CATransform3DIdentity;
+    _perspectiveTransform = CATransform3DIdentity;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_hintReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithMovementDirection:(CGVector)direction
+    translation:(CGVector)translation
+    rotation:(CGVector)rotation
+    interactionTransform:(CATransform3D)interaction
+    perspectiveTransform:(CATransform3D)perspective {
+    if ([self gu_vectorRefused:direction] ||
+        [self gu_vectorRefused:translation] ||
+        [self gu_vectorRefused:rotation] ||
+        [self gu_transformRefused:interaction] ||
+        [self gu_transformRefused:perspective]) return nil;
+    self = [self init];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+        _translationX = translation.dx;
+        _translationY = translation.dy;
+        _rotationX = rotation.dx;
+        _rotationY = rotation.dy;
+        _interactionTransform = interaction;
+        _perspectiveTransform = perspective;
+    }
+    return self;
+}
+- (CGVector)movementDirection {
+    return CGVectorMake(_directionX, _directionY);
+}
+- (void)setMovementDirection:(CGVector)direction {
+    if ([self gu_vectorRefused:direction]) return;
+    _directionX = direction.dx;
+    _directionY = direction.dy;
+}
+- (CGVector)translation {
+    return CGVectorMake(_translationX, _translationY);
+}
+- (void)setTranslation:(CGVector)translation {
+    if ([self gu_vectorRefused:translation]) return;
+    _translationX = translation.dx;
+    _translationY = translation.dy;
+}
+- (CGVector)rotation {
+    return CGVectorMake(_rotationX, _rotationY);
+}
+- (void)setRotation:(CGVector)rotation {
+    if ([self gu_vectorRefused:rotation]) return;
+    _rotationX = rotation.dx;
+    _rotationY = rotation.dy;
+}
+- (CATransform3D)interactionTransform {
+    return _interactionTransform;
+}
+- (void)setInteractionTransform:(CATransform3D)transform {
+    if ([self gu_transformRefused:transform]) return;
+    _interactionTransform = transform;
+}
+- (CATransform3D)perspectiveTransform {
+    return _perspectiveTransform;
+}
+- (void)setPerspectiveTransform:(CATransform3D)transform {
+    if ([self gu_transformRefused:transform]) return;
+    _perspectiveTransform = transform;
+}
+- (id)copyWithZone:(void *)zone {
+    return [[UIFocusMovementHint alloc]
+        initWithMovementDirection:[self movementDirection]
+        translation:[self translation]
+        rotation:[self rotation]
+        interactionTransform:_interactionTransform
+        perspectiveTransform:_perspectiveTransform];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusMovementHint: direction=(%g, %g) translation=(%g, %g) rotation=(%g, %g)>",
+        _directionX, _directionY,
+        _translationX, _translationY,
+        _rotationX, _rotationY];
+}
+@end
+
+@implementation UIHinge
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _angle = 0;
+        _status = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAngle:(double)angle status:(NSInteger)status {
+    if (![self gu_finite:angle] || angle < 0 ||
+        status < 0 || status > 3) return nil;
+    self = [self init];
+    if (self) {
+        _angle = angle;
+        _status = status;
+    }
+    return self;
+}
+- (id)initWithRawValue:(NSInteger)rawValue {
+    if (rawValue < 0 || rawValue > 3) return nil;
+    self = [self init];
+    if (self) _status = rawValue;
+    return self;
+}
+- (double)angle { return _angle; }
+- (void)setAngle:(double)angle {
+    if (![self gu_finite:angle] || angle < 0) return;
+    _angle = angle;
+}
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)status {
+    if (status < 0 || status > 3) return;
+    _status = status;
+}
+- (NSInteger)unknown { return 0; }
+- (NSInteger)closed { return 1; }
+- (NSInteger)partiallyOpen { return 2; }
+- (NSInteger)fullyOpen { return 3; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHinge: angle=%g status=%ld>",
+        _angle, (long)_status];
+}
+@end

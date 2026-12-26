@@ -600,3 +600,5 @@ build_one eventattribution GateEventAttributionApp com.example.gate.eventattribu
 build_one fieldbehavior GateFieldBehaviorApp com.example.gate.fieldbehavior
 build_one focuseffect GateFocusEffectApp com.example.gate.focuseffect
 build_one focushaloeffect GateFocusHaloEffectApp com.example.gate.focushaloeffect
+build_one focusmovementhint GateFocusMovementHintApp com.example.gate.focusmovementhint
+build_one hinge GateHingeApp com.example.gate.hinge

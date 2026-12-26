@@ -6099,4 +6099,69 @@ typedef double UIAccelerationValue;
 - (NSInteger)inside;
 @end
 
+#ifndef GUEST_CATRANSFORM3D_DEFINED
+#define GUEST_CATRANSFORM3D_DEFINED
+typedef struct CATransform3D {
+    CGFloat m11, m12, m13, m14;
+    CGFloat m21, m22, m23, m24;
+    CGFloat m31, m32, m33, m34;
+    CGFloat m41, m42, m43, m44;
+} CATransform3D;
+#define CATransform3DIdentity \
+    (CATransform3D){1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+#endif
+
+@interface UIFocusMovementHint : NSObject {
+@public
+    double _directionX;
+    double _directionY;
+    double _translationX;
+    double _translationY;
+    double _rotationX;
+    double _rotationY;
+    CATransform3D _interactionTransform;
+    CATransform3D _perspectiveTransform;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithMovementDirection:(CGVector)direction
+    translation:(CGVector)translation
+    rotation:(CGVector)rotation
+    interactionTransform:(CATransform3D)interaction
+    perspectiveTransform:(CATransform3D)perspective;
+- (CGVector)movementDirection;
+- (void)setMovementDirection:(CGVector)direction;
+- (CGVector)translation;
+- (void)setTranslation:(CGVector)translation;
+- (CGVector)rotation;
+- (void)setRotation:(CGVector)rotation;
+- (CATransform3D)interactionTransform;
+- (void)setInteractionTransform:(CATransform3D)transform;
+- (CATransform3D)perspectiveTransform;
+- (void)setPerspectiveTransform:(CATransform3D)transform;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHinge : NSObject {
+@public
+    double _angle;
+    NSInteger _status;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAngle:(double)angle status:(NSInteger)status;
+- (id)initWithRawValue:(NSInteger)rawValue;
+- (double)angle;
+- (void)setAngle:(double)angle;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)status;
+- (NSInteger)unknown;
+- (NSInteger)closed;
+- (NSInteger)partiallyOpen;
+- (NSInteger)fullyOpen;
+- (NSString *)description;
+@end
+
 #endif
