@@ -28357,6 +28357,460 @@ pub fn call_libsys_fn(
             }
             ret_i64(gate, 0);
         }
+        f::ACL_INIT | f::ACL_FREE | f::ACL_DUP
+        | f::ACL_CREATE_ENTRY | f::ACL_GET_ENTRY
+        | f::ACL_DELETE_ENTRY
+        | f::ACL_GET_TAG_TYPE | f::ACL_SET_TAG_TYPE
+        | f::ACL_GET_QUALIFIER
+        | f::ACL_SET_QUALIFIER
+        | f::ACL_GET_PERMSET
+        | f::ACL_SET_PERMSET => {
+            // ACL core family; see ACL_INIT.
+            let mut state = cell.borrow_mut();
+            let read_word = |core: &BridgeCore,
+                             addr: u64|
+             -> Option<u64> {
+                core.read_bytes(addr, 8)
+                    .ok()
+                    .and_then(|b| {
+                        b.try_into().ok()
+                    })
+                    .map(u64::from_le_bytes)
+            };
+            match index {
+                f::ACL_INIT => {
+                    if (x[0] as i32) < 0 {
+                        state.libsys.set_errno(
+                            core, EINVAL,
+                        );
+                        ret(gate, 0);
+                    } else {
+                        let handle =
+                            core.data_alloc(16, 8);
+                        state.libsys.acls.insert(
+                            handle,
+                            AclObject {
+                                entries: Vec::new(),
+                            },
+                        );
+                        ret(gate, handle);
+                    }
+                }
+                f::ACL_FREE => {
+                    if x[0] == 0 {
+                        ret(gate, 0);
+                    } else if let Some(obj) =
+                        state.libsys.acls.remove(&x[0])
+                    {
+                        for entry in obj.entries {
+                            if let Some(e) = state
+                                .libsys
+                                .acl_entries
+                                .remove(&entry)
+                            {
+                                state
+                                    .libsys
+                                    .acl_permsets
+                                    .remove(&e.permset);
+                            }
+                        }
+                        ret(gate, 0);
+                    } else if state
+                        .libsys
+                        .acl_qualifiers
+                        .remove(&x[0])
+                    {
+                        ret(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    }
+                }
+                f::ACL_DUP => {
+                    let handles = state
+                        .libsys
+                        .acls
+                        .get(&x[0])
+                        .map(|obj| obj.entries.clone());
+                    match handles {
+                        None => {
+                            state.libsys.set_errno(
+                                core, EINVAL,
+                            );
+                            ret(gate, 0);
+                        }
+                        Some(handles) => {
+                            let mut entries =
+                                Vec::new();
+                            for old in handles {
+                                let Some(e) = state
+                                    .libsys
+                                    .acl_entries
+                                    .get(&old)
+                                else {
+                                    continue;
+                                };
+                                let (tag, qualifier,
+                                     flags, mask) = (
+                                    e.tag,
+                                    e.qualifier,
+                                    e.flags,
+                                    state
+                                        .libsys
+                                        .acl_permsets
+                                        .get(&e.permset)
+                                        .copied()
+                                        .unwrap_or(0),
+                                );
+                                let permset =
+                                    core.data_alloc(16, 8);
+                                state
+                                    .libsys
+                                    .acl_permsets
+                                    .insert(permset, mask);
+                                let entry =
+                                    core.data_alloc(16, 8);
+                                state
+                                    .libsys
+                                    .acl_entries
+                                    .insert(
+                                        entry,
+                                        AclEntry {
+                                            tag,
+                                            qualifier,
+                                            permset,
+                                            flags,
+                                        },
+                                    );
+                                entries.push(entry);
+                            }
+                            let handle =
+                                core.data_alloc(16, 8);
+                            state.libsys.acls.insert(
+                                handle,
+                                AclObject { entries },
+                            );
+                            ret(gate, handle);
+                        }
+                    }
+                }
+                f::ACL_CREATE_ENTRY => {
+                    if x[0] == 0 || x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let Some(current) =
+                        read_word(core, x[0])
+                    else {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    };
+                    let acl = if current == 0 {
+                        let handle =
+                            core.data_alloc(16, 8);
+                        state.libsys.acls.insert(
+                            handle,
+                            AclObject {
+                                entries: Vec::new(),
+                            },
+                        );
+                        core.write_u64(x[0], handle);
+                        handle
+                    } else if state
+                        .libsys
+                        .acls
+                        .contains_key(&current)
+                    {
+                        current
+                    } else {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        return Ok(());
+                    };
+                    let permset =
+                        core.data_alloc(16, 8);
+                    state
+                        .libsys
+                        .acl_permsets
+                        .insert(permset, 0);
+                    let entry = core.data_alloc(16, 8);
+                    state.libsys.acl_entries.insert(
+                        entry,
+                        AclEntry {
+                            tag: 0,
+                            qualifier: [0; 16],
+                            permset,
+                            flags: 0,
+                        },
+                    );
+                    if let Some(obj) =
+                        state.libsys.acls.get_mut(&acl)
+                    {
+                        obj.entries.push(entry);
+                    }
+                    core.write_u64(x[1], entry);
+                    ret(gate, 0);
+                }
+                f::ACL_GET_ENTRY => {
+                    if x[2] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let Some(entries) = state
+                        .libsys
+                        .acls
+                        .get(&x[0])
+                        .map(|obj| obj.entries.clone())
+                    else {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        return Ok(());
+                    };
+                    match x[1] as i32 {
+                        0 => match entries.first() {
+                            None => ret(gate, 0),
+                            Some(entry) => {
+                                core.write_u64(
+                                    x[2], *entry,
+                                );
+                                ret(gate, 1);
+                            }
+                        },
+                        -1 => {
+                            let Some(current) =
+                                read_word(core, x[2])
+                            else {
+                                fail(
+                                    core, &mut state,
+                                    gate, EFAULT,
+                                );
+                                return Ok(());
+                            };
+                            match entries
+                                .iter()
+                                .position(|e| {
+                                    *e == current
+                                }) {
+                                None => fail(
+                                    core, &mut state,
+                                    gate, EINVAL,
+                                ),
+                                Some(i)
+                                    if i + 1
+                                        < entries.len() =>
+                                {
+                                    core.write_u64(
+                                        x[2],
+                                        entries[i + 1],
+                                    );
+                                    ret(gate, 1);
+                                }
+                                Some(_) => {
+                                    ret(gate, 0)
+                                }
+                            }
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_DELETE_ENTRY => {
+                    let pos = state
+                        .libsys
+                        .acls
+                        .get(&x[0])
+                        .and_then(|obj| {
+                            obj.entries
+                                .iter()
+                                .position(|e| *e == x[1])
+                        });
+                    match pos {
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                        Some(i) => {
+                            if let Some(obj) = state
+                                .libsys
+                                .acls
+                                .get_mut(&x[0])
+                            {
+                                obj.entries.remove(i);
+                            }
+                            if let Some(e) = state
+                                .libsys
+                                .acl_entries
+                                .remove(&x[1])
+                            {
+                                state
+                                    .libsys
+                                    .acl_permsets
+                                    .remove(&e.permset);
+                            }
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::ACL_GET_TAG_TYPE => {
+                    match state
+                        .libsys
+                        .acl_entries
+                        .get(&x[0])
+                        .map(|e| e.tag)
+                    {
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                        Some(_) if x[1] == 0 => fail(
+                            core, &mut state, gate,
+                            EFAULT,
+                        ),
+                        Some(tag) => {
+                            put_bytes(
+                                core,
+                                x[1],
+                                &tag.to_le_bytes(),
+                            );
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::ACL_SET_TAG_TYPE => {
+                    let tag = x[1] as i32;
+                    match state
+                        .libsys
+                        .acl_entries
+                        .get_mut(&x[0])
+                    {
+                        Some(e)
+                            if (0..=2).contains(&tag) =>
+                        {
+                            e.tag = tag;
+                            ret(gate, 0);
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_GET_QUALIFIER => {
+                    match state
+                        .libsys
+                        .acl_entries
+                        .get(&x[0])
+                        .map(|e| e.qualifier)
+                    {
+                        None => {
+                            state.libsys.set_errno(
+                                core, EINVAL,
+                            );
+                            ret(gate, 0);
+                        }
+                        Some(qualifier) => {
+                            let handle =
+                                core.data_alloc(16, 8);
+                            put_bytes(
+                                core, handle, &qualifier,
+                            );
+                            state
+                                .libsys
+                                .acl_qualifiers
+                                .insert(handle);
+                            ret(gate, handle);
+                        }
+                    }
+                }
+                f::ACL_SET_QUALIFIER => {
+                    if !state
+                        .libsys
+                        .acl_entries
+                        .contains_key(&x[0])
+                    {
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                    } else if x[1] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        match core.read_bytes(x[1], 16) {
+                            Ok(bytes) => {
+                                if let Some(e) = state
+                                    .libsys
+                                    .acl_entries
+                                    .get_mut(&x[0])
+                                {
+                                    e.qualifier
+                                        .copy_from_slice(
+                                            &bytes,
+                                        );
+                                }
+                                ret(gate, 0);
+                            }
+                            Err(_) => fail(
+                                core, &mut state, gate,
+                                EFAULT,
+                            ),
+                        }
+                    }
+                }
+                f::ACL_GET_PERMSET => {
+                    match state
+                        .libsys
+                        .acl_entries
+                        .get(&x[0])
+                        .map(|e| e.permset)
+                    {
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                        Some(_) if x[1] == 0 => fail(
+                            core, &mut state, gate,
+                            EFAULT,
+                        ),
+                        Some(permset) => {
+                            core.write_u64(x[1], permset);
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                _ => {
+                    // acl_set_permset(entry, permset):
+                    // copy the mask into the
+                    // entry's own permset.
+                    let mask = state
+                        .libsys
+                        .acl_permsets
+                        .get(&x[1])
+                        .copied();
+                    let own = state
+                        .libsys
+                        .acl_entries
+                        .get(&x[0])
+                        .map(|e| e.permset);
+                    match (own, mask) {
+                        (Some(own), Some(mask)) => {
+                            state
+                                .libsys
+                                .acl_permsets
+                                .insert(own, mask);
+                            ret(gate, 0);
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+            }
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -72105,5 +72559,361 @@ mod tests {
         call_sp(&mut core, f::ASL_CLOSE, [0; 9], 0);
         call_sp(&mut core, f::ASL_CLOSE,
                 [loud, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+    }
+
+    #[test]
+    fn acl_core_family_guest_round_trip() {
+        // All twelve were registry-only and
+        // unwired: in-memory acl/entry/
+        // permset handles, guid qualifier,
+        // FIRST/NEXT iteration. No file ACL
+        // storage faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_acl_init", f::ACL_INIT),
+            ("_acl_free", f::ACL_FREE),
+            ("_acl_dup", f::ACL_DUP),
+            ("_acl_create_entry",
+             f::ACL_CREATE_ENTRY),
+            ("_acl_get_entry", f::ACL_GET_ENTRY),
+            ("_acl_delete_entry",
+             f::ACL_DELETE_ENTRY),
+            ("_acl_get_tag_type",
+             f::ACL_GET_TAG_TYPE),
+            ("_acl_set_tag_type",
+             f::ACL_SET_TAG_TYPE),
+            ("_acl_get_qualifier",
+             f::ACL_GET_QUALIFIER),
+            ("_acl_set_qualifier",
+             f::ACL_SET_QUALIFIER),
+            ("_acl_get_permset", f::ACL_GET_PERMSET),
+            ("_acl_set_permset", f::ACL_SET_PERMSET),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ACL_SET_PERMSET);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let mut errno = |core: &mut BridgeCore| -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let word_cell = |core: &mut BridgeCore,
+                         value: u64|
+         -> u64 {
+            let addr = core.data_alloc(8, 8);
+            core.write_u64(addr, value);
+            addr
+        };
+        let read_word = |core: &BridgeCore,
+                         addr: u64|
+         -> u64 {
+            u64::from_le_bytes(
+                core.read_bytes(addr, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        let tag_of = |core: &mut BridgeCore,
+                      call: &mut dyn FnMut(
+            &mut BridgeCore, u32, [u64; 9],
+        ) -> i64,
+                      entry: u64|
+         -> i64 {
+            let cell_addr = core.data_alloc(4, 4);
+            assert_eq!(
+                call(core, f::ACL_GET_TAG_TYPE,
+                     [entry, cell_addr, 0, 0, 0, 0, 0,
+                      0, 0]),
+                0);
+            i32::from_le_bytes(
+                core.read_bytes(cell_addr, 4)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ) as i64
+        };
+        // Negative count is NULL/EINVAL; an
+        // empty acl answers 0 to FIRST.
+        assert_eq!(call(&mut core, f::ACL_INIT,
+                        [u64::MAX, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let acl = call(&mut core, f::ACL_INIT,
+                       [1, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(acl > 0);
+        let entry_cell = word_cell(&mut core, 0);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, 0, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        // Two entries grow past the hint of
+        // one; new entries are undefined-tag.
+        let acl_cell = word_cell(&mut core, acl);
+        assert_eq!(call(&mut core, f::ACL_CREATE_ENTRY,
+                        [acl_cell, entry_cell, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        let entry1 = read_word(&core, entry_cell);
+        assert!(entry1 > 0);
+        assert_eq!(read_word(&core, acl_cell), acl);
+        assert_eq!(call(&mut core, f::ACL_CREATE_ENTRY,
+                        [acl_cell, entry_cell, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        let entry2 = read_word(&core, entry_cell);
+        assert!(entry2 > 0 && entry2 != entry1);
+        assert_eq!(tag_of(&mut core, &mut call, entry1),
+                   0);
+        // Tag allow/deny only.
+        assert_eq!(call(&mut core, f::ACL_SET_TAG_TYPE,
+                        [entry1, 1, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SET_TAG_TYPE,
+                        [entry2, 2, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SET_TAG_TYPE,
+                        [entry1, 3, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(tag_of(&mut core, &mut call, entry1),
+                   1);
+        assert_eq!(tag_of(&mut core, &mut call, entry2),
+                   2);
+        assert_eq!(call(&mut core, f::ACL_GET_TAG_TYPE,
+                        [entry1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Qualifier guid round-trips through
+        // a fresh copy each time.
+        let guid: [u8; 16] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+            13, 14, 15,
+        ];
+        let guid_addr = core.data_alloc(16, 8);
+        put_bytes(&mut core, guid_addr, &guid);
+        assert_eq!(call(&mut core, f::ACL_SET_QUALIFIER,
+                        [entry1, guid_addr, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SET_QUALIFIER,
+                        [entry1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        let qual = call(&mut core, f::ACL_GET_QUALIFIER,
+                        [entry1, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(qual > 0);
+        assert_eq!(core.read_bytes(qual, 16).unwrap(),
+                   guid);
+        put_bytes(&mut core, qual, &[0xff]);
+        let qual2 = call(&mut core,
+                         f::ACL_GET_QUALIFIER,
+                         [entry1, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(qual2 > 0 && qual2 != qual);
+        assert_eq!(core.read_bytes(qual2, 16).unwrap(),
+                   guid);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [qual, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [qual, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_GET_QUALIFIER,
+                        [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Permset is the entry's own handle;
+        // set copies from a known permset.
+        let perm_cell = word_cell(&mut core, 0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERMSET,
+                        [entry1, perm_cell, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let perm1 = read_word(&core, perm_cell);
+        assert!(perm1 > 0);
+        assert_eq!(call(&mut core, f::ACL_GET_PERMSET,
+                        [entry1, perm_cell, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(read_word(&core, perm_cell), perm1);
+        assert_eq!(call(&mut core, f::ACL_GET_PERMSET,
+                        [entry2, perm_cell, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let perm2 = read_word(&core, perm_cell);
+        assert!(perm2 > 0 && perm2 != perm1);
+        assert_eq!(call(&mut core, f::ACL_SET_PERMSET,
+                        [entry2, perm1, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SET_PERMSET,
+                        [entry2, 0xdead, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_GET_PERMSET,
+                        [entry1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        // Entry and permset handles are not
+        // acl_free targets.
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [entry1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [perm1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        // FIRST/NEXT iteration in order, 0
+        // past the end, -1 on a foreign
+        // current entry or bad entry_id.
+        core.write_u64(entry_cell, 0);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, 0, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   1);
+        assert_eq!(read_word(&core, entry_cell), entry1);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, u64::MAX, entry_cell, 0, 0,
+                         0, 0, 0, 0]),
+                   1);
+        assert_eq!(read_word(&core, entry_cell), entry2);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, u64::MAX, entry_cell, 0, 0,
+                         0, 0, 0, 0]),
+                   0);
+        core.write_u64(entry_cell, 0xdead);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, u64::MAX, entry_cell, 0, 0,
+                         0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, 5, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [0xdead, 0, entry_cell, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        // Dup is a deep copy: mutating the
+        // copy leaves the original alone.
+        let dup = call(&mut core, f::ACL_DUP,
+                       [acl, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(dup > 0 && dup != acl);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [dup, 0, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   1);
+        let dup_entry = read_word(&core, entry_cell);
+        assert!(dup_entry > 0 && dup_entry != entry1);
+        assert_eq!(tag_of(&mut core, &mut call,
+                          dup_entry),
+                   1);
+        let dup_qual = call(&mut core,
+                            f::ACL_GET_QUALIFIER,
+                            [dup_entry, 0, 0, 0, 0, 0, 0,
+                             0, 0]) as u64;
+        assert_eq!(core.read_bytes(dup_qual, 16).unwrap(),
+                   guid);
+        assert_eq!(call(&mut core, f::ACL_SET_TAG_TYPE,
+                        [dup_entry, 2, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(tag_of(&mut core, &mut call, entry1),
+                   1);
+        // create_entry on a NULL *acl_p makes
+        // the acl; NULL/unknown pointers fail.
+        let acl2_cell = word_cell(&mut core, 0);
+        assert_eq!(call(&mut core, f::ACL_CREATE_ENTRY,
+                        [acl2_cell, entry_cell, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        let acl2 = read_word(&core, acl2_cell);
+        assert!(acl2 > 0);
+        assert!(read_word(&core, entry_cell) > 0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl2, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_CREATE_ENTRY,
+                        [0, entry_cell, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        core.write_u64(acl2_cell, 0xdead);
+        assert_eq!(call(&mut core, f::ACL_CREATE_ENTRY,
+                        [acl2_cell, entry_cell, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Delete invalidates entry and its
+        // permset; FIRST moves to entry2.
+        assert_eq!(call(&mut core, f::ACL_DELETE_ENTRY,
+                        [acl, entry1, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_TAG_TYPE,
+                        [entry1, perm_cell, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_DELETE_ENTRY,
+                        [acl, entry1, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, 0, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   1);
+        assert_eq!(read_word(&core, entry_cell), entry2);
+        // Freeing the acl kills its entries;
+        // the dup and qualifier copies live
+        // on. NULL free answers 0.
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [acl, 0, entry_cell, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [0; 9]),
+                   0);
+        assert_eq!(tag_of(&mut core, &mut call,
+                          dup_entry),
+                   2);
+        assert_eq!(core.read_bytes(qual2, 16).unwrap(),
+                   guid);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [dup, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_DUP,
+                        [0; 9]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::ACL_DUP,
+                        [0xdead, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
     }
 }
