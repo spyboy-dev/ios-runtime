@@ -28048,6 +28048,208 @@ pub fn call_libsys_fn(
             }
             ret(gate, mode as u64);
         }
+        f::ASL_OPEN | f::ASL_CLOSE
+        | f::ASL_SET_FILTER => {
+            // See ASL_OPEN: client handles,
+            // NULL default client filter.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::ASL_OPEN => {
+                    let read = |core: &BridgeCore,
+                                addr: u64|
+                     -> Option<String> {
+                        if addr == 0 {
+                            None
+                        } else {
+                            core.read_cstr(addr)
+                                .ok()
+                                .filter(|t| !t.is_empty())
+                        }
+                    };
+                    let ident = read(core, x[0]);
+                    let facility = read(core, x[1]);
+                    let handle =
+                        core.data_alloc(16, 8);
+                    state.libsys.asl_clients.insert(
+                        handle,
+                        AslClient {
+                            ident,
+                            facility,
+                            opts: x[2] as u32,
+                            filter: 0x3f,
+                        },
+                    );
+                    ret(gate, handle);
+                }
+                f::ASL_CLOSE => {
+                    state.libsys.asl_clients.remove(&x[0]);
+                    ret(gate, 0);
+                }
+                _ => {
+                    // asl_set_filter(client, f):
+                    // previous mask answered.
+                    let prev = if x[0] == 0 {
+                        let prev =
+                            state.libsys.asl_default_filter;
+                        state.libsys.asl_default_filter =
+                            (x[1] as i32) & 0xff;
+                        Some(prev)
+                    } else {
+                        state
+                            .libsys
+                            .asl_clients
+                            .get_mut(&x[0])
+                            .map(|client| {
+                                let prev = client.filter;
+                                client.filter =
+                                    (x[1] as i32) & 0xff;
+                                prev
+                            })
+                    };
+                    ret_i64(
+                        gate,
+                        prev.map_or(-1, i64::from),
+                    );
+                }
+            }
+        }
+        f::ASL_LOG | f::ASL_VLOG | f::ASL_SEND => {
+            // See ASL_OPEN: validate client,
+            // template and level, drop on
+            // the filter before formatting
+            // (stderr copy bypasses it),
+            // deliver to the log sink.
+            let send = index == f::ASL_SEND;
+            if !send && x[2] > 7 {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let gathered = {
+                let state = cell.borrow();
+                let client = if x[0] == 0 {
+                    Some((
+                        None,
+                        None,
+                        0u32,
+                        state.libsys.asl_default_filter,
+                    ))
+                } else {
+                    state
+                        .libsys
+                        .asl_clients
+                        .get(&x[0])
+                        .map(|c| {
+                            (
+                                c.ident.clone(),
+                                c.facility.clone(),
+                                c.opts,
+                                c.filter,
+                            )
+                        })
+                };
+                let template = if x[1] == 0 {
+                    Some(Vec::new())
+                } else {
+                    state
+                        .libsys
+                        .asl_objects
+                        .get(&x[1])
+                        .filter(|obj| obj.kind == 0)
+                        .map(|obj| {
+                            obj.entries
+                                .iter()
+                                .map(|e| {
+                                    (e.0.clone(), e.1.clone())
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                };
+                match (client, template) {
+                    (Some(c), Some(t)) => {
+                        let prog =
+                            if state.libsys.progname.is_empty() {
+                                "GuestApp".to_string()
+                            } else {
+                                state.libsys.progname.clone()
+                            };
+                        Some((c, t, prog))
+                    }
+                    _ => None,
+                }
+            };
+            let Some(((c_ident, _c_fac, opts, filter),
+                       template, prog)) = gathered
+            else {
+                ret_i64(gate, -1);
+                return Ok(());
+            };
+            let key = |name: &str| -> Option<String> {
+                template
+                    .iter()
+                    .find(|e| e.0 == name)
+                    .map(|e| e.1.clone())
+            };
+            let level: i32 = if send {
+                match key("Level") {
+                    None => 5,
+                    Some(text) => {
+                        match text.trim().parse::<i32>() {
+                            Ok(n) if (0..=7).contains(&n) => n,
+                            _ => {
+                                ret_i64(gate, -1);
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            } else {
+                x[2] as i32
+            };
+            let fmt_addr = if send { 0 } else { x[3] };
+            if fmt_addr == 0 && key("Message").is_none() {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let passes = filter & (1 << level) != 0;
+            let stderr = opts & 1 != 0;
+            if !passes && !stderr {
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            let message = if fmt_addr != 0 {
+                let va = if index == f::ASL_VLOG {
+                    x[4]
+                } else {
+                    gate.sp
+                };
+                format_c(core, fmt_addr, va)
+                    .trim_end_matches('\n')
+                    .to_string()
+            } else {
+                key("Message").unwrap()
+            };
+            let ident = key("Sender")
+                .filter(|t| !t.is_empty())
+                .or(c_ident)
+                .unwrap_or(prog);
+            let line = format!("{ident}: {message}");
+            let mut state = cell.borrow_mut();
+            if passes {
+                state.log_lines.push(line.clone());
+            }
+            if stderr {
+                state.libsys.ensure_files(core);
+                let text = format!("{line}\n");
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                let _ = libsys.fd_write(
+                    log_lines,
+                    2,
+                    text.as_bytes(),
+                );
+            }
+            ret_i64(gate, 0);
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -71623,5 +71825,178 @@ mod tests {
             call(&mut core, f::GETMODE,
                  [0, 0o100644, 0, 0, 0, 0, 0, 0, 0]),
             0o100644);
+    }
+
+    #[test]
+    fn asl_log_family_guest_round_trip() {
+        // All six were registry-only and
+        // unwired: client handles, default
+        // filter upto NOTICE, template keys,
+        // honest log-sink delivery. No
+        // syslogd faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_asl_open", f::ASL_OPEN),
+            ("_asl_close", f::ASL_CLOSE),
+            ("_asl_log", f::ASL_LOG),
+            ("_asl_vlog", f::ASL_VLOG),
+            ("_asl_send", f::ASL_SEND),
+            ("_asl_set_filter", f::ASL_SET_FILTER),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ASL_SET_FILTER);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call_sp = |core: &mut BridgeCore,
+                           index: u32, x: [u64; 9],
+                           sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let lines = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>|
+         -> Vec<String> {
+            cell.borrow().log_lines.clone()
+        };
+        // NULL client, NOTICE passes the
+        // default filter, INFO drops.
+        let fmt = cstr(&mut core, "boot %d\n");
+        let sp = core.data_alloc(8, 8);
+        core.write_u64(sp, 42);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [0, 0, 5, fmt, 0, 0, 0, 0, 0], sp),
+                   0);
+        assert_eq!(lines(&cell),
+                   vec!["GuestApp: boot 42"]);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [0, 0, 6, fmt, 0, 0, 0, 0, 0], sp),
+                   0);
+        assert_eq!(lines(&cell).len(), 1);
+        // Widen default filter: prev 0x3f,
+        // INFO now lands; restore.
+        assert_eq!(call_sp(&mut core, f::ASL_SET_FILTER,
+                           [0, 0xff, 0, 0, 0, 0, 0, 0, 0], 0),
+                   0x3f);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [0, 0, 7, fmt, 0, 0, 0, 0, 0], sp),
+                   0);
+        assert_eq!(lines(&cell).len(), 2);
+        assert_eq!(call_sp(&mut core, f::ASL_SET_FILTER,
+                           [0, 0x3f, 0, 0, 0, 0, 0, 0, 0], 0),
+                   0xff);
+        // Named client + template: Sender
+        // overrides ident, NULL format uses
+        // Message, template unmutated.
+        let ident = cstr(&mut core, "myapp");
+        let fac = cstr(&mut core, "com.example");
+        let client = call_sp(&mut core, f::ASL_OPEN,
+                             [ident, fac, 0, 0, 0, 0, 0, 0, 0],
+                             0) as u64;
+        assert!(client > 0);
+        let msg = call_sp(&mut core, f::ASL_NEW,
+                          [0, 0, 0, 0, 0, 0, 0, 0, 0], 0) as u64;
+        for (k, v) in [("Sender", "tmpl"),
+                       ("Message", "from template"),
+                       ("Level", "3")] {
+            let ka = cstr(&mut core, k);
+            let va = cstr(&mut core, v);
+            assert_eq!(call_sp(&mut core, f::ASL_SET,
+                               [msg, ka, va, 0, 0, 0, 0, 0, 0],
+                               0), 0);
+        }
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [client, msg, 5, 0, 0, 0, 0, 0, 0],
+                           0), 0);
+        assert_eq!(lines(&cell)[2], "tmpl: from template");
+        // asl_send reads Level/Message keys.
+        assert_eq!(call_sp(&mut core, f::ASL_SEND,
+                           [client, msg, 0, 0, 0, 0, 0, 0, 0],
+                           0), 0);
+        assert_eq!(lines(&cell)[3], "tmpl: from template");
+        let kmsg = cstr(&mut core, "Message");
+        let got = call_sp(&mut core, f::ASL_GET,
+                          [msg, kmsg, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(core.read_cstr(got as u64).unwrap(),
+                   "from template");
+        // asl_vlog va_list; client ident used
+        // without a template.
+        let fmt = cstr(&mut core, "v %s");
+        let word = cstr(&mut core, "ok");
+        let ap = core.data_alloc(8, 8);
+        core.write_u64(ap, word);
+        assert_eq!(call_sp(&mut core, f::ASL_VLOG,
+                           [client, 0, 4, fmt, ap, 0, 0, 0, 0],
+                           0), 0);
+        assert_eq!(lines(&cell)[4], "myapp: v ok");
+        // ASL_OPT_STDERR: filtered INFO still
+        // reaches fd 2 (the sink copy here),
+        // passing NOTICE lands twice.
+        let loud = call_sp(&mut core, f::ASL_OPEN,
+                           [ident, 0, 1, 0, 0, 0, 0, 0, 0],
+                           0) as u64;
+        let fmt = cstr(&mut core, "loud info");
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [loud, 0, 6, fmt, 0, 0, 0, 0, 0],
+                           0), 0);
+        assert_eq!(lines(&cell).len(), 6);
+        assert_eq!(lines(&cell)[5], "myapp: loud info");
+        let fmt = cstr(&mut core, "loud notice");
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [loud, 0, 5, fmt, 0, 0, 0, 0, 0],
+                           0), 0);
+        assert_eq!(lines(&cell).len(), 8);
+        // Errors: bad level, unknown client,
+        // unknown/QUERY message, no message.
+        let fmt = cstr(&mut core, "x");
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [client, 0, 8, fmt, 0, 0, 0, 0, 0],
+                           0), -1);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [0xdead, 0, 5, fmt, 0, 0, 0, 0, 0],
+                           0), -1);
+        assert_eq!(call_sp(&mut core, f::ASL_SEND,
+                           [client, 0xdead, 0, 0, 0, 0, 0, 0, 0],
+                           0), -1);
+        let query = call_sp(&mut core, f::ASL_NEW,
+                            [1, 0, 0, 0, 0, 0, 0, 0, 0], 0)
+            as u64;
+        assert_eq!(call_sp(&mut core, f::ASL_SEND,
+                           [client, query, 0, 0, 0, 0, 0, 0, 0],
+                           0), -1);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [client, 0, 5, 0, 0, 0, 0, 0, 0],
+                           0), -1);
+        assert_eq!(call_sp(&mut core, f::ASL_SET_FILTER,
+                           [0xdead, 0xff, 0, 0, 0, 0, 0, 0, 0],
+                           0), -1);
+        assert_eq!(lines(&cell).len(), 8);
+        // Close: handle stays unknown, NULL
+        // and repeat close are no-ops.
+        call_sp(&mut core, f::ASL_CLOSE,
+                [client, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(call_sp(&mut core, f::ASL_LOG,
+                           [client, 0, 5, fmt, 0, 0, 0, 0, 0],
+                           0), -1);
+        call_sp(&mut core, f::ASL_CLOSE, [0; 9], 0);
+        call_sp(&mut core, f::ASL_CLOSE,
+                [loud, 0, 0, 0, 0, 0, 0, 0, 0], 0);
     }
 }
