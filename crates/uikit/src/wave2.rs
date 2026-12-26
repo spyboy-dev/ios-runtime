@@ -333,6 +333,8 @@ pub struct Wave2State {
     pub pointer_styles: HashMap<u64, PointerStyleState>,
     pub popover_background_views: HashMap<u64, PopoverBackgroundViewState>,
     pub popover_controllers: HashMap<u64, PopoverControllerState>,
+    pub presses_events: HashMap<u64, PressesEventState>,
+    pub preview_actions: HashMap<u64, PreviewActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3558,6 +3560,33 @@ impl Default for PopoverControllerState {
             content_height: 0.0, layout_margins: (0.0, 0.0, 0.0, 0.0),
             arrow_direction: -1 }
     }
+}
+
+/// A UIPressesEvent
+/// (gate widening 276).
+/// Press handles and
+/// timestamp held as given;
+/// type is presses (3),
+/// subtype none (0). No
+/// press is synthesized.
+#[derive(Debug, Clone, Default)]
+pub struct PressesEventState {
+    pub presses: Vec<u64>,
+    pub timestamp: f64,
+}
+
+/// A UIPreviewAction
+/// (gate widening 277).
+/// Title, style (default 0,
+/// selected 1, destructive
+/// 2) and handler handle
+/// held as given. Handler
+/// is never invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewActionState {
+    pub title: String,
+    pub style: i64,
+    pub handler: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9212,6 +9241,10 @@ impl UIKitRuntime {
             Some("UIPopoverBackgroundView")
         } else if w.popover_controllers.contains_key(&handle) {
             Some("UIPopoverController")
+        } else if w.presses_events.contains_key(&handle) {
+            Some("UIPressesEvent")
+        } else if w.preview_actions.contains_key(&handle) {
+            Some("UIPreviewAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

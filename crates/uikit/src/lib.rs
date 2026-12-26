@@ -3836,6 +3836,8 @@ impl UIKitRuntime {
             ("UIPointerStyle", Some("NSObject")),
             ("UIPopoverBackgroundView", Some("UIView")),
             ("UIPopoverController", Some("NSObject")),
+            ("UIPressesEvent", Some("UIEvent")),
+            ("UIPreviewAction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17293,6 +17295,111 @@ mod tests {
         assert_eq!(send(&mut rt, pc, "isEqual:", c, &[DispatchArg::Object(b)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pc, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn presses_event_and_preview_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pe = "UIPressesEvent";
+        let pa = "UIPreviewAction";
+
+        let e = rt.alloc_aux(pe);
+        rt.setup_aux_state(e, pe);
+        send(&mut rt, pe, "init", e, &[]);
+        // Type presses (3), subtype none, no presses synthesized.
+        assert_eq!(send(&mut rt, pe, "type", e, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, pe, "subtype", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pe, "timestamp", e, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pe, "allPresses", e, &[]),
+            DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, pe, "pressesForGestureRecognizer:", e,
+            &[DispatchArg::Object(777)]), DispatchValue::Objects(vec![]));
+        // Nil recognizer raises NSInvalidArgumentException.
+        let err = rt.dispatch_value(pe, "pressesForGestureRecognizer:", e,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pe, "pressesFor:", e,
+            &[DispatchArg::Text("x".into())]).is_err());
+        let ecopy = match send(&mut rt, pe, "copy", e, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, pe, "type", ecopy, &[]), DispatchValue::Int(3));
+        match send(&mut rt, pe, "description", e, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPressesEvent")
+                && t.contains("type=3"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let a = rt.alloc_aux(pa);
+        rt.setup_aux_state(a, pa);
+        send(&mut rt, pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("Share".into()), DispatchArg::Int(2),
+              DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text("Share".into()));
+        assert_eq!(send(&mut rt, pa, "style", a, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, pa, "handler", a, &[]), DispatchValue::Object(999));
+        // Empty title / bad style / nil handler raise, old stays.
+        let err = rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text(String::new()), DispatchArg::Int(0),
+              DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(3),
+              DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text("Share".into()));
+        // Factory holds the same real values; invalid factory raises.
+        let made = match rt.dispatch_class(pa, "actionWithTitle:style:handler:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Int(1),
+              DispatchArg::Object(555)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("actionWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pa, "title", made, &[]),
+            DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, pa, "style", made, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pa, "handler", made, &[]), DispatchValue::Object(555));
+        assert!(rt.dispatch_class(pa, "actionWithTitle:style:handler:",
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(9),
+              DispatchArg::Object(1)]).is_err());
+        let acopy = match send(&mut rt, pa, "copy", a, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, pa, "title", acopy, &[]),
+            DispatchValue::Text("Share".into()));
+        match send(&mut rt, pa, "description", a, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewAction")
+                && t.contains("style=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pe, "initWithCoder:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pe, "allPresses", e, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, pa, "init", a, &[]);
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pa, "handler", a, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pe, "title", e, &[]).is_err());
+        assert!(rt.dispatch_value(pa, "allPresses", a, &[]).is_err());
+        assert_eq!(send(&mut rt, pe, "isEqual:", e, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pa, "isEqual:", a, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pa, "hash", a, &[]), DispatchValue::Int(a));
     }
 
     #[test]

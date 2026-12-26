@@ -11203,6 +11203,127 @@ fn popover_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &st
     Some(Ok(result))
 }
 
+fn presses_event_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 276. Press
+    // handles/timestamp held
+    // real, type presses (3).
+    // Nil recognizer raises
+    // NSInvalidArgument-
+    // Exception. No press is
+    // synthesized or delivered.
+    let class = "UIPressesEvent";
+    let state = rt.wave2.presses_events.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let presses = if state.presses.is_empty() {
+        rt.wave2.events.get(&handle).map(|e| e.press_handles.clone()).unwrap_or_default()
+    } else {
+        state.presses.clone()
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.presses_events.insert(handle, PressesEventState::default());
+            if let Some(e) = rt.wave2.events.get_mut(&handle) {
+                e.press_handles.clear();
+                e.event_type = 3;
+                e.subtype = 0;
+                e.timestamp = 0.0;
+            }
+            DispatchValue::Object(handle)
+        }
+        "type" => dv_int(3),
+        "subtype" => dv_int(0),
+        "timestamp" => DispatchValue::Double(state.timestamp),
+        "allPresses" => DispatchValue::Objects(presses),
+        "pressesForGestureRecognizer:" | "pressesFor:" => {
+            match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => {}
+                _ => return invalid("gesture recognizer must not be nil"),
+            }
+            DispatchValue::Objects(presses)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux(class);
+            rt.wave2.presses_events.insert(copy, PressesEventState {
+                presses: presses.clone(), timestamp: state.timestamp,
+            });
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPressesEvent: type=3 subtype=0 timestamp={} allPresses={}>",
+            state.timestamp, presses.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn preview_action_parts(args: &[DispatchArg]) -> Result<PreviewActionState, UIKitError> {
+    let title = match args.first() {
+        Some(DispatchArg::Text(t)) if !t.is_empty() => t.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction title must be a non-empty string".into())),
+    };
+    let style = match args.get(1) {
+        Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 && (0.0..=2.0).contains(v) => *v as i64,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction style must be default, selected or destructive".into())),
+    };
+    let handler = match args.get(2) {
+        Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => *o,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction handler must not be nil".into())),
+    };
+    Ok(PreviewActionState { title, style, handler })
+}
+
+fn preview_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 277. Title,
+    // style and handler held
+    // real. Empty title, bad
+    // style or nil handler
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. Handler not run.
+    let state = rt.wave2.preview_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_actions.insert(handle, PreviewActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:style:handler:" => {
+            let fresh = match preview_action_parts(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.preview_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "style" => dv_int(state.style),
+        "handler" => DispatchValue::Object(state.handler),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewAction");
+            rt.wave2.preview_actions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewAction: title={} style={} handler={}>",
+            state.title, state.style, state.handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13165,6 +13286,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PopoverControllerState::default);
     }
+    if rt.class_inherits(class_name, "UIPressesEvent") {
+        rt.wave2
+            .presses_events
+            .entry(handle)
+            .or_insert_with(PressesEventState::default);
+    }
+    if rt.class_inherits(class_name, "UIPreviewAction") {
+        rt.wave2
+            .preview_actions
+            .entry(handle)
+            .or_insert_with(PreviewActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13259,6 +13392,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 shape: object_arg(args, 0),
                 enabled: true,
             });
+            DispatchValue::Object(handle)
+        }
+        ("UIPreviewAction", "actionWithTitle:style:handler:") => {
+            let fresh = match preview_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIPreviewAction");
+            rt.wave2.preview_actions.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -14758,6 +14897,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.presses_events.contains_key(&object) {
+        if let Some(result) = presses_event_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.preview_actions.contains_key(&object) {
+        if let Some(result) = preview_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15020,6 +15169,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.popover_controllers.contains_key(&object) {
         return popover_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.presses_events.contains_key(&object) {
+        return presses_event_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_actions.contains_key(&object) {
+        return preview_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17580,6 +17735,35 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("presentFrom:in:permittedArrowDirections:animated:", "v@:@@QB"),
             ("dismissPopoverAnimated:", "v@:B"),
             ("dismissAnimated:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPressesEvent" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("type", "q@:"),
+            ("subtype", "q@:"),
+            ("timestamp", "d@:"),
+            ("allPresses", "@@:"),
+            ("pressesForGestureRecognizer:", "@@:@"),
+            ("pressesFor:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewAction" => vec![
+            ("actionWithTitle:style:handler:", "@@:@q@?"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:style:handler:", "@@:@q@?"),
+            ("title", "@@:"),
+            ("style", "q@:"),
+            ("handler", "@@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
