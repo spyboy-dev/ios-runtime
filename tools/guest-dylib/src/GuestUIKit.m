@@ -20607,3 +20607,68 @@ static double gu_atan2(double y, double x) {
         _zOffset, _altitudeAngle, _azimuthAngle, _rollAngle];
 }
 @end
+
+@implementation UIFocusGuide
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enabled = YES;
+        _preferredFocusEnvironments = nil;
+        _preferredFocusedView = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)enabled { return _enabled; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)preferredFocusEnvironments { return _preferredFocusEnvironments; }
+- (void)setPreferredFocusEnvironments:(id)environments { _preferredFocusEnvironments = environments; }
+- (id)preferredFocusedView { return _preferredFocusedView; }
+- (void)setPreferredFocusedView:(id)view { _preferredFocusedView = view; }
+- (id)copyWithZone:(void *)zone {
+    UIFocusGuide *copy = [[UIFocusGuide alloc] init];
+    copy->_enabled = _enabled;
+    copy->_preferredFocusEnvironments = _preferredFocusEnvironments;
+    copy->_preferredFocusedView = _preferredFocusedView;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusGuide: enabled=%d preferredFocusedView=%@>",
+        (int)_enabled, _preferredFocusedView];
+}
+@end
+
+@implementation UIPointerHoverEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _preferredTintMode = 0;
+        _prefersShadow = NO;
+        _prefersScaledContent = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)preferredTintMode { return _preferredTintMode; }
+- (void)setPreferredTintMode:(NSInteger)mode { _preferredTintMode = mode; }
+- (BOOL)prefersShadow { return _prefersShadow; }
+- (void)setPrefersShadow:(BOOL)prefers { _prefersShadow = prefers; }
+- (BOOL)prefersScaledContent { return _prefersScaledContent; }
+- (void)setPrefersScaledContent:(BOOL)prefers { _prefersScaledContent = prefers; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerHoverEffect *copy = [[UIPointerHoverEffect alloc] init];
+    copy->_preferredTintMode = _preferredTintMode;
+    copy->_prefersShadow = _prefersShadow;
+    copy->_prefersScaledContent = _prefersScaledContent;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerHoverEffect: preferredTintMode=%ld prefersShadow=%d prefersScaledContent=%d>",
+        (long)_preferredTintMode, (int)_prefersShadow, (int)_prefersScaledContent];
+}
+@end

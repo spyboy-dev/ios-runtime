@@ -6267,4 +6267,44 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+
+@interface UIFocusGuide : UILayoutGuide {
+@public
+    BOOL _enabled;
+    id _preferredFocusEnvironments;
+    id _preferredFocusedView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)enabled;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)preferredFocusEnvironments;
+- (void)setPreferredFocusEnvironments:(id)environments;
+- (id)preferredFocusedView;
+- (void)setPreferredFocusedView:(id)view;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPointerHoverEffect : NSObject {
+@public
+    NSInteger _preferredTintMode;
+    BOOL _prefersShadow;
+    BOOL _prefersScaledContent;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)preferredTintMode;
+- (void)setPreferredTintMode:(NSInteger)mode;
+- (BOOL)prefersShadow;
+- (void)setPrefersShadow:(BOOL)prefers;
+- (BOOL)prefersScaledContent;
+- (void)setPrefersScaledContent:(BOOL)prefers;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

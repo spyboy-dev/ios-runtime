@@ -608,3 +608,5 @@ build_one hoverlifteffect GateHoverLiftEffectApp com.example.gate.hoverlifteffec
 build_one hoverstyle GateHoverStyleApp com.example.gate.hoverstyle
 build_one hovereffectlayer GateHoverEffectLayerApp com.example.gate.hovereffectlayer
 build_one pencilhoverpose GatePencilHoverPoseApp com.example.gate.pencilhoverpose
+build_one focusguide GateFocusGuideApp com.example.gate.focusguide
+build_one pointerhovereffect GatePointerHoverEffectApp com.example.gate.pointerhovereffect
