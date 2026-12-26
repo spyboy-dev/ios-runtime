@@ -3391,9 +3391,45 @@ fn call_guest_imp(
             Some("CGRect" | "CGPoint" | "CGVector" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "NSRange" | "_NSRange")
         )
         && type_size(&return_enc) > 16;
-    let stret_dest = if indirect { call.stret_dest } else { 0 };
+    // The forwarded x8 is a real destination only when it
+    // names a writable guest buffer with room for the
+    // struct. Host-initiated sends carry 0, and a guest
+    // caller that did not set up an indirect return leaves
+    // scratch (v0.259.0 SwiftUI second tap: x8 held a host
+    // pointer, the guest IMP wrote the transform through
+    // it, and SwiftUI then dereferenced host memory).
+    // Substitute an owned guest buffer in those cases and
+    // carry the values back in the result instead.
+    let size = type_size(&return_enc);
+    let substituted = indirect
+        && (call.stret_dest == 0
+            || !core.is_stret_buffer(call.stret_dest)
+            || core.writable_room(call.stret_dest) < size);
+    let stret_dest = if !indirect {
+        0
+    } else if substituted {
+        core.data_slot(&vec![0u8; size])
+    } else {
+        call.stret_dest
+    };
     let ret = core.call_guest_method(imp, call.object_addr, sel, &call.args, stret_dest)?;
-    Ok(convert_guest_return(core, types, &ret, stret_dest))
+    let result = convert_guest_return(core, types, &ret, stret_dest);
+    if substituted && matches!(result, MsgSendResult::StructWritten) {
+        // The IMP wrote into our buffer, not the caller's;
+        // hand the words back so apply_result can store
+        // them through a validated destination.
+        let bytes = core.read_bytes(stret_dest, size).unwrap_or_default();
+        let words = bytes
+            .chunks(8)
+            .map(|chunk| {
+                let mut word = [0u8; 8];
+                word[..chunk.len()].copy_from_slice(chunk);
+                u64::from_le_bytes(word)
+            })
+            .collect();
+        return Ok(MsgSendResult::StructWords(words));
+    }
+    Ok(result)
 }
 
 /// Convert a guest IMP's return registers to a dispatch
@@ -16127,8 +16163,16 @@ fn write_doubles_stret(core: &BridgeCore, gate: &mut DirectGate, values: &[f64])
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let _ = core.write_bytes(gate.x[8], &bytes);
-    gate.x[0] = gate.x[8];
+    // Same scratch-x8 hazard as the HFA case above: only a
+    // validated guest buffer may be written or handed back
+    // in x0 (v0.259.0 SwiftUI second tap dereferenced a
+    // host pointer returned this way).
+    if core.is_stret_buffer(gate.x[8]) && core.writable_room(gate.x[8]) >= bytes.len() {
+        let _ = core.write_bytes(gate.x[8], &bytes);
+        gate.x[0] = gate.x[8];
+    } else {
+        gate.x[0] = 0;
+    }
 }
 
 fn read_transform_ptr(core: &BridgeCore, ptr: u64) -> [f64; 6] {

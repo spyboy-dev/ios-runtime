@@ -6918,12 +6918,10 @@ impl DirectBridge {
         gate.v = [0; 8];
         if stret {
             let dest = gate.x[8];
-            if dest != 0 {
-                if self.core.is_stret_buffer(dest) {
-                    let room = self.core.writable_room(dest).min(48);
-                    if room > 0 {
-                        let _ = self.core.write_bytes(dest, &vec![0u8; room]);
-                    }
+            if self.core.is_stret_buffer(dest) {
+                let room = self.core.writable_room(dest).min(48);
+                if room > 0 {
+                    let _ = self.core.write_bytes(dest, &vec![0u8; room]);
                 }
                 gate.x[0] = dest;
             }
@@ -7160,7 +7158,11 @@ impl DirectBridge {
         };
         match result {
             MsgSendResult::AffineTransform(a, b, c, d, tx, ty) => {
-                if stret || self.core.is_stret_buffer(dest) {
+                // A stret-classified send can still carry a
+                // scratch x8 (host pointer included); never
+                // write through it or hand it back in x0 for
+                // the guest to dereference.
+                if self.core.is_stret_buffer(dest) {
                     write_struct(&self.core, &[a, b, c, d, tx, ty]);
                     gate.x[0] = dest;
                 } else {
@@ -7171,7 +7173,7 @@ impl DirectBridge {
                 }
             }
             MsgSendResult::StructWords(words) => {
-                if stret || self.core.is_stret_buffer(dest) {
+                if self.core.is_stret_buffer(dest) {
                     let bytes: Vec<u8> =
                         words.iter().flat_map(|w| w.to_le_bytes()).collect();
                     let _ = self.core.write_bytes(dest, &bytes);
@@ -7188,8 +7190,14 @@ impl DirectBridge {
             }
             MsgSendResult::StructWritten => {
                 // A guest IMP already wrote the struct return
-                // to the stret destination (x8).
-                gate.x[0] = dest;
+                // to the stret destination (x8); only hand
+                // that address back when it is a real guest
+                // buffer, not caller scratch.
+                gate.x[0] = if self.core.is_stret_buffer(dest) {
+                    dest
+                } else {
+                    0
+                };
             }
             MsgSendResult::Value(v) => {
                 if stret {
@@ -7201,8 +7209,10 @@ impl DirectBridge {
                         if room > 0 {
                             let _ = self.core.write_bytes(dest, &vec![0u8; room]);
                         }
+                        gate.x[0] = dest;
+                    } else {
+                        gate.x[0] = 0;
                     }
-                    gate.x[0] = dest;
                 } else {
                     gate.x[0] = v;
                 }
@@ -8224,6 +8234,67 @@ mod tests {
         assert!(encoding_returns_stret("{?=QQQQQ}40@0:8"));
         assert!(!encoding_returns_stret("d16@0:8"));
         assert!(!encoding_returns_stret("@16@0:8"));
+    }
+
+    #[test]
+    fn stret_result_never_returns_scratch_x8() {
+        // v0.259.0 SwiftUI second tap: a stret-classified
+        // send carried a host pointer in x8; handing it
+        // back in x0 made SwiftUI dereference host memory.
+        struct NullDispatcher;
+        impl DirectDispatcher for NullDispatcher {
+            fn dispatch(
+                &mut self,
+                _core: &mut BridgeCore,
+                _call: &MsgCall,
+            ) -> Result<MsgSendResult, BridgeError> {
+                Ok(MsgSendResult::Void)
+            }
+        }
+        struct NullCFns;
+        impl CFnHandler for NullCFns {
+            fn call_c_fn(
+                &mut self,
+                _core: &mut BridgeCore,
+                _index: u32,
+                _gate: &mut DirectGate,
+            ) -> Result<(), BridgeError> {
+                Ok(())
+            }
+        }
+        let mut bridge =
+            DirectBridge::new(Box::new(NullDispatcher), Box::new(NullCFns)).unwrap();
+        let host_scratch = 0x7619_03af_fe74u64;
+        let mut gate = DirectGate {
+            kind: 0,
+            index: 0,
+            x: [0, 0, 0, 0, 0, 0, 0, 0, host_scratch],
+            _pad: 0,
+            v: [0; 8],
+            sp: 0,
+            lr: 0,
+        };
+        bridge.apply_result(
+            &mut gate,
+            MsgSendResult::AffineTransform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            true,
+        );
+        assert_eq!(gate.x[0], 0, "scratch x8 must not leak into x0");
+        bridge.apply_result(&mut gate, MsgSendResult::StructWritten, true);
+        assert_eq!(gate.x[0], 0);
+        // A real guest buffer still receives the struct.
+        let dest = bridge.core.data_alloc(64, 8);
+        gate.x[8] = dest;
+        bridge.apply_result(
+            &mut gate,
+            MsgSendResult::AffineTransform(1.0, 0.0, 0.0, 1.0, 2.0, 3.0),
+            true,
+        );
+        assert_eq!(gate.x[0], dest);
+        assert_eq!(
+            f64::from_bits(bridge.core.read_u64(dest + 32).unwrap()),
+            2.0
+        );
     }
 
     #[test]
