@@ -18837,3 +18837,181 @@ static double gu_atan2(double y, double x) {
         (long)_style, _title];
 }
 @end
+
+@implementation UIConversationContext
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_contextReset {
+    _entries = nil;
+    _participantNames = nil;
+    _responseRecipients = nil;
+    _selfIdentifiers = nil;
+    _threadIdentifier = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)entries { return _entries; }
+- (void)setEntries:(id)entries {
+    if ([self gu_handleRefused:entries]) return;
+    _entries = entries;
+}
+- (id)participantNameByIdentifier {
+    return _participantNames;
+}
+- (void)setParticipantNameByIdentifier:(id)names {
+    if ([self gu_handleRefused:names]) return;
+    _participantNames = names;
+}
+- (id)responsePrimaryRecipientIdentifiers {
+    return _responseRecipients;
+}
+- (void)setResponsePrimaryRecipientIdentifiers:(id)ids {
+    if ([self gu_handleRefused:ids]) return;
+    _responseRecipients = ids;
+}
+- (id)selfIdentifiers { return _selfIdentifiers; }
+- (void)setSelfIdentifiers:(id)ids {
+    if ([self gu_handleRefused:ids]) return;
+    _selfIdentifiers = ids;
+}
+- (id)threadIdentifier { return _threadIdentifier; }
+- (void)setThreadIdentifier:(id)threadId {
+    if (threadId != nil &&
+        ![threadId isKindOfClass:[NSString class]])
+        return;
+    _threadIdentifier = threadId;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIConversationContext: thread=%@>",
+        _threadIdentifier];
+}
+@end
+
+@implementation UICornerConfiguration
++ (BOOL)gu_radiusRefused:(double)radius {
+    return !(radius >= 0.0) || radius != radius ||
+        radius > 1.0e308;
+}
++ (id)gu_makeKind:(NSInteger)kind topLeft:(double)tl
+    topRight:(double)tr bottomLeft:(double)bl
+    bottomRight:(double)br maximum:(double)maximum {
+    if ([self gu_radiusRefused:tl] ||
+        [self gu_radiusRefused:tr] ||
+        [self gu_radiusRefused:bl] ||
+        [self gu_radiusRefused:br] ||
+        (maximum >= 0.0 &&
+         [self gu_radiusRefused:maximum]))
+        return nil;
+    UICornerConfiguration *config =
+        [[UICornerConfiguration alloc] init];
+    config->_kind = kind;
+    config->_topLeftRadius = tl;
+    config->_topRightRadius = tr;
+    config->_bottomLeftRadius = bl;
+    config->_bottomRightRadius = br;
+    config->_maximumRadius = maximum;
+    return config;
+}
++ (id)capsuleConfiguration {
+    return [self gu_makeKind:0 topLeft:0 topRight:0
+        bottomLeft:0 bottomRight:0 maximum:-1];
+}
++ (id)capsuleConfigurationWithMaximumRadius:(double)radius {
+    if ([self gu_radiusRefused:radius]) return nil;
+    return [self gu_makeKind:0 topLeft:0 topRight:0
+        bottomLeft:0 bottomRight:0 maximum:radius];
+}
++ (id)configurationWithRadius:(double)radius {
+    return [self gu_makeKind:1 topLeft:radius
+        topRight:radius bottomLeft:radius
+        bottomRight:radius maximum:-1];
+}
++ (id)configurationWithTopLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:2 topLeft:topLeft
+        topRight:topRight bottomLeft:bottomLeft
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformBottomRadius:(double)bottom
+    topLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight {
+    return [self gu_makeKind:3 topLeft:topLeft
+        topRight:topRight bottomLeft:bottom
+        bottomRight:bottom maximum:-1];
+}
++ (id)configurationWithUniformLeftRadius:(double)left
+    topRightRadius:(double)topRight
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:4 topLeft:left
+        topRight:topRight bottomLeft:left
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformLeftRadius:(double)left
+    uniformRightRadius:(double)right {
+    return [self gu_makeKind:5 topLeft:left
+        topRight:right bottomLeft:left
+        bottomRight:right maximum:-1];
+}
++ (id)configurationWithUniformRadius:(double)radius {
+    return [self gu_makeKind:6 topLeft:radius
+        topRight:radius bottomLeft:radius
+        bottomRight:radius maximum:-1];
+}
++ (id)configurationWithUniformRightRadius:(double)right
+    topLeftRadius:(double)topLeft
+    bottomLeftRadius:(double)bottomLeft {
+    return [self gu_makeKind:7 topLeft:topLeft
+        topRight:right bottomLeft:bottomLeft
+        bottomRight:right maximum:-1];
+}
++ (id)configurationWithUniformTopRadius:(double)top
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:8 topLeft:top
+        topRight:top bottomLeft:bottomLeft
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformTopRadius:(double)top
+    uniformBottomRadius:(double)bottom {
+    return [self gu_makeKind:9 topLeft:top
+        topRight:top bottomLeft:bottom
+        bottomRight:bottom maximum:-1];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _topLeftRadius = 0;
+        _topRightRadius = 0;
+        _bottomLeftRadius = 0;
+        _bottomRightRadius = 0;
+        _maximumRadius = -1;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (double)topLeftRadius { return _topLeftRadius; }
+- (double)topRightRadius { return _topRightRadius; }
+- (double)bottomLeftRadius { return _bottomLeftRadius; }
+- (double)bottomRightRadius { return _bottomRightRadius; }
+- (double)maximumRadius { return _maximumRadius; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICornerConfiguration: kind=%ld "
+        @"radii=%g/%g/%g/%g max=%g>",
+        (long)_kind, _topLeftRadius, _topRightRadius,
+        _bottomLeftRadius, _bottomRightRadius,
+        _maximumRadius];
+}
+@end

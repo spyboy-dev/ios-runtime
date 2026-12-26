@@ -5586,4 +5586,71 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIConversationContext : NSObject {
+@public
+    id _entries;
+    id _participantNames;
+    id _responseRecipients;
+    id _selfIdentifiers;
+    id _threadIdentifier;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)entries;
+- (void)setEntries:(id)entries;
+- (id)participantNameByIdentifier;
+- (void)setParticipantNameByIdentifier:(id)names;
+- (id)responsePrimaryRecipientIdentifiers;
+- (void)setResponsePrimaryRecipientIdentifiers:(id)ids;
+- (id)selfIdentifiers;
+- (void)setSelfIdentifiers:(id)ids;
+- (id)threadIdentifier;
+- (void)setThreadIdentifier:(id)threadId;
+- (NSString *)description;
+@end
+
+@interface UICornerConfiguration : NSObject {
+@public
+    NSInteger _kind;
+    double _topLeftRadius;
+    double _topRightRadius;
+    double _bottomLeftRadius;
+    double _bottomRightRadius;
+    double _maximumRadius;
+}
++ (id)capsuleConfiguration;
++ (id)capsuleConfigurationWithMaximumRadius:(double)radius;
++ (id)configurationWithRadius:(double)radius;
++ (id)configurationWithTopLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformBottomRadius:(double)bottom
+    topLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight;
++ (id)configurationWithUniformLeftRadius:(double)left
+    topRightRadius:(double)topRight
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformLeftRadius:(double)left
+    uniformRightRadius:(double)right;
++ (id)configurationWithUniformRadius:(double)radius;
++ (id)configurationWithUniformRightRadius:(double)right
+    topLeftRadius:(double)topLeft
+    bottomLeftRadius:(double)bottomLeft;
++ (id)configurationWithUniformTopRadius:(double)top
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformTopRadius:(double)top
+    uniformBottomRadius:(double)bottom;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (double)topLeftRadius;
+- (double)topRightRadius;
+- (double)bottomLeftRadius;
+- (double)bottomRightRadius;
+- (double)maximumRadius;
+- (NSString *)description;
+@end
+
 #endif
