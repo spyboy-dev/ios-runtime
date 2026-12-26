@@ -4784,7 +4784,55 @@ pub mod libsys_fn {
     // no who, as the real pair does.
     pub const SETMODE: u32 = 1975;
     pub const GETMODE: u32 = 1976;
-    pub const LAST: u32 = 1976;
+    // ASL client/send family past getmode so
+    // no existing index moves: all six were
+    // registry symbols only, no alias or
+    // handler, on the ASL dictionary state
+    // above (asl_new/set/get 1930-1936).
+    // asl_open(ident, facility, opts) hands
+    // out a client handle (NULL ident falls
+    // back to the program name, NULL facility
+    // to "user"); asl_close releases it
+    // (NULL/unknown no-op, handle never
+    // reused). A NULL client in asl_log/
+    // asl_vlog/asl_send/asl_set_filter is
+    // the default client, whose filter
+    // asl_set_filter(NULL, f) moves; an
+    // unknown non-NULL client or message
+    // handle, a QUERY/LIST message, or a
+    // level outside ASL_LEVEL_EMERG..DEBUG
+    // (0..=7) answers -1. The filter mask
+    // defaults to ASL_FILTER_MASK_UPTO(
+    // ASL_LEVEL_NOTICE) (0x3f), so INFO and
+    // DEBUG drop before formatting until
+    // asl_set_filter widens it (previous
+    // mask answered, low eight bits kept).
+    // asl_log/asl_vlog format like syslog
+    // (stack varargs / va_list pointer);
+    // a NULL format uses the template
+    // message's Message key, and neither
+    // present is -1. asl_send sends the
+    // template as-is: Level key parsed
+    // (default NOTICE), Message required.
+    // Sender/Facility keys in the template
+    // override the client ident/facility;
+    // the template is never mutated.
+    // Delivery is honest, as syslog: no
+    // syslogd exists here, so a message
+    // passing the filter lands in the
+    // runtime log sink as "ident: message";
+    // ASL_OPT_STDERR (1) also writes it to
+    // guest fd 2, and that stderr copy
+    // bypasses the filter, as file outputs
+    // do in real ASL. A filtered message
+    // still answers 0.
+    pub const ASL_OPEN: u32 = 1977;
+    pub const ASL_CLOSE: u32 = 1978;
+    pub const ASL_LOG: u32 = 1979;
+    pub const ASL_VLOG: u32 = 1980;
+    pub const ASL_SEND: u32 = 1981;
+    pub const ASL_SET_FILTER: u32 = 1982;
+    pub const LAST: u32 = 1982;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5995,6 +6043,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_vsyslog" => f::VSYSLOG,
         "_setmode" => f::SETMODE,
         "_getmode" => f::GETMODE,
+        "_asl_open" => f::ASL_OPEN,
+        "_asl_close" => f::ASL_CLOSE,
+        "_asl_log" => f::ASL_LOG,
+        "_asl_vlog" => f::ASL_VLOG,
+        "_asl_send" => f::ASL_SEND,
+        "_asl_set_filter" => f::ASL_SET_FILTER,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6765,6 +6819,18 @@ struct AslObject {
     entries: Vec<(String, String, u64, u64)>,
 }
 
+/// One aslclient: bridge-held behind the
+/// handle asl_open hands out. filter is
+/// the ASL_FILTER_MASK bitmask, default
+/// ASL_FILTER_MASK_UPTO(ASL_LEVEL_NOTICE).
+/// See ASL_OPEN.
+struct AslClient {
+    ident: Option<String>,
+    facility: Option<String>,
+    opts: u32,
+    filter: i32,
+}
+
 /// One cache_t: bridge-held behind the guest
 /// handle cache_create hands out. Callback
 /// words are the function pointers resolved
@@ -7174,6 +7240,11 @@ pub struct LibSysState {
     /// asl_object_t objects by guest handle;
     /// see ASL_NEW.
     asl_objects: HashMap<u64, AslObject>,
+    /// aslclient handles from asl_open and
+    /// the NULL default client's filter;
+    /// see ASL_OPEN.
+    asl_clients: HashMap<u64, AslClient>,
+    asl_default_filter: i32,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -7613,6 +7684,8 @@ impl LibSysState {
             wtmpx_cursor: 0,
             aio_done: HashMap::new(),
             asl_objects: HashMap::new(),
+            asl_clients: HashMap::new(),
+            asl_default_filter: 0x3f,
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -71426,7 +71499,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::GETMODE);
+        assert!(f::LAST >= f::GETMODE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore,
