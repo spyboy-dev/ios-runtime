@@ -5948,4 +5948,400 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIDynamicItemGroup : NSObject {
+@public
+    id _items;
+    double _boundsX;
+    double _boundsY;
+    double _boundsWidth;
+    double _boundsHeight;
+    double _centerX;
+    double _centerY;
+    double _transformA;
+    double _transformB;
+    double _transformC;
+    double _transformD;
+    double _transformTx;
+    double _transformTy;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (CGRect)bounds;
+- (void)setBounds:(CGRect)bounds;
+- (CGPoint)center;
+- (void)setCenter:(CGPoint)center;
+- (CGAffineTransform)transform;
+- (void)setTransform:(CGAffineTransform)transform;
+- (NSInteger)collisionBoundsType;
+- (id)collisionBoundingPath;
+- (NSString *)description;
+@end
+
+@interface UIEditMenuConfiguration : NSObject {
+@public
+    id _identifier;
+    double _sourcePointX;
+    double _sourcePointY;
+    NSInteger _preferredArrowDirection;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint;
++ (id)configurationWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint;
+- (id)identifier;
+- (CGPoint)sourcePoint;
+- (NSInteger)preferredArrowDirection;
+- (void)setPreferredArrowDirection:(NSInteger)direction;
+- (NSString *)description;
+@end
+
+@interface UIEventAttribution : NSObject {
+@public
+    id _sourceIdentifier;
+    id _destinationURL;
+    id _sourceDescription;
+    id _purchaser;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSourceIdentifier:(id)sourceIdentifier
+    destinationURL:(id)destinationURL
+    sourceDescription:(id)sourceDescription
+    purchaser:(id)purchaser;
+- (id)sourceIdentifier;
+- (id)destinationURL;
+- (id)sourceDescription;
+- (id)purchaser;
+- (id)reportEndpoint;
+- (NSString *)description;
+@end
+
+@interface UIFieldBehavior : NSObject {
+@public
+    NSInteger _kind;
+    id _items;
+    double _positionX;
+    double _positionY;
+    id _region;
+    double _strength;
+    double _falloff;
+    double _minimumRadius;
+    double _directionX;
+    double _directionY;
+    double _smoothness;
+    double _animationSpeed;
+    id _evaluationBlock;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)dragField;
+- (id)electricField;
+- (id)magneticField;
+- (id)springField;
+- (id)vortexField;
+- (id)noiseFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
+- (id)turbulenceFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
+- (id)radialGravityFieldPosition:(CGPoint)position;
+- (id)linearGravityFieldDirection:(CGVector)direction;
+- (id)velocityFieldDirection:(CGVector)direction;
+- (id)fieldEvaluationBlock:(id)block;
++ (id)dragField;
++ (id)electricField;
++ (id)magneticField;
++ (id)springField;
++ (id)vortexField;
++ (id)noiseFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
++ (id)turbulenceFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
++ (id)radialGravityFieldWithPosition:(CGPoint)position;
++ (id)linearGravityFieldWithVector:(CGVector)direction;
++ (id)velocityFieldWithVector:(CGVector)direction;
++ (id)fieldWithEvaluationBlock:(id)block;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (CGPoint)position;
+- (void)setPosition:(CGPoint)position;
+- (CGVector)direction;
+- (void)setDirection:(CGVector)direction;
+- (id)region;
+- (void)setRegion:(id)region;
+- (double)strength;
+- (void)setStrength:(double)value;
+- (double)falloff;
+- (void)setFalloff:(double)value;
+- (double)minimumRadius;
+- (void)setMinimumRadius:(double)value;
+- (double)smoothness;
+- (void)setSmoothness:(double)value;
+- (double)animationSpeed;
+- (void)setAnimationSpeed:(double)value;
+- (id)fieldEvaluationBlock;
+- (void)setFieldEvaluationBlock:(id)block;
+- (NSString *)description;
+@end
+
+@interface UIFocusEffect : NSObject {
+@public
+    NSInteger _kind;
+    id _path;
+    double _rectX;
+    double _rectY;
+    double _rectWidth;
+    double _rectHeight;
+    double _cornerRadius;
+    NSInteger _curve;
+    id _containerView;
+    id _referenceView;
+    NSInteger _position;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)effect;
++ (id)effect;
+- (NSString *)description;
+@end
+
+@interface UIFocusHaloEffect : UIFocusEffect
+- (id)initWithPath:(id)path;
+- (id)initWithRect:(CGRect)rect;
+- (id)initWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve;
+- (id)initWithRawValue:(NSInteger)rawValue;
++ (id)effectWithPath:(id)path;
++ (id)effectWithRect:(CGRect)rect;
++ (id)effectWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve;
+- (id)path;
+- (CGRect)rect;
+- (double)cornerRadius;
+- (NSInteger)curve;
+- (id)containerView;
+- (void)setContainerView:(id)view;
+- (id)referenceView;
+- (void)setReferenceView:(id)view;
+- (NSInteger)position;
+- (void)setPosition:(NSInteger)position;
+- (NSInteger)automatic;
+- (NSInteger)outside;
+- (NSInteger)inside;
+@end
+
+#ifndef GUEST_CATRANSFORM3D_DEFINED
+#define GUEST_CATRANSFORM3D_DEFINED
+typedef struct CATransform3D {
+    CGFloat m11, m12, m13, m14;
+    CGFloat m21, m22, m23, m24;
+    CGFloat m31, m32, m33, m34;
+    CGFloat m41, m42, m43, m44;
+} CATransform3D;
+#define CATransform3DIdentity \
+    (CATransform3D){1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+#endif
+
+@interface UIFocusMovementHint : NSObject {
+@public
+    double _directionX;
+    double _directionY;
+    double _translationX;
+    double _translationY;
+    double _rotationX;
+    double _rotationY;
+    CATransform3D _interactionTransform;
+    CATransform3D _perspectiveTransform;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithMovementDirection:(CGVector)direction
+    translation:(CGVector)translation
+    rotation:(CGVector)rotation
+    interactionTransform:(CATransform3D)interaction
+    perspectiveTransform:(CATransform3D)perspective;
+- (CGVector)movementDirection;
+- (void)setMovementDirection:(CGVector)direction;
+- (CGVector)translation;
+- (void)setTranslation:(CGVector)translation;
+- (CGVector)rotation;
+- (void)setRotation:(CGVector)rotation;
+- (CATransform3D)interactionTransform;
+- (void)setInteractionTransform:(CATransform3D)transform;
+- (CATransform3D)perspectiveTransform;
+- (void)setPerspectiveTransform:(CATransform3D)transform;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHinge : NSObject {
+@public
+    double _angle;
+    NSInteger _status;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAngle:(double)angle status:(NSInteger)status;
+- (id)initWithRawValue:(NSInteger)rawValue;
+- (double)angle;
+- (void)setAngle:(double)angle;
+- (NSInteger)status;
+- (void)setStatus:(NSInteger)status;
+- (NSInteger)unknown;
+- (NSInteger)closed;
+- (NSInteger)partiallyOpen;
+- (NSInteger)fullyOpen;
+- (NSString *)description;
+@end
+
+@interface UIHoverAutomaticEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHoverHighlightEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+
+@interface UIHoverLiftEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (BOOL)lift;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHoverStyle : NSObject {
+@public
+    id _effect;
+    id _shape;
+    BOOL _enabled;
+}
++ (id)automaticStyle;
++ (id)styleWithEffect:(id)effect shape:(id)shape;
++ (id)styleWithShape:(id)shape;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithEffect:(id)effect shape:(id)shape;
+- (id)initWithShape:(id)shape;
+- (id)effect;
+- (id)shape;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHoverEffectLayer : NSObject {
+@public
+    id _containerView;
+    id _hoverStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContainerView:(id)containerView style:(id)style;
+- (id)containerView;
+- (id)hoverStyle;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPencilHoverPose : NSObject {
+@public
+    CGPoint _location;
+    double _zOffset;
+    double _altitudeAngle;
+    double _azimuthAngle;
+    CGPoint _azimuthUnitVector;
+    double _rollAngle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGPoint)location;
+- (double)zOffset;
+- (double)altitudeAngle;
+- (double)azimuthAngle;
+- (CGPoint)azimuthUnitVector;
+- (double)rollAngle;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+
+@interface UIFocusGuide : UILayoutGuide {
+@public
+    BOOL _enabled;
+    id _preferredFocusEnvironments;
+    id _preferredFocusedView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)enabled;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)preferredFocusEnvironments;
+- (void)setPreferredFocusEnvironments:(id)environments;
+- (id)preferredFocusedView;
+- (void)setPreferredFocusedView:(id)view;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPointerHoverEffect : NSObject {
+@public
+    NSInteger _preferredTintMode;
+    BOOL _prefersShadow;
+    BOOL _prefersScaledContent;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)preferredTintMode;
+- (void)setPreferredTintMode:(NSInteger)mode;
+- (BOOL)prefersShadow;
+- (void)setPrefersShadow:(BOOL)prefers;
+- (BOOL)prefersScaledContent;
+- (void)setPrefersScaledContent:(BOOL)prefers;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

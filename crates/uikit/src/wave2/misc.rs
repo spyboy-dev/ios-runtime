@@ -9761,6 +9761,1016 @@ fn dynamic_item_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+
+fn dynamic_item_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 254. Items and
+    // UIDynamicItem bounds, center
+    // and transform held real. Nil
+    // items, nil item inside, and
+    // wrong-typed or non-finite
+    // parts raise NSInvalidArgument-
+    // Exception, old values stay.
+    // No physics is performed.
+    let class = "UIDynamicItemGroup";
+    let state = rt.wave2.dynamic_item_groups.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.dynamic_item_groups.insert(handle, DynamicItemGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = DynamicItemGroupState::default();
+            fresh.items = items;
+            rt.wave2.dynamic_item_groups.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "bounds" => DispatchValue::Rect(state.bounds),
+        "setBounds:" => {
+            let rect = match args.first() {
+                Some(DispatchArg::Rect(r))
+                    if r.origin.x.is_finite() && r.origin.y.is_finite()
+                        && r.size.width.is_finite() && r.size.height.is_finite()
+                        && r.size.width >= 0.0 && r.size.height >= 0.0 => *r,
+                _ => return invalid("bounds must be a finite rect"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().bounds = rect;
+            DispatchValue::Void
+        }
+        "center" => DispatchValue::Point(state.center),
+        "setCenter:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("center must be a finite point"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().center = point;
+            DispatchValue::Void
+        }
+        "transform" => DispatchValue::Transform(state.transform),
+        "setTransform:" => {
+            let t = match args.first() {
+                Some(DispatchArg::Transform(t)) if t.iter().all(|v| v.is_finite()) => *t,
+                _ => return invalid("transform must be finite"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().transform = t;
+            DispatchValue::Void
+        }
+        "collisionBoundsType" => dv_int(0),
+        "collisionBoundingPath" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDynamicItemGroup: items={} center=({}, {})>",
+            state.items.len(), state.center.x, state.center.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn edit_menu_configuration_state(args: &[DispatchArg]) -> Result<EditMenuConfigurationState, UIKitError> {
+    let class = "UIEditMenuConfiguration";
+    let (identifier, identifier_text) = match args.first() {
+        Some(DispatchArg::Object(o)) if *o != 0 => (*o, String::new()),
+        Some(DispatchArg::Guest(g)) if *g != 0 => (*g, String::new()),
+        Some(DispatchArg::Text(t)) if !t.is_empty() => (0, t.clone()),
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} identifier must not be nil"
+            )))
+        }
+    };
+    let source_point = match args.get(1) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} sourcePoint must be a finite point"
+            )))
+        }
+    };
+    Ok(EditMenuConfigurationState {
+        identifier,
+        identifier_text,
+        source_point,
+        preferred_arrow_direction: 0,
+    })
+}
+
+fn edit_menu_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 255. Identifier,
+    // source point and preferred
+    // arrow direction held real.
+    // Nil identifier, wrong-typed
+    // or non-finite point and
+    // out-of-range direction raise
+    // NSInvalidArgumentException,
+    // old values stay. No menu is
+    // presented or faked here.
+    let class = "UIEditMenuConfiguration";
+    let state = rt.wave2.edit_menu_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.edit_menu_configurations.insert(handle, EditMenuConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithIdentifier:sourcePoint:" => {
+            let fresh = match edit_menu_configuration_state(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.edit_menu_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "identifier" => {
+            if !state.identifier_text.is_empty() {
+                DispatchValue::Text(state.identifier_text.clone())
+            } else {
+                DispatchValue::Object(state.identifier)
+            }
+        }
+        "sourcePoint" => DispatchValue::Point(state.source_point),
+        "preferredArrowDirection" => dv_int(state.preferred_arrow_direction),
+        "setPreferredArrowDirection:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) => *v,
+                Some(DispatchArg::Number(v)) if v.fract() == 0.0 => *v as i64,
+                _ => return invalid("preferredArrowDirection must be an integer"),
+            };
+            if !(0..=4).contains(&v) {
+                return invalid("preferredArrowDirection is out of range");
+            }
+            rt.wave2.edit_menu_configurations.entry(handle).or_default().preferred_arrow_direction = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIEditMenuConfiguration: identifier={} sourcePoint=({}, {}) arrow={}>",
+            state.identifier, state.source_point.x, state.source_point.y,
+            state.preferred_arrow_direction
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn attribution_part(arg: Option<&DispatchArg>) -> Option<(u64, String)> {
+    match arg {
+        Some(DispatchArg::Object(o)) if *o != 0 => Some((*o, String::new())),
+        Some(DispatchArg::Guest(g)) if *g != 0 => Some((*g, String::new())),
+        Some(DispatchArg::Text(t)) if !t.is_empty() => Some((0, t.clone())),
+        _ => None,
+    }
+}
+
+fn attribution_value(handle: u64, text: &str) -> DispatchValue {
+    if text.is_empty() {
+        DispatchValue::Object(handle)
+    } else {
+        DispatchValue::Text(text.to_string())
+    }
+}
+
+fn event_attribution_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 256. Source
+    // identifier, destination
+    // URL, source description
+    // and purchaser held real.
+    // Nil or wrong-typed parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. Report endpoint is
+    // system-set and stays nil;
+    // nothing is reported.
+    let class = "UIEventAttribution";
+    let state = rt.wave2.event_attributions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.event_attributions.insert(handle, EventAttributionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:" => {
+            let parts = [
+                attribution_part(args.first()),
+                attribution_part(args.get(1)),
+                attribution_part(args.get(2)),
+                attribution_part(args.get(3)),
+            ];
+            if parts.iter().any(|p| p.is_none()) {
+                return invalid("sourceIdentifier, destinationURL, sourceDescription and purchaser must not be nil");
+            }
+            let [a, b, c, d] = parts.map(|p| p.unwrap());
+            rt.wave2.event_attributions.insert(handle, EventAttributionState {
+                source_identifier: a.0,
+                source_identifier_text: a.1,
+                destination_url: b.0,
+                destination_url_text: b.1,
+                source_description: c.0,
+                source_description_text: c.1,
+                purchaser: d.0,
+                purchaser_text: d.1,
+            });
+            DispatchValue::Object(handle)
+        }
+        "sourceIdentifier" => attribution_value(state.source_identifier, &state.source_identifier_text),
+        "destinationURL" => attribution_value(state.destination_url, &state.destination_url_text),
+        "sourceDescription" => attribution_value(state.source_description, &state.source_description_text),
+        "purchaser" => attribution_value(state.purchaser, &state.purchaser_text),
+        "reportEndpoint" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIEventAttribution: sourceIdentifier={} purchaser={}>",
+            state.source_identifier, state.purchaser
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn field_behavior_state(selector: &str, args: &[DispatchArg]) -> Result<FieldBehaviorState, UIKitError> {
+    // Kind: 1 drag, 2 electric,
+    // 3 magnetic, 4 noise,
+    // 5 radial gravity, 6 linear
+    // gravity, 7 spring,
+    // 8 turbulence, 9 velocity,
+    // 10 vortex, 11 custom block.
+    let class = "UIFieldBehavior";
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: {class} {what}"
+    ));
+    let mut fresh = FieldBehaviorState::default();
+    let num = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+        Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+        _ => None,
+    };
+    let point = |i: usize| match args.get(i) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+        _ => None,
+    };
+    match selector {
+        "dragField" => fresh.kind = 1,
+        "electricField" => fresh.kind = 2,
+        "magneticField" => fresh.kind = 3,
+        "springField" => fresh.kind = 7,
+        "vortexField" => fresh.kind = 10,
+        "noiseFieldSmoothness:animationSpeed:" | "noiseFieldWithSmoothness:animationSpeed:" => {
+            fresh.kind = 4;
+            fresh.smoothness = num(0).ok_or_else(|| err("smoothness must be finite and non-negative"))?;
+            fresh.animation_speed = num(1).ok_or_else(|| err("animationSpeed must be finite and non-negative"))?;
+        }
+        "turbulenceFieldSmoothness:animationSpeed:" | "turbulenceFieldWithSmoothness:animationSpeed:" => {
+            fresh.kind = 8;
+            fresh.smoothness = num(0).ok_or_else(|| err("smoothness must be finite and non-negative"))?;
+            fresh.animation_speed = num(1).ok_or_else(|| err("animationSpeed must be finite and non-negative"))?;
+        }
+        "radialGravityFieldPosition:" | "radialGravityFieldWithPosition:" => {
+            fresh.kind = 5;
+            fresh.position = point(0).ok_or_else(|| err("position must be a finite point"))?;
+        }
+        "linearGravityFieldDirection:" | "linearGravityFieldWithVector:" => {
+            fresh.kind = 6;
+            fresh.direction = point(0).ok_or_else(|| err("direction must be a finite vector"))?;
+        }
+        "velocityFieldDirection:" | "velocityFieldWithVector:" => {
+            fresh.kind = 9;
+            fresh.direction = point(0).ok_or_else(|| err("direction must be a finite vector"))?;
+        }
+        "fieldEvaluationBlock:" | "fieldWithEvaluationBlock:" => {
+            fresh.kind = 11;
+            fresh.evaluation_block = match args.first() {
+                Some(DispatchArg::Object(o)) if *o != 0 => *o,
+                Some(DispatchArg::Guest(g)) if *g != 0 => *g,
+                _ => return Err(err("evaluation block must not be nil")),
+            };
+        }
+        _ => return Err(err("unknown field form")),
+    }
+    Ok(fresh)
+}
+
+fn field_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 257. Field
+    // kind, items, position,
+    // region, strength, falloff,
+    // minimum radius, direction,
+    // smoothness, animation
+    // speed and block held real.
+    // Nil or wrong-typed or
+    // negative/non-finite parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No force evaluated.
+    let class = "UIFieldBehavior";
+    let state = rt.wave2.field_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let is_form = matches!(selector,
+        "dragField" | "electricField" | "magneticField" | "springField" | "vortexField"
+        | "noiseFieldSmoothness:animationSpeed:" | "turbulenceFieldSmoothness:animationSpeed:"
+        | "radialGravityFieldPosition:" | "linearGravityFieldDirection:"
+        | "velocityFieldDirection:" | "fieldEvaluationBlock:");
+    if is_form {
+        let fresh = match field_behavior_state(selector, args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.field_behaviors.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.field_behaviors.insert(handle, FieldBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.field_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            rt.wave2.field_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "position" => DispatchValue::Point(state.position),
+        "setPosition:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("position must be a finite point"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().position = point;
+            DispatchValue::Void
+        }
+        "direction" => DispatchValue::Point(state.direction),
+        "setDirection:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("direction must be a finite vector"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().direction = point;
+            DispatchValue::Void
+        }
+        "region" => DispatchValue::Object(state.region),
+        "setRegion:" => {
+            let region = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("region must be an object or nil"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().region = region;
+            DispatchValue::Void
+        }
+        "strength" => DispatchValue::Double(state.strength),
+        "falloff" => DispatchValue::Double(state.falloff),
+        "minimumRadius" => DispatchValue::Double(state.minimum_radius),
+        "smoothness" => DispatchValue::Double(state.smoothness),
+        "animationSpeed" => DispatchValue::Double(state.animation_speed),
+        "setStrength:" | "setFalloff:" | "setMinimumRadius:" | "setSmoothness:" | "setAnimationSpeed:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return invalid("value must be finite and non-negative"),
+            };
+            let entry = rt.wave2.field_behaviors.entry(handle).or_default();
+            match selector {
+                "setStrength:" => entry.strength = v,
+                "setFalloff:" => entry.falloff = v,
+                "setMinimumRadius:" => entry.minimum_radius = v,
+                "setSmoothness:" => entry.smoothness = v,
+                _ => entry.animation_speed = v,
+            }
+            DispatchValue::Void
+        }
+        "fieldEvaluationBlock" => DispatchValue::Object(state.evaluation_block),
+        "setFieldEvaluationBlock:" => {
+            let block = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("evaluation block must be an object or nil"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().evaluation_block = block;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFieldBehavior: kind={} items={} strength={}>",
+            state.kind, state.items.len(), state.strength
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn focus_effect_state(selector: &str, args: &[DispatchArg]) -> Result<FocusEffectState, UIKitError> {
+    // Kind: 1 path, 2 rect,
+    // 3 rounded rect.
+    let class = "UIFocusHaloEffect";
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: {class} {what}"
+    ));
+    let mut fresh = FocusEffectState::default();
+    let rect = |i: usize| match args.get(i) {
+        Some(DispatchArg::Rect(r))
+            if r.origin.x.is_finite() && r.origin.y.is_finite()
+                && r.size.width.is_finite() && r.size.height.is_finite()
+                && r.size.width >= 0.0 && r.size.height >= 0.0 => Some(*r),
+        _ => None,
+    };
+    match selector {
+        "initWithPath:" | "effectWithPath:" => {
+            fresh.kind = 1;
+            fresh.path = match args.first() {
+                Some(DispatchArg::Object(o)) if *o != 0 => *o,
+                Some(DispatchArg::Guest(g)) if *g != 0 => *g,
+                _ => return Err(err("path must not be nil")),
+            };
+        }
+        "initWithRect:" | "effectWithRect:" => {
+            fresh.kind = 2;
+            fresh.rect = rect(0).ok_or_else(|| err("rect must be finite with non-negative size"))?;
+        }
+        "initWithRoundedRect:cornerRadius:curve:"
+        | "effectWithRoundedRect:cornerRadius:curve:" => {
+            fresh.kind = 3;
+            fresh.rect = rect(0).ok_or_else(|| err("rect must be finite with non-negative size"))?;
+            fresh.corner_radius = match args.get(1) {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return Err(err("cornerRadius must be finite and non-negative")),
+            };
+            fresh.curve = match args.get(2) {
+                Some(DispatchArg::Int(v)) if (0..=1).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 => *v as i64,
+                _ => return Err(err("curve is out of range")),
+            };
+        }
+        _ => return Err(err("unknown halo form")),
+    }
+    Ok(fresh)
+}
+
+fn focus_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], halo: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 258+259.
+    // Halo kind, path, rect,
+    // corner radius, curve,
+    // container/reference views
+    // and position held real.
+    // Nil or wrong-typed or
+    // negative/non-finite parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No halo is drawn.
+    let class = if halo { "UIFocusHaloEffect" } else { "UIFocusEffect" };
+    let state = if halo {
+        rt.wave2.focus_halo_effects.get(&handle).cloned().unwrap_or_default()
+    } else {
+        rt.wave2.focus_effects.get(&handle).cloned().unwrap_or_default()
+    };
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    if halo && matches!(selector,
+        "initWithPath:" | "initWithRect:"
+        | "initWithRoundedRect:cornerRadius:curve:") {
+        let fresh = match focus_effect_state(selector, args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.focus_halo_effects.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            if halo {
+                rt.wave2.focus_halo_effects.insert(handle, FocusEffectState::default());
+            } else {
+                rt.wave2.focus_effects.insert(handle, FocusEffectState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(handle),
+        "path" if halo => DispatchValue::Object(state.path),
+        "rect" if halo => DispatchValue::Rect(state.rect),
+        "cornerRadius" if halo => DispatchValue::Double(state.corner_radius),
+        "curve" if halo => dv_int(state.curve),
+        "containerView" if halo => DispatchValue::Object(state.container_view),
+        "referenceView" if halo => DispatchValue::Object(state.reference_view),
+        "position" if halo => dv_int(state.position),
+        "automatic" if halo => dv_int(0),
+        "outside" if halo => dv_int(1),
+        "inside" if halo => dv_int(2),
+        "initWithRawValue:" if halo => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 => *v as i64,
+                _ => return invalid("position raw value is out of range"),
+            };
+            rt.wave2.focus_halo_effects.entry(handle).or_default().position = v;
+            DispatchValue::Object(handle)
+        }
+        "setContainerView:" | "setReferenceView:" if halo => {
+            let view = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("view must be an object or nil"),
+            };
+            let entry = rt.wave2.focus_halo_effects.entry(handle).or_default();
+            if selector == "setContainerView:" {
+                entry.container_view = view;
+            } else {
+                entry.reference_view = view;
+            }
+            DispatchValue::Void
+        }
+        "setPosition:" if halo => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 => *v as i64,
+                _ => return invalid("position is out of range"),
+            };
+            rt.wave2.focus_halo_effects.entry(handle).or_default().position = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{class}: kind={} position={} cornerRadius={}>",
+            state.kind, state.position, state.corner_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn focus_movement_hint_state(args: &[DispatchArg]) -> Result<FocusMovementHintState, UIKitError> {
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: UIFocusMovementHint {what}"
+    ));
+    let vector = |i: usize| match args.get(i) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+        _ => None,
+    };
+    let transform = |i: usize| match args.get(i) {
+        Some(DispatchArg::Transform3D(t)) if t.iter().all(|v| v.is_finite()) => Some(*t),
+        _ => None,
+    };
+    Ok(FocusMovementHintState {
+        movement_direction: vector(0).ok_or_else(|| err("movementDirection must be a finite vector"))?,
+        translation: vector(1).ok_or_else(|| err("translation must be a finite vector"))?,
+        rotation: vector(2).ok_or_else(|| err("rotation must be a finite vector"))?,
+        interaction_transform: transform(3).ok_or_else(|| err("interactionTransform must be finite"))?,
+        perspective_transform: transform(4).ok_or_else(|| err("perspectiveTransform must be finite"))?,
+    })
+}
+
+fn focus_movement_hint_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 260.
+    // Vectors and transforms
+    // held real; non-finite or
+    // wrong-typed parts raise
+    // NSInvalidArgumentException,
+    // old values stay. No focus
+    // move is performed.
+    let state = rt.wave2.focus_movement_hints.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIFocusMovementHint {what}"
+        ))))
+    };
+    if selector == "initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:" {
+        let fresh = match focus_movement_hint_state(args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.focus_movement_hints.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.focus_movement_hints.insert(handle, FocusMovementHintState::default());
+            DispatchValue::Object(handle)
+        }
+        "movementDirection" => DispatchValue::Point(state.movement_direction),
+        "translation" => DispatchValue::Point(state.translation),
+        "rotation" => DispatchValue::Point(state.rotation),
+        "interactionTransform" => DispatchValue::Transform3D(state.interaction_transform),
+        "perspectiveTransform" => DispatchValue::Transform3D(state.perspective_transform),
+        "setMovementDirection:" | "setTranslation:" | "setRotation:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("vector must be finite"),
+            };
+            let entry = rt.wave2.focus_movement_hints.entry(handle).or_default();
+            match selector {
+                "setMovementDirection:" => entry.movement_direction = v,
+                "setTranslation:" => entry.translation = v,
+                _ => entry.rotation = v,
+            }
+            DispatchValue::Void
+        }
+        "setInteractionTransform:" | "setPerspectiveTransform:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Transform3D(t)) if t.iter().all(|x| x.is_finite()) => *t,
+                _ => return invalid("transform must be finite"),
+            };
+            let entry = rt.wave2.focus_movement_hints.entry(handle).or_default();
+            if selector == "setInteractionTransform:" {
+                entry.interaction_transform = v;
+            } else {
+                entry.perspective_transform = v;
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIFocusMovementHint");
+            rt.wave2.focus_movement_hints.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFocusMovementHint: direction=({}, {}) translation=({}, {}) rotation=({}, {})>",
+            state.movement_direction.x, state.movement_direction.y,
+            state.translation.x, state.translation.y,
+            state.rotation.x, state.rotation.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hinge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 261.
+    // Angle (radians) and
+    // status held real;
+    // negative/non-finite angle
+    // or out-of-range status
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No hinge hardware
+    // is read or faked.
+    let state = rt.wave2.hinges.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIHinge {what}"
+        ))))
+    };
+    let angle = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+        Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+        _ => None,
+    };
+    let status = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) if (0..=3).contains(v) => Some(*v),
+        Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 || *v == 3.0 => Some(*v as i64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hinges.insert(handle, HingeState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAngle:status:" => {
+            let a = match angle(0) { Some(v) => v, None => return invalid("angle must be finite and non-negative") };
+            let s = match status(1) { Some(v) => v, None => return invalid("status is out of range") };
+            rt.wave2.hinges.insert(handle, HingeState { angle: a, status: s });
+            DispatchValue::Object(handle)
+        }
+        "initWithRawValue:" => {
+            let s = match status(0) { Some(v) => v, None => return invalid("status raw value is out of range") };
+            rt.wave2.hinges.entry(handle).or_default().status = s;
+            DispatchValue::Object(handle)
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let a = match angle(0) { Some(v) => v, None => return invalid("angle must be finite and non-negative") };
+            rt.wave2.hinges.entry(handle).or_default().angle = a;
+            DispatchValue::Void
+        }
+        "status" => dv_int(state.status),
+        "setStatus:" => {
+            let s = match status(0) { Some(v) => v, None => return invalid("status is out of range") };
+            rt.wave2.hinges.entry(handle).or_default().status = s;
+            DispatchValue::Void
+        }
+        "unknown" => dv_int(0),
+        "closed" => dv_int(1),
+        "partiallyOpen" => dv_int(2),
+        "fullyOpen" => dv_int(3),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHinge: angle={} status={}>", state.angle, state.status
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], kind: i64) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 262+263,
+    // lift added 264. Kind held
+    // real, fixed by class
+    // (0 automatic, 1 highlight,
+    // 2 lift); re-init restores
+    // it. No hover is tracked
+    // or drawn.
+    let name = match kind {
+        1 => "UIHoverHighlightEffect",
+        2 => "UIHoverLiftEffect",
+        _ => "UIHoverAutomaticEffect",
+    };
+    let state = match kind {
+        1 => rt.wave2.hover_highlight_effects.get(&handle).cloned(),
+        2 => rt.wave2.hover_lift_effects.get(&handle).cloned(),
+        _ => rt.wave2.hover_automatic_effects.get(&handle).cloned(),
+    }
+    .unwrap_or(HoverEffectState { kind });
+    let insert = |rt: &mut UIKitRuntime, h: u64, s: HoverEffectState| match kind {
+        1 => { rt.wave2.hover_highlight_effects.insert(h, s); }
+        2 => { rt.wave2.hover_lift_effects.insert(h, s); }
+        _ => { rt.wave2.hover_automatic_effects.insert(h, s); }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            insert(rt, handle, HoverEffectState { kind });
+            DispatchValue::Object(handle)
+        }
+        "kind" => dv_int(state.kind),
+        "automatic" => dv_int(i64::from(state.kind == 0)),
+        "highlight" => dv_int(i64::from(state.kind == 1)),
+        "lift" => dv_int(i64::from(state.kind == 2)),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux(name);
+            insert(rt, copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{name}: kind={}>", state.kind
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hover_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 265.
+    // Effect/shape handles and
+    // enabled held real; copy
+    // keeps them, re-init
+    // clears to automatic.
+    // No hover tracked/drawn.
+    let state = rt.wave2.hover_styles.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithEffect:shape:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: object_arg(args, 0),
+                shape: object_arg(args, 1),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        "initWithShape:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: 0,
+                shape: object_arg(args, 0),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(state.effect),
+        "shape" => DispatchValue::Object(state.shape),
+        "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let mut next = state.clone();
+            next.enabled = bool_arg(args, 0);
+            rt.wave2.hover_styles.insert(handle, next);
+            DispatchValue::Int(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHoverStyle: effect={} shape={} enabled={}>",
+            state.effect, state.shape, state.enabled
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hover_effect_layer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 266.
+    // Container/style handles
+    // held real; copy keeps
+    // them, re-init clears.
+    // No layer drawn/composited.
+    let state = rt.wave2.hover_effect_layers.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hover_effect_layers.insert(handle, HoverEffectLayerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContainerView:style:" => {
+            rt.wave2.hover_effect_layers.insert(handle, HoverEffectLayerState {
+                container_view: object_arg(args, 0),
+                hover_style: object_arg(args, 1),
+            });
+            DispatchValue::Object(handle)
+        }
+        "containerView" => DispatchValue::Object(state.container_view),
+        "hoverStyle" => DispatchValue::Object(state.hover_style),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIHoverEffectLayer");
+            rt.wave2.hover_effect_layers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHoverEffectLayer: containerView={} hoverStyle={}>",
+            state.container_view, state.hover_style
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pencil_hover_pose_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 267.
+    // Read-only pose values
+    // held real; plain init
+    // zeros, copy keeps them.
+    // No pencil is tracked.
+    let state = rt.wave2.pencil_hover_poses.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pencil_hover_poses.insert(handle, PencilHoverPoseState::default());
+            DispatchValue::Object(handle)
+        }
+        "location" => DispatchValue::Point(CGPoint::new(state.location_x as f32, state.location_y as f32)),
+        "zOffset" => DispatchValue::Double(state.z_offset),
+        "altitudeAngle" => DispatchValue::Double(state.altitude_angle),
+        "azimuthAngle" => DispatchValue::Double(state.azimuth_angle),
+        "azimuthUnitVector" => DispatchValue::Point(CGPoint::new(state.azimuth_x as f32, state.azimuth_y as f32)),
+        "rollAngle" => DispatchValue::Double(state.roll_angle),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPencilHoverPose");
+            rt.wave2.pencil_hover_poses.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPencilHoverPose: location=({},{}) zOffset={} altitudeAngle={} azimuthAngle={} rollAngle={}>",
+            state.location_x, state.location_y, state.z_offset,
+            state.altitude_angle, state.azimuth_angle, state.roll_angle
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn focus_guide_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 268.
+    // Enabled/preferred handles
+    // held real; copy keeps
+    // them, re-init resets.
+    // No focus is moved.
+    let state = rt.wave2.focus_guides.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.focus_guides.insert(handle, FocusGuideState::default());
+            DispatchValue::Object(handle)
+        }
+        "enabled" | "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().enabled = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "preferredFocusEnvironments" => DispatchValue::Object(state.preferred_focus_environments),
+        "setPreferredFocusEnvironments:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().preferred_focus_environments = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "preferredFocusedView" => DispatchValue::Object(state.preferred_focused_view),
+        "setPreferredFocusedView:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().preferred_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIFocusGuide");
+            rt.wave2.focus_guides.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFocusGuide: enabled={} preferredFocusEnvironments={} preferredFocusedView={}>",
+            state.enabled, state.preferred_focus_environments, state.preferred_focused_view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pointer_hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 269.
+    // Tint/shadow/scale prefs
+    // held real; copy keeps
+    // them, re-init clears.
+    // No pointer is rendered.
+    let state = rt.wave2.pointer_hover_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_hover_effects.insert(handle, PointerHoverEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "preferredTintMode" => dv_int(state.preferred_tint_mode),
+        "setPreferredTintMode:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().preferred_tint_mode = int_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersShadow" => dv_int(i64::from(state.prefers_shadow)),
+        "setPrefersShadow:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().prefers_shadow = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersScaledContent" => dv_int(i64::from(state.prefers_scaled_content)),
+        "setPrefersScaledContent:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().prefers_scaled_content = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerHoverEffect");
+            rt.wave2.pointer_hover_effects.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerHoverEffect: preferredTintMode={} prefersShadow={} prefersScaledContent={}>",
+            state.preferred_tint_mode, state.prefers_shadow, state.prefers_scaled_content
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -11592,6 +12602,101 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DynamicItemBehaviorState::default);
     }
+    if rt.class_inherits(class_name, "UIDynamicItemGroup") {
+        rt.wave2
+            .dynamic_item_groups
+            .entry(handle)
+            .or_insert_with(DynamicItemGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UIEditMenuConfiguration") {
+        rt.wave2
+            .edit_menu_configurations
+            .entry(handle)
+            .or_insert_with(EditMenuConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIEventAttribution") {
+        rt.wave2
+            .event_attributions
+            .entry(handle)
+            .or_insert_with(EventAttributionState::default);
+    }
+    if rt.class_inherits(class_name, "UIFieldBehavior") {
+        rt.wave2
+            .field_behaviors
+            .entry(handle)
+            .or_insert_with(FieldBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIFocusHaloEffect") {
+        rt.wave2
+            .focus_halo_effects
+            .entry(handle)
+            .or_insert_with(FocusEffectState::default);
+    } else if rt.class_inherits(class_name, "UIFocusEffect") {
+        rt.wave2
+            .focus_effects
+            .entry(handle)
+            .or_insert_with(FocusEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIFocusMovementHint") {
+        rt.wave2
+            .focus_movement_hints
+            .entry(handle)
+            .or_insert_with(FocusMovementHintState::default);
+    }
+    if rt.class_inherits(class_name, "UIHinge") {
+        rt.wave2
+            .hinges
+            .entry(handle)
+            .or_insert_with(HingeState::default);
+    }
+    if rt.class_inherits(class_name, "UIHoverAutomaticEffect") {
+        rt.wave2
+            .hover_automatic_effects
+            .entry(handle)
+            .or_insert_with(HoverEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIHoverHighlightEffect") {
+        rt.wave2
+            .hover_highlight_effects
+            .entry(handle)
+            .or_insert_with(|| HoverEffectState { kind: 1 });
+    }
+    if rt.class_inherits(class_name, "UIHoverLiftEffect") {
+        rt.wave2
+            .hover_lift_effects
+            .entry(handle)
+            .or_insert_with(|| HoverEffectState { kind: 2 });
+    }
+    if rt.class_inherits(class_name, "UIHoverStyle") {
+        rt.wave2
+            .hover_styles
+            .entry(handle)
+            .or_insert_with(HoverStyleState::default);
+    }
+    if rt.class_inherits(class_name, "UIHoverEffectLayer") {
+        rt.wave2
+            .hover_effect_layers
+            .entry(handle)
+            .or_insert_with(HoverEffectLayerState::default);
+    }
+    if rt.class_inherits(class_name, "UIPencilHoverPose") {
+        rt.wave2
+            .pencil_hover_poses
+            .entry(handle)
+            .or_insert_with(PencilHoverPoseState::default);
+    }
+    if rt.class_inherits(class_name, "UIFocusGuide") {
+        rt.wave2
+            .focus_guides
+            .entry(handle)
+            .or_insert_with(FocusGuideState::default);
+    }
+    if rt.class_inherits(class_name, "UIPointerHoverEffect") {
+        rt.wave2
+            .pointer_hover_effects
+            .entry(handle)
+            .or_insert_with(PointerHoverEffectState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -11665,6 +12770,29 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UIHoverStyle", "automaticStyle") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        ("UIHoverStyle", "styleWithEffect:shape:") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: object_arg(args, 0),
+                shape: object_arg(args, 1),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIHoverStyle", "styleWithShape:") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: 0,
+                shape: object_arg(args, 0),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
                 let handle = rt.alloc_aux("UIContextMenuSystem");
@@ -11703,6 +12831,41 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UICornerRadius");
             rt.wave2.corner_radii.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIEditMenuConfiguration", "configurationWithIdentifier:sourcePoint:") => {
+            let fresh = match edit_menu_configuration_state(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIEditMenuConfiguration");
+            rt.wave2.edit_menu_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIFieldBehavior", "dragField")
+        | ("UIFieldBehavior", "electricField")
+        | ("UIFieldBehavior", "magneticField")
+        | ("UIFieldBehavior", "springField")
+        | ("UIFieldBehavior", "vortexField")
+        | ("UIFieldBehavior", "noiseFieldWithSmoothness:animationSpeed:")
+        | ("UIFieldBehavior", "turbulenceFieldWithSmoothness:animationSpeed:")
+        | ("UIFieldBehavior", "radialGravityFieldWithPosition:")
+        | ("UIFieldBehavior", "linearGravityFieldWithVector:")
+        | ("UIFieldBehavior", "velocityFieldWithVector:")
+        | ("UIFieldBehavior", "fieldWithEvaluationBlock:") => {
+            let fresh = match field_behavior_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIFieldBehavior");
+            rt.wave2.field_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIFocusEffect", "effect") => {
+            let handle = rt.alloc_aux("UIFocusEffect");
+            rt.wave2.focus_effects.insert(handle, FocusEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        ("UIFocusHaloEffect", "effectWithPath:")
+        | ("UIFocusHaloEffect", "effectWithRect:")
+        | ("UIFocusHaloEffect", "effectWithRoundedRect:cornerRadius:curve:") => {
+            let fresh = match focus_effect_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIFocusHaloEffect");
+            rt.wave2.focus_halo_effects.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIDragPreview", "previewForURL:")
@@ -12949,6 +14112,86 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.dynamic_item_groups.contains_key(&object) {
+        if let Some(result) = dynamic_item_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.edit_menu_configurations.contains_key(&object) {
+        if let Some(result) = edit_menu_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.event_attributions.contains_key(&object) {
+        if let Some(result) = event_attribution_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.field_behaviors.contains_key(&object) {
+        if let Some(result) = field_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.focus_halo_effects.contains_key(&object) {
+        if let Some(result) = focus_effect_dispatch(rt, object, selector, args, true) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.focus_effects.contains_key(&object) {
+        if let Some(result) = focus_effect_dispatch(rt, object, selector, args, false) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.focus_movement_hints.contains_key(&object) {
+        if let Some(result) = focus_movement_hint_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hinges.contains_key(&object) {
+        if let Some(result) = hinge_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_automatic_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 0) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_highlight_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 1) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_lift_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 2) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_styles.contains_key(&object) {
+        if let Some(result) = hover_style_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_effect_layers.contains_key(&object) {
+        if let Some(result) = hover_effect_layer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pencil_hover_poses.contains_key(&object) {
+        if let Some(result) = pencil_hover_pose_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.focus_guides.contains_key(&object) {
+        if let Some(result) = focus_guide_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pointer_hover_effects.contains_key(&object) {
+        if let Some(result) = pointer_hover_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -13145,6 +14388,54 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.dynamic_item_behaviors.contains_key(&object) {
         return dynamic_item_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.dynamic_item_groups.contains_key(&object) {
+        return dynamic_item_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.edit_menu_configurations.contains_key(&object) {
+        return edit_menu_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.event_attributions.contains_key(&object) {
+        return event_attribution_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.field_behaviors.contains_key(&object) {
+        return field_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.focus_halo_effects.contains_key(&object) {
+        return focus_effect_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.focus_effects.contains_key(&object) {
+        return focus_effect_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.focus_movement_hints.contains_key(&object) {
+        return focus_movement_hint_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hinges.contains_key(&object) {
+        return hinge_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hover_automatic_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, 0);
+    }
+    if rt.wave2.hover_highlight_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, 1);
+    }
+    if rt.wave2.hover_lift_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, 2);
+    }
+    if rt.wave2.hover_styles.contains_key(&object) {
+        return hover_style_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hover_effect_layers.contains_key(&object) {
+        return hover_effect_layer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pencil_hover_poses.contains_key(&object) {
+        return pencil_hover_pose_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.focus_guides.contains_key(&object) {
+        return focus_guide_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_hover_effects.contains_key(&object) {
+        return pointer_hover_effect_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -15323,6 +16614,256 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("addAngularVelocity:for:", "v@:d@"),
             ("angularVelocityForItem:", "d@:@"),
             ("angularVelocityFor:", "d@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDynamicItemGroup" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setBounds:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("center", "{CGPoint=dd}@:"),
+            ("setCenter:", "v@:{CGPoint=dd}"),
+            ("transform", "{CGAffineTransform=dddddd}@:"),
+            ("setTransform:", "v@:{CGAffineTransform=dddddd}"),
+            ("collisionBoundsType", "q@:"),
+            ("collisionBoundingPath", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIEditMenuConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIdentifier:sourcePoint:", "@@:@@"),
+            ("configurationWithIdentifier:sourcePoint:", "@@:@@"),
+            ("identifier", "@@:"),
+            ("sourcePoint", "{CGPoint=dd}@:"),
+            ("preferredArrowDirection", "q@:"),
+            ("setPreferredArrowDirection:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIEventAttribution" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:", "@@:@@@@"),
+            ("sourceIdentifier", "@@:"),
+            ("destinationURL", "@@:"),
+            ("sourceDescription", "@@:"),
+            ("purchaser", "@@:"),
+            ("reportEndpoint", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFieldBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("dragField", "@@:"),
+            ("electricField", "@@:"),
+            ("magneticField", "@@:"),
+            ("springField", "@@:"),
+            ("vortexField", "@@:"),
+            ("noiseFieldSmoothness:animationSpeed:", "@@:dd"),
+            ("noiseFieldWithSmoothness:animationSpeed:", "@@:dd"),
+            ("turbulenceFieldSmoothness:animationSpeed:", "@@:dd"),
+            ("turbulenceFieldWithSmoothness:animationSpeed:", "@@:dd"),
+            ("radialGravityFieldPosition:", "@@:{CGPoint=dd}"),
+            ("radialGravityFieldWithPosition:", "@@:{CGPoint=dd}"),
+            ("linearGravityFieldDirection:", "@@:{CGVector=dd}"),
+            ("linearGravityFieldWithVector:", "@@:{CGVector=dd}"),
+            ("velocityFieldDirection:", "@@:{CGVector=dd}"),
+            ("velocityFieldWithVector:", "@@:{CGVector=dd}"),
+            ("fieldEvaluationBlock:", "@@:@"),
+            ("fieldWithEvaluationBlock:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("position", "{CGPoint=dd}@:"),
+            ("setPosition:", "v@:{CGPoint=dd}"),
+            ("direction", "{CGVector=dd}@:"),
+            ("setDirection:", "v@:{CGVector=dd}"),
+            ("region", "@@:"),
+            ("setRegion:", "v@:@"),
+            ("strength", "d@:"),
+            ("setStrength:", "v@:d"),
+            ("falloff", "d@:"),
+            ("setFalloff:", "v@:d"),
+            ("minimumRadius", "d@:"),
+            ("setMinimumRadius:", "v@:d"),
+            ("smoothness", "d@:"),
+            ("setSmoothness:", "v@:d"),
+            ("animationSpeed", "d@:"),
+            ("setAnimationSpeed:", "v@:d"),
+            ("fieldEvaluationBlock", "@@:"),
+            ("setFieldEvaluationBlock:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("effect", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusHaloEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("effect", "@@:"),
+            ("initWithPath:", "@@:@"),
+            ("initWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("initWithRoundedRect:cornerRadius:curve:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dq"),
+            ("effectWithPath:", "@@:@"),
+            ("effectWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("effectWithRoundedRect:cornerRadius:curve:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dq"),
+            ("initWithRawValue:", "@@:q"),
+            ("path", "@@:"),
+            ("rect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("cornerRadius", "d@:"),
+            ("curve", "q@:"),
+            ("containerView", "@@:"),
+            ("setContainerView:", "v@:@"),
+            ("referenceView", "@@:"),
+            ("setReferenceView:", "v@:@"),
+            ("position", "q@:"),
+            ("setPosition:", "v@:q"),
+            ("automatic", "q@:"),
+            ("outside", "q@:"),
+            ("inside", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusMovementHint" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:", "@@:{CGVector=dd}{CGVector=dd}{CGVector=dd}{CATransform3D=dddddddddddddddd}{CATransform3D=dddddddddddddddd}"),
+            ("movementDirection", "{CGVector=dd}@:"),
+            ("setMovementDirection:", "v@:{CGVector=dd}"),
+            ("translation", "{CGVector=dd}@:"),
+            ("setTranslation:", "v@:{CGVector=dd}"),
+            ("rotation", "{CGVector=dd}@:"),
+            ("setRotation:", "v@:{CGVector=dd}"),
+            ("interactionTransform", "{CATransform3D=dddddddddddddddd}@:"),
+            ("setInteractionTransform:", "v@:{CATransform3D=dddddddddddddddd}"),
+            ("perspectiveTransform", "{CATransform3D=dddddddddddddddd}@:"),
+            ("setPerspectiveTransform:", "v@:{CATransform3D=dddddddddddddddd}"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHinge" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAngle:status:", "@@:dq"),
+            ("initWithRawValue:", "@@:q"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("status", "q@:"),
+            ("setStatus:", "v@:q"),
+            ("unknown", "q@:"),
+            ("closed", "q@:"),
+            ("partiallyOpen", "q@:"),
+            ("fullyOpen", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverAutomaticEffect" | "UIHoverHighlightEffect" | "UIHoverLiftEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("automatic", "B@:"),
+            ("highlight", "B@:"),
+            ("lift", "B@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverStyle" => vec![
+            ("automaticStyle", "@@:"),
+            ("styleWithEffect:shape:", "@@:@@"),
+            ("styleWithShape:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithEffect:shape:", "@@:@@"),
+            ("initWithShape:", "@@:@"),
+            ("effect", "@@:"),
+            ("shape", "@@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverEffectLayer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainerView:style:", "@@:@@"),
+            ("containerView", "@@:"),
+            ("hoverStyle", "@@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPencilHoverPose" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("location", "{CGPoint=dd}@:"),
+            ("zOffset", "d@:"),
+            ("altitudeAngle", "d@:"),
+            ("azimuthAngle", "d@:"),
+            ("azimuthUnitVector", "{CGPoint=dd}@:"),
+            ("rollAngle", "d@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusGuide" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("enabled", "B@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("preferredFocusEnvironments", "@@:"),
+            ("setPreferredFocusEnvironments:", "v@:@"),
+            ("preferredFocusedView", "@@:"),
+            ("setPreferredFocusedView:", "v@:@"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerHoverEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("preferredTintMode", "q@:"),
+            ("setPreferredTintMode:", "v@:q"),
+            ("prefersShadow", "B@:"),
+            ("setPrefersShadow:", "v@:B"),
+            ("prefersScaledContent", "B@:"),
+            ("setPrefersScaledContent:", "v@:B"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

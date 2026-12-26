@@ -3812,6 +3812,21 @@ impl UIKitRuntime {
             ("UIDragPreviewTarget", Some("NSObject")),
             ("UIDynamicAnimator", Some("NSObject")),
             ("UIDynamicItemBehavior", Some("NSObject")),
+            ("UIDynamicItemGroup", Some("NSObject")),
+            ("UIEditMenuConfiguration", Some("NSObject")),
+            ("UIEventAttribution", Some("NSObject")),
+            ("UIFieldBehavior", Some("NSObject")),
+            ("UIFocusEffect", Some("NSObject")),
+            ("UIFocusHaloEffect", Some("UIFocusEffect")),
+            ("UIFocusMovementHint", Some("NSObject")),
+            ("UIHinge", Some("NSObject")),
+            ("UIHoverAutomaticEffect", Some("NSObject")),
+            ("UIHoverHighlightEffect", Some("NSObject")),
+            ("UIHoverLiftEffect", Some("NSObject")),
+            ("UIHoverStyle", Some("NSObject")),
+            ("UIHoverEffectLayer", Some("CALayer")),
+            ("UIPencilHoverPose", Some("NSObject")),
+            ("UIPointerHoverEffect", Some("UIPointerEffect")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16316,6 +16331,765 @@ mod tests {
         assert_eq!(send(&mut rt, anim, "isEqual:", a, &[DispatchArg::Object(a)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, beh, "hash", b, &[]), DispatchValue::Int(b));
+    }
+
+    #[test]
+    fn dynamic_item_group_and_edit_menu_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let grp = "UIDynamicItemGroup";
+        let cfg = "UIEditMenuConfiguration";
+
+        let g = alloc(&mut rt, grp);
+        send(&mut rt, grp, "initWithItems:", g, &[DispatchArg::Objects(vec![9401, 9402])]);
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Objects(vec![9401, 9402]));
+        assert_eq!(send(&mut rt, grp, "bounds", g, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(send(&mut rt, grp, "collisionBoundsType", g, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, grp, "collisionBoundingPath", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, grp, "setBounds:", g, &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0))]);
+        send(&mut rt, grp, "setCenter:", g, &[DispatchArg::Point(CGPoint::new(16.0, 22.0))]);
+        send(&mut rt, grp, "setTransform:", g, &[DispatchArg::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0])]);
+        assert_eq!(send(&mut rt, grp, "bounds", g, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(16.0, 22.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0]));
+
+        let c = alloc(&mut rt, cfg);
+        send(&mut rt, cfg, "initWithIdentifier:sourcePoint:", c,
+            &[DispatchArg::Object(9501), DispatchArg::Point(CGPoint::new(100.0, 200.0))]);
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(9501));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(100.0, 200.0)));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(0));
+        send(&mut rt, cfg, "setPreferredArrowDirection:", c, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(2));
+
+        let made = match rt.dispatch_class(cfg, "configurationWithIdentifier:sourcePoint:",
+            &[DispatchArg::Text("menu-1".into()), DispatchArg::Point(CGPoint::new(10.0, 20.0))]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, cfg, "identifier", made, &[]),
+            DispatchValue::Text("menu-1".into()));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", made, &[]),
+            DispatchValue::Point(CGPoint::new(10.0, 20.0)));
+
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![9401, 0])]),
+            ("initWithItems:", vec![DispatchArg::Text("x".into())]),
+            ("setBounds:", vec![DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 1.0))]),
+            ("setCenter:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setTransform:", vec![DispatchArg::Transform([f64::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0])]),
+        ] {
+            let err = rt.dispatch_value(grp, sel, g, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Object(0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]),
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Object(9501), DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]),
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Number(1.0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Int(5)]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Int(-1)]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(cfg, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(cfg, "configurationWithIdentifier:sourcePoint:",
+            &[DispatchArg::Object(0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Objects(vec![9401, 9402]));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(16.0, 22.0)));
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(9501));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(2));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, grp, "init", g, &[]);
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        send(&mut rt, cfg, "init", c, &[]);
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(grp, "identifier", g, &[]).is_err());
+        assert!(rt.dispatch_value(grp, "setPreferredArrowDirection:", g, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(cfg, "items", c, &[]).is_err());
+        assert!(rt.dispatch_value(cfg, "setCenter:", c,
+            &[DispatchArg::Point(CGPoint::new(1.0, 1.0))]).is_err());
+        assert_eq!(send(&mut rt, grp, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cfg, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn event_attribution_and_field_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let att = "UIEventAttribution";
+        let fld = "UIFieldBehavior";
+        let init_sel = "initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:";
+
+        let a = alloc(&mut rt, att);
+        send(&mut rt, att, init_sel, a, &[
+            DispatchArg::Text("src-1".into()),
+            DispatchArg::Object(9601),
+            DispatchArg::Text("Spring sale".into()),
+            DispatchArg::Object(9602),
+        ]);
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]),
+            DispatchValue::Text("src-1".into()));
+        assert_eq!(send(&mut rt, att, "destinationURL", a, &[]), DispatchValue::Object(9601));
+        assert_eq!(send(&mut rt, att, "sourceDescription", a, &[]),
+            DispatchValue::Text("Spring sale".into()));
+        assert_eq!(send(&mut rt, att, "purchaser", a, &[]), DispatchValue::Object(9602));
+        assert_eq!(send(&mut rt, att, "reportEndpoint", a, &[]), DispatchValue::Object(0));
+
+        let f = alloc(&mut rt, fld);
+        send(&mut rt, fld, "radialGravityFieldPosition:", f,
+            &[DispatchArg::Point(CGPoint::new(50.0, 60.0))]);
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, fld, "items", f, &[]), DispatchValue::Object(0));
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9701)]);
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9702)]);
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9701)]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]),
+            DispatchValue::Objects(vec![9701, 9702]));
+        send(&mut rt, fld, "removeItem:", f, &[DispatchArg::Object(9701)]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]),
+            DispatchValue::Objects(vec![9702]));
+        send(&mut rt, fld, "setStrength:", f, &[DispatchArg::Number(2.5)]);
+        send(&mut rt, fld, "setFalloff:", f, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, fld, "setMinimumRadius:", f, &[DispatchArg::Number(10.0)]);
+        send(&mut rt, fld, "setDirection:", f,
+            &[DispatchArg::Point(CGPoint::new(0.0, -1.0))]);
+        send(&mut rt, fld, "setRegion:", f, &[DispatchArg::Object(9703)]);
+        send(&mut rt, fld, "setSmoothness:", f, &[DispatchArg::Number(0.25)]);
+        send(&mut rt, fld, "setAnimationSpeed:", f, &[DispatchArg::Number(1.5)]);
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(2.5));
+        assert_eq!(send(&mut rt, fld, "falloff", f, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, fld, "minimumRadius", f, &[]), DispatchValue::Double(10.0));
+        assert_eq!(send(&mut rt, fld, "direction", f, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, -1.0)));
+        assert_eq!(send(&mut rt, fld, "region", f, &[]), DispatchValue::Object(9703));
+        assert_eq!(send(&mut rt, fld, "smoothness", f, &[]), DispatchValue::Double(0.25));
+        assert_eq!(send(&mut rt, fld, "animationSpeed", f, &[]), DispatchValue::Double(1.5));
+
+        let made = match rt.dispatch_class(fld, "noiseFieldWithSmoothness:animationSpeed:",
+            &[DispatchArg::Number(0.75), DispatchArg::Number(2.0)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, fld, "smoothness", made, &[]), DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, fld, "animationSpeed", made, &[]), DispatchValue::Double(2.0));
+        let drag = match rt.dispatch_class(fld, "dragField", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("dragField: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, fld, "strength", drag, &[]), DispatchValue::Double(1.0));
+
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Object(9601),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text("s".into()), DispatchArg::Object(0),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text("s".into()), DispatchArg::Object(9601),
+                 DispatchArg::Number(1.0), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text(String::new()), DispatchArg::Object(9601),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+        ] {
+            let err = rt.dispatch_value(att, init_sel, a, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("removeItem:", vec![DispatchArg::Object(0)]),
+            ("setPosition:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setDirection:", vec![DispatchArg::Point(CGPoint::new(0.0, f32::INFINITY))]),
+            ("setStrength:", vec![DispatchArg::Number(-1.0)]),
+            ("setFalloff:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMinimumRadius:", vec![DispatchArg::Text("x".into())]),
+            ("setRegion:", vec![DispatchArg::Text("x".into())]),
+            ("noiseFieldSmoothness:animationSpeed:",
+                vec![DispatchArg::Number(-0.5), DispatchArg::Number(1.0)]),
+            ("fieldEvaluationBlock:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(fld, sel, f, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(fld, "radialGravityFieldWithPosition:",
+            &[DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]),
+            DispatchValue::Text("src-1".into()));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(2.5));
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, att, "init", a, &[]);
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, att, "destinationURL", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fld, "init", f, &[]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert!(rt.dispatch_value(att, "items", a, &[]).is_err());
+        assert!(rt.dispatch_value(att, "setStrength:", a, &[DispatchArg::Number(1.0)]).is_err());
+        assert!(rt.dispatch_value(fld, "sourceIdentifier", f, &[]).is_err());
+        assert!(rt.dispatch_value(fld, "reportEndpoint", f, &[]).is_err());
+        assert_eq!(send(&mut rt, att, "isEqual:", a, &[DispatchArg::Object(a)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fld, "hash", f, &[]), DispatchValue::Int(f));
+    }
+
+    #[test]
+    fn focus_effect_and_halo_effect_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fx = "UIFocusEffect";
+        let halo = "UIFocusHaloEffect";
+        let rect = CGRect::new(10.0, 20.0, 100.0, 50.0);
+
+        let e = alloc(&mut rt, fx);
+        send(&mut rt, fx, "init", e, &[]);
+        assert_eq!(send(&mut rt, fx, "effect", e, &[]), DispatchValue::Object(e));
+        let made_e = match rt.dispatch_class(fx, "effect", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("effect: {other:?}"),
+        };
+        assert_ne!(made_e, e);
+
+        let h = alloc(&mut rt, halo);
+        send(&mut rt, halo, "initWithRoundedRect:cornerRadius:curve:", h,
+            &[DispatchArg::Rect(rect), DispatchArg::Number(12.0), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, halo, "rect", h, &[]), DispatchValue::Rect(rect));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, halo, "curve", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "automatic", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "outside", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "inside", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(0));
+        send(&mut rt, halo, "setContainerView:", h, &[DispatchArg::Object(9801)]);
+        send(&mut rt, halo, "setReferenceView:", h, &[DispatchArg::Object(9802)]);
+        send(&mut rt, halo, "setPosition:", h, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(9801));
+        assert_eq!(send(&mut rt, halo, "referenceView", h, &[]), DispatchValue::Object(9802));
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "effect", h, &[]), DispatchValue::Object(h));
+
+        let by_path = match rt.dispatch_class(halo, "effectWithPath:",
+            &[DispatchArg::Object(9803)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("effectWithPath: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, halo, "path", by_path, &[]), DispatchValue::Object(9803));
+        let by_rect = match rt.dispatch_class(halo, "effectWithRect:",
+            &[DispatchArg::Rect(rect)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("effectWithRect: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, halo, "rect", by_rect, &[]), DispatchValue::Rect(rect));
+
+        for (sel, args) in [
+            ("initWithPath:", vec![DispatchArg::Object(0)]),
+            ("initWithPath:", vec![DispatchArg::Text("x".into())]),
+            ("initWithRect:", vec![DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 10.0))]),
+            ("initWithRect:", vec![DispatchArg::Object(9801)]),
+            ("initWithRoundedRect:cornerRadius:curve:",
+                vec![DispatchArg::Rect(rect), DispatchArg::Number(-1.0), DispatchArg::Int(0)]),
+            ("initWithRoundedRect:cornerRadius:curve:",
+                vec![DispatchArg::Rect(rect), DispatchArg::Number(4.0), DispatchArg::Int(9)]),
+            ("initWithRawValue:", vec![DispatchArg::Int(9)]),
+            ("setPosition:", vec![DispatchArg::Int(-1)]),
+            ("setPosition:", vec![DispatchArg::Text("x".into())]),
+            ("setContainerView:", vec![DispatchArg::Text("x".into())]),
+            ("setReferenceView:", vec![DispatchArg::Number(1.0)]),
+        ] {
+            let err = rt.dispatch_value(halo, sel, h, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(halo, "effectWithPath:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(9801));
+
+        // Re-init clears, identity, halo selectors do not leak to base.
+        send(&mut rt, halo, "init", h, &[]);
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(fx, "position", e, &[]).is_err());
+        assert!(rt.dispatch_value(fx, "setPosition:", e, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(fx, "initWithRect:", e, &[DispatchArg::Rect(rect)]).is_err());
+        assert_eq!(send(&mut rt, fx, "isEqual:", e, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn focus_movement_hint_and_hinge_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let hint = "UIFocusMovementHint";
+        let hinge = "UIHinge";
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let mut moved = identity;
+        moved[12] = 30.0;
+        moved[13] = -4.0;
+        let mut persp = identity;
+        persp[11] = -0.001;
+
+        let m = alloc(&mut rt, hint);
+        send(&mut rt, hint, "init", m, &[]);
+        assert_eq!(send(&mut rt, hint, "movementDirection", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(identity));
+        send(&mut rt, hint,
+            "initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+            m, &[DispatchArg::Point(CGPoint::new(1.0, 0.0)),
+                DispatchArg::Point(CGPoint::new(12.0, -3.0)),
+                DispatchArg::Point(CGPoint::new(0.1, -0.2)),
+                DispatchArg::Transform3D(moved),
+                DispatchArg::Transform3D(persp)]);
+        assert_eq!(send(&mut rt, hint, "movementDirection", m, &[]),
+            DispatchValue::Point(CGPoint::new(1.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(12.0, -3.0)));
+        assert_eq!(send(&mut rt, hint, "rotation", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.1, -0.2)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(moved));
+        assert_eq!(send(&mut rt, hint, "perspectiveTransform", m, &[]),
+            DispatchValue::Transform3D(persp));
+        send(&mut rt, hint, "setTranslation:", m,
+            &[DispatchArg::Point(CGPoint::new(5.0, 6.0))]);
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+        let copy = match send(&mut rt, hint, "copy", m, &[]) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, m);
+        assert_eq!(send(&mut rt, hint, "translation", copy, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+
+        let mut bad = identity;
+        bad[0] = f64::NAN;
+        for (sel, args) in [
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+                vec![DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Transform3D(identity),
+                    DispatchArg::Transform3D(identity)]),
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+                vec![DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Text("x".into()),
+                    DispatchArg::Transform3D(identity),
+                    DispatchArg::Transform3D(identity)]),
+            ("setMovementDirection:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setRotation:", vec![DispatchArg::Object(1)]),
+            ("setInteractionTransform:", vec![DispatchArg::Transform3D(bad)]),
+            ("setPerspectiveTransform:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(hint, sel, m, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(moved));
+
+        let h = alloc(&mut rt, hinge);
+        send(&mut rt, hinge, "init", h, &[]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, hinge, "unknown", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, hinge, "closed", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, hinge, "partiallyOpen", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, hinge, "fullyOpen", h, &[]), DispatchValue::Int(3));
+        send(&mut rt, hinge, "initWithAngle:status:", h,
+            &[DispatchArg::Number(1.57), DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(1.57));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(2));
+        send(&mut rt, hinge, "setAngle:", h, &[DispatchArg::Number(3.14)]);
+        send(&mut rt, hinge, "setStatus:", h, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(3.14));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(3));
+
+        for (sel, args) in [
+            ("initWithAngle:status:", vec![DispatchArg::Number(-1.0), DispatchArg::Int(1)]),
+            ("initWithAngle:status:", vec![DispatchArg::Number(1.0), DispatchArg::Int(9)]),
+            ("initWithAngle:status:", vec![DispatchArg::Text("x".into()), DispatchArg::Int(1)]),
+            ("initWithRawValue:", vec![DispatchArg::Int(-1)]),
+            ("setAngle:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setStatus:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(hinge, sel, h, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(3.14));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(3));
+
+        // Re-init clears, identity, no selector leak between classes.
+        send(&mut rt, hint, "init", m, &[]);
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "perspectiveTransform", m, &[]),
+            DispatchValue::Transform3D(identity));
+        send(&mut rt, hinge, "init", h, &[]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(hint, "angle", m, &[]).is_err());
+        assert!(rt.dispatch_value(hinge, "translation", h, &[]).is_err());
+        assert_eq!(send(&mut rt, hint, "isEqual:", m, &[DispatchArg::Object(m)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, hinge, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn hover_automatic_and_highlight_effects_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let auto = "UIHoverAutomaticEffect";
+        let high = "UIHoverHighlightEffect";
+
+        let a = alloc(&mut rt, auto);
+        send(&mut rt, auto, "init", a, &[]);
+        assert_eq!(send(&mut rt, auto, "kind", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, auto, "automatic", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, auto, "highlight", a, &[]), DispatchValue::Int(0));
+
+        let h = alloc(&mut rt, high);
+        send(&mut rt, high, "init", h, &[]);
+        assert_eq!(send(&mut rt, high, "kind", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, high, "automatic", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "highlight", h, &[]), DispatchValue::Int(1));
+
+        // Copy keeps kind, distinct identity; descriptions name class+kind.
+        let copy = match send(&mut rt, high, "copy", h, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, h);
+        assert_eq!(send(&mut rt, high, "kind", copy, &[]), DispatchValue::Int(1));
+        match send(&mut rt, auto, "description", a, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverAutomaticEffect") && t.contains("kind=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        match send(&mut rt, high, "description", h, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverHighlightEffect") && t.contains("kind=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init restores fixed kind, identity equality/hash, no leak
+        // of other classes' selectors into either hover effect.
+        send(&mut rt, auto, "init", a, &[]);
+        send(&mut rt, high, "initWithCoder:", h, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, auto, "kind", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "kind", h, &[]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(auto, "angle", a, &[]).is_err());
+        assert!(rt.dispatch_value(high, "translation", h, &[]).is_err());
+        assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(a)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(h)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn hover_effect_layer_and_pencil_hover_pose_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let layer = "UIHoverEffectLayer";
+        let pose = "UIPencilHoverPose";
+
+        // Superclass CALayer lives in the QuartzCore registry,
+        // so alloc goes through the aux path like the bridge.
+        let l = rt.alloc_aux(layer);
+        rt.setup_aux_state(l, layer);
+        send(&mut rt, layer, "initWithContainerView:style:", l,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, layer, "containerView", l, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", l, &[]), DispatchValue::Object(222));
+        let lcopy = match send(&mut rt, layer, "copy", l, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(lcopy, l);
+        assert_eq!(send(&mut rt, layer, "containerView", lcopy, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", lcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, layer, "description", l, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverEffectLayer") && t.contains("containerView=111"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Pose is read-only; plain init holds zero values.
+        let p = alloc(&mut rt, pose);
+        send(&mut rt, pose, "init", p, &[]);
+        assert_eq!(send(&mut rt, pose, "zOffset", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "altitudeAngle", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "azimuthAngle", p, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pose, "rollAngle", p, &[]), DispatchValue::Double(0.0));
+        match send(&mut rt, pose, "location", p, &[]) {
+            DispatchValue::Point(pt) => assert_eq!((pt.x, pt.y), (0.0, 0.0)),
+            other => panic!("location: {other:?}"),
+        }
+        match send(&mut rt, pose, "azimuthUnitVector", p, &[]) {
+            DispatchValue::Point(pt) => assert_eq!((pt.x, pt.y), (0.0, 0.0)),
+            other => panic!("azimuthUnitVector: {other:?}"),
+        }
+        let pcopy = match send(&mut rt, pose, "copy", p, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, p);
+        assert_eq!(send(&mut rt, pose, "zOffset", pcopy, &[]), DispatchValue::Double(0.0));
+        match send(&mut rt, pose, "description", p, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPencilHoverPose"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears layer; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, layer, "init", l, &[]);
+        assert_eq!(send(&mut rt, layer, "containerView", l, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, layer, "hoverStyle", l, &[]), DispatchValue::Object(0));
+        send(&mut rt, pose, "initWithCoder:", p, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pose, "rollAngle", p, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(layer, "zOffset", l, &[]).is_err());
+        assert!(rt.dispatch_value(pose, "containerView", p, &[]).is_err());
+        assert_eq!(send(&mut rt, layer, "isEqual:", l, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pose, "isEqual:", p, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pose, "hash", p, &[]), DispatchValue::Int(p));
+    }
+
+#[test]
+    fn focus_guide_and_pointer_hover_effect_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let guide = "UIFocusGuide";
+        let effect = "UIPointerHoverEffect";
+
+        let g = alloc(&mut rt, guide);
+        send(&mut rt, guide, "init", g, &[]);
+        assert_eq!(send(&mut rt, guide, "isEnabled", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, guide, "setEnabled:", g, &[DispatchArg::Bool(false)]);
+        send(&mut rt, guide, "setPreferredFocusEnvironments:", g, &[DispatchArg::Object(111)]);
+        send(&mut rt, guide, "setPreferredFocusedView:", g, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, guide, "enabled", g, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, guide, "preferredFocusEnvironments", g, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(222));
+        let gcopy = match send(&mut rt, guide, "copy", g, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(gcopy, g);
+        assert_eq!(send(&mut rt, guide, "isEnabled", gcopy, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", gcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, guide, "description", g, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIFocusGuide") && t.contains("preferredFocusedView=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Superclass UIPointerEffect is registry-only, so alloc
+        // goes through the aux path like the bridge.
+        let e = rt.alloc_aux(effect);
+        rt.setup_aux_state(e, effect);
+        send(&mut rt, effect, "init", e, &[]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(0));
+        send(&mut rt, effect, "setPreferredTintMode:", e, &[DispatchArg::Int(2)]);
+        send(&mut rt, effect, "setPrefersShadow:", e, &[DispatchArg::Bool(true)]);
+        send(&mut rt, effect, "setPrefersScaledContent:", e, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, effect, "prefersScaledContent", e, &[]), DispatchValue::Int(1));
+        let ecopy = match send(&mut rt, effect, "copy", e, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", ecopy, &[]), DispatchValue::Int(2));
+        match send(&mut rt, effect, "description", e, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerHoverEffect"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init resets; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, guide, "init", g, &[]);
+        assert_eq!(send(&mut rt, guide, "isEnabled", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, effect, "initWithCoder:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(guide, "preferredTintMode", g, &[]).is_err());
+        assert!(rt.dispatch_value(effect, "preferredFocusedView", e, &[]).is_err());
+        assert_eq!(send(&mut rt, guide, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, effect, "isEqual:", e, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "hash", e, &[]), DispatchValue::Int(e));
+    }
+
+    #[test]
+    fn hover_lift_effect_and_hover_style_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let lift = "UIHoverLiftEffect";
+        let style = "UIHoverStyle";
+
+        let l = alloc(&mut rt, lift);
+        send(&mut rt, lift, "init", l, &[]);
+        assert_eq!(send(&mut rt, lift, "kind", l, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, lift, "automatic", l, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lift, "highlight", l, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lift, "lift", l, &[]), DispatchValue::Int(1));
+        let lcopy = match send(&mut rt, lift, "copy", l, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(lcopy, l);
+        assert_eq!(send(&mut rt, lift, "kind", lcopy, &[]), DispatchValue::Int(2));
+        match send(&mut rt, lift, "description", l, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverLiftEffect") && t.contains("kind=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Style holds effect/shape handles as given, enabled real.
+        let s = alloc(&mut rt, style);
+        send(&mut rt, style, "initWithEffect:shape:", s,
+            &[DispatchArg::Object(l), DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, style, "effect", s, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", s, &[]), DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(1));
+        send(&mut rt, style, "setEnabled:", s, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(0));
+        let scopy = match send(&mut rt, style, "copy", s, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(scopy, s);
+        assert_eq!(send(&mut rt, style, "effect", scopy, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", scopy, &[]), DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, style, "isEnabled", scopy, &[]), DispatchValue::Int(0));
+        match send(&mut rt, style, "description", s, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverStyle") && t.contains("enabled=false"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Factories + initWithShape: automatic effect (0), shape held.
+        let auto = match rt.dispatch_class(style, "automaticStyle", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("automaticStyle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "effect", auto, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "shape", auto, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "isEnabled", auto, &[]), DispatchValue::Int(1));
+        let shaped = match rt.dispatch_class(style, "styleWithShape:", &[DispatchArg::Object(777)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("styleWithShape: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "shape", shaped, &[]), DispatchValue::Object(777));
+        let full = match rt.dispatch_class(style, "styleWithEffect:shape:",
+            &[DispatchArg::Object(l), DispatchArg::Object(888)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("styleWithEffect: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "effect", full, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", full, &[]), DispatchValue::Object(888));
+
+        // Re-init clears style, restores lift kind; identity
+        // equality/hash, no selector leak between classes.
+        send(&mut rt, style, "init", s, &[]);
+        assert_eq!(send(&mut rt, style, "effect", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(1));
+        send(&mut rt, lift, "initWithCoder:", l, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, lift, "kind", l, &[]), DispatchValue::Int(2));
+        assert!(rt.dispatch_value(lift, "effect", l, &[]).is_err());
+        assert!(rt.dispatch_value(style, "kind", s, &[]).is_err());
+        assert_eq!(send(&mut rt, lift, "isEqual:", l, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, style, "isEqual:", s, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, style, "hash", s, &[]), DispatchValue::Int(s));
     }
 
 }
