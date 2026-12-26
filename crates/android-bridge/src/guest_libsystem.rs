@@ -4363,7 +4363,49 @@ pub mod libsys_fn {
     pub const GETLASTLOGX: u32 = 1907;
     pub const GETLASTLOGXBYNAME: u32 = 1908;
     pub const LOGIN_TTY: u32 = 1909;
-    pub const LAST: u32 = 1909;
+    // mbr_* membership family past login_tty so
+    // no existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // Only the modelled guest identities exist:
+    // uid 501 (mobile) and gid 20 (staff), the
+    // same entries getpwuid/getgrgid publish, so
+    // no other user or group is invented. Their
+    // Darwin local-directory UUIDs carry the
+    // id in the last word: user
+    // FFFFEEEE-DDDD-CCCC-BBBB-AAAA000001F5,
+    // group ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000014.
+    // Every call answers 0 on success or the
+    // errno value itself on failure (and sets
+    // errno): ENOENT for an unknown id/UUID,
+    // EFAULT for a NULL pointer, EINVAL for a
+    // malformed SID or identifier type/size.
+    // mbr_uuid_to_id(uu, &id, &id_type) answers
+    // ID_TYPE_UID (0) for mobile, ID_TYPE_GID
+    // (1) for staff; either out pointer may be
+    // NULL. mbr_check_membership(user, group,
+    // &ismember) sets 1 only for mobile in
+    // staff; a UUID that is not the modelled
+    // user/group is ENOENT, not a guessed 0.
+    // The guest has no NT directory, so neither
+    // modelled identity has an SID: a
+    // well-formed nt_sid_t (kind 1, authcount
+    // at most 16, 72 bytes) to
+    // mbr_sid_to_uuid and either modelled UUID
+    // to mbr_uuid_to_sid answer ENOENT rather
+    // than an invented SID. mbr_identifier_
+    // to_uuid(type, identifier, size, uu)
+    // accepts ID_TYPE_UID/GID (4-byte id),
+    // ID_TYPE_SID (nt_sid_t) and ID_TYPE_UUID
+    // (16 bytes, copied only when it is a
+    // modelled identity); other types EINVAL.
+    pub const MBR_UID_TO_UUID: u32 = 1910;
+    pub const MBR_GID_TO_UUID: u32 = 1911;
+    pub const MBR_UUID_TO_ID: u32 = 1912;
+    pub const MBR_SID_TO_UUID: u32 = 1913;
+    pub const MBR_UUID_TO_SID: u32 = 1914;
+    pub const MBR_CHECK_MEMBERSHIP: u32 = 1915;
+    pub const MBR_IDENTIFIER_TO_UUID: u32 = 1916;
+    pub const LAST: u32 = 1916;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5514,6 +5556,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getlastlogx" => f::GETLASTLOGX,
         "_getlastlogxbyname" => f::GETLASTLOGXBYNAME,
         "_login_tty" => f::LOGIN_TTY,
+        "_mbr_uid_to_uuid" => f::MBR_UID_TO_UUID,
+        "_mbr_gid_to_uuid" => f::MBR_GID_TO_UUID,
+        "_mbr_uuid_to_id" => f::MBR_UUID_TO_ID,
+        "_mbr_sid_to_uuid" => f::MBR_SID_TO_UUID,
+        "_mbr_uuid_to_sid" => f::MBR_UUID_TO_SID,
+        "_mbr_check_membership" => f::MBR_CHECK_MEMBERSHIP,
+        "_mbr_identifier_to_uuid" => f::MBR_IDENTIFIER_TO_UUID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -24722,6 +24771,246 @@ pub fn call_libsys_fn(
             let buf = state.libsys.utmpx_addr;
             utmpx_write_guest(core, buf, &ent);
             ret(gate, buf);
+        }
+        f::MBR_UID_TO_UUID | f::MBR_GID_TO_UUID
+        | f::MBR_UUID_TO_ID | f::MBR_SID_TO_UUID
+        | f::MBR_UUID_TO_SID | f::MBR_CHECK_MEMBERSHIP
+        | f::MBR_IDENTIFIER_TO_UUID => {
+            // mbr_* membership family; see
+            // MBR_UID_TO_UUID. Failures answer
+            // the errno value, not -1.
+            const USER_UUID: [u8; 16] = [
+                0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+                0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+                0x00, 0x00, 0x01, 0xf5,
+            ];
+            const GROUP_UUID: [u8; 16] = [
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0x00, 0x00, 0x00, 0x14,
+            ];
+            let mut state = cell.borrow_mut();
+            let fail_mbr = |state: &mut HleState,
+                            core: &BridgeCore,
+                            gate: &mut DirectGate,
+                            e: i32| {
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, i64::from(e));
+            };
+            let read_uuid = |core: &BridgeCore,
+                             at: u64|
+             -> Option<[u8; 16]> {
+                if at == 0 {
+                    return None;
+                }
+                guest_bytes(core, at, 16)
+                    .try_into()
+                    .ok()
+            };
+            // nt_sid_t: kind, authcount, 6-byte
+            // authority, 16 u32 authorities.
+            let sid_ok = |core: &BridgeCore,
+                          at: u64|
+             -> Option<bool> {
+                if at == 0 {
+                    return None;
+                }
+                let raw = guest_bytes(core, at, 72);
+                if raw.len() != 72 {
+                    return None;
+                }
+                Some(raw[0] == 1 && raw[1] <= 16)
+            };
+            match index {
+                f::MBR_UID_TO_UUID | f::MBR_GID_TO_UUID => {
+                    let known = if index == f::MBR_UID_TO_UUID {
+                        (x[0] as u32 == 501)
+                            .then_some(USER_UUID)
+                    } else {
+                        (x[0] as u32 == 20)
+                            .then_some(GROUP_UUID)
+                    };
+                    let Some(uuid) = known else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if x[1] == 0
+                        || core.write_bytes(x[1], &uuid).is_err()
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                f::MBR_UUID_TO_ID => {
+                    let Some(uuid) = read_uuid(core, x[0])
+                    else {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let (id, id_type) = if uuid == USER_UUID {
+                        (501u32, 0i32)
+                    } else if uuid == GROUP_UUID {
+                        (20u32, 1i32)
+                    } else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if (x[1] != 0
+                        && core
+                            .write_bytes(x[1], &id.to_le_bytes())
+                            .is_err())
+                        || (x[2] != 0
+                            && core
+                                .write_bytes(
+                                    x[2],
+                                    &id_type.to_le_bytes(),
+                                )
+                                .is_err())
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                f::MBR_SID_TO_UUID => {
+                    match sid_ok(core, x[0]) {
+                        None => fail_mbr(
+                            &mut state, core, gate, EFAULT,
+                        ),
+                        Some(false) => fail_mbr(
+                            &mut state, core, gate, EINVAL,
+                        ),
+                        // No NT directory, no SID
+                        // maps to a modelled UUID.
+                        Some(true) if x[1] == 0 => fail_mbr(
+                            &mut state, core, gate, EFAULT,
+                        ),
+                        Some(true) => fail_mbr(
+                            &mut state, core, gate, ENOENT,
+                        ),
+                    }
+                }
+                f::MBR_UUID_TO_SID => {
+                    if read_uuid(core, x[0]).is_none()
+                        || x[1] == 0
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    // Modelled identities have no
+                    // SID; unknown UUIDs neither.
+                    fail_mbr(&mut state, core, gate, ENOENT);
+                }
+                f::MBR_CHECK_MEMBERSHIP => {
+                    let (Some(user), Some(group)) = (
+                        read_uuid(core, x[0]),
+                        read_uuid(core, x[1]),
+                    ) else {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    };
+                    if x[2] == 0 {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    if user != USER_UUID || group != GROUP_UUID {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    }
+                    // mobile's primary group is staff.
+                    if core
+                        .write_bytes(x[2], &1i32.to_le_bytes())
+                        .is_err()
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                _ => {
+                    // mbr_identifier_to_uuid(type,
+                    // identifier, size, uu)
+                    let (id_type, ident, size, uu) =
+                        (x[0] as i32, x[1], x[2], x[3]);
+                    if ident == 0 || uu == 0 {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let uuid = match id_type {
+                        0 | 1 => {
+                            if size != 4 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            let raw = guest_bytes(core, ident, 4);
+                            if raw.len() != 4 {
+                                fail_mbr(&mut state, core, gate, EFAULT);
+                                return Ok(());
+                            }
+                            let id = u32::from_le_bytes(
+                                raw.try_into().unwrap(),
+                            );
+                            if id_type == 0 && id == 501 {
+                                Some(USER_UUID)
+                            } else if id_type == 1 && id == 20 {
+                                Some(GROUP_UUID)
+                            } else {
+                                None
+                            }
+                        }
+                        2 => {
+                            if size < 8 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            match sid_ok(core, ident) {
+                                None => {
+                                    fail_mbr(&mut state, core, gate, EFAULT);
+                                    return Ok(());
+                                }
+                                Some(false) => {
+                                    fail_mbr(&mut state, core, gate, EINVAL);
+                                    return Ok(());
+                                }
+                                Some(true) => None,
+                            }
+                        }
+                        3 => {
+                            if size != 16 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            match read_uuid(core, ident) {
+                                Some(u)
+                                    if u == USER_UUID
+                                        || u == GROUP_UUID =>
+                                {
+                                    Some(u)
+                                }
+                                Some(_) => None,
+                                None => {
+                                    fail_mbr(&mut state, core, gate, EFAULT);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                        _ => {
+                            fail_mbr(&mut state, core, gate, EINVAL);
+                            return Ok(());
+                        }
+                    };
+                    let Some(uuid) = uuid else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if core.write_bytes(uu, &uuid).is_err() {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+            }
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
@@ -66033,7 +66322,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::LOGIN_TTY);
+        assert_eq!(f::LAST, f::MBR_IDENTIFIER_TO_UUID);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
