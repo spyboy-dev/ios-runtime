@@ -335,6 +335,14 @@ pub struct Wave2State {
     pub popover_controllers: HashMap<u64, PopoverControllerState>,
     pub presses_events: HashMap<u64, PressesEventState>,
     pub preview_actions: HashMap<u64, PreviewActionState>,
+    pub preview_action_groups: HashMap<u64, PreviewActionGroupState>,
+    pub preview_interactions: HashMap<u64, PreviewInteractionState>,
+    pub print_page_renderers: HashMap<u64, PrintPageRendererState>,
+    pub print_papers: HashMap<u64, PrintPaperState>,
+    pub print_service_extensions: HashMap<u64, PrintServiceExtensionState>,
+    pub printers: HashMap<u64, PrinterState>,
+    pub printer_destinations: HashMap<u64, PrinterDestinationState>,
+    pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3587,6 +3595,127 @@ pub struct PreviewActionState {
     pub title: String,
     pub style: i64,
     pub handler: u64,
+}
+
+/// A UIPreviewActionGroup
+/// (gate widening 278).
+/// Title, style and action
+/// handles held as given.
+/// Actions are never run.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewActionGroupState {
+    pub title: String,
+    pub style: i64,
+    pub actions: Vec<u64>,
+}
+
+/// A UIPreviewInteraction
+/// (gate widening 279).
+/// View and delegate handles
+/// held as given; location
+/// is the last held point
+/// (zero until set by a real
+/// preview, which never
+/// starts here). Cancel is
+/// a recorded no-op.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewInteractionState {
+    pub view: u64,
+    pub delegate: u64,
+    pub cancelled: bool,
+}
+
+/// A UIPrintPageRenderer
+/// (gate widening 280).
+/// Header/footer heights and
+/// formatters with their start
+/// pages held real. No paper
+/// is assigned by a printer
+/// here, so paper/printable
+/// rects stay zero and draw
+/// calls only record; nothing
+/// is printed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPageRendererState {
+    pub header_height: f64,
+    pub footer_height: f64,
+    pub formatters: Vec<(u64, i64)>,
+    pub prepared_range: (u64, u64),
+    pub drawn_pages: i64,
+}
+
+/// A UIPrintPaper
+/// (gate widening 281).
+/// Paper size and printable
+/// rect held real; plain init
+/// is zero because papers are
+/// normally supplied by a
+/// printer, which is not faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPaperState {
+    pub paper_size: (f64, f64),
+    pub printable_rect: (f64, f64, f64, f64),
+}
+
+/// A UIPrintServiceExtension
+/// (gate widening 282). Base
+/// class queries recorded; no
+/// print service exists here,
+/// so no destinations are
+/// returned or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintServiceExtensionState {
+    pub queries: i64,
+    pub last_print_info: u64,
+}
+
+/// A UIPrinter (gate widening
+/// 283). URL held real;
+/// capabilities stay unknown
+/// (NO/0/empty) until a real
+/// printer is contacted, which
+/// never happens or is faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterState {
+    pub url: u64,
+    pub url_text: String,
+    pub contacts: i64,
+    pub last_contact_handler: u64,
+}
+
+/// A UIPrinterDestination
+/// (gate widening 284). URL,
+/// display name override and
+/// TXT record held real;
+/// display name falls back to
+/// the URL host when unset.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterDestinationState {
+    pub url: u64,
+    pub url_text: String,
+    pub display_name: String,
+    pub has_display_name: bool,
+    pub txt_record: u64,
+    pub txt_record_text: String,
+}
+
+/// A UIPrinterPickerController
+/// (gate widening 285).
+/// Initially selected printer
+/// and delegate held real;
+/// present/dismiss only record,
+/// no picker UI is shown and
+/// no handler/delegate call is
+/// faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterPickerControllerState {
+    pub selected_printer: u64,
+    pub delegate: u64,
+    pub presentations: i64,
+    pub dismissals: i64,
+    pub last_presenter: u64,
+    pub last_completion_handler: u64,
+    pub last_animated: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9251,6 +9380,22 @@ impl UIKitRuntime {
             Some("UIPressesEvent")
         } else if w.preview_actions.contains_key(&handle) {
             Some("UIPreviewAction")
+        } else if w.preview_action_groups.contains_key(&handle) {
+            Some("UIPreviewActionGroup")
+        } else if w.preview_interactions.contains_key(&handle) {
+            Some("UIPreviewInteraction")
+        } else if w.print_page_renderers.contains_key(&handle) {
+            Some("UIPrintPageRenderer")
+        } else if w.print_papers.contains_key(&handle) {
+            Some("UIPrintPaper")
+        } else if w.print_service_extensions.contains_key(&handle) {
+            Some("UIPrintServiceExtension")
+        } else if w.printers.contains_key(&handle) {
+            Some("UIPrinter")
+        } else if w.printer_destinations.contains_key(&handle) {
+            Some("UIPrinterDestination")
+        } else if w.printer_picker_controllers.contains_key(&handle) {
+            Some("UIPrinterPickerController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

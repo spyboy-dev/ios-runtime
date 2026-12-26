@@ -21210,3 +21210,555 @@ static BOOL guestPopoverFinite(double v) {
 }
 @end
 
+@implementation UIPreviewActionGroup
++ (id)actionGroupWithTitle:(id)title style:(NSInteger)style actions:(id)actions {
+    return [[UIPreviewActionGroup alloc] initWithTitle:title style:style actions:actions];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _style = 0;
+        _actions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title style:(NSInteger)style actions:(id)actions {
+    if (!title || [title length] == 0) return nil;
+    if (style < 0 || style > 2) return nil;
+    if (!actions || [actions count] == 0) return nil;
+    for (NSUInteger i = 0; i < [actions count]; i++) {
+        if (![actions objectAtIndex:i]) return nil;
+    }
+    self = [self init];
+    if (self) {
+        _title = title;
+        _style = style;
+        _actions = actions;
+    }
+    return self;
+}
+- (id)title { return _title; }
+- (NSInteger)style { return _style; }
+- (id)actions { return _actions; }
+- (id)copyWithZone:(void *)zone {
+    UIPreviewActionGroup *copy = [[UIPreviewActionGroup alloc] init];
+    copy->_title = _title;
+    copy->_style = _style;
+    copy->_actions = _actions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewActionGroup: title=%@ style=%ld actions=%@>",
+        _title, (long)_style, _actions];
+}
+@end
+
+@implementation UIPreviewInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _view = nil;
+        _delegate = nil;
+        _cancelled = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    if (!view) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+    }
+    return self;
+}
+- (id)view { return _view; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (void)cancelInteraction { _cancelled = YES; }
+- (void)cancel { [self cancelInteraction]; }
+- (CGPoint)locationInCoordinateSpace:(id)space {
+    CGPoint point;
+    point.x = 0;
+    point.y = 0;
+    if (!space) return point;
+    return point;
+}
+- (CGPoint)locationIn:(id)space {
+    return [self locationInCoordinateSpace:space];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPreviewInteraction *copy = [[UIPreviewInteraction alloc] init];
+    copy->_view = _view;
+    copy->_delegate = _delegate;
+    copy->_cancelled = _cancelled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewInteraction: view=%@ delegate=%@ cancelled=%d>",
+        _view, _delegate, (int)_cancelled];
+}
+@end
+
+@implementation UIPrintPageRenderer
+- (id)init {
+    self = [super init];
+    if (self) {
+        _headerHeight = 0;
+        _footerHeight = 0;
+        _formatters = [[NSMutableArray alloc] init];
+        _formatterStartPages = [[NSMutableArray alloc] init];
+        _preparedRange = NSMakeRange(0, 0);
+        _drawnPages = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (double)headerHeight { return _headerHeight; }
+- (void)setHeaderHeight:(double)height {
+    if (!(height >= 0)) return;
+    _headerHeight = height;
+}
+- (double)footerHeight { return _footerHeight; }
+- (void)setFooterHeight:(double)height {
+    if (!(height >= 0)) return;
+    _footerHeight = height;
+}
+- (CGRect)paperRect { return CGRectMake(0, 0, 0, 0); }
+- (CGRect)printableRect { return CGRectMake(0, 0, 0, 0); }
+- (NSInteger)numberOfPages {
+    NSInteger pages = 0;
+    for (NSUInteger i = 0; i < [_formatterStartPages count]; i++) {
+        NSInteger start = [[_formatterStartPages objectAtIndex:i] integerValue];
+        if (start + 1 > pages) pages = start + 1;
+    }
+    return pages;
+}
+- (id)printFormatters { return _formatters; }
+- (void)setPrintFormatters:(id)formatters {
+    if (formatters) {
+        for (NSUInteger i = 0; i < [formatters count]; i++) {
+            if (![formatters objectAtIndex:i]) return;
+        }
+    }
+    _formatters = [[NSMutableArray alloc] init];
+    _formatterStartPages = [[NSMutableArray alloc] init];
+    if (formatters) {
+        for (NSUInteger i = 0; i < [formatters count]; i++) {
+            [_formatters addObject:[formatters objectAtIndex:i]];
+            [_formatterStartPages addObject:[NSNumber numberWithInteger:0]];
+        }
+    }
+}
+- (void)addPrintFormatter:(id)formatter startingAtPageAtIndex:(NSInteger)index {
+    if (!formatter || index < 0) return;
+    [_formatters addObject:formatter];
+    [_formatterStartPages addObject:[NSNumber numberWithInteger:index]];
+}
+- (void)addPrintFormatter:(id)formatter startingAtPageAt:(NSInteger)index {
+    [self addPrintFormatter:formatter startingAtPageAtIndex:index];
+}
+- (id)printFormattersForPageAtIndex:(NSInteger)index {
+    NSMutableArray *result = [[NSMutableArray alloc] init];
+    if (index < 0) return result;
+    for (NSUInteger i = 0; i < [_formatters count]; i++) {
+        if ([[_formatterStartPages objectAtIndex:i] integerValue] <= index) {
+            [result addObject:[_formatters objectAtIndex:i]];
+        }
+    }
+    return result;
+}
+- (id)printFormattersForPageAt:(NSInteger)index {
+    return [self printFormattersForPageAtIndex:index];
+}
+- (void)prepareForDrawingPages:(NSRange)range { _preparedRange = range; }
+- (void)drawPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    if (index < 0) return;
+    if (!(rect.size.width >= 0) || !(rect.size.height >= 0)) return;
+    _drawnPages++;
+}
+- (void)drawPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawContentForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawContentForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawHeaderForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawHeaderForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawFooterForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawFooterForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawPrintFormatter:(id)formatter forPageAtIndex:(NSInteger)index {
+    if (!formatter || index < 0) return;
+    _drawnPages++;
+}
+- (void)drawPrintFormatter:(id)formatter forPageAt:(NSInteger)index {
+    [self drawPrintFormatter:formatter forPageAtIndex:index];
+}
+- (NSInteger)currentRenderingQualityForRequestedRenderingQuality:(NSInteger)quality {
+    if (quality < 0) return 0;
+    return quality;
+}
+- (NSInteger)currentRenderingQualityForRequested:(NSInteger)quality {
+    return [self currentRenderingQualityForRequestedRenderingQuality:quality];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrintPageRenderer *copy = [[UIPrintPageRenderer alloc] init];
+    copy->_headerHeight = _headerHeight;
+    copy->_footerHeight = _footerHeight;
+    for (NSUInteger i = 0; i < [_formatters count]; i++) {
+        [copy->_formatters addObject:[_formatters objectAtIndex:i]];
+        [copy->_formatterStartPages addObject:[_formatterStartPages objectAtIndex:i]];
+    }
+    copy->_preparedRange = _preparedRange;
+    copy->_drawnPages = _drawnPages;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintPageRenderer: headerHeight=%f footerHeight=%f formatters=%lu drawn=%ld>",
+        _headerHeight, _footerHeight,
+        (unsigned long)[_formatters count], (long)_drawnPages];
+}
+@end
+
+@implementation UIPrintPaper
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFromArray:(id)papers {
+    if (!(pageSize.width >= 0) || !(pageSize.height >= 0)) return nil;
+    if (!papers || [papers count] == 0) return nil;
+    id bestFit = nil;
+    double bestFitArea = 0;
+    id largest = nil;
+    double largestArea = -1;
+    for (NSUInteger i = 0; i < [papers count]; i++) {
+        id paper = [papers objectAtIndex:i];
+        if (!paper) continue;
+        CGSize size = [paper paperSize];
+        double area = size.width * size.height;
+        if (area > largestArea) {
+            largestArea = area;
+            largest = paper;
+        }
+        if (size.width >= pageSize.width && size.height >= pageSize.height) {
+            if (!bestFit || area < bestFitArea) {
+                bestFit = paper;
+                bestFitArea = area;
+            }
+        }
+    }
+    return bestFit ? bestFit : largest;
+}
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFrom:(id)papers {
+    return [UIPrintPaper bestPaperForPageSize:pageSize withPapersFromArray:papers];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _paperSize = CGSizeMake(0, 0);
+        _printableRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGSize)paperSize { return _paperSize; }
+- (CGRect)printableRect { return _printableRect; }
+- (CGRect)printRect { return _printableRect; }
+- (id)copyWithZone:(void *)zone {
+    UIPrintPaper *copy = [[UIPrintPaper alloc] init];
+    copy->_paperSize = _paperSize;
+    copy->_printableRect = _printableRect;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintPaper: paperSize=%fx%f>",
+        _paperSize.width, _paperSize.height];
+}
+@end
+
+@implementation UIPrintServiceExtension
+- (id)init {
+    self = [super init];
+    if (self) {
+        _queries = 0;
+        _lastPrintInfo = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)printerDestinationsForPrintInfo:(id)printInfo {
+    if (!printInfo) return nil;
+    _queries++;
+    _lastPrintInfo = printInfo;
+    return @[];
+}
+- (id)printerDestinationsFor:(id)printInfo {
+    return [self printerDestinationsForPrintInfo:printInfo];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrintServiceExtension *copy =
+        [[UIPrintServiceExtension alloc] init];
+    copy->_queries = _queries;
+    copy->_lastPrintInfo = _lastPrintInfo;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintServiceExtension: queries=%ld destinations=0>",
+        (long)_queries];
+}
+@end
+
+@implementation UIPrinter
++ (id)printerWithURL:(id)url {
+    if (!url) return nil;
+    return [[UIPrinter alloc] initWithURL:url];
+}
++ (id)printerWithUrl:(id)url {
+    return [UIPrinter printerWithURL:url];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _contacts = 0;
+        _lastContactHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if (!url) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (NSString *)displayName {
+    if (!_url) return @"";
+    NSString *text = nil;
+    if ([_url respondsToSelector:@selector(absoluteString)]) {
+        text = [_url absoluteString];
+    } else if ([_url isKindOfClass:[NSString class]]) {
+        text = _url;
+    }
+    if (!text || [text length] == 0) return @"";
+    NSRange scheme = [text rangeOfString:@"://"];
+    NSString *rest = scheme.location == NSNotFound
+        ? text
+        : [text substringFromIndex:scheme.location + 3];
+    NSUInteger end = [rest length];
+    for (NSUInteger i = 0; i < [rest length]; i++) {
+        unichar c = [rest characterAtIndex:i];
+        if (c == '/' || c == ':' || c == '?' || c == '#') {
+            end = i;
+            break;
+        }
+    }
+    return [rest substringToIndex:end];
+}
+- (NSString *)displayLocation { return @""; }
+- (NSString *)makeAndModel { return @""; }
+- (BOOL)supportsColor { return NO; }
+- (BOOL)supportsDuplex { return NO; }
+- (NSUInteger)supportedJobTypes { return 0; }
+- (void)contactPrinter:(id)handler {
+    _contacts++;
+    _lastContactHandler = handler;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinter *copy = [[UIPrinter alloc] init];
+    copy->_url = _url;
+    copy->_contacts = _contacts;
+    copy->_lastContactHandler = _lastContactHandler;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinter: url=%@ contacts=%ld>",
+        [self displayName], (long)_contacts];
+}
+@end
+
+@implementation UIPrinterDestination
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _displayName = nil;
+        _txtRecord = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if (!url) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (void)setURL:(id)url {
+    if (!url) return;
+    _url = url;
+}
+- (void)setUrl:(id)url { [self setURL:url]; }
+- (NSString *)displayName {
+    if (_displayName) return _displayName;
+    if (!_url) return @"";
+    NSString *text = nil;
+    if ([_url respondsToSelector:@selector(absoluteString)]) {
+        text = [_url absoluteString];
+    } else if ([_url isKindOfClass:[NSString class]]) {
+        text = _url;
+    }
+    if (!text || [text length] == 0) return @"";
+    NSRange scheme = [text rangeOfString:@"://"];
+    NSString *rest = scheme.location == NSNotFound
+        ? text
+        : [text substringFromIndex:scheme.location + 3];
+    NSUInteger end = [rest length];
+    for (NSUInteger i = 0; i < [rest length]; i++) {
+        unichar c = [rest characterAtIndex:i];
+        if (c == '/' || c == ':' || c == '?' || c == '#') {
+            end = i;
+            break;
+        }
+    }
+    return [rest substringToIndex:end];
+}
+- (void)setDisplayName:(NSString *)name {
+    _displayName = name;
+}
+- (id)txtRecord { return _txtRecord; }
+- (void)setTxtRecord:(id)record {
+    _txtRecord = record;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinterDestination *copy =
+        [[UIPrinterDestination alloc] init];
+    copy->_url = _url;
+    copy->_displayName = _displayName;
+    copy->_txtRecord = _txtRecord;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinterDestination: displayName=%@>",
+        [self displayName]];
+}
+@end
+
+@implementation UIPrinterPickerController
++ (id)printerPickerControllerWithInitiallySelectedPrinter:(id)printer {
+    return [[UIPrinterPickerController alloc]
+        initWithInitiallySelectedPrinter:printer];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _selectedPrinter = nil;
+        _delegate = nil;
+        _presentations = 0;
+        _dismissals = 0;
+        _lastPresenter = nil;
+        _lastCompletionHandler = nil;
+        _lastAnimated = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInitiallySelectedPrinter:(id)printer {
+    self = [self init];
+    if (self) _selectedPrinter = printer;
+    return self;
+}
+- (id)selectedPrinter { return _selectedPrinter; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    _delegate = delegate;
+}
+- (void)recordPresentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler {
+    _presentations++;
+    _lastPresenter = presenter;
+    _lastAnimated = animated;
+    _lastCompletionHandler = handler;
+}
+- (void)presentAnimated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:nil animated:animated
+        completionHandler:handler];
+}
+- (void)presentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:presenter animated:animated
+        completionHandler:handler];
+}
+- (void)presentFrom:(id)presenter in:(id)container
+    animated:(BOOL)animated completionHandler:(id)handler {
+    [self recordPresentFrom:presenter animated:animated
+        completionHandler:handler];
+}
+- (void)presentFromBarButtonItem:(id)item animated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:item animated:animated
+        completionHandler:handler];
+}
+- (void)presentFromRect:(CGRect)rect inView:(id)view
+    animated:(BOOL)animated completionHandler:(id)handler {
+    [self recordPresentFrom:view animated:animated
+        completionHandler:handler];
+}
+- (void)dismissAnimated:(BOOL)animated {
+    _dismissals++;
+    _lastAnimated = animated;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinterPickerController *copy =
+        [[UIPrinterPickerController alloc] init];
+    copy->_selectedPrinter = _selectedPrinter;
+    copy->_delegate = _delegate;
+    copy->_presentations = _presentations;
+    copy->_dismissals = _dismissals;
+    copy->_lastPresenter = _lastPresenter;
+    copy->_lastCompletionHandler = _lastCompletionHandler;
+    copy->_lastAnimated = _lastAnimated;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinterPickerController: presentations=%ld dismissals=%ld>",
+        (long)_presentations, (long)_dismissals];
+}
+@end

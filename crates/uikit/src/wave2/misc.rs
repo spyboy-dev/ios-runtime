@@ -11324,6 +11324,599 @@ fn preview_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, a
     Some(Ok(result))
 }
 
+fn preview_action_group_parts(args: &[DispatchArg]) -> Result<PreviewActionGroupState, UIKitError> {
+    let title = match args.first() {
+        Some(DispatchArg::Text(t)) if !t.is_empty() => t.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup title must be a non-empty string".into())),
+    };
+    let style = match args.get(1) {
+        Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 && (0.0..=2.0).contains(v) => *v as i64,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup style must be default, selected or destructive".into())),
+    };
+    let actions = match args.get(2) {
+        Some(DispatchArg::Objects(v)) if !v.is_empty() && v.iter().all(|o| *o != 0) => v.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewActionGroup actions must be a non-empty array".into())),
+    };
+    Ok(PreviewActionGroupState { title, style, actions })
+}
+
+fn preview_action_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 278. Title,
+    // style and actions held
+    // real. Empty title, bad
+    // style or empty/nil
+    // actions raise
+    // NSInvalidArgument-
+    // Exception, old values
+    // stay. Actions not run.
+    let state = rt.wave2.preview_action_groups.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_action_groups.insert(handle, PreviewActionGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:style:actions:" => {
+            let fresh = match preview_action_group_parts(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.preview_action_groups.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "style" => dv_int(state.style),
+        "actions" => DispatchValue::Objects(state.actions.clone()),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewActionGroup");
+            rt.wave2.preview_action_groups.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewActionGroup: title={} style={} actions={}>",
+            state.title, state.style, state.actions.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn preview_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 279. View
+    // and delegate held real.
+    // Nil view on init or nil
+    // coordinate space raises
+    // NSInvalidArgument-
+    // Exception, old values
+    // stay; nil delegate
+    // clears. No preview is
+    // started or faked, so
+    // location stays zero and
+    // cancel only records.
+    let state = rt.wave2.preview_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPreviewInteraction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_interactions.insert(handle, PreviewInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" => {
+            let view = match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => *o,
+                _ => return invalid("view must not be nil"),
+            };
+            rt.wave2.preview_interactions.insert(handle, PreviewInteractionState {
+                view, delegate: 0, cancelled: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut fresh = state.clone();
+            fresh.delegate = object_arg(args, 0);
+            rt.wave2.preview_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "cancelInteraction" | "cancel" => {
+            let mut fresh = state.clone();
+            fresh.cancelled = true;
+            rt.wave2.preview_interactions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "locationInCoordinateSpace:" | "locationIn:" => {
+            match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => {}
+                _ => return invalid("coordinate space must not be nil"),
+            }
+            DispatchValue::Point(coregraphics::CGPoint::new(0.0, 0.0))
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewInteraction");
+            rt.wave2.preview_interactions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewInteraction: view={} delegate={} cancelled={}>",
+            state.view, state.delegate, state.cancelled
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn print_page_renderer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 280. Heights
+    // and formatters held real.
+    // Negative/non-finite height,
+    // nil formatter or negative
+    // page index raise
+    // NSInvalidArgumentException,
+    // old values stay. No paper
+    // assigned, rects zero, draw
+    // calls record only.
+    let state = rt.wave2.print_page_renderers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrintPageRenderer {what}"
+        ))))
+    };
+    let height = |args: &[DispatchArg]| -> Option<f64> {
+        match args.first() {
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+            _ => None,
+        }
+    };
+    let page_index = |args: &[DispatchArg], i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v),
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 && v.fract() == 0.0 => Some(*v as i64),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_page_renderers.insert(handle, PrintPageRendererState::default());
+            DispatchValue::Object(handle)
+        }
+        "headerHeight" => DispatchValue::Double(state.header_height),
+        "footerHeight" => DispatchValue::Double(state.footer_height),
+        "setHeaderHeight:" => {
+            let v = match height(args) { Some(v) => v, None => return invalid("headerHeight must be finite and not negative") };
+            let mut fresh = state.clone(); fresh.header_height = v;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "setFooterHeight:" => {
+            let v = match height(args) { Some(v) => v, None => return invalid("footerHeight must be finite and not negative") };
+            let mut fresh = state.clone(); fresh.footer_height = v;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "paperRect" | "printableRect" => DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)),
+        "numberOfPages" => dv_int(state.formatters.iter().map(|(_, start)| start + 1).max().unwrap_or(0)),
+        "printFormatters" => DispatchValue::Objects(state.formatters.iter().map(|(f, _)| *f).collect()),
+        "setPrintFormatters:" => {
+            let list = match args.first() {
+                Some(DispatchArg::Objects(v)) if v.iter().all(|o| *o != 0) => v.clone(),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) | None => Vec::new(),
+                _ => return invalid("printFormatters must not contain nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.formatters = list.into_iter().map(|f| (f, 0)).collect();
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "addPrintFormatter:startingAtPageAtIndex:" | "addPrintFormatter:startingAtPageAt:" => {
+            let formatter = object_arg(args, 0);
+            if formatter == 0 { return invalid("print formatter must not be nil"); }
+            let start = match page_index(args, 1) { Some(v) => v, None => return invalid("starting page index must not be negative") };
+            let mut fresh = state.clone();
+            fresh.formatters.push((formatter, start));
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "printFormattersForPageAtIndex:" | "printFormattersForPageAt:" => {
+            let index = match page_index(args, 0) { Some(v) => v, None => return invalid("page index must not be negative") };
+            DispatchValue::Objects(state.formatters.iter()
+                .filter(|(_, start)| *start <= index).map(|(f, _)| *f).collect())
+        }
+        "prepareForDrawingPages:" => {
+            let range = match args.first() {
+                Some(DispatchArg::Range(loc, len)) => (*loc, *len),
+                _ => return invalid("page range is required"),
+            };
+            let mut fresh = state.clone(); fresh.prepared_range = range;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "drawPageAtIndex:inRect:" | "drawPageAt:in:"
+        | "drawContentForPageAtIndex:inRect:" | "drawContentForPageAt:in:"
+        | "drawHeaderForPageAtIndex:inRect:" | "drawHeaderForPageAt:in:"
+        | "drawFooterForPageAtIndex:inRect:" | "drawFooterForPageAt:in:" => {
+            if page_index(args, 0).is_none() { return invalid("page index must not be negative"); }
+            match args.get(1) {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite() && r.origin.y.is_finite()
+                    && r.size.width.is_finite() && r.size.height.is_finite()
+                    && r.size.width >= 0.0 && r.size.height >= 0.0 => {}
+                _ => return invalid("draw rect must be finite with non-negative size"),
+            }
+            let mut fresh = state.clone(); fresh.drawn_pages += 1;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "drawPrintFormatter:forPageAtIndex:" | "drawPrintFormatter:forPageAt:" => {
+            if object_arg(args, 0) == 0 { return invalid("print formatter must not be nil"); }
+            if page_index(args, 1).is_none() { return invalid("page index must not be negative"); }
+            let mut fresh = state.clone(); fresh.drawn_pages += 1;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "currentRenderingQualityForRequestedRenderingQuality:"
+        | "currentRenderingQualityForRequested:" => {
+            match page_index(args, 0) {
+                Some(v) => dv_int(v),
+                None => return invalid("rendering quality must not be negative"),
+            }
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintPageRenderer");
+            rt.wave2.print_page_renderers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintPageRenderer: headerHeight={} footerHeight={} formatters={} drawn={}>",
+            state.header_height, state.footer_height, state.formatters.len(), state.drawn_pages
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn print_paper_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 281. Paper
+    // size and printable rect
+    // held real; plain init is
+    // zero (papers come from a
+    // printer, not faked here).
+    let state = rt.wave2.print_papers.get(&handle).cloned().unwrap_or_default();
+    let rect = CGRect::new(
+        state.printable_rect.0 as f32, state.printable_rect.1 as f32,
+        state.printable_rect.2 as f32, state.printable_rect.3 as f32);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_papers.insert(handle, PrintPaperState::default());
+            DispatchValue::Object(handle)
+        }
+        "paperSize" => DispatchValue::Size(CGSize::new(
+            state.paper_size.0 as f32, state.paper_size.1 as f32)),
+        "printableRect" | "printRect" => DispatchValue::Rect(rect),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintPaper");
+            rt.wave2.print_papers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintPaper: paperSize={}x{}>",
+            state.paper_size.0, state.paper_size.1
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn print_service_extension_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 282. Queries
+    // recorded real; no print
+    // service here, so the base
+    // class returns no printer
+    // destinations. Nil print
+    // info raises, count stays.
+    let state = rt.wave2.print_service_extensions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_service_extensions.insert(handle, PrintServiceExtensionState::default());
+            DispatchValue::Object(handle)
+        }
+        "printerDestinationsForPrintInfo:" | "printerDestinationsFor:" => {
+            let info = object_arg(args, 0);
+            if info == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrintServiceExtension print info must not be nil".into())));
+            }
+            let mut fresh = state.clone();
+            fresh.queries += 1;
+            fresh.last_print_info = info;
+            rt.wave2.print_service_extensions.insert(handle, fresh);
+            DispatchValue::Objects(vec![])
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintServiceExtension");
+            rt.wave2.print_service_extensions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintServiceExtension: queries={} destinations=0>", state.queries
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn printer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 283. URL held
+    // real; display name is the
+    // URL host when known.
+    // Capabilities unknown until
+    // contacted: NO/0/empty, and
+    // contact only records, the
+    // handler is never called
+    // with a faked result.
+    let state = rt.wave2.printers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrinter {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printers.insert(handle, PrinterState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinter", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = PrinterState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "displayName" => {
+            let host = state.url_text.split("://").nth(1)
+                .unwrap_or(&state.url_text)
+                .split(['/', ':', '?', '#']).next().unwrap_or("");
+            DispatchValue::Text(host.to_string())
+        }
+        "displayLocation" | "makeAndModel" => DispatchValue::Text(String::new()),
+        "supportsColor" | "supportsDuplex" => dv_int(0),
+        "supportedJobTypes" => dv_int(0),
+        "contactPrinter:" => {
+            let mut fresh = state.clone();
+            fresh.contacts += 1;
+            fresh.last_contact_handler = object_arg(args, 0);
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinter");
+            rt.wave2.printers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinter: url={} contacts={}>", state.url_text, state.contacts
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn printer_destination_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 284. URL,
+    // display-name override and
+    // TXT record held real.
+    // Nil/empty URL and wrong
+    // types raise, old values
+    // stay; nil name/TXT clears.
+    let state = rt.wave2.printer_destinations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrinterDestination {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printer_destinations.insert(handle, PrinterDestinationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = PrinterDestinationState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "setURL:" | "setUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = state.clone();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "displayName" => {
+            if state.has_display_name {
+                DispatchValue::Text(state.display_name.clone())
+            } else {
+                let host = state.url_text.split("://").nth(1)
+                    .unwrap_or(&state.url_text)
+                    .split(['/', ':', '?', '#']).next().unwrap_or("");
+                DispatchValue::Text(host.to_string())
+            }
+        }
+        "setDisplayName:" => {
+            let (obj, text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "displayName") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            if obj == 0 && text.is_empty() {
+                fresh.display_name = String::new();
+                fresh.has_display_name = false;
+            } else {
+                fresh.display_name = text;
+                fresh.has_display_name = true;
+            }
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "txtRecord" => {
+            if !state.txt_record_text.is_empty() {
+                DispatchValue::Text(state.txt_record_text.clone())
+            } else {
+                DispatchValue::Object(state.txt_record)
+            }
+        }
+        "setTxtRecord:" => {
+            let (obj, text) = match widen_text_or_obj_arg(args, 0, "UIPrinterDestination", "txtRecord") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            fresh.txt_record = obj;
+            fresh.txt_record_text = text;
+            rt.wave2.printer_destinations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinterDestination");
+            rt.wave2.printer_destinations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinterDestination: url={} displayName={}>",
+            state.url_text,
+            if state.has_display_name { state.display_name.clone() } else { String::new() }
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn printer_picker_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 285. Selected
+    // printer and delegate held
+    // real (nil allowed/clears).
+    // Present/dismiss only
+    // record; no picker UI is
+    // shown and completion or
+    // delegate calls never fake.
+    let state = rt.wave2.printer_picker_controllers.get(&handle).cloned().unwrap_or_default();
+    let present = |rt: &mut UIKitRuntime, presenter: u64, animated: bool, handler: u64| {
+        let mut fresh = state.clone();
+        fresh.presentations += 1;
+        fresh.last_presenter = presenter;
+        fresh.last_animated = animated;
+        fresh.last_completion_handler = handler;
+        rt.wave2.printer_picker_controllers.insert(handle, fresh);
+        DispatchValue::Object(0)
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printer_picker_controllers.insert(handle, PrinterPickerControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInitiallySelectedPrinter:" => {
+            let mut fresh = PrinterPickerControllerState::default();
+            fresh.selected_printer = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "selectedPrinter" => DispatchValue::Object(state.selected_printer),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let mut fresh = state.clone();
+            fresh.delegate = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "presentAnimated:completionHandler:" =>
+            present(rt, 0, bool_arg(args, 0), object_arg(args, 1)),
+        "presentFrom:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 1), object_arg(args, 2)),
+        "presentFrom:in:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 2), object_arg(args, 3)),
+        "presentFromBarButtonItem:animated:completionHandler:" =>
+            present(rt, object_arg(args, 0), bool_arg(args, 1), object_arg(args, 2)),
+        "presentFromRect:inView:animated:completionHandler:" =>
+            present(rt, object_arg(args, 1), bool_arg(args, 2), object_arg(args, 3)),
+        "dismissAnimated:" => {
+            let mut fresh = state.clone();
+            fresh.dismissals += 1;
+            fresh.last_animated = bool_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinterPickerController");
+            rt.wave2.printer_picker_controllers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinterPickerController: selectedPrinter={} presentations={} dismissals={}>",
+            state.selected_printer, state.presentations, state.dismissals
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13309,6 +13902,54 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PreviewActionState::default);
     }
+    if rt.class_inherits(class_name, "UIPreviewActionGroup") {
+        rt.wave2
+            .preview_action_groups
+            .entry(handle)
+            .or_insert_with(PreviewActionGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UIPreviewInteraction") {
+        rt.wave2
+            .preview_interactions
+            .entry(handle)
+            .or_insert_with(PreviewInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrintPageRenderer") {
+        rt.wave2
+            .print_page_renderers
+            .entry(handle)
+            .or_insert_with(PrintPageRendererState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrintPaper") {
+        rt.wave2
+            .print_papers
+            .entry(handle)
+            .or_insert_with(PrintPaperState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrintServiceExtension") {
+        rt.wave2
+            .print_service_extensions
+            .entry(handle)
+            .or_insert_with(PrintServiceExtensionState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrinter") {
+        rt.wave2
+            .printers
+            .entry(handle)
+            .or_insert_with(PrinterState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrinterDestination") {
+        rt.wave2
+            .printer_destinations
+            .entry(handle)
+            .or_insert_with(PrinterDestinationState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrinterPickerController") {
+        rt.wave2
+            .printer_picker_controllers
+            .entry(handle)
+            .or_insert_with(PrinterPickerControllerState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13409,6 +14050,65 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match preview_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIPreviewAction");
             rt.wave2.preview_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPreviewActionGroup", "actionGroupWithTitle:style:actions:") => {
+            let fresh = match preview_action_group_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIPreviewActionGroup");
+            rt.wave2.preview_action_groups.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPrintPaper", "bestPaperForPageSize:withPapersFromArray:")
+        | ("UIPrintPaper", "bestPaperForPageSize:withPapersFrom:") => {
+            // Smallest paper that fits
+            // the page size, else the
+            // largest paper; nil/empty
+            // list gives nil. Bad size
+            // raises.
+            let want = match args.first() {
+                Some(DispatchArg::Size(s)) if s.width.is_finite() && s.height.is_finite()
+                    && s.width >= 0.0 && s.height >= 0.0 => (s.width as f64, s.height as f64),
+                _ => return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrintPaper page size must be finite and not negative".into()))),
+            };
+            let papers = match args.get(1) {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => Vec::new(),
+            };
+            let sized: Vec<(u64, (f64, f64))> = papers.into_iter().filter(|p| *p != 0)
+                .map(|p| (p, rt.wave2.print_papers.get(&p)
+                    .map(|s| s.paper_size).unwrap_or((0.0, 0.0))))
+                .collect();
+            let fitting = sized.iter()
+                .filter(|(_, s)| s.0 >= want.0 && s.1 >= want.1)
+                .min_by(|a, b| (a.1.0 * a.1.1).partial_cmp(&(b.1.0 * b.1.1))
+                    .unwrap_or(std::cmp::Ordering::Equal));
+            let best = fitting.or_else(|| sized.iter()
+                .max_by(|a, b| (a.1.0 * a.1.1).partial_cmp(&(b.1.0 * b.1.1))
+                    .unwrap_or(std::cmp::Ordering::Equal)));
+            DispatchValue::Object(best.map(|(p, _)| *p).unwrap_or(0))
+        }
+        ("UIPrinter", "printerWithURL:") | ("UIPrinter", "printerWithUrl:") => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinter", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrinter url must not be nil or empty".into())));
+            }
+            let handle = rt.alloc_aux("UIPrinter");
+            let mut fresh = PrinterState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIPrinterPickerController", "printerPickerControllerWithInitiallySelectedPrinter:") => {
+            let handle = rt.alloc_aux("UIPrinterPickerController");
+            let mut fresh = PrinterPickerControllerState::default();
+            fresh.selected_printer = object_arg(args, 0);
+            rt.wave2.printer_picker_controllers.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -14918,6 +15618,46 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.preview_action_groups.contains_key(&object) {
+        if let Some(result) = preview_action_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.preview_interactions.contains_key(&object) {
+        if let Some(result) = preview_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.print_page_renderers.contains_key(&object) {
+        if let Some(result) = print_page_renderer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.print_papers.contains_key(&object) {
+        if let Some(result) = print_paper_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.print_service_extensions.contains_key(&object) {
+        if let Some(result) = print_service_extension_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.printers.contains_key(&object) {
+        if let Some(result) = printer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.printer_destinations.contains_key(&object) {
+        if let Some(result) = printer_destination_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.printer_picker_controllers.contains_key(&object) {
+        if let Some(result) = printer_picker_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15186,6 +15926,30 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.preview_actions.contains_key(&object) {
         return preview_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_action_groups.contains_key(&object) {
+        return preview_action_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_interactions.contains_key(&object) {
+        return preview_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_page_renderers.contains_key(&object) {
+        return print_page_renderer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_papers.contains_key(&object) {
+        return print_paper_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_service_extensions.contains_key(&object) {
+        return print_service_extension_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printers.contains_key(&object) {
+        return printer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printer_destinations.contains_key(&object) {
+        return printer_destination_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printer_picker_controllers.contains_key(&object) {
+        return printer_picker_controller_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17773,6 +18537,158 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("title", "@@:"),
             ("style", "q@:"),
             ("handler", "@@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewActionGroup" => vec![
+            ("actionGroupWithTitle:style:actions:", "@@:@q@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:style:actions:", "@@:@q@"),
+            ("title", "@@:"),
+            ("style", "q@:"),
+            ("actions", "@@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("view", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("cancelInteraction", "v@:"),
+            ("cancel", "v@:"),
+            ("locationInCoordinateSpace:", "{CGPoint=dd}@:@"),
+            ("locationIn:", "{CGPoint=dd}@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintPageRenderer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("headerHeight", "d@:"),
+            ("setHeaderHeight:", "v@:d"),
+            ("footerHeight", "d@:"),
+            ("setFooterHeight:", "v@:d"),
+            ("paperRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("printableRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("numberOfPages", "q@:"),
+            ("printFormatters", "@@:"),
+            ("setPrintFormatters:", "v@:@"),
+            ("addPrintFormatter:startingAtPageAtIndex:", "v@:@q"),
+            ("addPrintFormatter:startingAtPageAt:", "v@:@q"),
+            ("printFormattersForPageAtIndex:", "@@:q"),
+            ("printFormattersForPageAt:", "@@:q"),
+            ("prepareForDrawingPages:", "v@:{_NSRange=QQ}"),
+            ("drawPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawContentForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawContentForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawHeaderForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawHeaderForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawFooterForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawFooterForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawPrintFormatter:forPageAtIndex:", "v@:@q"),
+            ("drawPrintFormatter:forPageAt:", "v@:@q"),
+            ("currentRenderingQualityForRequestedRenderingQuality:", "q@:q"),
+            ("currentRenderingQualityForRequested:", "q@:q"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintPaper" => vec![
+            ("bestPaperForPageSize:withPapersFromArray:", "@@:{CGSize=dd}@"),
+            ("bestPaperForPageSize:withPapersFrom:", "@@:{CGSize=dd}@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("paperSize", "{CGSize=dd}@:"),
+            ("printableRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("printRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintServiceExtension" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("printerDestinationsForPrintInfo:", "@@:@"),
+            ("printerDestinationsFor:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinter" => vec![
+            ("printerWithURL:", "@@:@"),
+            ("printerWithUrl:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("displayName", "@@:"),
+            ("displayLocation", "@@:"),
+            ("makeAndModel", "@@:"),
+            ("supportsColor", "B@:"),
+            ("supportsDuplex", "B@:"),
+            ("supportedJobTypes", "Q@:"),
+            ("contactPrinter:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinterDestination" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("setURL:", "v@:@"),
+            ("setUrl:", "v@:@"),
+            ("displayName", "@@:"),
+            ("setDisplayName:", "v@:@"),
+            ("txtRecord", "@@:"),
+            ("setTxtRecord:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinterPickerController" => vec![
+            ("printerPickerControllerWithInitiallySelectedPrinter:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInitiallySelectedPrinter:", "@@:@"),
+            ("selectedPrinter", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("presentAnimated:completionHandler:", "v@:B@"),
+            ("presentFrom:animated:completionHandler:", "v@:@B@"),
+            ("presentFrom:in:animated:completionHandler:", "v@:@@B@"),
+            ("presentFromBarButtonItem:animated:completionHandler:", "v@:@B@"),
+            ("presentFromRect:inView:animated:completionHandler:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@B@"),
+            ("dismissAnimated:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

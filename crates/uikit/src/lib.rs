@@ -3835,6 +3835,14 @@ impl UIKitRuntime {
             ("UIPopoverController", Some("NSObject")),
             ("UIPressesEvent", Some("UIEvent")),
             ("UIPreviewAction", Some("NSObject")),
+            ("UIPreviewActionGroup", Some("NSObject")),
+            ("UIPreviewInteraction", Some("NSObject")),
+            ("UIPrintPageRenderer", Some("NSObject")),
+            ("UIPrintPaper", Some("NSObject")),
+            ("UIPrintServiceExtension", Some("NSObject")),
+            ("UIPrinter", Some("NSObject")),
+            ("UIPrinterDestination", Some("NSObject")),
+            ("UIPrinterPickerController", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17397,6 +17405,515 @@ mod tests {
         assert_eq!(send(&mut rt, pa, "isEqual:", a, &[DispatchArg::Object(e)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pa, "hash", a, &[]), DispatchValue::Int(a));
+    }
+
+    #[test]
+    fn preview_action_group_and_preview_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pg = "UIPreviewActionGroup";
+        let pi = "UIPreviewInteraction";
+
+        let g = rt.alloc_aux(pg);
+        rt.setup_aux_state(g, pg);
+        send(&mut rt, pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("More".into()), DispatchArg::Int(1),
+              DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text("More".into()));
+        assert_eq!(send(&mut rt, pg, "style", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pg, "actions", g, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        // Empty title / bad style / empty or nil actions raise, old stays.
+        let err = rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text(String::new()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![1])]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(3),
+              DispatchArg::Objects(vec![1])]).is_err());
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![])]).is_err());
+        assert!(rt.dispatch_value(pg, "initWithTitle:style:actions:", g,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Objects(vec![0])]).is_err());
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text("More".into()));
+        // Factory holds the same real values; invalid factory raises.
+        let made = match rt.dispatch_class(pg, "actionGroupWithTitle:style:actions:",
+            &[DispatchArg::Text("Share".into()), DispatchArg::Int(2),
+              DispatchArg::Objects(vec![333])]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("actionGroupWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pg, "title", made, &[]),
+            DispatchValue::Text("Share".into()));
+        assert_eq!(send(&mut rt, pg, "actions", made, &[]),
+            DispatchValue::Objects(vec![333]));
+        assert!(rt.dispatch_class(pg, "actionGroupWithTitle:style:actions:",
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(9),
+              DispatchArg::Objects(vec![1])]).is_err());
+        let gcopy = match send(&mut rt, pg, "copy", g, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(gcopy, g);
+        assert_eq!(send(&mut rt, pg, "actions", gcopy, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        match send(&mut rt, pg, "description", g, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewActionGroup")
+                && t.contains("actions=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let i = rt.alloc_aux(pi);
+        rt.setup_aux_state(i, pi);
+        send(&mut rt, pi, "initWithView:", i, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(0));
+        send(&mut rt, pi, "setDelegate:", i, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(555));
+        // No preview started: location zero, cancel records only.
+        assert_eq!(send(&mut rt, pi, "locationInCoordinateSpace:", i,
+            &[DispatchArg::Object(444)]),
+            DispatchValue::Point(coregraphics::CGPoint::new(0.0, 0.0)));
+        send(&mut rt, pi, "cancelInteraction", i, &[]);
+        match send(&mut rt, pi, "description", i, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewInteraction")
+                && t.contains("cancelled=true"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Nil view / nil space raise, old stays; nil delegate clears.
+        let err = rt.dispatch_value(pi, "initWithView:", i,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pi, "locationInCoordinateSpace:", i,
+            &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(444));
+        send(&mut rt, pi, "setDelegate:", i, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pi, "delegate", i, &[]), DispatchValue::Object(0));
+        let icopy = match send(&mut rt, pi, "copy", i, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(icopy, i);
+        assert_eq!(send(&mut rt, pi, "view", icopy, &[]), DispatchValue::Object(444));
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pg, "init", g, &[]);
+        assert_eq!(send(&mut rt, pg, "title", g, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pg, "actions", g, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, pi, "initWithCoder:", i, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pi, "view", i, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pg, "view", g, &[]).is_err());
+        assert!(rt.dispatch_value(pi, "actions", i, &[]).is_err());
+        assert_eq!(send(&mut rt, pg, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pi, "isEqual:", i, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pi, "hash", i, &[]), DispatchValue::Int(i));
+    }
+
+    #[test]
+    fn print_page_renderer_and_print_paper_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pr = "UIPrintPageRenderer";
+        let pp = "UIPrintPaper";
+
+        let r = rt.alloc_aux(pr);
+        rt.setup_aux_state(r, pr);
+        send(&mut rt, pr, "init", r, &[]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, pr, "setHeaderHeight:", r, &[DispatchArg::Number(36.0)]);
+        send(&mut rt, pr, "setFooterHeight:", r, &[DispatchArg::Number(24.0)]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(36.0));
+        assert_eq!(send(&mut rt, pr, "footerHeight", r, &[]),
+            DispatchValue::Double(24.0));
+        // Negative height raises, old stays.
+        let err = rt.dispatch_value(pr, "setHeaderHeight:", r,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pr, "setFooterHeight:", r,
+            &[DispatchArg::Number(f64::NAN)]).is_err());
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(36.0));
+        // No paper assigned: rects zero, no pages yet.
+        assert_eq!(send(&mut rt, pr, "paperRect", r, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(111), DispatchArg::Int(0)]);
+        send(&mut rt, pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(222), DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![111]));
+        assert_eq!(send(&mut rt, pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(5)]), DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(3));
+        // Nil formatter / negative page raise, list stays.
+        assert!(rt.dispatch_value(pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(0), DispatchArg::Int(0)]).is_err());
+        assert!(rt.dispatch_value(pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(333), DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, pr, "prepareForDrawingPages:", r,
+            &[DispatchArg::Range(0, 3)]);
+        send(&mut rt, pr, "drawPageAtIndex:inRect:", r,
+            &[DispatchArg::Int(0),
+              DispatchArg::Rect(coregraphics::CGRect::new(0.0, 0.0, 612.0, 792.0))]);
+        send(&mut rt, pr, "drawPrintFormatter:forPageAtIndex:", r,
+            &[DispatchArg::Object(111), DispatchArg::Int(0)]);
+        assert!(rt.dispatch_value(pr, "drawPageAtIndex:inRect:", r,
+            &[DispatchArg::Int(-1),
+              DispatchArg::Rect(coregraphics::CGRect::new(0.0, 0.0, 1.0, 1.0))]).is_err());
+        assert_eq!(send(&mut rt,
+            pr, "currentRenderingQualityForRequestedRenderingQuality:", r,
+            &[DispatchArg::Int(1)]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(pr,
+            "currentRenderingQualityForRequestedRenderingQuality:", r,
+            &[DispatchArg::Int(-1)]).is_err());
+        match send(&mut rt, pr, "description", r, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrintPageRenderer")
+                && t.contains("formatters=2") && t.contains("drawn=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let rcopy = match send(&mut rt, pr, "copy", r, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(rcopy, r);
+        assert_eq!(send(&mut rt, pr, "printFormatters", rcopy, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        // setPrintFormatters replaces; nil clears.
+        send(&mut rt, pr, "setPrintFormatters:", r,
+            &[DispatchArg::Objects(vec![444])]);
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, pr, "setPrintFormatters:", r, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![]));
+
+        let paper = rt.alloc_aux(pp);
+        rt.setup_aux_state(paper, pp);
+        send(&mut rt, pp, "init", paper, &[]);
+        assert_eq!(send(&mut rt, pp, "paperSize", paper, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, pp, "printableRect", paper, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, pp, "printRect", paper, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        // Sized papers as a printer would supply them.
+        let letter = rt.alloc_aux(pp);
+        rt.wave2.print_papers.insert(letter, wave2::PrintPaperState {
+            paper_size: (612.0, 792.0),
+            printable_rect: (18.0, 18.0, 576.0, 756.0),
+        });
+        let legal = rt.alloc_aux(pp);
+        rt.wave2.print_papers.insert(legal, wave2::PrintPaperState {
+            paper_size: (612.0, 1008.0),
+            printable_rect: (18.0, 18.0, 576.0, 972.0),
+        });
+        assert_eq!(send(&mut rt, pp, "paperSize", letter, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(612.0, 792.0)));
+        let best = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(500.0, 700.0)),
+              DispatchArg::Objects(vec![legal, letter])]).unwrap();
+        assert_eq!(best, DispatchValue::Object(letter));
+        // Nothing fits: largest paper wins.
+        let best = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(700.0, 1200.0)),
+              DispatchArg::Objects(vec![letter, legal])]).unwrap();
+        assert_eq!(best, DispatchValue::Object(legal));
+        // Empty list gives nil; bad size raises.
+        assert_eq!(rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(100.0, 100.0)),
+              DispatchArg::Objects(vec![])]).unwrap(),
+            DispatchValue::Object(0));
+        let err = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(-1.0, 100.0)),
+              DispatchArg::Objects(vec![letter])]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        let pcopy = match send(&mut rt, pp, "copy", letter, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, letter);
+        assert_eq!(send(&mut rt, pp, "paperSize", pcopy, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(612.0, 792.0)));
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pr, "initWithCoder:", r, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, pp, "initWithCoder:", letter, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pp, "paperSize", letter, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(0.0, 0.0)));
+        assert!(rt.dispatch_value(pr, "paperSize", r, &[]).is_err());
+        assert!(rt.dispatch_value(pp, "headerHeight", paper, &[]).is_err());
+        assert_eq!(send(&mut rt, pr, "isEqual:", r, &[DispatchArg::Object(r)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pp, "isEqual:", paper, &[DispatchArg::Object(r)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pp, "hash", paper, &[]), DispatchValue::Int(paper));
+    }
+
+    #[test]
+    fn print_service_extension_and_printer_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pse = "UIPrintServiceExtension";
+        let up = "UIPrinter";
+
+        let ext = rt.alloc_aux(pse);
+        rt.setup_aux_state(ext, pse);
+        send(&mut rt, pse, "init", ext, &[]);
+        assert_eq!(send(&mut rt, pse, "printerDestinationsForPrintInfo:", ext,
+            &[DispatchArg::Object(555)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, pse, "printerDestinationsFor:", ext,
+            &[DispatchArg::Object(556)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrintServiceExtension")
+                && t.contains("queries=2") && t.contains("destinations=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let err = rt.dispatch_value(pse, "printerDestinationsForPrintInfo:", ext,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let ecopy = match send(&mut rt, pse, "copy", ext, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, ext);
+        match send(&mut rt, pse, "description", ecopy, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let printer = rt.alloc_aux(up);
+        rt.setup_aux_state(printer, up);
+        send(&mut rt, up, "init", printer, &[]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, up, "initWithURL:", printer,
+            &[DispatchArg::Text("ipp://office-printer.local:631/ipp/print".into())]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Text("ipp://office-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, up, "URL", printer, &[]),
+            DispatchValue::Text("ipp://office-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+        assert_eq!(send(&mut rt, up, "displayLocation", printer, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, up, "makeAndModel", printer, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, up, "supportsColor", printer, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "supportsDuplex", printer, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "supportedJobTypes", printer, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, up, "contactPrinter:", printer,
+            &[DispatchArg::Object(999)]);
+        match send(&mut rt, up, "description", printer, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrinter")
+                && t.contains("office-printer.local")
+                && t.contains("contacts=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let err = rt.dispatch_value(up, "initWithURL:", printer,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(up, "initWithUrl:", printer,
+            &[DispatchArg::Text("  ".into())]).is_err());
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+        let made = rt.dispatch_class(up, "printerWithURL:",
+            &[DispatchArg::Object(777)]).unwrap();
+        let made = match made {
+            DispatchValue::Object(c) => c,
+            other => panic!("printerWithURL: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, up, "url", made, &[]),
+            DispatchValue::Object(777));
+        assert!(rt.dispatch_class(up, "printerWithURL:",
+            &[DispatchArg::Object(0)]).is_err());
+        let pcopy = match send(&mut rt, up, "copy", printer, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, printer);
+        assert_eq!(send(&mut rt, up, "displayName", pcopy, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+
+        send(&mut rt, pse, "initWithCoder:", ext, &[DispatchArg::Object(0)]);
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, up, "initWithCoder:", printer, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pse, "url", ext, &[]).is_err());
+        assert!(rt.dispatch_value(up, "printerDestinationsForPrintInfo:",
+            printer, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, pse, "isEqual:", ext, &[DispatchArg::Object(ext)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, up, "isEqual:", printer, &[DispatchArg::Object(ext)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "hash", printer, &[]),
+            DispatchValue::Int(printer));
+    }
+
+    #[test]
+    fn printer_destination_and_picker_controller_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pd = "UIPrinterDestination";
+        let pc = "UIPrinterPickerController";
+
+        let dest = rt.alloc_aux(pd);
+        rt.setup_aux_state(dest, pd);
+        send(&mut rt, pd, "init", dest, &[]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pd, "initWithURL:", dest,
+            &[DispatchArg::Text("ipp://dest-printer.local:631/ipp/print".into())]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Text("ipp://dest-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, pd, "URL", dest, &[]),
+            DispatchValue::Text("ipp://dest-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("dest-printer.local".into()));
+        send(&mut rt, pd, "setDisplayName:", dest,
+            &[DispatchArg::Text("Office Printer".into())]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("Office Printer".into()));
+        send(&mut rt, pd, "setDisplayName:", dest,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("dest-printer.local".into()));
+        send(&mut rt, pd, "setTxtRecord:", dest,
+            &[DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(4242));
+        send(&mut rt, pd, "setTxtRecord:", dest,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "txtRecord", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pd, "setURL:", dest,
+            &[DispatchArg::Text("ipp://other.local/ipp".into())]);
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("other.local".into()));
+        let err = rt.dispatch_value(pd, "initWithURL:", dest,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pd, "setURL:", dest,
+            &[DispatchArg::Text("  ".into())]).is_err());
+        assert!(rt.dispatch_value(pd, "setDisplayName:", dest,
+            &[DispatchArg::Int(3)]).is_err());
+        assert_eq!(send(&mut rt, pd, "displayName", dest, &[]),
+            DispatchValue::Text("other.local".into()));
+        let dcopy = match send(&mut rt, pd, "copy", dest, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(dcopy, dest);
+        assert_eq!(send(&mut rt, pd, "displayName", dcopy, &[]),
+            DispatchValue::Text("other.local".into()));
+
+        let picker = rt.alloc_aux(pc);
+        rt.setup_aux_state(picker, pc);
+        send(&mut rt, pc, "initWithInitiallySelectedPrinter:", picker,
+            &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", picker, &[]),
+            DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "setDelegate:", picker,
+            &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(888));
+        send(&mut rt, pc, "presentAnimated:completionHandler:", picker,
+            &[DispatchArg::Bool(true), DispatchArg::Object(999)]);
+        send(&mut rt, pc, "presentFromBarButtonItem:animated:completionHandler:", picker,
+            &[DispatchArg::Object(111), DispatchArg::Bool(false), DispatchArg::Object(0)]);
+        send(&mut rt, pc, "dismissAnimated:", picker,
+            &[DispatchArg::Bool(true)]);
+        match send(&mut rt, pc, "description", picker, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrinterPickerController")
+                && t.contains("selectedPrinter=777")
+                && t.contains("presentations=2")
+                && t.contains("dismissals=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let made = rt.dispatch_class(pc,
+            "printerPickerControllerWithInitiallySelectedPrinter:",
+            &[DispatchArg::Object(0)]).unwrap();
+        let made = match made {
+            DispatchValue::Object(c) => c,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", made, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "setDelegate:", picker,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "delegate", picker, &[]),
+            DispatchValue::Object(0));
+        let pcopy = match send(&mut rt, pc, "copy", picker, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, picker);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", pcopy, &[]),
+            DispatchValue::Object(777));
+
+        send(&mut rt, pd, "initWithCoder:", dest, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pd, "url", dest, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, pc, "initWithCoder:", picker, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "selectedPrinter", picker, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pd, "selectedPrinter", dest, &[]).is_err());
+        assert!(rt.dispatch_value(pc, "displayName", picker, &[]).is_err());
+        assert_eq!(send(&mut rt, pd, "isEqual:", dest, &[DispatchArg::Object(dest)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pc, "isEqual:", picker, &[DispatchArg::Object(dest)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pc, "hash", picker, &[]),
+            DispatchValue::Int(picker));
     }
 
     #[test]
