@@ -26916,6 +26916,474 @@ pub fn call_libsys_fn(
             put_bytes(core, buf + 44, &entry.passno.to_le_bytes());
             ret(gate, buf);
         }
+        f::FILESEC_INIT | f::FILESEC_FREE
+        | f::FILESEC_DUP | f::FILESEC_SET_PROPERTY
+        | f::FILESEC_GET_PROPERTY
+        | f::FILESEC_QUERY_PROPERTY
+        | f::FILESEC_UNSET_PROPERTY
+        | f::CHMODX_NP | f::FCHMODX_NP => {
+            // filesec property bag and chmodx;
+            // see FILESEC_INIT.
+            let mut state = cell.borrow_mut();
+            // Present-ness of one property, None
+            // for an unknown property number.
+            let present = |obj: &FilesecObject,
+                           prop: u64|
+             -> Option<bool> {
+                Some(match prop {
+                    1 => obj.owner.is_some(),
+                    2 => obj.group.is_some(),
+                    3 => obj.uuid.is_some(),
+                    4 => obj.grpuuid.is_some(),
+                    5 => obj.mode.is_some(),
+                    6 => obj.acl.is_some(),
+                    7 => obj.acl_raw.is_some(),
+                    8 => obj.acl_allocsize.is_some()
+                        || obj.acl_raw.is_some(),
+                    _ => return None,
+                })
+            };
+            match index {
+                f::FILESEC_INIT => {
+                    let handle = core.data_alloc(16, 8);
+                    state.libsys.filesecs.insert(
+                        handle,
+                        FilesecObject::default(),
+                    );
+                    ret(gate, handle);
+                }
+                f::FILESEC_FREE => {
+                    state.libsys.filesecs.remove(&x[0]);
+                    ret(gate, 0);
+                }
+                f::FILESEC_DUP => {
+                    match state
+                        .libsys
+                        .filesecs
+                        .get(&x[0])
+                        .cloned()
+                    {
+                        Some(obj) => {
+                            let handle =
+                                core.data_alloc(16, 8);
+                            state
+                                .libsys
+                                .filesecs
+                                .insert(handle, obj);
+                            ret(gate, handle);
+                        }
+                        None => {
+                            state.libsys.set_errno(
+                                core, EINVAL,
+                            );
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::FILESEC_QUERY_PROPERTY => {
+                    let found = state
+                        .libsys
+                        .filesecs
+                        .get(&x[0])
+                        .and_then(|obj| present(obj, x[1]));
+                    match found {
+                        None => {
+                            fail(core, &mut state, gate, EINVAL)
+                        }
+                        Some(_) if x[2] == 0 => {
+                            fail(core, &mut state, gate, EFAULT)
+                        }
+                        Some(is_present) => {
+                            put_bytes(
+                                core,
+                                x[2],
+                                &(is_present as i32)
+                                    .to_le_bytes(),
+                            );
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::FILESEC_UNSET_PROPERTY => {
+                    let obj = state
+                        .libsys
+                        .filesecs
+                        .get_mut(&x[0]);
+                    match obj {
+                        None => {
+                            fail(core, &mut state, gate, EINVAL)
+                        }
+                        Some(obj) => {
+                            let known = match x[1] {
+                                1 => obj.owner = None,
+                                2 => obj.group = None,
+                                3 => obj.uuid = None,
+                                4 => obj.grpuuid = None,
+                                5 => obj.mode = None,
+                                6 => obj.acl = None,
+                                7 => {
+                                    obj.acl_raw = None;
+                                    obj.acl_allocsize = None;
+                                }
+                                8 => obj.acl_allocsize = None,
+                                _ => {
+                                    fail(
+                                        core,
+                                        &mut state,
+                                        gate,
+                                        EINVAL,
+                                    );
+                                    return Ok(());
+                                }
+                            };
+                            let _ = known;
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::FILESEC_SET_PROPERTY
+                | f::FILESEC_GET_PROPERTY => {
+                    if x[2] == 0 {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let Some(obj) = state
+                        .libsys
+                        .filesecs
+                        .get(&x[0])
+                        .cloned()
+                    else {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    };
+                    if present(&obj, x[1]).is_none() {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    if index == f::FILESEC_GET_PROPERTY {
+                        // Unset reads are EINVAL,
+                        // except ACL_ALLOCSIZE,
+                        // which derives from the
+                        // raw copy when present.
+                        let bytes: Option<Vec<u8>> =
+                            match x[1] {
+                                1 => obj.owner.map(|v| {
+                                    v.to_le_bytes().to_vec()
+                                }),
+                                2 => obj.group.map(|v| {
+                                    v.to_le_bytes().to_vec()
+                                }),
+                                3 => obj
+                                    .uuid
+                                    .map(|v| v.to_vec()),
+                                4 => obj
+                                    .grpuuid
+                                    .map(|v| v.to_vec()),
+                                5 => obj.mode.map(|v| {
+                                    v.to_le_bytes().to_vec()
+                                }),
+                                6 => obj.acl.map(|v| {
+                                    v.to_le_bytes().to_vec()
+                                }),
+                                7 => obj.acl_raw.clone(),
+                                _ => obj
+                                    .acl_allocsize
+                                    .or_else(|| {
+                                        obj.acl_raw
+                                            .as_ref()
+                                            .map(|raw| {
+                                                raw.len() as u64
+                                            })
+                                    })
+                                    .map(|v| {
+                                        v.to_le_bytes()
+                                            .to_vec()
+                                    }),
+                            };
+                        match bytes {
+                            Some(bytes) => {
+                                put_bytes(core, x[2], &bytes);
+                                ret(gate, 0);
+                            }
+                            None => fail(
+                                core,
+                                &mut state,
+                                gate,
+                                EINVAL,
+                            ),
+                        }
+                        return Ok(());
+                    }
+                    // Set: read the value out of
+                    // the caller's buffer first.
+                    let mut obj = obj;
+                    let read_u32 = |core: &BridgeCore| {
+                        let b = guest_bytes(core, x[2], 4);
+                        (b.len() == 4).then(|| {
+                            u32::from_le_bytes([
+                                b[0], b[1], b[2], b[3],
+                            ])
+                        })
+                    };
+                    let result: Result<(), i32> =
+                        match x[1] {
+                            1 => read_u32(core)
+                                .map(|v| obj.owner = Some(v))
+                                .ok_or(EFAULT),
+                            2 => read_u32(core)
+                                .map(|v| obj.group = Some(v))
+                                .ok_or(EFAULT),
+                            3 | 4 => {
+                                let b =
+                                    guest_bytes(core, x[2], 16);
+                                if b.len() == 16 {
+                                    let mut uuid = [0u8; 16];
+                                    uuid.copy_from_slice(&b);
+                                    if x[1] == 3 {
+                                        obj.uuid = Some(uuid);
+                                    } else {
+                                        obj.grpuuid =
+                                            Some(uuid);
+                                    }
+                                    Ok(())
+                                } else {
+                                    Err(EFAULT)
+                                }
+                            }
+                            5 => read_u32(core)
+                                .map(|v| obj.mode = Some(v))
+                                .ok_or(EFAULT),
+                            6 => core
+                                .read_u64(x[2])
+                                .map(|v| obj.acl = Some(v))
+                                .map_err(|_| EFAULT),
+                            7 => {
+                                // Validate the
+                                // kauth_filesec
+                                // header before
+                                // copying it.
+                                let head =
+                                    guest_bytes(core, x[2], 40);
+                                if head.len() < 40 {
+                                    Err(EFAULT)
+                                } else {
+                                    let magic =
+                                        u32::from_le_bytes([
+                                            head[0], head[1],
+                                            head[2], head[3],
+                                        ]);
+                                    let count =
+                                        i32::from_le_bytes([
+                                            head[36], head[37],
+                                            head[38], head[39],
+                                        ]);
+                                    if magic != 0x012c_c16d
+                                        || !(-1..=128)
+                                            .contains(&count)
+                                    {
+                                        Err(EINVAL)
+                                    } else {
+                                        let total = if count
+                                            < 0
+                                        {
+                                            40
+                                        } else {
+                                            40 + count as usize
+                                                * 24
+                                        };
+                                        let raw = guest_bytes(
+                                            core, x[2], total,
+                                        );
+                                        if raw.len() < total {
+                                            Err(EFAULT)
+                                        } else {
+                                            obj.acl_allocsize =
+                                                Some(
+                                                    total as u64,
+                                                );
+                                            obj.acl_raw =
+                                                Some(raw);
+                                            Ok(())
+                                        }
+                                    }
+                                }
+                            }
+                            _ => match core.read_u64(x[2]) {
+                                Err(_) => Err(EFAULT),
+                                Ok(size)
+                                    if obj
+                                        .acl_raw
+                                        .as_ref()
+                                        .is_some_and(|raw| {
+                                            size
+                                                < raw.len()
+                                                    as u64
+                                        }) =>
+                                {
+                                    Err(EINVAL)
+                                }
+                                Ok(size) => {
+                                    obj.acl_allocsize =
+                                        Some(size);
+                                    Ok(())
+                                }
+                            },
+                        };
+                    match result {
+                        Ok(()) => {
+                            state
+                                .libsys
+                                .filesecs
+                                .insert(x[0], obj);
+                            ret(gate, 0);
+                        }
+                        Err(e) => {
+                            fail(core, &mut state, gate, e)
+                        }
+                    }
+                }
+                _ => {
+                    // chmodx_np(path, fsec) /
+                    // fchmodx_np(fd, fsec).
+                    let Some(obj) = state
+                        .libsys
+                        .filesecs
+                        .get(&x[1])
+                        .cloned()
+                    else {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    };
+                    // Resolve the target before
+                    // judging the properties, the
+                    // chmod error order.
+                    let host = if index == f::CHMODX_NP {
+                        if x[0] == 0
+                            || core.read_cstr(x[0]).is_err()
+                        {
+                            fail(
+                                core,
+                                &mut state,
+                                gate,
+                                EFAULT,
+                            );
+                            return Ok(());
+                        }
+                        let path =
+                            read_cstr_lossy(core, x[0]);
+                        match state
+                            .libsys
+                            .resolve_path_checked(&path, true)
+                        {
+                            Ok((host, true)) => {
+                                let _ = host;
+                                fail(
+                                    core,
+                                    &mut state,
+                                    gate,
+                                    EROFS,
+                                );
+                                return Ok(());
+                            }
+                            Ok((host, false)) => Some(host),
+                            Err(e) => {
+                                fail(
+                                    core,
+                                    &mut state,
+                                    gate,
+                                    e,
+                                );
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        match state.libsys.fds.get(&(x[0] as i32))
+                        {
+                            Some(Fd::File(_)) => None,
+                            Some(_) => {
+                                fail(
+                                    core,
+                                    &mut state,
+                                    gate,
+                                    EINVAL,
+                                );
+                                return Ok(());
+                            }
+                            None => {
+                                fail(
+                                    core,
+                                    &mut state,
+                                    gate,
+                                    EBADF,
+                                );
+                                return Ok(());
+                            }
+                        }
+                    };
+                    if obj.uuid.is_some()
+                        || obj.grpuuid.is_some()
+                        || obj.acl.is_some()
+                        || obj.acl_raw.is_some()
+                    {
+                        // No ACL storage exists;
+                        // never drop one behind a
+                        // success.
+                        fail(core, &mut state, gate, ENOTSUP);
+                        return Ok(());
+                    }
+                    if obj.owner.is_some_and(|o| o != 501)
+                        || obj.group.is_some_and(|g| {
+                            g != 20
+                                && !state
+                                    .libsys
+                                    .guest_groups
+                                    .contains(&g)
+                        })
+                    {
+                        fail(core, &mut state, gate, EPERM);
+                        return Ok(());
+                    }
+                    match obj.mode {
+                        None => ret(gate, 0),
+                        Some(mode) => {
+                            use std::os::unix::fs::PermissionsExt;
+                            let perms =
+                                std::fs::Permissions::from_mode(
+                                    mode & 0o7777,
+                                );
+                            let applied = match &host {
+                                Some(host) => {
+                                    std::fs::set_permissions(
+                                        host, perms,
+                                    )
+                                }
+                                None => match state
+                                    .libsys
+                                    .fds
+                                    .get(&(x[0] as i32))
+                                {
+                                    Some(Fd::File(file)) => {
+                                        file.set_permissions(
+                                            perms,
+                                        )
+                                    }
+                                    _ => unreachable!(),
+                                },
+                            };
+                            match applied {
+                                Ok(()) => ret(gate, 0),
+                                Err(e) => fail(
+                                    core,
+                                    &mut state,
+                                    gate,
+                                    errno_of(&e),
+                                ),
+                            }
+                        }
+                    }
+                }
+            }
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -69514,7 +69982,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::CHROOT);
+        assert_eq!(f::CHROOT, 1957);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -69634,6 +70102,234 @@ mod tests {
                         [slash, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
         assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
                    EPERM);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filesec_chmodx_guest_round_trip() {
+        // All nine were registry-only. The
+        // property bag round-trips every
+        // property, dup is independent, unset
+        // and unknown reads are EINVAL, and
+        // chmodx applies MODE for real while
+        // foreign owner is EPERM and any ACL
+        // property is ENOTSUP, never dropped
+        // behind a success.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_filesec_init", f::FILESEC_INIT),
+            ("_filesec_free", f::FILESEC_FREE),
+            ("_filesec_dup", f::FILESEC_DUP),
+            ("_filesec_set_property", f::FILESEC_SET_PROPERTY),
+            ("_filesec_get_property", f::FILESEC_GET_PROPERTY),
+            ("_filesec_query_property", f::FILESEC_QUERY_PROPERTY),
+            ("_filesec_unset_property", f::FILESEC_UNSET_PROPERTY),
+            ("_chmodx_np", f::CHMODX_NP),
+            ("_fchmodx_np", f::FCHMODX_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::FCHMODX_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-filesec-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let buf = core.data_alloc(256, 8);
+        let u32_at = |core: &BridgeCore, addr: u64| -> u32 {
+            let b = guest_bytes(core, addr, 4);
+            u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        };
+        // Init: every property absent, unset
+        // get and unknown property EINVAL,
+        // NULL buffer EFAULT.
+        let fsec = call(&mut core, f::FILESEC_INIT, [0; 9]) as u64;
+        assert_ne!(fsec, 0);
+        for prop in 1..=8u64 {
+            assert_eq!(call(&mut core, f::FILESEC_QUERY_PROPERTY,
+                            [fsec, prop, buf, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(u32_at(&core, buf), 0);
+        }
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::FILESEC_QUERY_PROPERTY,
+                        [fsec, 99, buf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 5, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        assert_eq!(call(&mut core, f::FILESEC_DUP, [0; 9]), 0);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // Set owner/group/mode/uuid/acl word,
+        // read them back.
+        put_bytes(&mut core, buf, &501u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 1, buf, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, buf, &20u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 2, buf, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, buf, &0o640u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), 0);
+        put_bytes(&mut core, buf, &[7u8; 16]);
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 3, buf, 0, 0, 0, 0, 0, 0]), 0);
+        core.write_u64(buf, 0xdead_beef);
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 6, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 1, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, buf), 501);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, buf), 0o640);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 3, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 16), vec![7u8; 16]);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 6, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(buf).unwrap(), 0xdead_beef);
+        // ACL_RAW: bad magic EINVAL, a valid
+        // one-entry kauth_filesec copies and
+        // sizes ACL_ALLOCSIZE.
+        put_bytes(&mut core, buf, &[0u8; 64]);
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 7, buf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        let mut raw = vec![0u8; 64];
+        raw[0..4].copy_from_slice(&0x012c_c16du32.to_le_bytes());
+        raw[36..40].copy_from_slice(&1i32.to_le_bytes());
+        raw[40] = 0x5a;
+        put_bytes(&mut core, buf, &raw);
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 7, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 8, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(core.read_u64(buf).unwrap(), 64);
+        assert_eq!(call(&mut core, f::FILESEC_GET_PROPERTY,
+                        [fsec, 7, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 64), raw);
+        // Dup is independent: unsetting MODE
+        // on the copy leaves the original.
+        let copy = call(&mut core, f::FILESEC_DUP,
+                        [fsec, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(copy, 0);
+        assert_ne!(copy, fsec);
+        assert_eq!(call(&mut core, f::FILESEC_UNSET_PROPERTY,
+                        [copy, 5, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::FILESEC_QUERY_PROPERTY,
+                        [copy, 5, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, buf), 0);
+        assert_eq!(call(&mut core, f::FILESEC_QUERY_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(u32_at(&core, buf), 1);
+        // chmodx with ACL/UUID set: ENOTSUP,
+        // mode untouched. Unset them and the
+        // mode really lands on the host file.
+        std::fs::write(root.join("target"), b"x").unwrap();
+        let target = cstr(&mut core, "/target");
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [target, fsec, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), ENOTSUP);
+        for prop in [3u64, 6, 7] {
+            assert_eq!(call(&mut core, f::FILESEC_UNSET_PROPERTY,
+                            [fsec, prop, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [target, fsec, 0, 0, 0, 0, 0, 0, 0]), 0);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(root.join("target"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o640);
+        // Foreign owner EPERM, missing path
+        // ENOENT, bad fsec EINVAL, NULL EFAULT.
+        put_bytes(&mut core, buf, &0u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 1, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [target, fsec, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        put_bytes(&mut core, buf, &501u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 1, buf, 0, 0, 0, 0, 0, 0]), 0);
+        let nope = cstr(&mut core, "/nope");
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [nope, fsec, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [target, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::CHMODX_NP,
+                        [0, fsec, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        // fchmodx on an open fd applies mode;
+        // unknown fd EBADF.
+        let fd = call(&mut core, f::OPEN,
+                      [target, 0x0002, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        put_bytes(&mut core, buf, &0o600u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::FILESEC_SET_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::FCHMODX_NP,
+                        [fd as u64, fsec, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let mode = std::fs::metadata(root.join("target"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(call(&mut core, f::FCHMODX_NP,
+                        [9999, fsec, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Free drops the handle; double free
+        // and free(NULL) are no-ops, later use
+        // is EINVAL.
+        call(&mut core, f::FILESEC_FREE,
+             [fsec, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::FILESEC_FREE,
+             [fsec, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::FILESEC_FREE, [0; 9]);
+        assert_eq!(call(&mut core, f::FILESEC_QUERY_PROPERTY,
+                        [fsec, 5, buf, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        call(&mut core, f::FILESEC_FREE,
+             [copy, 0, 0, 0, 0, 0, 0, 0, 0]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
