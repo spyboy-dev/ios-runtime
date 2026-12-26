@@ -4085,7 +4085,41 @@ pub mod libsys_fn {
     // Success clears getdate_err to 0. errno is
     // left alone, as in libc.
     pub const GETDATE: u32 = 1875;
-    pub const LAST: u32 = 1875;
+    // fparseln/glob_b past getdate so no existing
+    // index moves: both were registry symbols only,
+    // no alias or handler. fparseln(stream, len,
+    // lineno, delim, flags) returns the next logical
+    // line heap-allocated with no trailing newline:
+    // delim is [escape, continuation, comment],
+    // defaulting to backslash, backslash, '#' when NULL, and a
+    // NUL delim byte disables that processing. An
+    // unescaped comment character truncates the
+    // physical line; a last-character unescaped
+    // continuation character joins the next physical
+    // line (an even run of escapes before it leaves
+    // it live, an odd run escapes it). Escaped
+    // characters keep both bytes unless flags ask
+    // otherwise: FPARSELN_UNESCCOMM 0x01,
+    // UNESCCONT 0x02, UNESCESC 0x04 and UNESCREST
+    // 0x08 remove the escape before an escaped
+    // comment, continuation, escape or any other
+    // character (UNESCALL 0x0f). *len (when given)
+    // gets the returned length and *lineno (when
+    // given) grows by the physical lines read. An
+    // empty or comment-only line answers an empty
+    // string; EOF before any byte answers NULL, a
+    // continuation running into EOF answers what
+    // accumulated, an unknown stream is EBADF NULL
+    // and allocation failure ENOMEM NULL. glob_b is
+    // glob with a block errfunc instead of a function
+    // pointer: it shares the glob handler, so the
+    // block is stored in gl_errfunc and never
+    // invoked, the same limit glob already carries
+    // (GLOB_ERR answers GLOB_ABORTED on an unreadable
+    // directory).
+    pub const FPARSELN: u32 = 1876;
+    pub const GLOB_B: u32 = 1877;
+    pub const LAST: u32 = 1877;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5202,6 +5236,8 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tdelete" => f::TDELETE,
         "_twalk" => f::TWALK,
         "_getdate" => f::GETDATE,
+        "_fparseln" => f::FPARSELN,
+        "_glob_b" => f::GLOB_B,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -22633,6 +22669,149 @@ pub fn call_libsys_fn(
                 }
             }
         }
+        f::FPARSELN => {
+            // fparseln(stream, len, lineno, delim,
+            // flags): see the FPARSELN index note.
+            let delim = if x[3] == 0 {
+                [b'\\', b'\\', b'#']
+            } else {
+                match core.read_bytes(x[3], 3) {
+                    Ok(bytes) if bytes.len() == 3 => {
+                        [bytes[0], bytes[1], bytes[2]]
+                    }
+                    _ => [b'\\', b'\\', b'#'],
+                }
+            };
+            let (esc, con, com) =
+                (delim[0], delim[1], delim[2]);
+            let flags = x[4] as i32;
+            let mut state = cell.borrow_mut();
+            if !state.libsys.files.contains_key(&x[0]) {
+                state.libsys.set_errno(core, EBADF);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let mut out: Vec<u8> = Vec::new();
+            let mut lines_read: u64 = 0;
+            let mut failure: Option<i32> = None;
+            loop {
+                let (mut line, read_err) =
+                    read_delim_bytes(&mut state, x[0], b'\n');
+                if let Some(e) = read_err {
+                    failure = Some(e);
+                    break;
+                }
+                if line.is_empty() {
+                    break; // EOF
+                }
+                lines_read += 1;
+                if line.last() == Some(&b'\n') {
+                    line.pop();
+                }
+                // An unescaped comment character
+                // truncates the physical line.
+                if com != 0 {
+                    let mut i = 0;
+                    while i < line.len() {
+                        if esc != 0 && line[i] == esc {
+                            i += 2;
+                            continue;
+                        }
+                        if line[i] == com {
+                            line.truncate(i);
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                // A trailing unescaped continuation
+                // character joins the next line: an
+                // odd run of escapes before it means
+                // it is itself escaped.
+                let mut continued = false;
+                if con != 0 && line.last() == Some(&con) {
+                    let mut escapes = 0usize;
+                    let mut j = line.len() - 1;
+                    while j > 0
+                        && esc != 0
+                        && line[j - 1] == esc
+                    {
+                        escapes += 1;
+                        j -= 1;
+                    }
+                    if escapes % 2 == 0 {
+                        line.pop();
+                        continued = true;
+                    }
+                }
+                out.extend_from_slice(&line);
+                if !continued {
+                    break;
+                }
+            }
+            if x[2] != 0 && lines_read > 0 {
+                let current =
+                    core.read_u64(x[2]).unwrap_or(0);
+                core.write_u64(x[2], current + lines_read);
+            }
+            if let Some(e) = failure {
+                state.libsys.set_errno(core, e);
+                ret(gate, 0);
+                return Ok(());
+            }
+            if lines_read == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            // Flags drop the escape byte before the
+            // character class they name.
+            if esc != 0 && flags != 0 {
+                let mut cleaned =
+                    Vec::with_capacity(out.len());
+                let mut i = 0;
+                while i < out.len() {
+                    if out[i] == esc && i + 1 < out.len() {
+                        let next = out[i + 1];
+                        let remove = (com != 0
+                            && next == com
+                            && flags & 0x01 != 0)
+                            || (con != 0
+                                && next == con
+                                && flags & 0x02 != 0)
+                            || (next == esc
+                                && flags & 0x04 != 0)
+                            || (next != com
+                                && next != con
+                                && next != esc
+                                && flags & 0x08 != 0);
+                        if remove {
+                            cleaned.push(next);
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    cleaned.push(out[i]);
+                    i += 1;
+                }
+                out = cleaned;
+            }
+            let addr = state.libsys.heap_alloc(
+                core,
+                out.len() as u64 + 1,
+                16,
+            );
+            if addr == 0 {
+                state.libsys.set_errno(core, ENOMEM);
+                ret(gate, 0);
+                return Ok(());
+            }
+            put_bytes(core, addr, &out);
+            put_bytes(core, addr + out.len() as u64, &[0]);
+            if x[1] != 0 {
+                core.write_u64(x[1], out.len() as u64);
+            }
+            ret(gate, addr);
+        }
         f::GETW => {
             let mut buf = [0u8; 4];
             let mut state = cell.borrow_mut();
@@ -23443,8 +23622,9 @@ pub fn call_libsys_fn(
                 guest_fnmatch(&pattern, &text, x[2] as i32);
             ret_i64(gate, if matched { 0 } else { 1 });
         }
-        f::GLOB => {
-            // glob(pattern, flags, errfunc, pglob).
+        f::GLOB | f::GLOB_B => {
+            // glob/glob_b(pattern, flags, errfunc,
+            // pglob); glob_b's errfunc is a block.
             // BSD flag values; see the index comment
             // for the errfunc/ALTDIRFUNC limits.
             const GLOB_APPEND: i32 = 0x0001;
