@@ -26693,6 +26693,158 @@ pub fn call_libsys_fn(
                 }
             }
         }
+        f::GETFSENT | f::GETFSFILE | f::GETFSSPEC
+        | f::SETFSENT | f::ENDFSENT | f::CHROOT => {
+            // fstab database and chroot; see
+            // GETFSENT.
+            let mut state = cell.borrow_mut();
+            if index == f::CHROOT {
+                if x[0] == 0 || core.read_cstr(x[0]).is_err() {
+                    fail(core, &mut state, gate, EFAULT);
+                    return Ok(());
+                }
+                let path = read_cstr_lossy(core, x[0]);
+                match state.libsys.resolve_path_checked(&path, true) {
+                    Ok((host, _)) => match std::fs::metadata(&host) {
+                        Ok(meta) if meta.is_dir() => {
+                            fail(core, &mut state, gate, EPERM)
+                        }
+                        Ok(_) => {
+                            fail(core, &mut state, gate, ENOTDIR)
+                        }
+                        Err(e) => fail(
+                            core, &mut state, gate, errno_of(&e),
+                        ),
+                    },
+                    Err(e) => fail(core, &mut state, gate, e),
+                }
+                return Ok(());
+            }
+            if index == f::ENDFSENT {
+                state.libsys.fsent_entries = None;
+                state.libsys.fsent_cursor = 0;
+                ret(gate, 0);
+                return Ok(());
+            }
+            if (index == f::GETFSFILE || index == f::GETFSSPEC)
+                && x[0] == 0
+            {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            // (Re)open on setfsent/getfsfile/
+            // getfsspec, and on getfsent when
+            // closed: snapshot the guest
+            // /etc/fstab when present, else the
+            // modelled root line. A present but
+            // unreadable file fails the open.
+            if index != f::GETFSENT
+                || state.libsys.fsent_entries.is_none()
+            {
+                let loaded = match state
+                    .libsys
+                    .resolve_path_checked("/etc/fstab", true)
+                {
+                    Ok((host, _)) => {
+                        match std::fs::read_to_string(&host) {
+                            Ok(text) => Some(fsent_parse(&text)),
+                            Err(e) => {
+                                state.libsys.set_errno(
+                                    core,
+                                    errno_of(&e),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    Err(ENOENT) => Some(fsent_defaults()),
+                    Err(e) => {
+                        state.libsys.set_errno(core, e);
+                        None
+                    }
+                };
+                match loaded {
+                    Some(entries) => {
+                        state.libsys.fsent_entries = Some(entries);
+                        state.libsys.fsent_cursor = 0;
+                    }
+                    None => {
+                        state.libsys.fsent_entries = None;
+                        state.libsys.fsent_cursor = 0;
+                        ret_i64(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETFSENT {
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .fsent_entries
+                .clone()
+                .unwrap_or_default();
+            let found = if index == f::GETFSENT {
+                let cursor = state.libsys.fsent_cursor;
+                match entries.get(cursor) {
+                    Some(entry) => {
+                        state.libsys.fsent_cursor = cursor + 1;
+                        Some(entry.clone())
+                    }
+                    None => None,
+                }
+            } else {
+                let wanted = read_cstr_lossy(core, x[0]);
+                let pos = entries.iter().position(|e| {
+                    if index == f::GETFSFILE {
+                        e.file == wanted
+                    } else {
+                        e.spec == wanted
+                    }
+                });
+                match pos {
+                    Some(pos) => {
+                        state.libsys.fsent_cursor = pos + 1;
+                        Some(entries[pos].clone())
+                    }
+                    None => {
+                        state.libsys.fsent_cursor = entries.len();
+                        state.libsys.set_errno(core, ENOENT);
+                        None
+                    }
+                }
+            };
+            let Some(entry) = found else {
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.fsent_addr == 0 {
+                state.libsys.fsent_addr = core.data_alloc(2048, 8);
+            }
+            let buf = state.libsys.fsent_addr;
+            // Strings packed after the 48-byte
+            // struct in fixed slots.
+            write_cstr(core, buf + 48, &entry.spec, 512);
+            write_cstr(core, buf + 560, &entry.file, 512);
+            write_cstr(core, buf + 1072, &entry.vfstype, 128);
+            write_cstr(core, buf + 1200, &entry.mntops, 512);
+            write_cstr(
+                core,
+                buf + 1712,
+                fsent_type(&entry.mntops),
+                16,
+            );
+            core.write_u64(buf, buf + 48);
+            core.write_u64(buf + 8, buf + 560);
+            core.write_u64(buf + 16, buf + 1072);
+            core.write_u64(buf + 24, buf + 1200);
+            core.write_u64(buf + 32, buf + 1712);
+            put_bytes(core, buf + 40, &entry.freq.to_le_bytes());
+            put_bytes(core, buf + 44, &entry.passno.to_le_bytes());
+            ret(gate, buf);
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -69082,7 +69234,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::CACHE_CB_MAKE_NONPURGEABLE);
+        assert!(f::LAST >= f::CACHE_CB_MAKE_NONPURGEABLE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -69270,4 +69422,147 @@ mod tests {
                         [cache2, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
+    #[test]
+    fn getfsent_chroot_guest_round_trip() {
+        // All six were registry-only. No guest
+        // /etc/fstab: the modelled root line
+        // alone. A present fstab is parsed with
+        // comments/short lines skipped and
+        // fs_type derived from fs_mntops.
+        // chroot never succeeds for uid 501.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getfsent", f::GETFSENT),
+            ("_getfsfile", f::GETFSFILE),
+            ("_getfsspec", f::GETFSSPEC),
+            ("_setfsent", f::SETFSENT),
+            ("_endfsent", f::ENDFSENT),
+            ("_chroot", f::CHROOT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::CHROOT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fstab-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let field = |core: &BridgeCore, ent: u64,
+                     off: u64|
+         -> String {
+            let ptr = core.read_u64(ent + off).unwrap();
+            if ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, ptr)
+            }
+        };
+        let i32_at = |core: &BridgeCore, addr: u64| -> i32 {
+            let b = guest_bytes(core, addr, 4);
+            i32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        };
+        // Modelled root line, then NULL.
+        assert_eq!(call(&mut core, f::SETFSENT, [0; 9]), 1);
+        let ent = call(&mut core, f::GETFSENT, [0; 9]) as u64;
+        assert_ne!(ent, 0);
+        assert_eq!(field(&core, ent, 0), "/dev/disk0s1");
+        assert_eq!(field(&core, ent, 8), "/");
+        assert_eq!(field(&core, ent, 16), "apfs");
+        assert_eq!(field(&core, ent, 24), "rw");
+        assert_eq!(field(&core, ent, 32), "rw");
+        assert_eq!(i32_at(&core, ent + 40), 0);
+        assert_eq!(i32_at(&core, ent + 44), 1);
+        assert_eq!(call(&mut core, f::GETFSENT, [0; 9]), 0);
+        // Lookups reopen; misses are NULL/ENOENT,
+        // NULL argument EFAULT.
+        let slash = cstr(&mut core, "/");
+        assert_eq!(call(&mut core, f::GETFSFILE,
+                        [slash, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   ent as i64);
+        let nope = cstr(&mut core, "/nope");
+        assert_eq!(call(&mut core, f::GETFSFILE,
+                        [nope, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   ENOENT);
+        assert_eq!(call(&mut core, f::GETFSSPEC, [0; 9]), 0);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   EFAULT);
+        call(&mut core, f::ENDFSENT, [0; 9]);
+        // Present guest fstab is parsed.
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::write(
+            root.join("etc/fstab"),
+            "# comment\n\n/dev/disk0s2 /System apfs ro 0 2\nshort line\nLABEL=Data /data hfs rw,noauto 1 2\n/dev/disk0s3 none swap sw\n",
+        )
+        .unwrap();
+        assert_eq!(call(&mut core, f::SETFSENT, [0; 9]), 1);
+        let ent = call(&mut core, f::GETFSENT, [0; 9]) as u64;
+        assert_eq!(field(&core, ent, 0), "/dev/disk0s2");
+        assert_eq!(field(&core, ent, 32), "ro");
+        assert_eq!(i32_at(&core, ent + 44), 2);
+        let data = cstr(&mut core, "/data");
+        let ent = call(&mut core, f::GETFSFILE,
+                       [data, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(field(&core, ent, 0), "LABEL=Data");
+        assert_eq!(field(&core, ent, 24), "rw,noauto");
+        assert_eq!(field(&core, ent, 32), "rw");
+        assert_eq!(i32_at(&core, ent + 40), 1);
+        // Cursor left past the match: swap next,
+        // missing freq/passno read as 0.
+        let ent = call(&mut core, f::GETFSENT, [0; 9]) as u64;
+        assert_eq!(field(&core, ent, 16), "swap");
+        assert_eq!(field(&core, ent, 32), "sw");
+        assert_eq!(i32_at(&core, ent + 40), 0);
+        assert_eq!(i32_at(&core, ent + 44), 0);
+        assert_eq!(call(&mut core, f::GETFSENT, [0; 9]), 0);
+        let spec = cstr(&mut core, "/dev/disk0s2");
+        assert_ne!(call(&mut core, f::GETFSSPEC,
+                        [spec, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        call(&mut core, f::ENDFSENT, [0; 9]);
+        // chroot: EFAULT/ENOENT/ENOTDIR/EPERM.
+        assert_eq!(call(&mut core, f::CHROOT, [0; 9]), -1);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   EFAULT);
+        assert_eq!(call(&mut core, f::CHROOT,
+                        [nope, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   ENOENT);
+        let fstab = cstr(&mut core, "/etc/fstab");
+        assert_eq!(call(&mut core, f::CHROOT,
+                        [fstab, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   ENOTDIR);
+        assert_eq!(call(&mut core, f::CHROOT,
+                        [slash, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(cell.borrow_mut().libsys.errno_value(&mut core),
+                   EPERM);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
