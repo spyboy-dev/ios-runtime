@@ -6781,6 +6781,32 @@ struct CacheObject {
     entries: Vec<(u64, u64, u64)>,
 }
 
+/// One compiled setmode clause group:
+/// op is '+', '-' or '='; clear is
+/// the mask '=' clears before setting
+/// (who classes plus their special
+/// bits); bits the explicit perm bits
+/// expanded over the who classes,
+/// already umask-masked when who was
+/// omitted at setmode time; copy the
+/// source class shift (6/3/0) for a
+/// u/g/o perm, resolved against the
+/// mode at getmode time; x_bits the
+/// X execute bits, applied only when
+/// the getmode mode is a directory
+/// or already has an execute bit.
+/// See SETMODE.
+#[derive(Clone)]
+struct ModeOp {
+    op: u8,
+    clear: u32,
+    bits: u32,
+    copy: Option<u32>,
+    copy_who: u32,
+    copy_mask: u32,
+    x_bits: u32,
+}
+
 /// One filesec_t: bridge-held behind the
 /// guest handle filesec_init/filesec_dup
 /// hand out. Each property is None until
@@ -7175,6 +7201,9 @@ pub struct LibSysState {
     syslog_option: i32,
     syslog_facility: i32,
     syslog_mask: i32,
+    /// Compiled setmode sets by guest
+    /// handle; see SETMODE.
+    mode_sets: HashMap<u64, Vec<ModeOp>>,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7595,6 +7624,7 @@ impl LibSysState {
             syslog_option: 0,
             syslog_facility: 8,
             syslog_mask: 0xff,
+            mode_sets: HashMap::new(),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -27866,6 +27896,85 @@ pub fn call_libsys_fn(
             state.libsys.set_errno(core, saved_errno);
             ret(gate, 0);
         }
+        f::SETMODE => {
+            // See SETMODE: compile the
+            // chmod(1) string now, guest
+            // umask captured for who-less
+            // clauses; invalid is NULL
+            // with EINVAL, NULL EFAULT.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let text = read_cstr_lossy(core, x[0]);
+            let umask = state.libsys.umask_value;
+            match compile_mode(&text, umask) {
+                Some(ops) => {
+                    let handle =
+                        core.data_alloc(16, 8);
+                    state
+                        .libsys
+                        .mode_sets
+                        .insert(handle, ops);
+                    ret(gate, handle);
+                }
+                None => {
+                    state
+                        .libsys
+                        .set_errno(core, EINVAL);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::GETMODE => {
+            // Apply the compiled set to
+            // the permission bits; type
+            // bits ride through and are
+            // examined for X. An unknown
+            // set answers the mode as-is
+            // (the real call has no error
+            // return). The set is not
+            // freed: free() is the
+            // caller's, as documented.
+            let state = cell.borrow();
+            let mut mode = x[1] as u32;
+            if let Some(ops) =
+                state.libsys.mode_sets.get(&x[0])
+            {
+                for op in ops {
+                    let mut bits = op.bits;
+                    if let Some(shift) = op.copy {
+                        let src = (mode >> shift) & 7;
+                        let mut expanded = 0u32;
+                        for class in 0..3 {
+                            if op.copy_who
+                                & (1 << class)
+                                != 0
+                            {
+                                expanded |=
+                                    src << (class * 3);
+                            }
+                        }
+                        bits |= expanded & op.copy_mask;
+                    }
+                    if op.x_bits != 0
+                        && (mode & 0o170000
+                            == 0o040000
+                            || mode & 0o111 != 0)
+                    {
+                        bits |= op.x_bits;
+                    }
+                    mode = match op.op {
+                        b'+' => mode | bits,
+                        b'-' => mode & !bits,
+                        _ => (mode & !op.clear) | bits,
+                    };
+                }
+            }
+            ret(gate, mode as u64);
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -31227,6 +31336,186 @@ fn format_c(core: &mut BridgeCore, fmt_addr: u64, va_addr: u64) -> String {
         }
     }
     out
+}
+
+/// Compile a chmod(1) mode string for
+/// setmode: octal (0..=0o7777, whole
+/// string) or comma clauses of
+/// [augo]* then one or more
+/// [+-=][rwxXstugo]* groups. Who
+/// omitted means all classes with
+/// umask bits unaffected. A u/g/o
+/// perm copies that class and must
+/// stand alone. None is EINVAL.
+fn compile_mode(text: &str, umask: u32)
+    -> Option<Vec<ModeOp>>
+{
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes[0].is_ascii_digit() {
+        if !bytes.iter().all(|b| (b'0'..=b'7')
+            .contains(b))
+        {
+            return None;
+        }
+        let value = u32::from_str_radix(text, 8)
+            .ok()?;
+        if value > 0o7777 {
+            return None;
+        }
+        return Some(vec![ModeOp {
+            op: b'=',
+            clear: 0o7777,
+            bits: value,
+            copy: None,
+            copy_who: 0,
+            copy_mask: 0,
+            x_bits: 0,
+        }]);
+    }
+    let mut ops = Vec::new();
+    for clause in text.split(',') {
+        let cb = clause.as_bytes();
+        let mut i = 0usize;
+        // who: bit0 other, bit1 group,
+        // bit2 user; a sets all three.
+        let mut who = 0u32;
+        let mut who_a = false;
+        while i < cb.len()
+            && matches!(cb[i], b'a' | b'u' | b'g'
+                | b'o')
+        {
+            match cb[i] {
+                b'a' => {
+                    who = 0b111;
+                    who_a = true;
+                }
+                b'u' => who |= 0b100,
+                b'g' => who |= 0b010,
+                _ => who |= 0b001,
+            }
+            i += 1;
+        }
+        let omitted = who == 0;
+        if omitted {
+            who = 0b111;
+        }
+        if i >= cb.len() {
+            return None;
+        }
+        while i < cb.len() {
+            let op = cb[i];
+            if !matches!(op, b'+' | b'-' | b'=') {
+                return None;
+            }
+            i += 1;
+            let mut perm = 0u32;
+            let mut copy = None;
+            let mut x = false;
+            let mut s = false;
+            let mut t = false;
+            while i < cb.len()
+                && matches!(cb[i], b'r' | b'w'
+                    | b'x' | b'X' | b's' | b't'
+                    | b'u' | b'g' | b'o')
+            {
+                match cb[i] {
+                    b'r' => perm |= 4,
+                    b'w' => perm |= 2,
+                    b'x' => perm |= 1,
+                    b'X' => x = true,
+                    b's' => s = true,
+                    b't' => t = true,
+                    b'u' => {
+                        if copy.is_some() {
+                            return None;
+                        }
+                        copy = Some(6);
+                    }
+                    b'g' => {
+                        if copy.is_some() {
+                            return None;
+                        }
+                        copy = Some(3);
+                    }
+                    _ => {
+                        if copy.is_some() {
+                            return None;
+                        }
+                        copy = Some(0);
+                    }
+                }
+                i += 1;
+            }
+            if copy.is_some()
+                && (perm != 0 || x || s || t)
+            {
+                return None;
+            }
+            let mask = if omitted {
+                !umask & 0o7777
+            } else {
+                0o7777
+            };
+            let mut bits = 0u32;
+            let mut x_bits = 0u32;
+            for class in 0..3 {
+                if who & (1 << class) != 0 {
+                    bits |= perm << (class * 3);
+                    if x {
+                        x_bits |= 1 << (class * 3);
+                    }
+                }
+            }
+            if s {
+                if who & 0b100 != 0 {
+                    bits |= 0o4000;
+                }
+                if who & 0b010 != 0 {
+                    bits |= 0o2000;
+                }
+            }
+            if t && (who_a || omitted
+                || who & 0b001 != 0)
+            {
+                bits |= 0o1000;
+            }
+            bits &= mask;
+            x_bits &= mask;
+            let clear = if op == b'=' {
+                let mut c = 0u32;
+                for class in 0..3 {
+                    if who & (1 << class) != 0 {
+                        c |= 7 << (class * 3);
+                    }
+                }
+                if who & 0b100 != 0 {
+                    c |= 0o4000;
+                }
+                if who & 0b010 != 0 {
+                    c |= 0o2000;
+                }
+                if who & 0b001 != 0 {
+                    c |= 0o1000;
+                }
+                c
+            } else {
+                0
+            };
+            ops.push(ModeOp {
+                op,
+                clear,
+                bits,
+                copy,
+                copy_who: who,
+                copy_mask: mask,
+                x_bits,
+            });
+        }
+    }
+    Some(ops)
 }
 
 fn utf8_len(first: u8) -> usize {
@@ -71119,5 +71408,147 @@ mod tests {
                 [6, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
         assert_eq!(lines(&cell)[5],
                    "GuestApp: after close");
+    }
+
+    #[test]
+    fn setmode_getmode_guest_round_trip() {
+        // Both were registry-only and
+        // unwired: chmod(1) compile at
+        // setmode (guest umask captured
+        // then), applied at getmode.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_setmode", f::SETMODE),
+            ("_getmode", f::GETMODE),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::GETMODE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate).unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let mut apply = |core: &mut BridgeCore,
+                         spec: &str, mode: u64|
+         -> i64 {
+            let addr = cstr(core, spec);
+            let set = call(core, f::SETMODE,
+                           [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_ne!(set, 0, "{spec}");
+            call(core, f::GETMODE,
+                 [set as u64, mode, 0, 0, 0, 0, 0, 0, 0])
+        };
+        // Octal exact, type bits kept.
+        assert_eq!(apply(&mut core, "4755", 0o100644),
+                   0o104755);
+        assert_eq!(apply(&mut core, "a+x", 0o644),
+                   0o755);
+        assert_eq!(apply(&mut core, "u+r-x", 0o000),
+                   0o400);
+        assert_eq!(
+            apply(&mut core, "u=rwx,g=rx,o=", 0o777),
+            0o750);
+        // '=' clears each who class
+        // special: u= setuid, o= sticky.
+        assert_eq!(apply(&mut core, "u=rw", 0o4755),
+                   0o655);
+        assert_eq!(apply(&mut core, "o=rw", 0o1755),
+                   0o756);
+        assert_eq!(apply(&mut core, "a=rw", 0o7755),
+                   0o666);
+        // s/t who rules.
+        assert_eq!(apply(&mut core, "a+s", 0o755),
+                   0o6755);
+        assert_eq!(apply(&mut core, "o+s", 0o755),
+                   0o755);
+        assert_eq!(apply(&mut core, "u+t", 0o755),
+                   0o755);
+        assert_eq!(apply(&mut core, "o+t", 0o755),
+                   0o1755);
+        // Copy perms read the live mode.
+        assert_eq!(apply(&mut core, "g=u", 0o644),
+                   0o664);
+        assert_eq!(apply(&mut core, "g+u", 0o600),
+                   0o660);
+        assert_eq!(apply(&mut core, "g-u", 0o777),
+                   0o707);
+        // X: only with an execute bit
+        // already, or a directory mode.
+        assert_eq!(apply(&mut core, "a+X", 0o644),
+                   0o644);
+        assert_eq!(apply(&mut core, "a+X", 0o744),
+                   0o755);
+        assert_eq!(apply(&mut core, "a+X", 0o040644),
+                   0o040755);
+        // Who omitted: umask 022 bits
+        // unaffected, captured at
+        // setmode; changing umask after
+        // does not recompile the set.
+        assert_eq!(apply(&mut core, "-w", 0o666),
+                   0o466);
+        assert_eq!(apply(&mut core, "+rw", 0o000),
+                   0o644);
+        let addr = cstr(&mut core, "+w");
+        let set = call(&mut core, f::SETMODE,
+                       [addr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::UMASK,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETMODE,
+                 [set as u64, 0o444, 0, 0, 0, 0, 0, 0, 0]),
+            0o644);
+        call(&mut core, f::UMASK,
+             [0o022, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Invalid: NULL+EINVAL, NULL
+        // string EFAULT; unknown set
+        // answers the mode unchanged.
+        assert_eq!(apply(&mut core, "+", 0o644),
+                   0o644);
+        for bad in ["", "888", "10000", "u", "q+x",
+                    "u+q", "g=ur", "u+x,"] {
+            let addr = cstr(&mut core, bad);
+            assert_eq!(
+                call(&mut core, f::SETMODE,
+                     [addr, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0, "{bad}");
+            assert_eq!(
+                cell.borrow_mut()
+                    .libsys
+                    .errno_value(&mut core),
+                EINVAL, "{bad}");
+        }
+        assert_eq!(call(&mut core, f::SETMODE, [0; 9]),
+                   0);
+        assert_eq!(
+            cell.borrow_mut()
+                .libsys
+                .errno_value(&mut core),
+            EFAULT);
+        assert_eq!(
+            call(&mut core, f::GETMODE,
+                 [0, 0o100644, 0, 0, 0, 0, 0, 0, 0]),
+            0o100644);
     }
 }
