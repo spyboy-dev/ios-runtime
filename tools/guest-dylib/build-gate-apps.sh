@@ -626,3 +626,5 @@ build_one printserviceextension GatePrintServiceExtensionApp com.example.gate.pr
 build_one printer GatePrinterApp com.example.gate.printer
 build_one printerdestination GatePrinterDestinationApp com.example.gate.printerdestination
 build_one printerpickercontroller GatePrinterPickerControllerApp com.example.gate.printerpickercontroller
+build_one region GateRegionApp com.example.gate.region
+build_one resolvedshape GateResolvedShapeApp com.example.gate.resolvedshape

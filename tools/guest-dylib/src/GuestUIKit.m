@@ -21656,3 +21656,220 @@ static BOOL guestPopoverFinite(double v) {
         (long)_presentations, (long)_dismissals];
 }
 @end
+
+static BOOL guestWidenFinite(double v) {
+    return v == v && (v - v) == 0;
+}
+
+@implementation UIRegion
++ (id)infiniteRegion {
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = 1;
+    return region;
+}
++ (id)infinite { return [self infiniteRegion]; }
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _radius = 0;
+        _width = 0;
+        _height = 0;
+        _left = nil;
+        _right = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRadius:(double)radius {
+    if (!guestWidenFinite(radius) || radius < 0) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        _radius = radius;
+    }
+    return self;
+}
+- (id)initWithSize:(CGSize)size {
+    if (!guestWidenFinite(size.width)
+        || !guestWidenFinite(size.height)
+        || size.width < 0 || size.height < 0) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        _width = size.width;
+        _height = size.height;
+    }
+    return self;
+}
+- (id)inverseRegion {
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = 4;
+    region->_left = self;
+    return region;
+}
+- (id)inverse { return [self inverseRegion]; }
+- (id)combineWith:(id)other kind:(NSInteger)kind {
+    if (!other
+        || ![other isKindOfClass:[UIRegion class]]) return nil;
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = kind;
+    region->_left = self;
+    region->_right = other;
+    return region;
+}
+- (id)regionByUnionWithRegion:(id)other {
+    return [self combineWith:other kind:5];
+}
+- (id)byUnionWith:(id)other {
+    return [self regionByUnionWithRegion:other];
+}
+- (id)regionByIntersectionWithRegion:(id)other {
+    return [self combineWith:other kind:6];
+}
+- (id)byIntersectionWith:(id)other {
+    return [self regionByIntersectionWithRegion:other];
+}
+- (id)regionByDifferenceFromRegion:(id)other {
+    return [self combineWith:other kind:7];
+}
+- (id)byDifferenceFrom:(id)other {
+    return [self regionByDifferenceFromRegion:other];
+}
+- (BOOL)containsPoint:(CGPoint)point {
+    if (!guestWidenFinite(point.x)
+        || !guestWidenFinite(point.y)) return NO;
+    switch (_kind) {
+        case 1: return YES;
+        case 2:
+            return point.x * point.x + point.y * point.y
+                <= _radius * _radius;
+        case 3: {
+            double ax = point.x < 0 ? -point.x : point.x;
+            double ay = point.y < 0 ? -point.y : point.y;
+            return ax <= _width / 2 && ay <= _height / 2;
+        }
+        case 4: return ![_left containsPoint:point];
+        case 5:
+            return [_left containsPoint:point]
+                || [_right containsPoint:point];
+        case 6:
+            return [_left containsPoint:point]
+                && [_right containsPoint:point];
+        case 7:
+            return [_left containsPoint:point]
+                && ![_right containsPoint:point];
+        default: return NO;
+    }
+}
+- (BOOL)contains:(CGPoint)point {
+    return [self containsPoint:point];
+}
+- (id)copyWithZone:(void *)zone {
+    UIRegion *copy = [[UIRegion alloc] init];
+    copy->_kind = _kind;
+    copy->_radius = _radius;
+    copy->_width = _width;
+    copy->_height = _height;
+    copy->_left = _left;
+    copy->_right = _right;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIRegion: kind=%ld radius=%f width=%f height=%f>",
+        (long)_kind, _radius, _width, _height];
+}
+@end
+
+@implementation UIResolvedShape
+- (id)init {
+    self = [super init];
+    if (self) {
+        _shape = nil;
+        _path = nil;
+        _boundingRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithShape:(id)shape path:(id)path
+    boundingRect:(CGRect)rect {
+    if (!guestWidenFinite(rect.origin.x)
+        || !guestWidenFinite(rect.origin.y)
+        || !guestWidenFinite(rect.size.width)
+        || !guestWidenFinite(rect.size.height)
+        || rect.size.width < 0
+        || rect.size.height < 0) return nil;
+    self = [self init];
+    if (self) {
+        _shape = shape;
+        _path = path;
+        _boundingRect = rect;
+    }
+    return self;
+}
+- (id)shape { return _shape; }
+- (void)setShape:(id)shape { _shape = shape; }
+- (id)path { return _path; }
+- (void)setPath:(id)path { _path = path; }
+- (CGRect)boundingRect { return _boundingRect; }
+- (void)setBoundingRect:(CGRect)rect {
+    if (!guestWidenFinite(rect.origin.x)
+        || !guestWidenFinite(rect.origin.y)
+        || !guestWidenFinite(rect.size.width)
+        || !guestWidenFinite(rect.size.height)
+        || rect.size.width < 0
+        || rect.size.height < 0) return;
+    _boundingRect = rect;
+}
+- (id)shapeByApplyingInset:(double)inset {
+    if (!guestWidenFinite(inset) || inset < 0) return nil;
+    double w = _boundingRect.size.width - 2 * inset;
+    double h = _boundingRect.size.height - 2 * inset;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    return [[UIResolvedShape alloc]
+        initWithShape:_shape path:_path
+        boundingRect:CGRectMake(
+            _boundingRect.origin.x + inset,
+            _boundingRect.origin.y + inset, w, h)];
+}
+- (id)shapeByApplyingInsets:(NSDirectionalEdgeInsets)insets {
+    if (!guestWidenFinite(insets.top)
+        || !guestWidenFinite(insets.leading)
+        || !guestWidenFinite(insets.bottom)
+        || !guestWidenFinite(insets.trailing)
+        || insets.top < 0 || insets.leading < 0
+        || insets.bottom < 0
+        || insets.trailing < 0) return nil;
+    double w = _boundingRect.size.width
+        - insets.leading - insets.trailing;
+    double h = _boundingRect.size.height
+        - insets.top - insets.bottom;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    return [[UIResolvedShape alloc]
+        initWithShape:_shape path:_path
+        boundingRect:CGRectMake(
+            _boundingRect.origin.x + insets.leading,
+            _boundingRect.origin.y + insets.top, w, h)];
+}
+- (id)copyWithZone:(void *)zone {
+    UIResolvedShape *copy =
+        [[UIResolvedShape alloc] init];
+    copy->_shape = _shape;
+    copy->_path = _path;
+    copy->_boundingRect = _boundingRect;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIResolvedShape: boundingRect=%f,%f,%f,%f>",
+        _boundingRect.origin.x, _boundingRect.origin.y,
+        _boundingRect.size.width,
+        _boundingRect.size.height];
+}
+@end

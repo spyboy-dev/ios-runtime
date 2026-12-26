@@ -6476,6 +6476,59 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIRegion : NSObject {
+@public
+    NSInteger _kind;
+    double _radius;
+    double _width;
+    double _height;
+    id _left;
+    id _right;
+}
++ (id)infiniteRegion;
++ (id)infinite;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRadius:(double)radius;
+- (id)initWithSize:(CGSize)size;
+- (id)inverseRegion;
+- (id)inverse;
+- (id)regionByUnionWithRegion:(id)other;
+- (id)byUnionWith:(id)other;
+- (id)regionByIntersectionWithRegion:(id)other;
+- (id)byIntersectionWith:(id)other;
+- (id)regionByDifferenceFromRegion:(id)other;
+- (id)byDifferenceFrom:(id)other;
+- (BOOL)containsPoint:(CGPoint)point;
+- (BOOL)contains:(CGPoint)point;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIResolvedShape : NSObject {
+@public
+    id _shape;
+    id _path;
+    CGRect _boundingRect;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithShape:(id)shape path:(id)path
+    boundingRect:(CGRect)rect;
+- (id)shape;
+- (void)setShape:(id)shape;
+- (id)path;
+- (void)setPath:(id)path;
+- (CGRect)boundingRect;
+- (void)setBoundingRect:(CGRect)rect;
+- (id)shapeByApplyingInset:(double)inset;
+- (id)shapeByApplyingInsets:(NSDirectionalEdgeInsets)insets;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
