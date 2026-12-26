@@ -4029,7 +4029,31 @@ pub mod libsys_fn {
     pub const FCVT: u32 = 1868;
     pub const GCVT: u32 = 1869;
     pub const RPMATCH: u32 = 1870;
-    pub const LAST: u32 = 1870;
+    // Binary search tree family (<search.h>):
+    // tsearch(key, &root, compar) inserts key if
+    // absent and answers its node, tfind(key,
+    // &root, compar) answers the node or NULL
+    // without inserting, tdelete(key, &root,
+    // compar) unlinks the node and answers its
+    // parent (NULL when the root went or the key
+    // was absent), twalk(root, action) visits
+    // every node. A node is three guest words
+    // {key, left, right}, so *node is the key as
+    // libc lays it out; compar(key, node_key)
+    // orders by sign. No rebalancing, matching
+    // libc. twalk action(node, visit, depth)
+    // gets visit preorder 0, postorder 1,
+    // endorder 2, or leaf 3 for a childless node
+    // (visited once). NULL rootp/compar answer
+    // NULL, NULL root/action twalk is a no-op,
+    // a NULL key goes to compar as in libc, and
+    // node allocation failure answers NULL with
+    // ENOMEM.
+    pub const TSEARCH: u32 = 1871;
+    pub const TFIND: u32 = 1872;
+    pub const TDELETE: u32 = 1873;
+    pub const TWALK: u32 = 1874;
+    pub const LAST: u32 = 1874;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5141,6 +5165,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fcvt" => f::FCVT,
         "_gcvt" => f::GCVT,
         "_rpmatch" => f::RPMATCH,
+        "_tsearch" => f::TSEARCH,
+        "_tfind" => f::TFIND,
+        "_tdelete" => f::TDELETE,
+        "_twalk" => f::TWALK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -10573,6 +10601,150 @@ fn write_cstr(core: &mut BridgeCore, addr: u64, text: &str, max: usize) -> usize
 
 fn guest_byte(core: &BridgeCore, addr: u64) -> u8 {
     guest_bytes(core, addr, 1).first().copied().unwrap_or(0)
+}
+
+/// tsearch-family node words: {key, left, right}.
+fn tree_word(core: &BridgeCore, node: u64, off: u64) -> u64 {
+    core.read_u64(node + off).unwrap_or(0)
+}
+
+fn tree_cmp(
+    core: &mut BridgeCore,
+    compar: u64,
+    key: u64,
+    node: u64,
+) -> Result<i32, BridgeError> {
+    let node_key = tree_word(core, node, 0);
+    Ok(core.call_guest_fn(compar, &[key, node_key], &[])?
+        as i32)
+}
+
+/// Walk from root toward key; answers
+/// (node, parent, went_left) with node 0 when
+/// absent (parent is then the insertion point,
+/// 0 for an empty tree).
+fn tree_locate(
+    core: &mut BridgeCore,
+    root: u64,
+    key: u64,
+    compar: u64,
+) -> Result<(u64, u64, bool), BridgeError> {
+    let mut node = root;
+    let mut parent = 0u64;
+    let mut went_left = false;
+    // A corrupt cyclic tree must not spin the
+    // bridge forever; real trees are far smaller.
+    for _ in 0..4_000_000 {
+        if node == 0 {
+            return Ok((0, parent, went_left));
+        }
+        let cmp = tree_cmp(core, compar, key, node)?;
+        if cmp == 0 {
+            return Ok((node, parent, went_left));
+        }
+        parent = node;
+        went_left = cmp < 0;
+        node = tree_word(core, node, if went_left { 8 } else { 16 });
+    }
+    Ok((0, 0, false))
+}
+
+fn tree_search(
+    core: &mut BridgeCore,
+    key: u64,
+    rootp: u64,
+    compar: u64,
+) -> Result<u64, BridgeError> {
+    let root = core.read_u64(rootp).unwrap_or(0);
+    let (node, parent, went_left) =
+        tree_locate(core, root, key, compar)?;
+    if node != 0 {
+        return Ok(node);
+    }
+    let fresh = core.data_alloc(24, 8);
+    if fresh == 0 {
+        return Ok(0);
+    }
+    core.write_u64(fresh, key);
+    core.write_u64(fresh + 8, 0);
+    core.write_u64(fresh + 16, 0);
+    if parent == 0 {
+        core.write_u64(rootp, fresh);
+    } else {
+        core.write_u64(parent + if went_left { 8 } else { 16 },
+                       fresh);
+    }
+    Ok(fresh)
+}
+
+fn tree_delete(
+    core: &mut BridgeCore,
+    key: u64,
+    rootp: u64,
+    compar: u64,
+) -> Result<u64, BridgeError> {
+    let root = core.read_u64(rootp).unwrap_or(0);
+    let (node, parent, went_left) =
+        tree_locate(core, root, key, compar)?;
+    if node == 0 {
+        return Ok(0);
+    }
+    let left = tree_word(core, node, 8);
+    let right = tree_word(core, node, 16);
+    // Replacement: the lone child, or for two
+    // children the in-order successor relinked
+    // into node's place (other node/key pairs
+    // keep their identity, as in libc).
+    let replacement = if left == 0 {
+        right
+    } else if right == 0 {
+        left
+    } else {
+        let mut succ = right;
+        let mut succ_parent = node;
+        while tree_word(core, succ, 8) != 0 {
+            succ_parent = succ;
+            succ = tree_word(core, succ, 8);
+        }
+        if succ_parent != node {
+            core.write_u64(succ_parent + 8,
+                           tree_word(core, succ, 16));
+            core.write_u64(succ + 16, right);
+        }
+        core.write_u64(succ + 8, left);
+        succ
+    };
+    if parent == 0 {
+        core.write_u64(rootp, replacement);
+    } else {
+        core.write_u64(parent + if went_left { 8 } else { 16 },
+                       replacement);
+    }
+    Ok(parent)
+}
+
+fn tree_walk(
+    core: &mut BridgeCore,
+    node: u64,
+    action: u64,
+    depth: i32,
+) -> Result<(), BridgeError> {
+    if node == 0 || depth > 4096 {
+        return Ok(());
+    }
+    let left = tree_word(core, node, 8);
+    let right = tree_word(core, node, 16);
+    if left == 0 && right == 0 {
+        core.call_guest_fn(action,
+                           &[node, 3, depth as u64], &[])?;
+        return Ok(());
+    }
+    core.call_guest_fn(action, &[node, 0, depth as u64], &[])?;
+    tree_walk(core, left, action, depth + 1)?;
+    core.call_guest_fn(action, &[node, 1, depth as u64], &[])?;
+    tree_walk(core, right, action, depth + 1)?;
+    core.call_guest_fn(action, &[node, 2, depth as u64], &[])?;
+    Ok(())
 }
 
 /// mach_error_string text for a mach_error_t:
@@ -22250,6 +22422,38 @@ pub fn call_libsys_fn(
                 }
             };
             ret_i64(gate, answer);
+        }
+        f::TSEARCH | f::TFIND | f::TDELETE => {
+            // tsearch/tfind/tdelete(key, &root,
+            // compar): see the TSEARCH index note.
+            let (key, rootp, compar) = (x[0], x[1], x[2]);
+            if rootp == 0 || compar == 0 {
+                ret(gate, 0);
+            } else if index == f::TFIND {
+                let root = core.read_u64(rootp).unwrap_or(0);
+                let (node, _, _) =
+                    tree_locate(core, root, key, compar)?;
+                ret(gate, node);
+            } else if index == f::TSEARCH {
+                let node = tree_search(core, key, rootp,
+                                       compar)?;
+                if node == 0 {
+                    let mut state = cell.borrow_mut();
+                    state.libsys.set_errno(core, ENOMEM);
+                }
+                ret(gate, node);
+            } else {
+                ret(gate, tree_delete(core, key, rootp,
+                                      compar)?);
+            }
+        }
+        f::TWALK => {
+            // twalk(root, action): root is the node
+            // itself, not a pointer to it.
+            if x[0] != 0 && x[1] != 0 {
+                tree_walk(core, x[0], x[1], 0)?;
+            }
+            ret(gate, 0);
         }
         f::GETW => {
             let mut buf = [0u8; 4];
@@ -61249,7 +61453,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RPMATCH);
+        assert_eq!(f::LAST, f::TWALK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61394,7 +61598,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RPMATCH);
+        assert_eq!(f::LAST, f::TWALK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61498,7 +61702,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RPMATCH);
+        assert_eq!(f::LAST, f::TWALK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61720,7 +61924,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::RPMATCH);
+        assert_eq!(f::LAST, f::TWALK);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let decpt = core.data_alloc(4, 4);
