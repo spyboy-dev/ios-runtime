@@ -62958,4 +62958,163 @@ mod tests {
         assert_eq!(read_err(&core), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn fparseln_glob_b_guest_round_trip() {
+        // fparseln/glob_b were registry-only.
+        use libsys_fn as f;
+        assert_eq!(libsys_fn_for_symbol("_fparseln"),
+                   Some(f::FPARSELN));
+        assert_eq!(libsys_fn_for_symbol("_glob_b"),
+                   Some(f::GLOB_B));
+        assert!((f::FIRST..=f::LAST).contains(&f::FPARSELN));
+        assert!((f::FIRST..=f::LAST).contains(&f::GLOB_B));
+        assert_eq!(f::LAST, f::GLOB_B);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-fparseln-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("conf"),
+            "# comment only\n\
+             key = value # trailing\n\
+             esc\\#aped\n\
+             cont\\\n\
+             inued # done\n\
+             double\\\\\n\
+             rest\\q\n\
+             a\\;b ; c\n\
+             \n\
+             tail\\",
+        )
+        .unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::write(root.join("b.txt"), b"x").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let path = write_cstr(&mut core, "/conf");
+        let mode = write_cstr(&mut core, "r");
+        let stream = call(&mut core, f::FOPEN,
+                          [path, mode, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(stream, 0);
+        let lenp = core.data_alloc(8, 8);
+        let linep = core.data_alloc(8, 8);
+        core.write_u64(linep, 0);
+        // delim [escape, continuation, comment] with
+        // ';' as the comment character.
+        let semi = core.data_alloc(3, 1);
+        put_bytes(&mut core, semi, &[b'\\', b'\\', b';']);
+        let mut parse = |core: &mut BridgeCore,
+                         delim: u64, flags: u64|
+         -> Option<String> {
+            let addr = call(
+                core,
+                f::FPARSELN,
+                [stream, lenp, linep, delim, flags,
+                 0, 0, 0, 0],
+            );
+            if addr == 0 {
+                None
+            } else {
+                let text = read_cstr_lossy(core, addr);
+                assert_eq!(
+                    core.read_u64(lenp).unwrap(),
+                    text.len() as u64
+                );
+                Some(text)
+            }
+        };
+        // Comment-only and empty lines answer empty
+        // strings; a trailing comment is cut with the
+        // space before it kept.
+        assert_eq!(parse(&mut core, 0, 0).as_deref(),
+                   Some(""));
+        assert_eq!(core.read_u64(linep).unwrap(), 1);
+        assert_eq!(parse(&mut core, 0, 0).as_deref(),
+                   Some("key = value "));
+        // UNESCCOMM 0x01 drops the escape before '#'.
+        assert_eq!(parse(&mut core, 0, 0x01).as_deref(),
+                   Some("esc#aped"));
+        // Continuation joins two physical lines and
+        // the comment on the second still cuts.
+        assert_eq!(parse(&mut core, 0, 0).as_deref(),
+                   Some("continued "));
+        assert_eq!(core.read_u64(linep).unwrap(), 5);
+        // An escaped continuation does not join;
+        // UNESCESC 0x04 collapses the pair.
+        assert_eq!(parse(&mut core, 0, 0x04).as_deref(),
+                   Some("double\\"));
+        // UNESCREST 0x08 drops an escape before any
+        // other character.
+        assert_eq!(parse(&mut core, 0, 0x08).as_deref(),
+                   Some("restq"));
+        // Custom comment character, escaped instance
+        // kept by UNESCCOMM, bare one cuts.
+        assert_eq!(parse(&mut core, semi, 0x01).as_deref(),
+                   Some("a;b "));
+        assert_eq!(parse(&mut core, 0, 0).as_deref(),
+                   Some(""));
+        // A continuation running into EOF answers
+        // what accumulated; the next call is NULL
+        // and lineno stops moving.
+        assert_eq!(parse(&mut core, 0, 0).as_deref(),
+                   Some("tail"));
+        assert_eq!(core.read_u64(linep).unwrap(), 10);
+        assert_eq!(parse(&mut core, 0, 0), None);
+        assert_eq!(core.read_u64(linep).unwrap(), 10);
+        // Unknown stream answers NULL.
+        let addr = call(&mut core, f::FPARSELN,
+                        [0xdead, lenp, linep, 0, 0,
+                         0, 0, 0, 0]);
+        assert_eq!(addr, 0);
+        call(&mut core, f::FCLOSE,
+             [stream, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+        // glob_b shares glob: sorted matches, the
+        // block errfunc stored in gl_errfunc, NOMATCH
+        // for a pattern with no hits.
+        let pglob = core.data_alloc(96, 8);
+        let pattern = write_cstr(&mut core, "*.txt");
+        let block = 0xb10cu64;
+        let rc = call(&mut core, f::GLOB_B,
+                      [pattern, 0, block, pglob,
+                       0, 0, 0, 0, 0]) as i64;
+        assert_eq!(rc, 0);
+        assert_eq!(core.read_u64(pglob).unwrap(), 2);
+        assert_eq!(core.read_u64(pglob + 8).unwrap(), 2);
+        assert_eq!(core.read_u64(pglob + 40).unwrap(),
+                   block);
+        let pathv = core.read_u64(pglob + 32).unwrap();
+        let names: Vec<String> = (0..2)
+            .map(|k| {
+                let ptr =
+                    core.read_u64(pathv + 8 * k).unwrap();
+                read_cstr_lossy(&core, ptr)
+            })
+            .collect();
+        assert_eq!(names, ["a.txt", "b.txt"]);
+        let pattern = write_cstr(&mut core, "zzz*");
+        let rc = call(&mut core, f::GLOB_B,
+                      [pattern, 0, block, pglob,
+                       0, 0, 0, 0, 0]) as i64;
+        assert_eq!(rc, -3);
+        call(&mut core, f::GLOBFREE,
+             [pglob, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
