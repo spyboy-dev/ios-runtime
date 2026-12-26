@@ -4154,9 +4154,8 @@ pub mod libsys_fn {
     // stands for itself) into a heap copy in
     // *str and answers its length, -1 not found,
     // -2 allocation failure. cgetclose closes
-    // sequential access; this bridge holds none
-    // (cgetfirst/cgetnext stay unwired), so it
-    // answers 0 with nothing to free.
+    // sequential access (see below) and answers
+    // 0; it does not erase a cgetset entry.
     // user_from_uid(uid, nouser) and
     // group_from_gid(gid, nogroup) answer the
     // modelled database name (mobile for 501,
@@ -4173,7 +4172,38 @@ pub mod libsys_fn {
     pub const CGETCLOSE: u32 = 1882;
     pub const USER_FROM_UID: u32 = 1883;
     pub const GROUP_FROM_GID: u32 = 1884;
-    pub const LAST: u32 = 1884;
+    // Rest of the getcap family past
+    // group_from_gid, registry-only before:
+    // cgetmatch(buf, name) answers 0 when name is
+    // one of the record's '|'-separated names,
+    // -1 otherwise (NULL is -1/EFAULT).
+    // cgetustr is cgetstr without escape decoding:
+    // the literal capability string in a heap
+    // copy, length / -1 / -2 ENOMEM.
+    // cgetset(ent) prepends one caller record as
+    // the first database file for cgetent and
+    // sequential access; NULL removes it; it
+    // fails -1 while sequential access is open
+    // (call cgetclose first), else 0.
+    // cgetfirst/cgetnext(buf, db_array) walk the
+    // cgetset entry then every record of every
+    // readable file in array order, tc-expanded
+    // like cgetent, heap copy in *buf: 1 for a
+    // record with possibly more remaining, 2
+    // when its tc= stayed unresolved, 0 at
+    // completion (state closed, next call starts
+    // over), -1 system error with errno (no file
+    // could be opened, NULL argument EFAULT, or
+    // allocation failure), -2 tc reference loop.
+    // The database is snapshotted on the first
+    // sequential call; hashed .db files are not
+    // read, the same named limit as cgetent.
+    pub const CGETMATCH: u32 = 1885;
+    pub const CGETUSTR: u32 = 1886;
+    pub const CGETSET: u32 = 1887;
+    pub const CGETFIRST: u32 = 1888;
+    pub const CGETNEXT: u32 = 1889;
+    pub const LAST: u32 = 1889;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5299,6 +5329,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_cgetclose" => f::CGETCLOSE,
         "_user_from_uid" => f::USER_FROM_UID,
         "_group_from_gid" => f::GROUP_FROM_GID,
+        "_cgetmatch" => f::CGETMATCH,
+        "_cgetustr" => f::CGETUSTR,
+        "_cgetset" => f::CGETSET,
+        "_cgetfirst" => f::CGETFIRST,
+        "_cgetnext" => f::CGETNEXT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6354,6 +6389,13 @@ pub struct LibSysState {
     /// buffers, allocated once; 0 until first use.
     user_from_uid_addr: u64,
     group_from_gid_addr: u64,
+    /// getcap cgetset entry (searched first) and
+    /// cgetfirst/cgetnext sequential snapshot:
+    /// per-file records plus the next (file,
+    /// record) cursor; None when closed.
+    cget_set_entry: Option<String>,
+    cget_seq_files: Option<Vec<Vec<String>>>,
+    cget_seq_cursor: (usize, usize),
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6748,6 +6790,9 @@ impl LibSysState {
             group_addr: 0,
             user_from_uid_addr: 0,
             group_from_gid_addr: 0,
+            cget_set_entry: None,
+            cget_seq_files: None,
+            cget_seq_cursor: (0, 0),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -23102,6 +23147,12 @@ pub fn call_libsys_fn(
             let mut files: Vec<Vec<String>> = Vec::new();
             let mut opened_any = false;
             let mut last_errno = ENOENT;
+            if let Some(entry) =
+                &state.libsys.cget_set_entry
+            {
+                opened_any = true;
+                files.push(vec![entry.clone()]);
+            }
             for path in &paths {
                 match state.libsys.resolve_path_checked(path, true)
                 {
@@ -23165,7 +23216,8 @@ pub fn call_libsys_fn(
                 Err(()) => ret_i64(gate, -3),
             }
         }
-        f::CGETCAP | f::CGETNUM | f::CGETSTR => {
+        f::CGETCAP | f::CGETNUM | f::CGETSTR
+        | f::CGETUSTR => {
             // cgetcap/cgetnum/cgetstr(buf, cap, ...):
             // see the CGETENT index note.
             let mut state = cell.borrow_mut();
@@ -23248,7 +23300,12 @@ pub fn call_libsys_fn(
                         ret_i64(gate, -1);
                         return Ok(());
                     }
-                    let decoded = cget_decode(value);
+                    let decoded =
+                        if index == f::CGETUSTR {
+                            value.to_vec()
+                        } else {
+                            cget_decode(value)
+                        };
                     let addr = state.libsys.heap_alloc(
                         core,
                         decoded.len() as u64 + 1,
@@ -23271,9 +23328,165 @@ pub fn call_libsys_fn(
             }
         }
         f::CGETCLOSE => {
-            // cgetclose(): no sequential access is
-            // held, so nothing to close or free.
+            // cgetclose(): reset sequential access;
+            // a cgetset entry survives.
+            let mut state = cell.borrow_mut();
+            state.libsys.cget_seq_files = None;
+            state.libsys.cget_seq_cursor = (0, 0);
             ret_i64(gate, 0);
+        }
+        f::CGETMATCH => {
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            let buf = read_cstr_lossy(core, x[0]);
+            let name = read_cstr_lossy(core, x[1]);
+            ret_i64(
+                gate,
+                if cget_match(&buf, &name) { 0 } else { -1 },
+            );
+        }
+        f::CGETSET => {
+            let mut state = cell.borrow_mut();
+            if state.libsys.cget_seq_files.is_some() {
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            state.libsys.cget_set_entry = if x[0] == 0 {
+                None
+            } else {
+                Some(read_cstr_lossy(core, x[0]))
+            };
+            ret_i64(gate, 0);
+        }
+        f::CGETFIRST | f::CGETNEXT => {
+            // cgetfirst/cgetnext(buf, db_array): see
+            // the CGETMATCH index note.
+            let mut state = cell.borrow_mut();
+            if x[0] == 0 || x[1] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret_i64(gate, -1);
+                return Ok(());
+            }
+            if index == f::CGETFIRST
+                || state.libsys.cget_seq_files.is_none()
+            {
+                let mut paths: Vec<String> = Vec::new();
+                for slot in 0..256u64 {
+                    let ptr = core
+                        .read_u64(x[1] + slot * 8)
+                        .unwrap_or(0);
+                    if ptr == 0 {
+                        break;
+                    }
+                    paths.push(read_cstr_lossy(core, ptr));
+                }
+                let mut files: Vec<Vec<String>> =
+                    Vec::new();
+                let mut opened_any = false;
+                let mut last_errno = ENOENT;
+                if let Some(entry) =
+                    &state.libsys.cget_set_entry
+                {
+                    opened_any = true;
+                    files.push(vec![entry.clone()]);
+                }
+                for path in &paths {
+                    match state
+                        .libsys
+                        .resolve_path_checked(path, true)
+                    {
+                        Ok((host, _)) => {
+                            match std::fs::read_to_string(
+                                &host,
+                            ) {
+                                Ok(text) => {
+                                    opened_any = true;
+                                    files.push(
+                                        cget_records(&text),
+                                    );
+                                }
+                                Err(e) => {
+                                    last_errno =
+                                        errno_of(&e);
+                                    files.push(Vec::new());
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            last_errno = e;
+                            files.push(Vec::new());
+                        }
+                    }
+                }
+                if !opened_any && !paths.is_empty() {
+                    state.libsys.set_errno(
+                        core, last_errno,
+                    );
+                    ret_i64(gate, -1);
+                    return Ok(());
+                }
+                state.libsys.cget_seq_files = Some(files);
+                state.libsys.cget_seq_cursor = (0, 0);
+            }
+            let files = state
+                .libsys
+                .cget_seq_files
+                .clone()
+                .unwrap_or_default();
+            let (mut file_idx, mut rec_idx) =
+                state.libsys.cget_seq_cursor;
+            while file_idx < files.len()
+                && rec_idx >= files[file_idx].len()
+            {
+                file_idx += 1;
+                rec_idx = 0;
+            }
+            if file_idx >= files.len() {
+                state.libsys.cget_seq_files = None;
+                state.libsys.cget_seq_cursor = (0, 0);
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            let record = files[file_idx][rec_idx].clone();
+            state.libsys.cget_seq_cursor =
+                (file_idx, rec_idx + 1);
+            match cget_expand(&record, &files, file_idx, 0)
+            {
+                Ok((expanded, unresolved)) => {
+                    let addr = state.libsys.heap_alloc(
+                        core,
+                        expanded.len() as u64 + 1,
+                        16,
+                    );
+                    if addr == 0 {
+                        state
+                            .libsys
+                            .set_errno(core, ENOMEM);
+                        ret_i64(gate, -1);
+                        return Ok(());
+                    }
+                    put_bytes(
+                        core,
+                        addr,
+                        expanded.as_bytes(),
+                    );
+                    put_bytes(
+                        core,
+                        addr + expanded.len() as u64,
+                        &[0],
+                    );
+                    core.write_u64(x[0], addr);
+                    ret_i64(
+                        gate,
+                        if unresolved { 2 } else { 1 },
+                    );
+                }
+                Err(()) => ret_i64(gate, -2),
+            }
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
