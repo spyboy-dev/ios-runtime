@@ -351,6 +351,8 @@ pub struct Wave2State {
     pub scene_closure_confirmations: HashMap<u64, SceneClosureConfirmationState>,
     pub scene_destruction_conditions: HashMap<u64, SceneDestructionConditionState>,
     pub scene_destruction_request_options: HashMap<u64, SceneDestructionRequestOptionsState>,
+    pub scene_open_external_url_options: HashMap<u64, SceneOpenExternalURLOptionsState>,
+    pub scene_open_url_options: HashMap<u64, SceneOpenURLOptionsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3834,6 +3836,31 @@ pub struct SceneDestructionConditionState {
 #[derive(Debug, Clone, Default)]
 pub struct SceneDestructionRequestOptionsState {
     pub conditions: u64,
+}
+
+/// A UISceneOpenExternalURLOptions
+/// (gate widening 294).
+/// universalLinksOnly and the
+/// event attribution handle held
+/// real; no URL is opened.
+#[derive(Debug, Clone, Default)]
+pub struct SceneOpenExternalURLOptionsState {
+    pub universal_links_only: bool,
+    pub event_attribution: u64,
+}
+
+/// A UISceneOpenURLOptions
+/// (gate widening 295). Source
+/// application, annotation,
+/// openInPlace and event
+/// attribution held real; no URL
+/// opening is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneOpenURLOptionsState {
+    pub source_application: String,
+    pub annotation: u64,
+    pub open_in_place: bool,
+    pub event_attribution: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9524,6 +9551,10 @@ impl UIKitRuntime {
             Some("UISceneDestructionCondition")
         } else if w.scene_destruction_request_options.contains_key(&handle) {
             Some("UISceneDestructionRequestOptions")
+        } else if w.scene_open_external_url_options.contains_key(&handle) {
+            Some("UISceneOpenExternalURLOptions")
+        } else if w.scene_open_url_options.contains_key(&handle) {
+            Some("UISceneOpenURLOptions")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

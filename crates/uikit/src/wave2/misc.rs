@@ -12659,6 +12659,167 @@ fn scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64
     Some(Ok(result))
 }
 
+fn scene_open_external_url_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 294.
+    // universalLinksOnly and event
+    // attribution held real; wrong
+    // types raise, old values
+    // stay. No URL is opened.
+    let state = rt.wave2.scene_open_external_url_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneOpenExternalURLOptions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_open_external_url_options.insert(handle, SceneOpenExternalURLOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "universalLinksOnly" => dv_int(i64::from(state.universal_links_only)),
+        "setUniversalLinksOnly:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("universalLinksOnly must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.universal_links_only = value;
+            rt.wave2.scene_open_external_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "eventAttribution" => DispatchValue::Object(state.event_attribution),
+        "setEventAttribution:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("eventAttribution must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.event_attribution = value;
+            rt.wave2.scene_open_external_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneOpenExternalURLOptions");
+            rt.wave2.scene_open_external_url_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneOpenExternalURLOptions: universalLinksOnly={} eventAttribution={}>",
+            state.universal_links_only, state.event_attribution
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_open_url_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 295. Source
+    // application, annotation,
+    // openInPlace and event
+    // attribution held real; wrong
+    // types and empty source raise,
+    // old values stay. No URL
+    // opening is claimed.
+    let state = rt.wave2.scene_open_url_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneOpenURLOptions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_open_url_options.insert(handle, SceneOpenURLOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "sourceApplication" => DispatchValue::Text(state.source_application.clone()),
+        "setSourceApplication:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Text(s)) if !s.is_empty() => s.clone(),
+                Some(DispatchArg::Object(0)) | None => String::new(),
+                _ => return invalid("sourceApplication must be a non-empty string or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.source_application = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "annotation" => DispatchValue::Object(state.annotation),
+        "setAnnotation:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("annotation must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.annotation = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "openInPlace" => dv_int(i64::from(state.open_in_place)),
+        "setOpenInPlace:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("openInPlace must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.open_in_place = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "eventAttribution" => DispatchValue::Object(state.event_attribution),
+        "setEventAttribution:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("eventAttribution must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.event_attribution = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneOpenURLOptions");
+            rt.wave2.scene_open_url_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneOpenURLOptions: sourceApplication={} annotation={} openInPlace={} eventAttribution={}>",
+            state.source_application, state.annotation,
+            state.open_in_place, state.event_attribution
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14729,6 +14890,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SceneDestructionRequestOptionsState::default);
     }
+    if rt.class_inherits(class_name, "UISceneOpenExternalURLOptions") {
+        rt.wave2
+            .scene_open_external_url_options
+            .entry(handle)
+            .or_insert_with(SceneOpenExternalURLOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneOpenURLOptions") {
+        rt.wave2
+            .scene_open_url_options
+            .entry(handle)
+            .or_insert_with(SceneOpenURLOptionsState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16509,6 +16682,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scene_open_external_url_options.contains_key(&object) {
+        if let Some(result) = scene_open_external_url_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_open_url_options.contains_key(&object) {
+        if let Some(result) = scene_open_url_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -16825,6 +17008,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_destruction_request_options.contains_key(&object) {
         return scene_destruction_request_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_open_external_url_options.contains_key(&object) {
+        return scene_open_external_url_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_open_url_options.contains_key(&object) {
+        return scene_open_url_options_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -19700,6 +19889,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("initWithConditions:", "@@:@"),
             ("conditions", "@@:"),
             ("setConditions:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneOpenExternalURLOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("universalLinksOnly", "B@:"),
+            ("setUniversalLinksOnly:", "v@:B"),
+            ("eventAttribution", "@@:"),
+            ("setEventAttribution:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneOpenURLOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("sourceApplication", "@@:"),
+            ("setSourceApplication:", "v@:@"),
+            ("annotation", "@@:"),
+            ("setAnnotation:", "v@:@"),
+            ("openInPlace", "B@:"),
+            ("setOpenInPlace:", "v@:B"),
+            ("eventAttribution", "@@:"),
+            ("setEventAttribution:", "v@:@"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

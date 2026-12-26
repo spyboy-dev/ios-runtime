@@ -3854,6 +3854,7 @@ impl UIKitRuntime {
             ("UISceneClosureConfirmation", Some("NSObject")),
             ("UISceneDestructionCondition", Some("NSObject")),
             ("UISceneDestructionRequestOptions", Some("NSObject")),
+            ("UISceneOpenExternalURLOptions", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18219,6 +18220,124 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn scene_open_external_and_open_url_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let ext = "UISceneOpenExternalURLOptions";
+        let open = "UISceneOpenURLOptions";
+
+        let e = rt.alloc_aux(ext);
+        rt.setup_aux_state(e, ext);
+        send(&mut rt, ext, "init", e, &[]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ext, "setUniversalLinksOnly:", e, &[DispatchArg::Bool(true)]);
+        let attr = rt.alloc_aux("NSObject");
+        send(&mut rt, ext, "setEventAttribution:", e, &[DispatchArg::Object(attr)]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(attr));
+        let err = rt.dispatch_value(ext, "setUniversalLinksOnly:", e,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ext, "setEventAttribution:", e,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(attr));
+        let ecopy = obj(send(&mut rt, ext, "copy", e, &[]));
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", ecopy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", ecopy, &[]),
+            DispatchValue::Object(attr));
+        send(&mut rt, ext, "setEventAttribution:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ext, "init", e, &[]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(0));
+
+        let o = rt.alloc_aux(open);
+        rt.setup_aux_state(o, open);
+        send(&mut rt, open, "init", o, &[]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, open, "eventAttribution", o, &[]),
+            DispatchValue::Object(0));
+        let note = rt.alloc_aux("NSObject");
+        send(&mut rt, open, "setSourceApplication:", o,
+            &[DispatchArg::Text("com.example.sender".into())]);
+        send(&mut rt, open, "setAnnotation:", o, &[DispatchArg::Object(note)]);
+        send(&mut rt, open, "setOpenInPlace:", o, &[DispatchArg::Bool(true)]);
+        send(&mut rt, open, "setEventAttribution:", o, &[DispatchArg::Object(attr)]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(note));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, open, "eventAttribution", o, &[]),
+            DispatchValue::Object(attr));
+        let err = rt.dispatch_value(open, "setSourceApplication:", o,
+            &[DispatchArg::Text(String::new())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(open, "setAnnotation:", o,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(open, "setOpenInPlace:", o,
+            &[DispatchArg::Text("yes".into())]).is_err());
+        assert!(rt.dispatch_value(open, "setEventAttribution:", o,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(note));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(1));
+        let ocopy = obj(send(&mut rt, open, "copy", o, &[]));
+        assert_ne!(ocopy, o);
+        assert_eq!(send(&mut rt, open, "sourceApplication", ocopy, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", ocopy, &[]),
+            DispatchValue::Object(note));
+        send(&mut rt, open, "initWithCoder:", o, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(ext, "sourceApplication", e, &[]).is_err());
+        assert!(rt.dispatch_value(open, "universalLinksOnly", o, &[]).is_err());
+        assert_eq!(send(&mut rt, ext, "isEqual:", e,
+            &[DispatchArg::Object(e)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "isEqual:", e,
+            &[DispatchArg::Object(ecopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ext, "hash", e, &[]),
+            DispatchValue::Int(e));
+        assert_eq!(send(&mut rt, open, "isEqual:", o,
+            &[DispatchArg::Object(o)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, open, "hash", o, &[]),
+            DispatchValue::Int(o));
+    }
 
     #[test]
     fn scene_destruction_condition_and_request_options_hold_real_values() {
