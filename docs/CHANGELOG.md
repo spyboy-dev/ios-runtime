@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.258.0 (2026-12-26)
+
+Fold of the widen and kernel streams since v0.247.0: app-gate widening 196-249 (real held-value UIKit/Foundation classes through UIDocumentViewController and UIDragPreview, guest UIKit rebuilt, gate fixture IPAs and probe rows) and libsystem kernel indices through LAST 1877 (fparseln/glob_b last). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.257.0 (2026-12-26)
 
 Raw-block audit: the NSTimer crash class (stored raw block, freed captures) audited across Foundation, UIKit and GCD. Notification observers, block operations and queues, undo handlers, predicates, threads, progress and file-handle handlers, run-loop and managed-object-context performBlock, URL session and item-provider completions, UIView animation/transition blocks, presentation completions, UIAction/UIAlertAction handlers and dynamic color providers now copy the block (retain malloc, heap-copy stack) before the host stores it; synchronous enumeration forms are not copied. Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

@@ -418,15 +418,17 @@ const STUB_FRAME: u32 = 400;
 /// rounded up to a 16-byte slot.
 const STUB_SLOT: usize = 272;
 /// C-function stub slots pre-emitted for the caller's table.
-/// 2048: the libSystem table grew to 1705 and the private
-/// UIKit update-cycle functions sit at 1800..=1803. At the
-/// old 1536, every index past the table aliased a bulk-trap
-/// slot (index 1800 = bulk 264) and returned 0 without ever
-/// reaching its host handler, so UIAnimationDragCoefficient
-/// stayed 0 on the v0.250.0 tester despite the 1.0 handler.
-/// Any new C_FN index must stay below this count; the
-/// android-bridge test pins the highest assigned indices.
-pub const C_FN_SLOTS: u64 = 2048;
+/// 4096: the libSystem table grew past 1800 (1877) into the
+/// private UIKit update-cycle indices, which moved to
+/// 4000..=4003 near this top so libSystem growth cannot
+/// collide with them again soon. At the old 1536, every
+/// index past the table aliased a bulk-trap slot and
+/// returned 0 without ever reaching its host handler, so
+/// UIAnimationDragCoefficient stayed 0 on the v0.250.0
+/// tester despite the 1.0 handler. Any new C_FN index must
+/// stay below this count; the android-bridge test pins the
+/// highest assigned indices.
+pub const C_FN_SLOTS: u64 = 4096;
 /// Bulk-trap stub slots pre-emitted for unimplemented imports.
 /// Each slot is assigned to one symbol name at bind time.
 pub const BULK_SLOTS: u64 = 512;
@@ -1349,7 +1351,9 @@ pub struct DyldImageInfo {
     pub end: u64,
 }
 
-const STUB_REGION_BYTES: usize = 768 * 1024;
+// 4096 C_FN slots + bulk/host/fastpath at 272 B a slot
+// needs ~1.3 MB; arena gap to the object base is 16 MB.
+const STUB_REGION_BYTES: usize = 1536 * 1024;
 const DATA_REGION_BYTES: usize = 4 * 1024 * 1024;
 const OBJECT_REGION_BYTES: usize = 8 * 1024 * 1024;
 /// Bridge object slot stride. Guest code writes ivars
@@ -8159,7 +8163,7 @@ mod tests {
         // an alias of a bulk-trap slot: at C_FN_SLOTS=1536
         // index 1800 landed on bulk slot 264 and
         // UIAnimationDragCoefficient returned trap 0.
-        assert!(C_FN_SLOTS > 1803, "C_FN table covers 1800..=1803");
+        assert!(C_FN_SLOTS > 4003, "C_FN table covers 4000..=4003");
         let mut core = BridgeCore::new().unwrap();
         let bulk = core.bulk_stub_addr("__slot_probe");
         for index in [1536u64, 1705, 1800, 1801, 1802, 1803] {

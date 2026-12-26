@@ -5043,6 +5043,4233 @@ fn drawing_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, 
     Some(Ok(result))
 }
 
+fn data_asset_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 196. Real name
+    // held as given; data bytes and
+    // type identifier held when
+    // supplied through the internal
+    // construction path a real asset
+    // catalog would use. No catalog
+    // is loaded or invented, so a
+    // name-only asset holds no data
+    // and no type identifier. Nil
+    // name raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .data_assets
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .data_assets
+                .insert(handle, DataAssetState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:" | "initWithName:bundle:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSDataAsset name must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.data_assets.insert(
+                handle,
+                DataAssetState {
+                    name: name.clone(),
+                    data: Vec::new(),
+                    type_identifier: String::new(),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithName:data:typeIdentifier:" => {
+            let (Some(DispatchArg::Text(name)), Some(DispatchArg::Data(data))) =
+                (args.first(), args.get(1))
+            else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: NSDataAsset name and data must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.data_assets.insert(
+                handle,
+                DataAssetState {
+                    name: name.clone(),
+                    data: data.clone(),
+                    type_identifier: text_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => DispatchValue::Text(state.name.clone()),
+        "data" => DispatchValue::Data(state.data.clone()),
+        "typeIdentifier" => {
+            if state.type_identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.type_identifier.clone())
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<NSDataAsset: name={:?} dataLength={}>",
+            state.name,
+            state.data.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn menu_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 197. Real title
+    // and action selector name held
+    // as given; no menu is shown or
+    // faked. Nil title raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .menu_items
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .menu_items
+                .insert(handle, MenuItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:action:" => {
+            let Some(DispatchArg::Text(title)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIMenuItem title must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2.menu_items.insert(
+                handle,
+                MenuItemState {
+                    title: title.clone(),
+                    action: text_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let Some(DispatchArg::Text(title)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIMenuItem title must not be nil"
+                        .to_string(),
+                )));
+            };
+            rt.wave2
+                .menu_items
+                .entry(handle)
+                .or_insert_with(MenuItemState::default)
+                .title = title.clone();
+            DispatchValue::Void
+        }
+        "action" => {
+            if state.action.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.action.clone())
+            }
+        }
+        "setAction:" => {
+            rt.wave2
+                .menu_items
+                .entry(handle)
+                .or_insert_with(MenuItemState::default)
+                .action = text_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIMenuItem: title={:?} action={:?}>",
+            state.title, state.action
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn custom_rotor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 198. Real name,
+    // attributed name, system
+    // rotor type and item search
+    // block handle held as given;
+    // no accessibility search is
+    // run or faked. Nil name or a
+    // negative system rotor type
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .custom_rotors
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIAccessibilityCustomRotor {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .custom_rotors
+                .insert(handle, CustomRotorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:itemSearch:" | "initWithName:itemSearchBlock:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    system_rotor_type: 0,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributedName:itemSearch:"
+        | "initWithAttributedName:itemSearchBlock:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: name.clone(),
+                    attributed_name: name.clone(),
+                    system_rotor_type: 0,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithSystemType:itemSearch:"
+        | "initWithSystemType:itemSearchBlock:" => {
+            let system_type = int_arg(args, 0);
+            if system_type < 0 {
+                return invalid("system rotor type must not be negative");
+            }
+            rt.wave2.custom_rotors.insert(
+                handle,
+                CustomRotorState {
+                    name: String::new(),
+                    attributed_name: String::new(),
+                    system_rotor_type: system_type,
+                    item_search_block: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => {
+            if state.name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.name.clone())
+            }
+        }
+        "setName:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default)
+                .name = name.clone();
+            DispatchValue::Void
+        }
+        "attributedName" => {
+            if state.attributed_name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.attributed_name.clone())
+            }
+        }
+        "setAttributedName:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            let entry = rt
+                .wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default);
+            entry.attributed_name = name.clone();
+            entry.name = name.clone();
+            DispatchValue::Void
+        }
+        "systemRotorType" => dv_int(state.system_rotor_type),
+        "itemSearchBlock" => DispatchValue::Object(state.item_search_block),
+        "setItemSearchBlock:" => {
+            rt.wave2
+                .custom_rotors
+                .entry(handle)
+                .or_insert_with(CustomRotorState::default)
+                .item_search_block = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotor: name={:?} systemRotorType={}>",
+            state.name, state.system_rotor_type
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_button_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 199. Real bar
+    // button item handles,
+    // representative item, hidden
+    // and always available flags
+    // and menu representation
+    // handle held as given; no
+    // toolbar is shown or faked,
+    // so the representative item
+    // is never reported as
+    // displaying. Nil bar button
+    // items raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    let state = rt
+        .wave2
+        .bar_button_groups
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = || {
+        Some(Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIBarButtonItemGroup bar button items must not be nil"
+                .to_string(),
+        )))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_button_groups
+                .insert(handle, BarButtonGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithBarButtonItems:representativeItem:" => {
+            let Some(DispatchArg::Objects(items)) = args.first() else {
+                return invalid();
+            };
+            rt.wave2.bar_button_groups.insert(
+                handle,
+                BarButtonGroupState {
+                    bar_button_items: items.clone(),
+                    representative_item: object_arg(args, 1),
+                    hidden: false,
+                    always_available: false,
+                    menu_representation: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "barButtonItems" => {
+            DispatchValue::Objects(state.bar_button_items.clone())
+        }
+        "setBarButtonItems:" => {
+            let Some(DispatchArg::Objects(items)) = args.first() else {
+                return invalid();
+            };
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .bar_button_items = items.clone();
+            DispatchValue::Void
+        }
+        "representativeItem" => {
+            DispatchValue::Object(state.representative_item)
+        }
+        "isHidden" | "hidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "alwaysAvailable" => dv_int(i64::from(state.always_available)),
+        "setAlwaysAvailable:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .always_available = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "menuRepresentation" => {
+            DispatchValue::Object(state.menu_representation)
+        }
+        "setMenuRepresentation:" => {
+            rt.wave2
+                .bar_button_groups
+                .entry(handle)
+                .or_insert_with(BarButtonGroupState::default)
+                .menu_representation = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isDisplayingRepresentativeItem" => dv_int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarButtonItemGroup: items={} hidden={}>",
+            state.bar_button_items.len(),
+            state.hidden
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn rotor_item_result_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 200. Real
+    // target element and target
+    // range handles held as
+    // given, either may be nil;
+    // no accessibility search is
+    // run or faked.
+    let state = rt
+        .wave2
+        .rotor_item_results
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .rotor_item_results
+                .insert(handle, RotorItemResultState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTargetElement:targetRange:" => {
+            rt.wave2.rotor_item_results.insert(
+                handle,
+                RotorItemResultState {
+                    target_element: object_arg(args, 0),
+                    target_range: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "targetElement" => DispatchValue::Object(state.target_element),
+        "setTargetElement:" => {
+            rt.wave2
+                .rotor_item_results
+                .entry(handle)
+                .or_insert_with(RotorItemResultState::default)
+                .target_element = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "targetRange" => DispatchValue::Object(state.target_range),
+        "setTargetRange:" => {
+            rt.wave2
+                .rotor_item_results
+                .entry(handle)
+                .or_insert_with(RotorItemResultState::default)
+                .target_range = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotorItemResult: targetElement={} targetRange={}>",
+            state.target_element, state.target_range
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn rotor_search_predicate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 201. Real
+    // current item handle and
+    // search direction held as
+    // given; direction 1 next or
+    // 2 previous, anything else
+    // raises
+    // NSInvalidArgumentException
+    // and the old value stays. No
+    // accessibility search is run
+    // or faked.
+    let state = rt
+        .wave2
+        .rotor_search_predicates
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .rotor_search_predicates
+                .insert(handle, RotorSearchPredicateState::default());
+            DispatchValue::Object(handle)
+        }
+        "currentItem" => DispatchValue::Object(state.current_item),
+        "setCurrentItem:" => {
+            rt.wave2
+                .rotor_search_predicates
+                .entry(handle)
+                .or_insert_with(RotorSearchPredicateState::default)
+                .current_item = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "searchDirection" => dv_int(state.search_direction),
+        "setSearchDirection:" => {
+            let direction = int_arg(args, 0);
+            if direction != 1 && direction != 2 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIAccessibilityCustomRotorSearchPredicate search direction must be next or previous"
+                        .to_string(),
+                )));
+            }
+            rt.wave2
+                .rotor_search_predicates
+                .entry(handle)
+                .or_insert_with(RotorSearchPredicateState::default)
+                .search_direction = direction;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityCustomRotorSearchPredicate: searchDirection={}>",
+            state.search_direction
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn location_descriptor_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 202. Real
+    // name, attributed name,
+    // point and view handle held
+    // as given; nil name or nil
+    // attributed name raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No accessibility location
+    // is announced or faked.
+    let state = rt
+        .wave2
+        .location_descriptors
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIAccessibilityLocationDescriptor {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .location_descriptors
+                .insert(handle, LocationDescriptorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithName:point:inView:" | "initWithName:point:in:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    point: point_arg(args, 1),
+                    view: object_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithAttributedName:point:inView:"
+        | "initWithAttributedName:point:in:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("attributed name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: name.clone(),
+                    point: point_arg(args, 1),
+                    view: object_arg(args, 2),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithName:view:" => {
+            let Some(DispatchArg::Text(name)) = args.first() else {
+                return invalid("name must not be nil");
+            };
+            rt.wave2.location_descriptors.insert(
+                handle,
+                LocationDescriptorState {
+                    name: name.clone(),
+                    attributed_name: String::new(),
+                    point: CGPoint::new(0.0, 0.0),
+                    view: object_arg(args, 1),
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "name" => {
+            if state.name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.name.clone())
+            }
+        }
+        "attributedName" => {
+            if state.attributed_name.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.attributed_name.clone())
+            }
+        }
+        "point" => DispatchValue::Point(state.point),
+        "view" => DispatchValue::Object(state.view),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIAccessibilityLocationDescriptor: name={:?} point=({}, {})>",
+            state.name, state.point.x, state.point.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_minimization_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 203. Real
+    // minimization, restoration
+    // and safe area behaviors
+    // held as given; an unknown
+    // behavior raises
+    // NSInvalidArgumentException
+    // and the old value stays.
+    // No bar is minimized or
+    // faked.
+    let state = rt
+        .wave2
+        .bar_minimizations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIBarMinimization {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_minimizations
+                .insert(handle, BarMinimizationState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimizationBehavior" => dv_int(state.minimization_behavior),
+        "setMinimizationBehavior:" => {
+            let behavior = int_arg(args, 0);
+            if !(0..=3).contains(&behavior) {
+                return invalid("minimization behavior is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .minimization_behavior = behavior;
+            DispatchValue::Void
+        }
+        "restorationBehavior" => dv_int(state.restoration_behavior),
+        "setRestorationBehavior:" => {
+            let behavior = int_arg(args, 0);
+            if !(0..=1).contains(&behavior) {
+                return invalid("restoration behavior is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .restoration_behavior = behavior;
+            DispatchValue::Void
+        }
+        "safeAreaAdjustment" => dv_int(state.safe_area_adjustment),
+        "setSafeAreaAdjustment:" => {
+            let adjustment = int_arg(args, 0);
+            if !(0..=2).contains(&adjustment) {
+                return invalid("safe area adjustment is unknown");
+            }
+            rt.wave2
+                .bar_minimizations
+                .entry(handle)
+                .or_insert_with(BarMinimizationState::default)
+                .safe_area_adjustment = adjustment;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarMinimization: minimizationBehavior={} restorationBehavior={} safeAreaAdjustment={}>",
+            state.minimization_behavior,
+            state.restoration_behavior,
+            state.safe_area_adjustment
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn activity_items_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 204. Real
+    // item provider and object
+    // handles, local object and
+    // supported interactions held
+    // as given; a nil array or an
+    // unknown interaction raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No share sheet is shown
+    // or faked.
+    let state = rt
+        .wave2
+        .activity_items_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIActivityItemsConfiguration {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .activity_items_configurations
+                .insert(handle, ActivityItemsConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItemProviders:" => {
+            let Some(DispatchArg::Objects(providers)) = args.first() else {
+                return invalid("item providers must not be nil");
+            };
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: providers.clone(),
+                    objects: Vec::new(),
+                    local_object: state.local_object,
+                    supported_interactions: state.supported_interactions,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithObjects:" => {
+            let Some(DispatchArg::Objects(objects)) = args.first() else {
+                return invalid("objects must not be nil");
+            };
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: Vec::new(),
+                    objects: objects.clone(),
+                    local_object: state.local_object,
+                    supported_interactions: state.supported_interactions,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "itemProviders" => DispatchValue::Objects(state.item_providers.clone()),
+        "objects" => DispatchValue::Objects(state.objects.clone()),
+        "localObject" => DispatchValue::Object(state.local_object),
+        "setLocalObject:" => {
+            rt.wave2
+                .activity_items_configurations
+                .entry(handle)
+                .or_insert_with(ActivityItemsConfigurationState::default)
+                .local_object = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportedInteractions" => dv_int(state.supported_interactions),
+        "setSupportedInteractions:" => {
+            let interactions = int_arg(args, 0);
+            if !(0..=3).contains(&interactions) {
+                return invalid("supported interactions are unknown");
+            }
+            rt.wave2
+                .activity_items_configurations
+                .entry(handle)
+                .or_insert_with(ActivityItemsConfigurationState::default)
+                .supported_interactions = interactions;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIActivityItemsConfiguration: itemProviders={} objects={} supportedInteractions={}>",
+            state.item_providers.len(),
+            state.objects.len(),
+            state.supported_interactions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn bar_button_item_badge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 205. Real
+    // string value, indicator
+    // flag and color and font
+    // handles held as given; a
+    // negative count or nil
+    // string raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No badge is drawn or
+    // faked.
+    let state = rt
+        .wave2
+        .bar_button_item_badges
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .insert(handle, BarButtonItemBadgeState::default());
+            DispatchValue::Object(handle)
+        }
+        "stringValue" => {
+            if state.has_string_value {
+                DispatchValue::Text(state.string_value.clone())
+            } else {
+                DispatchValue::Object(0)
+            }
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .background_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "foregroundColor" => DispatchValue::Object(state.foreground_color),
+        "setForegroundColor:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .foreground_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            rt.wave2
+                .bar_button_item_badges
+                .entry(handle)
+                .or_insert_with(BarButtonItemBadgeState::default)
+                .font = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBarButtonItemBadge: stringValue={:?} indicator={}>",
+            if state.has_string_value {
+                state.string_value.as_str()
+            } else {
+                ""
+            },
+            state.is_indicator
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn band_selection_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 206. Real
+    // enabled flag, state,
+    // selection rect, initial
+    // modifier flags and handler
+    // handles held as given; a
+    // nil selection handler
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No band selection is run
+    // or faked.
+    let state = rt
+        .wave2
+        .band_selection_interactions
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .band_selection_interactions
+                .insert(handle, BandSelectionInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSelectionHandler:" => {
+            let handler = object_arg(args, 0);
+            if handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBandSelectionInteraction selection handler must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.band_selection_interactions.insert(
+                handle,
+                BandSelectionInteractionState {
+                    selection_handler: handler,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            rt.wave2
+                .band_selection_interactions
+                .entry(handle)
+                .or_insert_with(BandSelectionInteractionState::default)
+                .enabled = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "state" => dv_int(state.state),
+        "selectionRect" => DispatchValue::Rect(state.selection_rect),
+        "initialModifierFlags" => dv_int(state.initial_modifier_flags),
+        "selectionHandler" => DispatchValue::Object(state.selection_handler),
+        "shouldBeginHandler" => DispatchValue::Object(state.should_begin_handler),
+        "setShouldBeginHandler:" => {
+            rt.wave2
+                .band_selection_interactions
+                .entry(handle)
+                .or_insert_with(BandSelectionInteractionState::default)
+                .should_begin_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIBandSelectionInteraction: enabled={} state={}>",
+            state.enabled, state.state
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn arrangement_view_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 207. Real
+    // hidden flag, split axis
+    // and z index held as given;
+    // an unknown split axis
+    // raises
+    // NSInvalidArgumentException
+    // and the old value stays.
+    // No view is arranged or
+    // faked.
+    let state = rt
+        .wave2
+        .arrangement_view_states
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .arrangement_view_states
+                .insert(handle, ArrangementViewStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "hidden" | "isHidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "splitAxis" => dv_int(state.split_axis),
+        "setSplitAxis:" => {
+            let axis = int_arg(args, 0);
+            if !(0..=1).contains(&axis) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIArrangementViewState split axis is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .split_axis = axis;
+            DispatchValue::Void
+        }
+        "zIndex" => dv_int(state.z_index),
+        "setZIndex:" => {
+            rt.wave2
+                .arrangement_view_states
+                .entry(handle)
+                .or_insert_with(ArrangementViewStateState::default)
+                .z_index = int_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIArrangementViewState: hidden={} splitAxis={} zIndex={}>",
+            state.hidden, state.split_axis, state.z_index
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn calendar_selection_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 208. Real
+    // update count held as
+    // given; each
+    // updateSelectableDates
+    // adds one. No calendar
+    // view is attached,
+    // refreshed or faked.
+    let state = rt
+        .wave2
+        .calendar_selections
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .calendar_selections
+                .insert(handle, CalendarSelectionState::default());
+            DispatchValue::Object(handle)
+        }
+        "updateSelectableDates" => {
+            rt.wave2
+                .calendar_selections
+                .entry(handle)
+                .or_insert_with(CalendarSelectionState::default)
+                .update_count += 1;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICalendarSelection: updateCount={}>",
+            state.update_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn calendar_view_decoration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 209. Real
+    // kind, color, image, size
+    // and custom view provider
+    // handles held as given; a
+    // nil image or provider or
+    // an unknown size raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Color may be nil on the
+    // image form. No decoration
+    // is drawn or faked.
+    let state = rt
+        .wave2
+        .calendar_view_decorations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .calendar_view_decorations
+                .insert(handle, CalendarViewDecorationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithImage:color:size:" => {
+            let image = object_arg(args, 0);
+            let size = int_arg(args, 2);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    color: object_arg(args, 1),
+                    image,
+                    size,
+                    custom_view_provider: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "initWithCustomViewProvider:" => {
+            let provider = object_arg(args, 0);
+            if provider == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration custom view provider must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 3,
+                    custom_view_provider: provider,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICalendarViewDecoration: kind={} color={} image={} size={} customViewProvider={}>",
+            state.kind, state.color, state.image, state.size, state.custom_view_provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn canvas_feedback_generator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 210. Real
+    // prepare, alignment and
+    // path counts and last
+    // points held as given; a
+    // non-finite point raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No haptic is played or
+    // faked.
+    let state = rt
+        .wave2
+        .canvas_feedback_generators
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .canvas_feedback_generators
+                .insert(handle, CanvasFeedbackGeneratorState::default());
+            DispatchValue::Object(handle)
+        }
+        "prepare" => {
+            rt.wave2
+                .canvas_feedback_generators
+                .entry(handle)
+                .or_insert_with(CanvasFeedbackGeneratorState::default)
+                .prepare_count += 1;
+            DispatchValue::Void
+        }
+        "alignmentOccurredAt:" | "pathCompletedAt:" => {
+            let point = point_arg(args, 0);
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICanvasFeedbackGenerator point must be finite".to_string(),
+                )));
+            }
+            let entry = rt
+                .wave2
+                .canvas_feedback_generators
+                .entry(handle)
+                .or_insert_with(CanvasFeedbackGeneratorState::default);
+            if selector == "alignmentOccurredAt:" {
+                entry.alignment_count += 1;
+                entry.alignment_x = point.x as f64;
+                entry.alignment_y = point.y as f64;
+            } else {
+                entry.path_count += 1;
+                entry.path_x = point.x as f64;
+                entry.path_y = point.y as f64;
+            }
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICanvasFeedbackGenerator: prepareCount={} alignmentCount={} alignmentX={} alignmentY={} pathCount={} pathX={} pathY={}>",
+            state.prepare_count, state.alignment_count, state.alignment_x, state.alignment_y,
+            state.path_count, state.path_x, state.path_y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn cell_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 211. Real
+    // displayed state, hidden
+    // flag, reserved layout
+    // width and tint color
+    // handle held as given; an
+    // unknown displayed state
+    // or a reserved width that
+    // is neither automatic (-1)
+    // nor finite and
+    // non-negative raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Tint color may be nil.
+    // No accessory is drawn,
+    // laid out or faked.
+    let state = rt
+        .wave2
+        .cell_accessories
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .cell_accessories
+                .insert(handle, CellAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "displayedState" => dv_int(state.displayed_state),
+        "setDisplayedState:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICellAccessory displayedState is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .displayed_state = value;
+            DispatchValue::Void
+        }
+        "isHidden" | "hidden" => dv_int(i64::from(state.hidden)),
+        "setHidden:" => {
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .hidden = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "reservedLayoutWidth" => DispatchValue::Double(state.reserved_layout_width),
+        "setReservedLayoutWidth:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || (value < 0.0 && value != -1.0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICellAccessory reservedLayoutWidth is invalid".to_string(),
+                )));
+            }
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .reserved_layout_width = value;
+            DispatchValue::Void
+        }
+        "tintColor" => DispatchValue::Object(state.tint_color),
+        "setTintColor:" => {
+            rt.wave2
+                .cell_accessories
+                .entry(handle)
+                .or_insert_with(CellAccessoryState::default)
+                .tint_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICellAccessory: displayedState={} hidden={} reservedLayoutWidth={} tintColor={}>",
+            state.displayed_state, i64::from(state.hidden), state.reserved_layout_width, state.tint_color
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_layout_list_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 212. Real
+    // appearance, separators,
+    // color and separator
+    // handles, header and
+    // footer modes, header top
+    // padding and swipe and
+    // separator handler handles
+    // held as given; an unknown
+    // appearance or mode or an
+    // invalid padding raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // Handles may be nil. No
+    // list is laid out or
+    // faked.
+    let state = rt
+        .wave2
+        .collection_layout_list_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            rt.wave2
+                .collection_layout_list_configurations
+                .entry(handle)
+                .or_insert_with(CollectionLayoutListConfigurationState::default)
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .collection_layout_list_configurations
+                .insert(handle, CollectionLayoutListConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAppearance:" => {
+            let value = int_arg(args, 0);
+            if !(0..=4).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration appearance is unknown".to_string(),
+                )));
+            }
+            let mut fresh = CollectionLayoutListConfigurationState::default();
+            fresh.appearance = value;
+            rt.wave2
+                .collection_layout_list_configurations
+                .insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "appearance" => dv_int(state.appearance),
+        "showsSeparators" => dv_int(i64::from(state.shows_separators)),
+        "setShowsSeparators:" => {
+            entry!().shows_separators = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            entry!().background_color = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "separatorConfiguration" => DispatchValue::Object(state.separator_configuration),
+        "setSeparatorConfiguration:" => {
+            entry!().separator_configuration = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "headerMode" => dv_int(state.header_mode),
+        "setHeaderMode:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration headerMode is unknown".to_string(),
+                )));
+            }
+            entry!().header_mode = value;
+            DispatchValue::Void
+        }
+        "footerMode" => dv_int(state.footer_mode),
+        "setFooterMode:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration footerMode is unknown".to_string(),
+                )));
+            }
+            entry!().footer_mode = value;
+            DispatchValue::Void
+        }
+        "headerTopPadding" => DispatchValue::Double(state.header_top_padding),
+        "setHeaderTopPadding:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || value < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutListConfiguration headerTopPadding is invalid".to_string(),
+                )));
+            }
+            entry!().header_top_padding = value;
+            DispatchValue::Void
+        }
+        "leadingSwipeActionsConfigurationProvider" => {
+            DispatchValue::Object(state.leading_swipe_provider)
+        }
+        "setLeadingSwipeActionsConfigurationProvider:" => {
+            entry!().leading_swipe_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "trailingSwipeActionsConfigurationProvider" => {
+            DispatchValue::Object(state.trailing_swipe_provider)
+        }
+        "setTrailingSwipeActionsConfigurationProvider:" => {
+            entry!().trailing_swipe_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "itemSeparatorHandler" => DispatchValue::Object(state.item_separator_handler),
+        "setItemSeparatorHandler:" => {
+            entry!().item_separator_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionLayoutListConfiguration: appearance={} showsSeparators={} backgroundColor={} separatorConfiguration={} headerMode={} footerMode={} headerTopPadding={} leadingSwipeProvider={} trailingSwipeProvider={} itemSeparatorHandler={}>",
+            state.appearance, i64::from(state.shows_separators), state.background_color,
+            state.separator_configuration, state.header_mode, state.footer_mode,
+            state.header_top_padding, state.leading_swipe_provider,
+            state.trailing_swipe_provider, state.item_separator_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn orthogonal_scrolling_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 213. Real
+    // bounce and deceleration
+    // rate held as given; an
+    // unknown bounce or rate
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No section is scrolled
+    // or faked.
+    let state = rt
+        .wave2
+        .orthogonal_scrolling_properties
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .insert(handle, OrthogonalScrollingPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithBounce:decelerationRate:" => {
+            let bounce = int_arg(args, 0);
+            let rate = int_arg(args, 1);
+            if !(0..=2).contains(&bounce) || !(0..=2).contains(&rate) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties bounce or decelerationRate is unknown".to_string(),
+                )));
+            }
+            rt.wave2.orthogonal_scrolling_properties.insert(
+                handle,
+                OrthogonalScrollingPropertiesState {
+                    bounce,
+                    deceleration_rate: rate,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        "bounce" => dv_int(state.bounce),
+        "setBounce:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties bounce is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .entry(handle)
+                .or_insert_with(OrthogonalScrollingPropertiesState::default)
+                .bounce = value;
+            DispatchValue::Void
+        }
+        "decelerationRate" => dv_int(state.deceleration_rate),
+        "setDecelerationRate:" => {
+            let value = int_arg(args, 0);
+            if !(0..=2).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionLayoutSectionOrthogonalScrollingProperties decelerationRate is unknown".to_string(),
+                )));
+            }
+            rt.wave2
+                .orthogonal_scrolling_properties
+                .entry(handle)
+                .or_insert_with(OrthogonalScrollingPropertiesState::default)
+                .deceleration_rate = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionLayoutSectionOrthogonalScrollingProperties: bounce={} decelerationRate={}>",
+            state.bounce, state.deceleration_rate
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_cell_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 214. Real
+    // cell class or nib and
+    // configuration handler
+    // handles held as given;
+    // a nil class, nib or
+    // handler in the factory
+    // forms raises
+    // NSInvalidArgumentException
+    // (see dispatch_class) and
+    // no registration is made.
+    // No cell is registered,
+    // dequeued or faked.
+    let state = rt
+        .wave2
+        .collection_view_cell_registrations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .collection_view_cell_registrations
+                .insert(handle, CollectionViewCellRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "cellClass" => DispatchValue::Object(state.cell_class),
+        "cellNib" => DispatchValue::Object(state.cell_nib),
+        "configurationHandler" => DispatchValue::Object(state.configuration_handler),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewCellRegistration: cellClass={} cellNib={} configurationHandler={}>",
+            state.cell_class, state.cell_nib, state.configuration_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn compositional_layout_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 215. Real
+    // scroll direction, inter
+    // section spacing, content
+    // insets reference and
+    // boundary supplementary
+    // item handles held as
+    // given; an unknown
+    // direction or reference
+    // or an invalid spacing
+    // raises
+    // NSInvalidArgumentException
+    // and the old values stay.
+    // No layout is computed
+    // or faked.
+    let state = rt
+        .wave2
+        .compositional_layout_configurations
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            rt.wave2
+                .compositional_layout_configurations
+                .entry(handle)
+                .or_insert_with(CompositionalLayoutConfigurationState::default)
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2
+                .compositional_layout_configurations
+                .insert(handle, CompositionalLayoutConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "scrollDirection" => dv_int(state.scroll_direction),
+        "setScrollDirection:" => {
+            let value = int_arg(args, 0);
+            if !(0..=1).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration scrollDirection is unknown".to_string(),
+                )));
+            }
+            entry!().scroll_direction = value;
+            DispatchValue::Void
+        }
+        "interSectionSpacing" => DispatchValue::Double(state.inter_section_spacing),
+        "setInterSectionSpacing:" => {
+            let value = float_arg(args, 0);
+            if !value.is_finite() || value < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration interSectionSpacing is invalid".to_string(),
+                )));
+            }
+            entry!().inter_section_spacing = value;
+            DispatchValue::Void
+        }
+        "contentInsetsReference" => dv_int(state.content_insets_reference),
+        "setContentInsetsReference:" => {
+            let value = int_arg(args, 0);
+            if !(0..=4).contains(&value) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCompositionalLayoutConfiguration contentInsetsReference is unknown".to_string(),
+                )));
+            }
+            entry!().content_insets_reference = value;
+            DispatchValue::Void
+        }
+        "boundarySupplementaryItems" => {
+            DispatchValue::Objects(state.boundary_supplementary_items.clone())
+        }
+        "setBoundarySupplementaryItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(items)) => items.clone(),
+                Some(DispatchArg::Object(0)) | None => Vec::new(),
+                Some(DispatchArg::Object(item)) => vec![*item],
+                Some(DispatchArg::Guest(item)) => vec![*item],
+                _ => Vec::new(),
+            };
+            entry!().boundary_supplementary_items = items;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewCompositionalLayoutConfiguration: scrollDirection={} interSectionSpacing={} contentInsetsReference={} boundarySupplementaryItems={:?}>",
+            state.scroll_direction, state.inter_section_spacing,
+            state.content_insets_reference, state.boundary_supplementary_items
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn diffable_data_source_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], reference: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 216+217.
+    // Real collection view,
+    // provider, handler and
+    // applied snapshot handles
+    // held as given; nil
+    // collection view, cell
+    // provider, snapshot or
+    // section raises
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // cell is provided, no diff
+    // computed, no reload or
+    // completion faked, so
+    // identifier lookups find
+    // nothing (nil / NSNotFound).
+    let class_name = if reference {
+        "UICollectionViewDiffableDataSourceReference"
+    } else {
+        "UICollectionViewDiffableDataSource"
+    };
+    let state = if reference {
+        rt.wave2.diffable_data_source_references.get(&handle).cloned()
+    } else {
+        rt.wave2.diffable_data_sources.get(&handle).cloned()
+    }
+    .unwrap_or_default();
+    macro_rules! entry {
+        () => {
+            if reference {
+                rt.wave2.diffable_data_source_references.entry(handle).or_insert_with(DiffableDataSourceState::default)
+            } else {
+                rt.wave2.diffable_data_sources.entry(handle).or_insert_with(DiffableDataSourceState::default)
+            }
+        };
+    }
+    macro_rules! invalid {
+        ($msg:expr) => {
+            return Some(Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {} {}",
+                class_name, $msg
+            ))))
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" if !reference => {
+            entry!().clone_from(&DiffableDataSourceState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCollectionView:cellProvider:" => {
+            let collection_view = object_arg(args, 0);
+            let cell_provider = object_arg(args, 1);
+            if collection_view == 0 || cell_provider == 0 {
+                invalid!("collection view and cell provider must not be nil");
+            }
+            entry!().clone_from(&DiffableDataSourceState {
+                collection_view,
+                cell_provider,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "collectionView" => DispatchValue::Object(state.collection_view),
+        "cellProvider" => DispatchValue::Object(state.cell_provider),
+        "supplementaryViewProvider" => DispatchValue::Object(state.supplementary_view_provider),
+        "setSupplementaryViewProvider:" if !reference => {
+            entry!().supplementary_view_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "reorderingHandlers" => DispatchValue::Object(state.reordering_handlers),
+        "setReorderingHandlers:" if !reference => {
+            entry!().reordering_handlers = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "sectionSnapshotHandlers" => DispatchValue::Object(state.section_snapshot_handlers),
+        "setSectionSnapshotHandlers:" if !reference => {
+            entry!().section_snapshot_handlers = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "applySnapshot:animatingDifferences:"
+        | "applySnapshot:animatingDifferences:completion:"
+        | "applySnapshotUsingReloadData:"
+        | "applySnapshotUsingReloadData:completion:" => {
+            let snapshot = object_arg(args, 0);
+            if snapshot == 0 {
+                invalid!("snapshot must not be nil");
+            }
+            let e = entry!();
+            e.snapshot = snapshot;
+            e.animating_differences = selector.contains("animatingDifferences") && int_arg(args, 1) != 0;
+            DispatchValue::Void
+        }
+        "applySnapshot:toSection:animatingDifferences:"
+        | "applySnapshot:toSection:animatingDifferences:completion:" => {
+            let snapshot = object_arg(args, 0);
+            let section = object_arg(args, 1);
+            if snapshot == 0 || section == 0 {
+                invalid!("snapshot and section must not be nil");
+            }
+            let e = entry!();
+            e.section_snapshot = snapshot;
+            e.section_snapshot_section = section;
+            e.animating_differences = int_arg(args, 2) != 0;
+            DispatchValue::Void
+        }
+        "snapshot" => DispatchValue::Object(state.snapshot),
+        "snapshotForSection:" => {
+            let section = object_arg(args, 0);
+            if section == 0 {
+                invalid!("section must not be nil");
+            }
+            DispatchValue::Object(if section == state.section_snapshot_section {
+                state.section_snapshot
+            } else {
+                0
+            })
+        }
+        "indexForSectionIdentifier:" => {
+            if object_arg(args, 0) == 0 {
+                invalid!("section identifier must not be nil");
+            }
+            dv_int(i64::MAX)
+        }
+        "indexPathForItemIdentifier:" => {
+            if object_arg(args, 0) == 0 {
+                invalid!("item identifier must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "itemIdentifierForIndexPath:" if !reference => {
+            if object_arg(args, 0) == 0 {
+                invalid!("index path must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "itemIdentifierFor:" if reference => {
+            if object_arg(args, 0) == 0 {
+                invalid!("index path must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "sectionIdentifierForIndex:" if !reference => {
+            if int_arg(args, 0) < 0 {
+                invalid!("section index must not be negative");
+            }
+            DispatchValue::Object(0)
+        }
+        "sectionIdentifierFor:" if reference => {
+            if int_arg(args, 0) < 0 {
+                invalid!("section index must not be negative");
+            }
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{}: collectionView={} cellProvider={} snapshot={}>",
+            class_name, state.collection_view, state.cell_provider, state.snapshot
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn diffable_handlers_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], section: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 218+219.
+    // Real handler block handles
+    // held as given, settable
+    // back to nil; no handler is
+    // invoked and no reorder,
+    // expand or collapse faked.
+    let class_name = if section {
+        "UICollectionViewDiffableDataSourceSectionSnapshotHandlers"
+    } else {
+        "UICollectionViewDiffableDataSourceReorderingHandlers"
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            if section {
+                rt.wave2.diffable_section_snapshot_handlers.insert(handle, SectionSnapshotHandlersState::default());
+            } else {
+                rt.wave2.diffable_reordering_handlers.insert(handle, ReorderingHandlersState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "canReorderItemHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.can_reorder_item_handler),
+        ),
+        "setCanReorderItemHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().can_reorder_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willReorderHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.will_reorder_handler),
+        ),
+        "setWillReorderHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().will_reorder_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "didReorderHandler" if !section => DispatchValue::Object(
+            rt.wave2.diffable_reordering_handlers.get(&handle).map_or(0, |s| s.did_reorder_handler),
+        ),
+        "setDidReorderHandler:" if !section => {
+            rt.wave2.diffable_reordering_handlers.entry(handle).or_default().did_reorder_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "shouldExpandItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.should_expand_item_handler),
+        ),
+        "setShouldExpandItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().should_expand_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "shouldCollapseItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.should_collapse_item_handler),
+        ),
+        "setShouldCollapseItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().should_collapse_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "snapshotForExpandingParentItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.snapshot_for_expanding_parent_item_handler),
+        ),
+        "setSnapshotForExpandingParentItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().snapshot_for_expanding_parent_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willExpandItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.will_expand_item_handler),
+        ),
+        "setWillExpandItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().will_expand_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "willCollapseItemHandler" if section => DispatchValue::Object(
+            rt.wave2.diffable_section_snapshot_handlers.get(&handle).map_or(0, |s| s.will_collapse_item_handler),
+        ),
+        "setWillCollapseItemHandler:" if section => {
+            rt.wave2.diffable_section_snapshot_handlers.entry(handle).or_default().will_collapse_item_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!("<{class_name}>")),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 220. Real
+    // insertion index path and
+    // reuse identifier held as
+    // given; nil index path or
+    // empty reuse identifier in
+    // the designated init raises
+    // NSInvalidArgumentException
+    // and old values stay. Cell
+    // update handler settable
+    // back to nil, never invoked.
+    let state = rt.wave2.collection_view_placeholders.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:" => {
+            let index_path = object_arg(args, 0);
+            let reuse = text_arg(args, 1);
+            if index_path == 0 || reuse.is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewPlaceholder insertion index path and reuse identifier must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState {
+                insertion_index_path: index_path,
+                reuse_identifier: reuse,
+                cell_update_handler: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            rt.wave2.collection_view_placeholders.entry(handle).or_default().cell_update_handler = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewPlaceholder: insertionIndexPath={} reuseIdentifier={} cellUpdateHandler={}>",
+            state.insertion_index_path, state.reuse_identifier, state.cell_update_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_supplementary_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 221. Real
+    // supplementary class or
+    // nib, element kind and
+    // handler held as given;
+    // nil parts in the factory
+    // forms raise
+    // NSInvalidArgumentException
+    // (see dispatch_class). No
+    // view registered or faked.
+    let state = rt.wave2.collection_view_supplementary_registrations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_supplementary_registrations.insert(handle, CollectionViewSupplementaryRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "supplementaryClass" => DispatchValue::Object(state.supplementary_class),
+        "supplementaryNib" => DispatchValue::Object(state.supplementary_nib),
+        "elementKind" => DispatchValue::Text(state.element_kind.clone()),
+        "configurationHandler" => DispatchValue::Object(state.configuration_handler),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewSupplementaryRegistration: supplementaryClass={} supplementaryNib={} elementKind={} configurationHandler={}>",
+            state.supplementary_class, state.supplementary_nib, state.element_kind, state.configuration_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_update_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 222. Real
+    // update action and
+    // before/after index paths
+    // held as given. Action
+    // must be insert/delete/
+    // reload/move/none (0-4)
+    // with the index path that
+    // action needs, else
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // layout update performed.
+    let state = rt.wave2.collection_view_update_items.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_update_items.insert(handle, CollectionViewUpdateItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:" => {
+            let action = int_arg(args, 0);
+            let before = object_arg(args, 1);
+            let after = object_arg(args, 2);
+            let shape_ok = match action {
+                0 => after != 0,
+                1 | 2 => before != 0,
+                3 => before != 0 && after != 0,
+                4 => true,
+                _ => false,
+            };
+            if !shape_ok {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewUpdateItem action must be 0-4 with the index path that action needs".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_update_items.insert(handle, CollectionViewUpdateItemState {
+                update_action: action,
+                index_path_before_update: before,
+                index_path_after_update: after,
+            });
+            DispatchValue::Object(handle)
+        }
+        "updateAction" => dv_int(state.update_action),
+        "indexPathBeforeUpdate" => DispatchValue::Object(state.index_path_before_update),
+        "indexPathAfterUpdate" => DispatchValue::Object(state.index_path_after_update),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewUpdateItem: updateAction={} indexPathBeforeUpdate={} indexPathAfterUpdate={}>",
+            state.update_action, state.index_path_before_update, state.index_path_after_update
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 223. Real
+    // preview parameters
+    // provider held as given,
+    // settable back to nil,
+    // never invoked. Nil index
+    // path or empty reuse
+    // identifier in the
+    // designated init raises
+    // NSInvalidArgumentException
+    // and old values stay;
+    // inherited placeholder
+    // selectors delegate to the
+    // placeholder dispatch.
+    let state = rt.wave2.collection_view_drop_placeholders.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_drop_placeholders.insert(handle, CollectionViewDropPlaceholderState::default());
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:" => {
+            let index_path = object_arg(args, 0);
+            let reuse = text_arg(args, 1);
+            let provider = object_arg(args, 2);
+            if index_path == 0 || reuse.is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewDropPlaceholder insertion index path and reuse identifier must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_placeholders.insert(handle, CollectionViewPlaceholderState {
+                insertion_index_path: index_path,
+                reuse_identifier: reuse,
+                cell_update_handler: 0,
+            });
+            rt.wave2.collection_view_drop_placeholders.insert(handle, CollectionViewDropPlaceholderState {
+                preview_parameters_provider: provider,
+            });
+            DispatchValue::Object(handle)
+        }
+        "previewParametersProvider" => DispatchValue::Object(state.preview_parameters_provider),
+        "setPreviewParametersProvider:" => {
+            rt.wave2.collection_view_drop_placeholders.entry(handle).or_default().preview_parameters_provider = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "description" => {
+            let ph = rt.wave2.collection_view_placeholders.get(&handle).cloned().unwrap_or_default();
+            DispatchValue::Text(format!(
+                "<UICollectionViewDropPlaceholder: insertionIndexPath={} reuseIdentifier={} previewParametersProvider={}>",
+                ph.insertion_index_path, ph.reuse_identifier, state.preview_parameters_provider
+            ))
+        }
+        _ => return collection_view_placeholder_dispatch(rt, handle, selector, args),
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 224. Real
+    // operation/intent held as
+    // given; operation must be
+    // cancel/forbidden/copy/move
+    // (0-3) and intent
+    // unspecified/insertAt/
+    // insertInto/automatic (0-3),
+    // else NSInvalidArgumentException
+    // and old values stay.
+    // Inherited precise and
+    // prefersFullSizePreview
+    // settable. No drop performed.
+    let state = rt.wave2.collection_view_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_drop_proposals.insert(handle, CollectionViewDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithOperation:" | "initWithDropOperation:" | "initWithOperation:intent:" | "initWithDropOperation:intent:" => {
+            let operation = int_arg(args, 0);
+            let intent = if selector.contains("intent:") { int_arg(args, 1) } else { 0 };
+            if !(0..=3).contains(&operation) || !(0..=3).contains(&intent) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewDropProposal operation and intent must be 0-3".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_drop_proposals.insert(handle, CollectionViewDropProposalState {
+                operation,
+                intent,
+                precise: false,
+                prefers_full_size_preview: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "operation" => dv_int(state.operation),
+        "intent" => dv_int(state.intent),
+        "isPrecise" | "precise" => dv_int(i64::from(state.precise)),
+        "setPrecise:" => {
+            rt.wave2.collection_view_drop_proposals.entry(handle).or_default().precise = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersFullSizePreview" => dv_int(i64::from(state.prefers_full_size_preview)),
+        "setPrefersFullSizePreview:" => {
+            rt.wave2.collection_view_drop_proposals.entry(handle).or_default().prefers_full_size_preview = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewDropProposal: operation={} intent={} precise={} prefersFullSizePreview={}>",
+            state.operation, state.intent, i64::from(state.precise), i64::from(state.prefers_full_size_preview)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn flow_layout_invalidation_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 225. Real
+    // flow flags and inherited
+    // invalidation state held as
+    // given. Nil/empty kind or
+    // index paths and non-finite
+    // adjustments raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // layout invalidation or
+    // delegate metrics recomputed
+    // or faked here.
+    let state = rt.wave2.flow_layout_invalidation_contexts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.flow_layout_invalidation_contexts.insert(handle, FlowLayoutInvalidationContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "invalidateFlowLayoutAttributes" => dv_int(i64::from(state.invalidate_flow_layout_attributes)),
+        "setInvalidateFlowLayoutAttributes:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_flow_layout_attributes = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateFlowLayoutDelegateMetrics" => dv_int(i64::from(state.invalidate_flow_layout_delegate_metrics)),
+        "setInvalidateFlowLayoutDelegateMetrics:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_flow_layout_delegate_metrics = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateEverything" => dv_int(i64::from(state.invalidate_everything)),
+        "setInvalidateEverything:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_everything = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "invalidateDataSourceCounts" => dv_int(i64::from(state.invalidate_data_source_counts)),
+        "setInvalidateDataSourceCounts:" => {
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidate_data_source_counts = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "contentOffsetAdjustment" => DispatchValue::Point(state.content_offset_adjustment),
+        "setContentOffsetAdjustment:" => {
+            let point = point_arg(args, 0);
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: contentOffsetAdjustment must be finite".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().content_offset_adjustment = point;
+            DispatchValue::Void
+        }
+        "contentSizeAdjustment" => DispatchValue::Size(state.content_size_adjustment),
+        "setContentSizeAdjustment:" => {
+            let size = match args.first() {
+                Some(DispatchArg::Size(s)) => *s,
+                _ => CGSize::new(0.0, 0.0),
+            };
+            if !size.width.is_finite() || !size.height.is_finite() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: contentSizeAdjustment must be finite".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().content_size_adjustment = size;
+            DispatchValue::Void
+        }
+        "invalidateItemsAtIndexPaths:" => {
+            let paths = objects_arg(args, 0);
+            if paths.is_empty() || paths.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: invalidateItemsAtIndexPaths: index paths must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default().invalidated_items.extend(paths);
+            DispatchValue::Void
+        }
+        "invalidateSupplementaryElementsOfKind:atIndexPaths:" | "invalidateDecorationElementsOfKind:atIndexPaths:" => {
+            let kind = text_arg(args, 0);
+            let paths = objects_arg(args, 1);
+            if kind.is_empty() || paths.is_empty() || paths.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: element kind and index paths must not be nil".to_string(),
+                )));
+            }
+            let entry = rt.wave2.flow_layout_invalidation_contexts.entry(handle).or_default();
+            if selector.contains("Supplementary") {
+                entry.invalidated_supplementary.extend(paths.into_iter().map(|p| (kind.clone(), p)));
+            } else {
+                entry.invalidated_decoration.extend(paths.into_iter().map(|p| (kind.clone(), p)));
+            }
+            DispatchValue::Void
+        }
+        "invalidatedItemIndexPaths" => {
+            if state.invalidated_items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.invalidated_items.clone()) }
+        }
+        "invalidatedSupplementaryIndexPaths" => {
+            let paths: Vec<u64> = state.invalidated_supplementary.iter().map(|(_, p)| *p).collect();
+            if paths.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(paths) }
+        }
+        "invalidatedDecorationIndexPaths" => {
+            let paths: Vec<u64> = state.invalidated_decoration.iter().map(|(_, p)| *p).collect();
+            if paths.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(paths) }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewFlowLayoutInvalidationContext: invalidateFlowLayoutAttributes={} invalidateFlowLayoutDelegateMetrics={} invalidateEverything={} invalidatedItems={}>",
+            i64::from(state.invalidate_flow_layout_attributes),
+            i64::from(state.invalidate_flow_layout_delegate_metrics),
+            i64::from(state.invalidate_everything),
+            state.invalidated_items.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_focus_update_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 226. Real
+    // previously/next focused
+    // index paths and views held
+    // as given, nil allowed.
+    // Focus heading must be
+    // none/up/down/left/right/
+    // next/previous (0-6), else
+    // NSInvalidArgumentException
+    // and old value stays. No
+    // focus update performed.
+    let state = rt.wave2.collection_view_focus_update_contexts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_focus_update_contexts.insert(handle, CollectionViewFocusUpdateContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "previouslyFocusedIndexPath" => DispatchValue::Object(state.previously_focused_index_path),
+        "setPreviouslyFocusedIndexPath:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().previously_focused_index_path = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "nextFocusedIndexPath" => DispatchValue::Object(state.next_focused_index_path),
+        "setNextFocusedIndexPath:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().next_focused_index_path = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "previouslyFocusedView" => DispatchValue::Object(state.previously_focused_view),
+        "setPreviouslyFocusedView:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().previously_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "nextFocusedView" => DispatchValue::Object(state.next_focused_view),
+        "setNextFocusedView:" => {
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().next_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "focusHeading" => dv_int(state.focus_heading),
+        "setFocusHeading:" => {
+            let heading = int_arg(args, 0);
+            if !(0..=6).contains(&heading) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewFocusUpdateContext focusHeading must be 0-6".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_focus_update_contexts.entry(handle).or_default().focus_heading = heading;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewFocusUpdateContext: previouslyFocusedIndexPath={} nextFocusedIndexPath={} focusHeading={}>",
+            state.previously_focused_index_path, state.next_focused_index_path, state.focus_heading
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_list_cell_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 227. Real
+    // accessories, content
+    // configuration and separator
+    // guide handles, indentation
+    // level/width and
+    // indentsAccessories held as
+    // given. Nil accessories,
+    // negative level and negative
+    // or non-finite width raise
+    // NSInvalidArgumentException
+    // and old values stay. No list
+    // layout performed or faked.
+    let state = rt.wave2.collection_view_list_cells.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithFrame:" => {
+            rt.wave2.collection_view_list_cells.insert(handle, CollectionViewListCellState::default());
+            DispatchValue::Object(handle)
+        }
+        "accessories" => {
+            if state.accessories.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.accessories.clone()) }
+        }
+        "setAccessories:" => {
+            let accessories = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell accessories must not be nil".to_string(),
+                ))),
+            };
+            if accessories.contains(&0) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell accessories must not contain nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().accessories = accessories;
+            DispatchValue::Void
+        }
+        "defaultContentConfiguration" => DispatchValue::Object(state.default_content_configuration),
+        "setDefaultContentConfiguration:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().default_content_configuration = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "separatorLayoutGuide" => DispatchValue::Object(state.separator_layout_guide),
+        "setSeparatorLayoutGuide:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().separator_layout_guide = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "indentationLevel" => dv_int(state.indentation_level),
+        "setIndentationLevel:" => {
+            let level = int_arg(args, 0);
+            if level < 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell indentationLevel must not be negative".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indentation_level = level;
+            DispatchValue::Void
+        }
+        "indentationWidth" => DispatchValue::Double(state.indentation_width),
+        "setIndentationWidth:" => {
+            let width = float_arg(args, 0);
+            if !width.is_finite() || width < 0.0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewListCell indentationWidth must be finite and not negative".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indentation_width = width;
+            DispatchValue::Void
+        }
+        "indentsAccessories" => dv_int(i64::from(state.indents_accessories)),
+        "setIndentsAccessories:" => {
+            rt.wave2.collection_view_list_cells.entry(handle).or_default().indents_accessories = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewListCell: accessories={} indentationLevel={} indentationWidth={} indentsAccessories={}>",
+            state.accessories.len(), state.indentation_level, state.indentation_width,
+            i64::from(state.indents_accessories)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collection_view_transition_layout_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 228. Real
+    // current/next layout handles,
+    // transition progress and
+    // animated key values held as
+    // given. Nil layouts, progress
+    // outside finite 0-1, non-finite
+    // animated value and nil key
+    // raise NSInvalidArgumentException
+    // and old values stay. No layout
+    // transition performed or faked.
+    let state = rt.wave2.collection_view_transition_layouts.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collection_view_transition_layouts.insert(handle, CollectionViewTransitionLayoutState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCurrentLayout:nextLayout:" => {
+            let current = object_arg(args, 0);
+            let next = object_arg(args, 1);
+            if current == 0 || next == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout layouts must not be nil".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_transition_layouts.insert(handle, CollectionViewTransitionLayoutState {
+                current_layout: current,
+                next_layout: next,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "currentLayout" => DispatchValue::Object(state.current_layout),
+        "nextLayout" => DispatchValue::Object(state.next_layout),
+        "transitionProgress" => DispatchValue::Double(state.transition_progress),
+        "setTransitionProgress:" => {
+            let progress = float_arg(args, 0);
+            if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout transitionProgress must be finite 0-1".to_string(),
+                )));
+            }
+            rt.wave2.collection_view_transition_layouts.entry(handle).or_default().transition_progress = progress;
+            DispatchValue::Void
+        }
+        "updateValue:forAnimatedKey:" => {
+            let value = float_arg(args, 0);
+            let key = object_arg(args, 1);
+            if !value.is_finite() || key == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout animated value must be finite with a non-nil key".to_string(),
+                )));
+            }
+            let entry = rt.wave2.collection_view_transition_layouts.entry(handle).or_default();
+            if let Some(pair) = entry.animated_values.iter_mut().find(|(k, _)| *k == key) {
+                pair.1 = value;
+            } else {
+                entry.animated_values.push((key, value));
+            }
+            DispatchValue::Void
+        }
+        "valueForAnimatedKey:" => {
+            let key = object_arg(args, 0);
+            if key == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewTransitionLayout animated key must not be nil".to_string(),
+                )));
+            }
+            let value = state.animated_values.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or(0.0);
+            DispatchValue::Double(value)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollectionViewTransitionLayout: currentLayout={} nextLayout={} transitionProgress={}>",
+            state.current_layout, state.next_layout, state.transition_progress
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn collision_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 229. Real item
+    // and boundary handles, collision
+    // mode, delegate and reference
+    // bounds translation held as
+    // given. Nil item/identifier/path,
+    // non-finite boundary points or
+    // insets and mode outside 0-3
+    // raise NSInvalidArgumentException
+    // and old values stay. Re-adding
+    // a boundary identifier replaces
+    // it. No collision physics
+    // performed or faked.
+    let state = rt.wave2.collision_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UICollisionBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.collision_behaviors.insert(handle, CollisionBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = CollisionBehaviorState::default();
+            fresh.items = items;
+            rt.wave2.collision_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.collision_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "collisionMode" => dv_int(state.collision_mode),
+        "setCollisionMode:" => {
+            let mode = int_arg(args, 0);
+            if !(0..=3).contains(&mode) {
+                return invalid("collisionMode must be 0-3");
+            }
+            rt.wave2.collision_behaviors.entry(handle).or_default().collision_mode = mode;
+            DispatchValue::Void
+        }
+        "collisionDelegate" => DispatchValue::Object(state.collision_delegate),
+        "setCollisionDelegate:" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().collision_delegate = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "translatesReferenceBoundsIntoBoundary" => dv_int(i64::from(state.translates_reference_bounds)),
+        "setTranslatesReferenceBoundsIntoBoundary:" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().translates_reference_bounds = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "setTranslatesReferenceBoundsIntoBoundaryWithInsets:"
+        | "setTranslatesReferenceBoundsIntoBoundaryWith:" => {
+            let insets = match args.first() {
+                Some(DispatchArg::Insets(t, l, b, r)) => [*t as f64, *l as f64, *b as f64, *r as f64],
+                _ => return invalid("reference bounds insets must be given"),
+            };
+            if insets.iter().any(|v| !v.is_finite()) {
+                return invalid("reference bounds insets must be finite");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.translates_reference_bounds = true;
+            entry.reference_bounds_insets = insets;
+            DispatchValue::Void
+        }
+        "addBoundaryWithIdentifier:forPath:" => {
+            let identifier = object_arg(args, 0);
+            let path = object_arg(args, 1);
+            if identifier == 0 || path == 0 {
+                return invalid("boundary identifier and path must not be nil");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.boundaries.retain(|b| b.identifier != identifier);
+            entry.boundaries.push(CollisionBoundaryState {
+                identifier,
+                path,
+                ..Default::default()
+            });
+            DispatchValue::Void
+        }
+        "addBoundaryWithIdentifier:fromPoint:toPoint:"
+        | "addBoundaryWithIdentifier:from:to:" => {
+            let identifier = object_arg(args, 0);
+            let from = point_arg(args, 1);
+            let to = point_arg(args, 2);
+            if identifier == 0
+                || !from.x.is_finite() || !from.y.is_finite()
+                || !to.x.is_finite() || !to.y.is_finite()
+            {
+                return invalid("boundary identifier must not be nil and points must be finite");
+            }
+            let entry = rt.wave2.collision_behaviors.entry(handle).or_default();
+            entry.boundaries.retain(|b| b.identifier != identifier);
+            entry.boundaries.push(CollisionBoundaryState {
+                identifier,
+                path: 0,
+                from: (from.x as f64, from.y as f64),
+                to: (to.x as f64, to.y as f64),
+                has_points: true,
+            });
+            DispatchValue::Void
+        }
+        "boundaryIdentifiers" => {
+            if state.boundaries.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Objects(state.boundaries.iter().map(|b| b.identifier).collect())
+            }
+        }
+        "boundaryWithIdentifier:" => {
+            let identifier = object_arg(args, 0);
+            let path = state.boundaries.iter()
+                .find(|b| b.identifier == identifier)
+                .map(|b| b.path)
+                .unwrap_or(0);
+            DispatchValue::Object(path)
+        }
+        "removeBoundaryWithIdentifier:" => {
+            let identifier = object_arg(args, 0);
+            rt.wave2.collision_behaviors.entry(handle).or_default()
+                .boundaries.retain(|b| b.identifier != identifier);
+            DispatchValue::Void
+        }
+        "removeAllBoundaries" => {
+            rt.wave2.collision_behaviors.entry(handle).or_default().boundaries.clear();
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICollisionBehavior: items={} boundaries={} collisionMode={} translatesReferenceBoundsIntoBoundary={}>",
+            state.items.len(), state.boundaries.len(), state.collision_mode,
+            i64::from(state.translates_reference_bounds)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn color_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 230. Real color
+    // handle held as given. The
+    // public color is optional, so
+    // nil is valid; there is no
+    // public color getter, so none
+    // is invented here. No solid
+    // color effect applied or faked.
+    let state = rt.wave2.color_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.color_effects.insert(handle, ColorEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithColor:" => {
+            rt.wave2.color_effects.insert(handle, ColorEffectState {
+                color: object_arg(args, 0),
+            });
+            DispatchValue::Object(handle)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorEffect: color={}>",
+            state.color
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn color_picker_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 231. Real delegate
+    // and selected color handles,
+    // supportsAlpha, supportsEyedropper,
+    // maximumLinearExposure and nib
+    // name/bundle held as given. Nil
+    // selected color and non-finite or
+    // negative exposure raise
+    // NSInvalidArgumentException and
+    // old values stay; nil delegate
+    // clears. No picking UI presented
+    // or faked, delegate never called.
+    // Inherited selectors fall through.
+    let state = rt.wave2.color_picker_view_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIColorPickerViewController {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.color_picker_view_controllers.insert(handle, ColorPickerViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithNibName:bundle:" => {
+            let mut fresh = ColorPickerViewControllerState::default();
+            fresh.nib_name = text_arg(args, 0);
+            fresh.nib_bundle = object_arg(args, 1);
+            rt.wave2.color_picker_view_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().delegate = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "selectedColor" => DispatchValue::Object(state.selected_color),
+        "setSelectedColor:" => {
+            let color = object_arg(args, 0);
+            if color == 0 {
+                return invalid("selectedColor must not be nil");
+            }
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().selected_color = color;
+            DispatchValue::Void
+        }
+        "supportsAlpha" => dv_int(i64::from(state.supports_alpha)),
+        "setSupportsAlpha:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().supports_alpha = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportsEyedropper" => dv_int(i64::from(state.supports_eyedropper)),
+        "setSupportsEyedropper:" => {
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().supports_eyedropper = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "maximumLinearExposure" => DispatchValue::Double(state.maximum_linear_exposure),
+        "setMaximumLinearExposure:" => {
+            let exposure = float_arg(args, 0);
+            if !exposure.is_finite() || exposure < 0.0 {
+                return invalid("maximumLinearExposure must be finite and not negative");
+            }
+            rt.wave2.color_picker_view_controllers.entry(handle).or_default().maximum_linear_exposure = exposure;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorPickerViewController: selectedColor={} supportsAlpha={} supportsEyedropper={} maximumLinearExposure={}>",
+            state.selected_color,
+            i64::from(state.supports_alpha),
+            i64::from(state.supports_eyedropper),
+            state.maximum_linear_exposure
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn gravity_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 232. Real item
+    // handles, gravity direction,
+    // angle and magnitude held as
+    // given. Nil items/item and
+    // non-finite direction, angle or
+    // magnitude and negative
+    // magnitude raise
+    // NSInvalidArgumentException and
+    // old values stay. Setting angle
+    // sets the unit direction;
+    // setting direction sets angle
+    // from atan2. No gravity physics
+    // performed or faked.
+    let state = rt.wave2.gravity_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIGravityBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.gravity_behaviors.insert(handle, GravityBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = GravityBehaviorState::default();
+            fresh.items = items;
+            rt.wave2.gravity_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.gravity_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "gravityDirection" => DispatchValue::Point(coregraphics::CGPoint::new(
+            state.direction.0 as f32, state.direction.1 as f32)),
+        "setGravityDirection:" => {
+            let v = point_arg(args, 0);
+            if !v.x.is_finite() || !v.y.is_finite() {
+                return invalid("gravityDirection must be finite");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            entry.direction = (v.x as f64, v.y as f64);
+            entry.angle = (v.y as f64).atan2(v.x as f64);
+            DispatchValue::Void
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let angle = float_arg(args, 0);
+            if !angle.is_finite() {
+                return invalid("angle must be finite");
+            }
+            let entry = rt.wave2.gravity_behaviors.entry(handle).or_default();
+            entry.angle = angle;
+            entry.direction = (angle.cos(), angle.sin());
+            DispatchValue::Void
+        }
+        "magnitude" => DispatchValue::Double(state.magnitude),
+        "setMagnitude:" => {
+            let magnitude = float_arg(args, 0);
+            if !magnitude.is_finite() || magnitude < 0.0 {
+                return invalid("magnitude must be finite and not negative");
+            }
+            rt.wave2.gravity_behaviors.entry(handle).or_default().magnitude = magnitude;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIGravityBehavior: items={} angle={} magnitude={}>",
+            state.items.len(), state.angle, state.magnitude
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn push_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 233. Real item
+    // handles, mode, push direction,
+    // angle, magnitude and active
+    // flag held as given. Nil
+    // items/item, mode outside 0-1
+    // and non-finite direction,
+    // angle or magnitude and
+    // negative magnitude raise
+    // NSInvalidArgumentException and
+    // old values stay. Setting angle
+    // sets the unit direction;
+    // setting direction sets angle
+    // from atan2. No push physics
+    // performed or faked.
+    let state = rt.wave2.push_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPushBehavior {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.push_behaviors.insert(handle, PushBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:mode:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mode = int_arg(args, 1);
+            if !(0..=1).contains(&mode) {
+                return invalid("mode must be 0-1");
+            }
+            let mut fresh = PushBehaviorState::default();
+            fresh.items = items;
+            fresh.mode = mode;
+            rt.wave2.push_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            rt.wave2.push_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "mode" => dv_int(state.mode),
+        "pushDirection" => DispatchValue::Point(coregraphics::CGPoint::new(
+            state.direction.0 as f32, state.direction.1 as f32)),
+        "setPushDirection:" => {
+            let v = point_arg(args, 0);
+            if !v.x.is_finite() || !v.y.is_finite() {
+                return invalid("pushDirection must be finite");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            entry.direction = (v.x as f64, v.y as f64);
+            entry.angle = (v.y as f64).atan2(v.x as f64);
+            DispatchValue::Void
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let angle = float_arg(args, 0);
+            if !angle.is_finite() {
+                return invalid("angle must be finite");
+            }
+            let entry = rt.wave2.push_behaviors.entry(handle).or_default();
+            entry.angle = angle;
+            entry.direction = (angle.cos(), angle.sin());
+            DispatchValue::Void
+        }
+        "magnitude" => DispatchValue::Double(state.magnitude),
+        "setMagnitude:" => {
+            let magnitude = float_arg(args, 0);
+            if !magnitude.is_finite() || magnitude < 0.0 {
+                return invalid("magnitude must be finite and not negative");
+            }
+            rt.wave2.push_behaviors.entry(handle).or_default().magnitude = magnitude;
+            DispatchValue::Void
+        }
+        "isActive" | "active" => dv_int(i64::from(state.active)),
+        "setActive:" => {
+            rt.wave2.push_behaviors.entry(handle).or_default().active = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPushBehavior: items={} mode={} magnitude={} active={}>",
+            state.items.len(), state.mode, state.magnitude,
+            i64::from(state.active)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn color_well_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 234. Real title
+    // text and selected color handle
+    // held as given, both optional
+    // so nil clears; supportsAlpha
+    // settable, supportsEyedropper
+    // and maximumLinearExposure
+    // read-only defaults per
+    // registry. Wrong-typed title
+    // or selected color raises
+    // NSInvalidArgumentException and
+    // old values stay. No color
+    // picking UI presented or faked.
+    // Inherited selectors fall
+    // through.
+    let state = rt.wave2.color_wells.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIColorWell {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" | "initWithFrame:" => {
+            rt.wave2.color_wells.insert(handle, ColorWellState::default());
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let title = match args.first() {
+                Some(DispatchArg::Text(t)) => t.clone(),
+                Some(DispatchArg::Object(0)) | None => String::new(),
+                _ => return invalid("title must be a string or nil"),
+            };
+            rt.wave2.color_wells.entry(handle).or_default().title = title;
+            DispatchValue::Void
+        }
+        "selectedColor" => DispatchValue::Object(state.selected_color),
+        "setSelectedColor:" => {
+            let color = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                None => 0,
+                _ => return invalid("selectedColor must be a color or nil"),
+            };
+            rt.wave2.color_wells.entry(handle).or_default().selected_color = color;
+            DispatchValue::Void
+        }
+        "supportsAlpha" => dv_int(i64::from(state.supports_alpha)),
+        "setSupportsAlpha:" => {
+            rt.wave2.color_wells.entry(handle).or_default().supports_alpha = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "supportsEyedropper" => dv_int(i64::from(state.supports_eyedropper)),
+        "maximumLinearExposure" => DispatchValue::Double(state.maximum_linear_exposure),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIColorWell: title={} selectedColor={} supportsAlpha={}>",
+            state.title,
+            state.selected_color,
+            i64::from(state.supports_alpha)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn command_alternate_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 235. Real title
+    // and action selector name and
+    // modifier flags held as given.
+    // Nil or empty title or action
+    // and modifier flags outside
+    // the UIKeyModifierFlags mask
+    // (bits 16-23) raise
+    // NSInvalidArgumentException and
+    // old values stay. No command
+    // performed or faked; the
+    // action is never sent.
+    let state = rt.wave2.command_alternates.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UICommandAlternate {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.command_alternates.insert(handle, CommandAlternateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:action:modifierFlags:" => {
+            let title = text_arg(args, 0);
+            let action = text_arg(args, 1);
+            let flags = int_arg(args, 2);
+            if title.is_empty() {
+                return invalid("title must not be nil");
+            }
+            if action.is_empty() {
+                return invalid("action must not be nil");
+            }
+            if flags < 0 || flags as u64 & !0x00ff_0000u64 != 0 {
+                return invalid("modifierFlags outside UIKeyModifierFlags mask");
+            }
+            rt.wave2.command_alternates.insert(handle, CommandAlternateState {
+                title,
+                action,
+                modifier_flags: flags as u64,
+            });
+            DispatchValue::Object(handle)
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "action" => {
+            if state.action.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.action.clone())
+            }
+        }
+        "modifierFlags" => DispatchValue::Int(state.modifier_flags),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICommandAlternate: title={} action={} modifierFlags={}>",
+            state.title, state.action, state.modifier_flags
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn widen_obj_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<u64, UIKitError> {
+    match args.first() {
+        Some(DispatchArg::Object(o)) => Ok(*o),
+        Some(DispatchArg::Guest(g)) => Ok(*g),
+        None => Ok(0),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be an object or nil"
+        ))),
+    }
+}
+
+fn widen_text_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<String, UIKitError> {
+    match args.first() {
+        Some(DispatchArg::Text(t)) => Ok(t.clone()),
+        Some(DispatchArg::Object(0)) | None => Ok(String::new()),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be a string or nil"
+        ))),
+    }
+}
+
+fn widen_padding_arg(args: &[DispatchArg], class: &str, what: &str) -> Result<f64, UIKitError> {
+    let v = match args.first() {
+        Some(DispatchArg::Number(v)) => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be a number"
+            )))
+        }
+    };
+    if !v.is_finite() || v < 0.0 {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be finite and non-negative"
+        )));
+    }
+    Ok(v)
+}
+
+fn widen_enum_arg(args: &[DispatchArg], class: &str, what: &str, max: i64) -> Result<i64, UIKitError> {
+    let v = match args.first() {
+        Some(DispatchArg::Int(v)) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 => *v as i64,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be an integer"
+            )))
+        }
+    };
+    if v < 0 || v > max {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} out of range"
+        )));
+    }
+    Ok(v)
+}
+
+fn content_unavailable_button_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 236. Real enabled
+    // flag, menu and primary action
+    // handles and role held as given,
+    // optional parts nil clears.
+    // Wrong-typed parts and a role
+    // outside 0..=4 raise
+    // NSInvalidArgumentException and
+    // old values stay. No button is
+    // shown or performed here.
+    let class = "UIContentUnavailableButtonProperties";
+    let state = rt.wave2.content_unavailable_button_properties.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_button_properties.insert(handle, ContentUnavailableButtonPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let enabled = match args.first() {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} enabled must be a bool"
+                )))),
+            };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().enabled = enabled;
+            DispatchValue::Void
+        }
+        "menu" => DispatchValue::Object(state.menu),
+        "setMenu:" => {
+            let v = match widen_obj_arg(args, class, "menu") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().menu = v;
+            DispatchValue::Void
+        }
+        "primaryAction" => DispatchValue::Object(state.primary_action),
+        "setPrimaryAction:" => {
+            let v = match widen_obj_arg(args, class, "primaryAction") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_button_properties.entry(handle).or_default().primary_action = v;
+            DispatchValue::Void
+        }
+        "role" => {
+            if state.has_role_value {
+                dv_int(state.role_value)
+            } else {
+                DispatchValue::Object(state.role_handle)
+            }
+        }
+        "setRole:" => {
+            let entry = rt.wave2.content_unavailable_button_properties.entry(handle).or_default();
+            match args.first() {
+                Some(DispatchArg::Int(v)) => {
+                    if *v < 0 || *v > 4 {
+                        return Some(Err(UIKitError::InvalidState(format!(
+                            "NSInvalidArgumentException: {class} role out of range"
+                        ))));
+                    }
+                    entry.role_value = *v;
+                    entry.has_role_value = true;
+                    entry.role_handle = 0;
+                }
+                Some(DispatchArg::Object(o)) => {
+                    entry.role_handle = *o;
+                    entry.has_role_value = false;
+                }
+                Some(DispatchArg::Guest(g)) => {
+                    entry.role_handle = *g;
+                    entry.has_role_value = false;
+                }
+                None => {
+                    entry.role_handle = 0;
+                    entry.has_role_value = false;
+                }
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} role must be a number or nil"
+                )))),
+            }
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableButtonProperties: enabled={} menu={} primaryAction={}>",
+            i64::from(state.enabled), state.menu, state.primary_action
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn content_unavailable_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 237. Real image,
+    // text, secondary, button and
+    // background parts, alignment,
+    // axes, margins and paddings held
+    // as given, optional parts nil
+    // clears. Wrong-typed parts,
+    // alignment or axes out of range
+    // and negative or non-finite
+    // paddings raise
+    // NSInvalidArgumentException and
+    // old values stay. No unavailable
+    // view or spinner is faked here.
+    let class = "UIContentUnavailableConfiguration";
+    let state = rt.wave2.content_unavailable_configurations.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_obj_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! text_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_text_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    macro_rules! pad_field {
+        ($field:ident, $what:expr) => {{
+            let v = match widen_padding_arg(args, class, $what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().$field = v;
+            DispatchValue::Void
+        }};
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_configurations.insert(handle, ContentUnavailableConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => obj_field!(image, "image"),
+        "imageProperties" => DispatchValue::Object(state.image_properties),
+        "setImageProperties:" => obj_field!(image_properties, "imageProperties"),
+        "text" => {
+            if state.text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.text.clone()) }
+        }
+        "setText:" => text_field!(text, "text"),
+        "attributedText" => DispatchValue::Object(state.attributed_text),
+        "setAttributedText:" => obj_field!(attributed_text, "attributedText"),
+        "textProperties" => DispatchValue::Object(state.text_properties),
+        "setTextProperties:" => obj_field!(text_properties, "textProperties"),
+        "secondaryText" => {
+            if state.secondary_text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.secondary_text.clone()) }
+        }
+        "setSecondaryText:" => text_field!(secondary_text, "secondaryText"),
+        "secondaryAttributedText" => DispatchValue::Object(state.secondary_attributed_text),
+        "setSecondaryAttributedText:" => obj_field!(secondary_attributed_text, "secondaryAttributedText"),
+        "secondaryTextProperties" => DispatchValue::Object(state.secondary_text_properties),
+        "setSecondaryTextProperties:" => obj_field!(secondary_text_properties, "secondaryTextProperties"),
+        "button" => DispatchValue::Object(state.button),
+        "setButton:" => obj_field!(button, "button"),
+        "buttonProperties" => DispatchValue::Object(state.button_properties),
+        "setButtonProperties:" => obj_field!(button_properties, "buttonProperties"),
+        "secondaryButton" => DispatchValue::Object(state.secondary_button),
+        "setSecondaryButton:" => obj_field!(secondary_button, "secondaryButton"),
+        "secondaryButtonProperties" => DispatchValue::Object(state.secondary_button_properties),
+        "setSecondaryButtonProperties:" => obj_field!(secondary_button_properties, "secondaryButtonProperties"),
+        "background" => DispatchValue::Object(state.background),
+        "setBackground:" => obj_field!(background, "background"),
+        "alignment" => dv_int(state.alignment),
+        "setAlignment:" => {
+            let v = match widen_enum_arg(args, class, "alignment", 1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().alignment = v;
+            DispatchValue::Void
+        }
+        "axesPreservingSuperviewLayoutMargins" => dv_int(state.axes),
+        "setAxesPreservingSuperviewLayoutMargins:" => {
+            let v = match widen_enum_arg(args, class, "axesPreservingSuperviewLayoutMargins", 3) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().axes = v;
+            DispatchValue::Void
+        }
+        "directionalLayoutMargins" => DispatchValue::Insets(state.margins.0, state.margins.1, state.margins.2, state.margins.3),
+        "setDirectionalLayoutMargins:" => {
+            let m = match args.first() {
+                Some(DispatchArg::Insets(a, b, c, d)) if a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite() => (*a, *b, *c, *d),
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} directionalLayoutMargins must be finite insets"
+                )))),
+            };
+            rt.wave2.content_unavailable_configurations.entry(handle).or_default().margins = m;
+            DispatchValue::Void
+        }
+        "imageToTextPadding" => DispatchValue::Double(state.image_to_text_padding),
+        "setImageToTextPadding:" => pad_field!(image_to_text_padding, "imageToTextPadding"),
+        "textToSecondaryTextPadding" => DispatchValue::Double(state.text_to_secondary_text_padding),
+        "setTextToSecondaryTextPadding:" => pad_field!(text_to_secondary_text_padding, "textToSecondaryTextPadding"),
+        "textToButtonPadding" => DispatchValue::Double(state.text_to_button_padding),
+        "setTextToButtonPadding:" => pad_field!(text_to_button_padding, "textToButtonPadding"),
+        "buttonToSecondaryButtonPadding" => DispatchValue::Double(state.button_to_secondary_button_padding),
+        "setButtonToSecondaryButtonPadding:" => pad_field!(button_to_secondary_button_padding, "buttonToSecondaryButtonPadding"),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableConfiguration: kind={} text={} alignment={}>",
+            state.kind, state.text, state.alignment
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn content_unavailable_configuration_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 238. Real trait
+    // collection handle and search
+    // text held as given, nil clears.
+    // Wrong-typed parts raise
+    // NSInvalidArgumentException and
+    // old values stay. No unavailable
+    // view or search UI is faked.
+    let class = "UIContentUnavailableConfigurationState";
+    let state = rt.wave2.content_unavailable_configuration_states.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_configuration_states.insert(handle, ContentUnavailableConfigurationStateState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTraitCollection:" => {
+            let v = match widen_obj_arg(args, class, "traitCollection") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ContentUnavailableConfigurationStateState::default();
+            fresh.trait_collection = v;
+            rt.wave2.content_unavailable_configuration_states.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "traitCollection" => DispatchValue::Object(state.trait_collection),
+        "setTraitCollection:" => {
+            let v = match widen_obj_arg(args, class, "traitCollection") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configuration_states.entry(handle).or_default().trait_collection = v;
+            DispatchValue::Void
+        }
+        "searchText" => {
+            if state.search_text.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Text(state.search_text.clone()) }
+        }
+        "setSearchText:" => {
+            let v = match widen_text_arg(args, class, "searchText") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_configuration_states.entry(handle).or_default().search_text = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableConfigurationState: searchText={} traitCollection={}>",
+            state.search_text, state.trait_collection
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn content_unavailable_image_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 239. Real tint
+    // color and symbol configuration
+    // handles, maximum size, corner
+    // radius and invert-colors flag
+    // held as given, nil clears.
+    // Wrong-typed parts and negative
+    // or non-finite size or radius
+    // raise NSInvalidArgumentException
+    // and old values stay. No image
+    // is rendered or faked here.
+    let class = "UIContentUnavailableImageProperties";
+    let state = rt.wave2.content_unavailable_image_properties.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_image_properties.insert(handle, ContentUnavailableImagePropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "tintColor" => DispatchValue::Object(state.tint_color),
+        "setTintColor:" => {
+            let v = match widen_obj_arg(args, class, "tintColor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().tint_color = v;
+            DispatchValue::Void
+        }
+        "preferredSymbolConfiguration" => DispatchValue::Object(state.preferred_symbol_configuration),
+        "setPreferredSymbolConfiguration:" => {
+            let v = match widen_obj_arg(args, class, "preferredSymbolConfiguration") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().preferred_symbol_configuration = v;
+            DispatchValue::Void
+        }
+        "maximumSize" => DispatchValue::Size(CGSize::new(state.maximum_size.0 as f32, state.maximum_size.1 as f32)),
+        "setMaximumSize:" => {
+            let (w, h) = match args.first() {
+                Some(DispatchArg::Size(s)) => (s.width as f64, s.height as f64),
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} maximumSize must be a size"
+                )))),
+            };
+            if !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} maximumSize must be finite and non-negative"
+                ))));
+            }
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().maximum_size = (w, h);
+            DispatchValue::Void
+        }
+        "cornerRadius" => DispatchValue::Double(state.corner_radius),
+        "setCornerRadius:" => {
+            let v = match widen_padding_arg(args, class, "cornerRadius") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().corner_radius = v;
+            DispatchValue::Void
+        }
+        "accessibilityIgnoresInvertColors" => dv_int(i64::from(state.accessibility_ignores_invert_colors)),
+        "setAccessibilityIgnoresInvertColors:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} accessibilityIgnoresInvertColors must be a bool"
+                )))),
+            };
+            rt.wave2.content_unavailable_image_properties.entry(handle).or_default().accessibility_ignores_invert_colors = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableImageProperties: cornerRadius={} maximumSize={}x{}>",
+            state.corner_radius, state.maximum_size.0, state.maximum_size.1
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn content_unavailable_text_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 240. Real font
+    // and color handles, line break
+    // mode, line count, flags and
+    // minimum scale held as given,
+    // nil clears font/color.
+    // Wrong-typed parts, bad mode,
+    // negative lines and scale
+    // outside 0..=1 raise
+    // NSInvalidArgumentException and
+    // old values stay. No text is
+    // laid out, drawn, or faked.
+    let class = "UIContentUnavailableTextProperties";
+    let state = rt.wave2.content_unavailable_text_properties.get(&handle).cloned().unwrap_or_default();
+    let bool_arg = |args: &[DispatchArg], what: &str| -> Result<bool, UIKitError> {
+        match args.first() {
+            Some(DispatchArg::Bool(b)) => Ok(*b),
+            Some(DispatchArg::Int(v)) => Ok(*v != 0),
+            _ => Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be a bool"
+            ))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.content_unavailable_text_properties.insert(handle, ContentUnavailableTextPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            let v = match widen_obj_arg(args, class, "font") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().font = v;
+            DispatchValue::Void
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let v = match widen_obj_arg(args, class, "color") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().color = v;
+            DispatchValue::Void
+        }
+        "lineBreakMode" => DispatchValue::Int(state.line_break_mode as u64),
+        "setLineBreakMode:" => {
+            let v = match widen_enum_arg(args, class, "lineBreakMode", 5) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().line_break_mode = v;
+            DispatchValue::Void
+        }
+        "numberOfLines" => DispatchValue::Int(state.number_of_lines as u64),
+        "setNumberOfLines:" => {
+            let v = match widen_enum_arg(args, class, "numberOfLines", i64::MAX) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().number_of_lines = v;
+            DispatchValue::Void
+        }
+        "adjustsFontSizeToFitWidth" => dv_int(i64::from(state.adjusts_font_size_to_fit_width)),
+        "setAdjustsFontSizeToFitWidth:" => {
+            let v = match bool_arg(args, "adjustsFontSizeToFitWidth") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().adjusts_font_size_to_fit_width = v;
+            DispatchValue::Void
+        }
+        "minimumScaleFactor" => DispatchValue::Double(state.minimum_scale_factor),
+        "setMinimumScaleFactor:" => {
+            let v = match widen_padding_arg(args, class, "minimumScaleFactor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v > 1.0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} minimumScaleFactor must be at most 1"
+                ))));
+            }
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().minimum_scale_factor = v;
+            DispatchValue::Void
+        }
+        "allowsDefaultTighteningForTruncation" => dv_int(i64::from(state.allows_default_tightening_for_truncation)),
+        "setAllowsDefaultTighteningForTruncation:" => {
+            let v = match bool_arg(args, "allowsDefaultTighteningForTruncation") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.content_unavailable_text_properties.entry(handle).or_default().allows_default_tightening_for_truncation = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContentUnavailableTextProperties: numberOfLines={} lineBreakMode={} minimumScaleFactor={}>",
+            state.number_of_lines, state.line_break_mode, state.minimum_scale_factor
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn context_menu_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 241. Real
+    // delegate handle and menu
+    // appearance held as given, nil
+    // delegate clears. Wrong-typed
+    // parts and appearance outside
+    // 0..=1 raise
+    // NSInvalidArgumentException and
+    // old values stay. Dismiss and
+    // update requests are counted
+    // with no menu visible; location
+    // is the zero point. No context
+    // menu is presented or faked.
+    let class = "UIContextMenuInteraction";
+    let state = rt.wave2.context_menu_interactions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.context_menu_interactions.insert(handle, ContextMenuInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDelegate:" => {
+            let v = match widen_obj_arg(args, class, "delegate") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ContextMenuInteractionState::default();
+            fresh.delegate = v;
+            rt.wave2.context_menu_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let v = match widen_obj_arg(args, class, "delegate") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.context_menu_interactions.entry(handle).or_default().delegate = v;
+            DispatchValue::Void
+        }
+        "menuAppearance" | "appearance" => DispatchValue::Int(state.menu_appearance as u64),
+        "setMenuAppearance:" | "setAppearance:" => {
+            let v = match widen_enum_arg(args, class, "menuAppearance", 1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.context_menu_interactions.entry(handle).or_default().menu_appearance = v;
+            DispatchValue::Void
+        }
+        "dismissMenu" => {
+            rt.wave2.context_menu_interactions.entry(handle).or_default().dismiss_count += 1;
+            DispatchValue::Void
+        }
+        "updateVisibleMenuWithBlock:" | "updateVisibleMenu:" => {
+            let v = match widen_obj_arg(args, class, "updateVisibleMenu block") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} updateVisibleMenu block must not be nil"
+                ))));
+            }
+            let entry = rt.wave2.context_menu_interactions.entry(handle).or_default();
+            entry.update_block = v;
+            entry.update_count += 1;
+            DispatchValue::Void
+        }
+        "locationInView:" | "locationIn:" => {
+            match widen_obj_arg(args, class, "location view") { Ok(_) => {}, Err(e) => return Some(Err(e)) };
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextMenuInteraction: delegate={} menuAppearance={} dismissals={} updates={}>",
+            state.delegate, state.menu_appearance, state.dismiss_count, state.update_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn context_menu_system_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 242. Shared
+    // instance identity held real;
+    // rebuild requests counted.
+    // No context menu is built,
+    // presented, or faked here.
+    let state = rt.wave2.context_menu_systems.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.context_menu_systems.insert(handle, ContextMenuSystemState::default());
+            DispatchValue::Object(handle)
+        }
+        "setNeedsRebuild" => {
+            rt.wave2.context_menu_systems.entry(handle).or_default().rebuild_count += 1;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextMenuSystem: rebuilds={}>",
+            state.rebuild_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn contextual_action_parts(args: &[DispatchArg]) -> Result<ContextualActionState, UIKitError> {
+    let class = "UIContextualAction";
+    let style = widen_enum_arg(args, class, "style", 1)?;
+    let title = match args.get(1) {
+        Some(DispatchArg::Text(t)) => t.clone(),
+        Some(DispatchArg::Object(0)) | None => String::new(),
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} title must be a string or nil"
+        ))),
+    };
+    let handler = match args.get(2) {
+        Some(DispatchArg::Object(o)) => *o,
+        Some(DispatchArg::Guest(g)) => *g,
+        None => 0,
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} handler must be an object or nil"
+        ))),
+    };
+    Ok(ContextualActionState { style, title, handler, image: 0, background_color: 0 })
+}
+
+fn contextual_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 243. Real style,
+    // title, handler, image and
+    // background color held as
+    // given, nil clears title,
+    // image and color. Wrong-typed
+    // parts and style outside 0..=1
+    // raise NSInvalidArgumentException
+    // and old values stay. No swipe
+    // action is shown or faked.
+    let class = "UIContextualAction";
+    let state = rt.wave2.contextual_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.contextual_actions.insert(handle, ContextualActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyle:title:handler:" => {
+            let fresh = match contextual_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "style" => DispatchValue::Int(state.style as u64),
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "setTitle:" => {
+            let v = match widen_text_arg(args, class, "title") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().title = v;
+            DispatchValue::Void
+        }
+        "handler" => DispatchValue::Object(state.handler),
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            let v = match widen_obj_arg(args, class, "image") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().image = v;
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            let v = match widen_obj_arg(args, class, "backgroundColor") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.contextual_actions.entry(handle).or_default().background_color = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIContextualAction: style={} title={} handler={}>",
+            state.style, state.title, state.handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn conversation_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 244. Real
+    // entries, participant name,
+    // recipient and self identifier
+    // handles and thread identifier
+    // held as given, nil clears.
+    // Wrong-typed parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // conversation is read or faked.
+    let class = "UIConversationContext";
+    let state = rt.wave2.conversation_contexts.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.conversation_contexts.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(entries, "setEntries:", entries);
+    obj_prop!(participantNameByIdentifier, "setParticipantNameByIdentifier:", participant_names);
+    obj_prop!(responsePrimaryRecipientIdentifiers, "setResponsePrimaryRecipientIdentifiers:", response_recipients);
+    obj_prop!(selfIdentifiers, "setSelfIdentifiers:", self_identifiers);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.conversation_contexts.insert(handle, ConversationContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "threadIdentifier" => {
+            if state.thread_identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.thread_identifier.clone())
+            }
+        }
+        "setThreadIdentifier:" => {
+            let v = match widen_text_arg(args, class, "threadIdentifier") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.conversation_contexts.entry(handle).or_default().thread_identifier = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIConversationContext: thread={} entries={}>",
+            state.thread_identifier, state.entries
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn corner_radius_arg(args: &[DispatchArg], index: usize) -> Result<f64, UIKitError> {
+    let class = "UICornerConfiguration";
+    let v = match args.get(index) {
+        Some(DispatchArg::Number(v)) => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} radius must be a number"
+        ))),
+    };
+    if !v.is_finite() || v < 0.0 {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} radius must be finite and non-negative"
+        )));
+    }
+    Ok(v)
+}
+
+fn corner_configuration_state(selector: &str, args: &[DispatchArg]) -> Result<CornerConfigurationState, UIKitError> {
+    let r = |i: usize| corner_radius_arg(args, i);
+    let (kind, radii, maximum_radius) = match selector {
+        "capsuleConfiguration" => (0, [0.0; 4], -1.0),
+        "capsuleConfigurationWithMaximumRadius:" => (0, [0.0; 4], r(0)?),
+        "configurationWithRadius:" => { let v = r(0)?; (1, [v; 4], -1.0) }
+        "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:" =>
+            (2, [r(0)?, r(1)?, r(2)?, r(3)?], -1.0),
+        "configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:" =>
+            (3, [r(1)?, r(2)?, r(0)?, r(0)?], -1.0),
+        "configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:" =>
+            (4, [r(0)?, r(1)?, r(0)?, r(2)?], -1.0),
+        "configurationWithUniformLeftRadius:uniformRightRadius:" =>
+            (5, [r(0)?, r(1)?, r(0)?, r(1)?], -1.0),
+        "configurationWithUniformRadius:" => { let v = r(0)?; (6, [v; 4], -1.0) }
+        "configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:" =>
+            (7, [r(1)?, r(0)?, r(2)?, r(0)?], -1.0),
+        "configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:" =>
+            (8, [r(0)?, r(0)?, r(1)?, r(2)?], -1.0),
+        "configurationWithUniformTopRadius:uniformBottomRadius:" =>
+            (9, [r(0)?, r(0)?, r(1)?, r(1)?], -1.0),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UICornerConfiguration unknown factory".into())),
+    };
+    Ok(CornerConfigurationState { kind, radii, maximum_radius })
+}
+
+fn corner_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 245. Real kind,
+    // four corner radii and capsule
+    // maximum radius held as given.
+    // Negative or non-finite radii
+    // raise NSInvalidArgumentException
+    // and old values stay. No corner
+    // is rendered or faked here.
+    let state = rt.wave2.corner_configurations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.corner_configurations.insert(handle, CornerConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "topLeftRadius" => DispatchValue::Double(state.radii[0]),
+        "topRightRadius" => DispatchValue::Double(state.radii[1]),
+        "bottomLeftRadius" => DispatchValue::Double(state.radii[2]),
+        "bottomRightRadius" => DispatchValue::Double(state.radii[3]),
+        "maximumRadius" => DispatchValue::Double(state.maximum_radius),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICornerConfiguration: kind={} radii={}/{}/{}/{} max={}>",
+            state.kind, state.radii[0], state.radii[1],
+            state.radii[2], state.radii[3], state.maximum_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn corner_radius_state(selector: &str, args: &[DispatchArg]) -> Result<CornerRadiusState, UIKitError> {
+    // Reuse the corner radius
+    // validation: finite,
+    // non-negative, numeric.
+    let r = |i: usize| corner_radius_arg(args, i);
+    let (kind, radius, minimum_radius) = match selector {
+        "fixedRadius:" | "fixed:" => (0, r(0)?, -1.0),
+        "containerConcentricRadius" => (1, 0.0, -1.0),
+        "containerConcentricRadiusWithMinimum:" | "containerConcentricMinimum:" => (1, 0.0, r(0)?),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UICornerRadius unknown factory".into())),
+    };
+    Ok(CornerRadiusState { kind, radius, minimum_radius })
+}
+
+fn corner_radius_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 246. Real kind,
+    // fixed radius and concentric
+    // minimum held as given.
+    // Negative or non-finite radii
+    // raise NSInvalidArgumentException
+    // and old values stay. No corner
+    // is rendered or faked here.
+    let state = rt.wave2.corner_radii.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.corner_radii.insert(handle, CornerRadiusState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "radius" => DispatchValue::Double(state.radius),
+        "minimumRadius" => DispatchValue::Double(state.minimum_radius),
+        "isContainerConcentric" => dv_int(i64::from(state.kind == 1)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICornerRadius: kind={} radius={} minimum={}>",
+            state.kind, state.radius, state.minimum_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn document_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 247. Real URL,
+    // metadata, icon flag and
+    // provider handles held as
+    // given, nil clears. Wrong-typed
+    // parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // document is opened or faked.
+    let class = "UIDocumentProperties";
+    let state = rt.wave2.document_properties.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.document_properties.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(metadata, "setMetadata:", metadata);
+    obj_prop!(activityViewControllerProvider, "setActivityViewControllerProvider:", activity_provider);
+    obj_prop!(dragItemsProvider, "setDragItemsProvider:", drag_provider);
+    let url_arg = |args: &[DispatchArg]| -> Result<(u64, String), UIKitError> {
+        match args.first() {
+            Some(DispatchArg::Object(o)) => Ok((*o, String::new())),
+            Some(DispatchArg::Guest(g)) => Ok((*g, String::new())),
+            Some(DispatchArg::Text(t)) => Ok((0, t.clone())),
+            None => Ok((0, String::new())),
+            _ => Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} url must be an object or nil"
+            ))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.document_properties.insert(handle, DocumentPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match url_arg(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = DocumentPropertiesState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.document_properties.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithMetadata:" => {
+            let v = match widen_obj_arg(args, class, "metadata") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = DocumentPropertiesState::default();
+            fresh.metadata = v;
+            rt.wave2.document_properties.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "setUrl:" | "setURL:" => {
+            let (url, url_text) = match url_arg(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let entry = rt.wave2.document_properties.entry(handle).or_default();
+            entry.url = url;
+            entry.url_text = url_text;
+            DispatchValue::Void
+        }
+        "wantsIconRepresentation" => dv_int(i64::from(state.wants_icon)),
+        "setWantsIconRepresentation:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => *v == 1,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 => *v == 1.0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} wantsIconRepresentation must be a boolean"
+                )))),
+            };
+            rt.wave2.document_properties.entry(handle).or_default().wants_icon = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDocumentProperties: url={} metadata={} icon={}>",
+            state.url, state.metadata, state.wants_icon
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn widen_text_or_obj_arg(args: &[DispatchArg], i: usize, class: &str, what: &str) -> Result<(u64, String), UIKitError> {
+    match args.get(i) {
+        Some(DispatchArg::Object(o)) => Ok((*o, String::new())),
+        Some(DispatchArg::Guest(g)) => Ok((*g, String::new())),
+        Some(DispatchArg::Text(t)) => Ok((0, t.clone())),
+        None => Ok((0, String::new())),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be an object or nil"
+        ))),
+    }
+}
+
+fn document_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 248. Real
+    // document, options, action,
+    // accessory, browser, target,
+    // undo group and title handles
+    // held as given, nil clears.
+    // Wrong-typed parts and a nil
+    // document raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // document opens, no action
+    // is created or run here.
+    let class = "UIDocumentViewController";
+    let state = rt.wave2.document_view_controllers.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.document_view_controllers.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(launchOptions, "setLaunchOptions:", launch_options);
+    obj_prop!(primaryAction, "setPrimaryAction:", primary_action);
+    obj_prop!(secondaryAction, "setSecondaryAction:", secondary_action);
+    obj_prop!(backgroundAccessoryView, "setBackgroundAccessoryView:", background_accessory_view);
+    obj_prop!(foregroundAccessoryView, "setForegroundAccessoryView:", foreground_accessory_view);
+    obj_prop!(browserViewController, "setBrowserViewController:", browser_view_controller);
+    obj_prop!(documentTargetView, "setDocumentTargetView:", document_target_view);
+    obj_prop!(undoRedoItemGroup, "setUndoRedoItemGroup:", undo_redo_item_group);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.document_view_controllers.insert(handle, DocumentViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDocument:" => {
+            let v = match widen_obj_arg(args, class, "document") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} document must not be nil"
+                ))));
+            }
+            let mut fresh = DocumentViewControllerState::default();
+            fresh.document = v;
+            rt.wave2.document_view_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "document" => DispatchValue::Object(state.document),
+        "setDocument:" => {
+            let v = match widen_obj_arg(args, class, "document") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().document = v;
+            DispatchValue::Void
+        }
+        "title" => {
+            if !state.title_text.is_empty() {
+                DispatchValue::Text(state.title_text.clone())
+            } else {
+                DispatchValue::Object(state.title)
+            }
+        }
+        "setTitle:" => {
+            let (title, title_text) = match widen_text_or_obj_arg(args, 0, class, "title") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let entry = rt.wave2.document_view_controllers.entry(handle).or_default();
+            entry.title = title;
+            entry.title_text = title_text;
+            DispatchValue::Void
+        }
+        "createDocumentActionWithIntent:" => {
+            let v = match widen_obj_arg(args, class, "intent") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().last_intent = v;
+            DispatchValue::Object(0)
+        }
+        "openDocumentCompletionHandler:" => {
+            let v = match widen_obj_arg(args, class, "completionHandler") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().open_handler = v;
+            DispatchValue::Void
+        }
+        "documentDidOpen" | "navigationItemDidUpdate" => DispatchValue::Void,
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDocumentViewController: document={} title={}>",
+            state.document, state.title_text
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn drag_preview_state(selector: &str, args: &[DispatchArg]) -> Result<DragPreviewState, UIKitError> {
+    let class = "UIDragPreview";
+    let mut fresh = DragPreviewState::default();
+    match selector {
+        "previewForURL:" | "previewForUrl:" | "initWithForURL:" | "initWithFor:" => {
+            let (url, url_text) = widen_text_or_obj_arg(args, 0, class, "url")?;
+            if url == 0 && url_text.is_empty() {
+                return Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} url must not be nil"
+                )));
+            }
+            fresh.url = url;
+            fresh.url_text = url_text;
+        }
+        "previewForURL:title:" | "initWithForURL:title:" | "initWithFor:title:" => {
+            let (url, url_text) = widen_text_or_obj_arg(args, 0, class, "url")?;
+            if url == 0 && url_text.is_empty() {
+                return Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} url must not be nil"
+                )));
+            }
+            let (title, title_text) = widen_text_or_obj_arg(args, 1, class, "title")?;
+            fresh.url = url;
+            fresh.url_text = url_text;
+            fresh.title = title;
+            fresh.title_text = title_text;
+        }
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIDragPreview unknown factory".into())),
+    }
+    Ok(fresh)
+}
+
+fn drag_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 249. Real
+    // view, parameters, URL and
+    // title handles held as given,
+    // nil clears where allowed. A
+    // nil view or URL and wrong-
+    // typed parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // preview renders or lifts.
+    let class = "UIDragPreview";
+    let state = rt.wave2.drag_previews.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.drag_previews.insert(handle, DragPreviewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" | "initWithView:parameters:" => {
+            let view = match widen_obj_arg(args, class, "view") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if view == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} view must not be nil"
+                ))));
+            }
+            let parameters = if selector == "initWithView:parameters:" {
+                match widen_obj_arg(&args[1.min(args.len())..], class, "parameters") { Ok(v) => v, Err(e) => return Some(Err(e)) }
+            } else { 0 };
+            let mut fresh = DragPreviewState::default();
+            fresh.view = view;
+            fresh.parameters = parameters;
+            rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithForURL:" | "initWithFor:" | "initWithForURL:title:" | "initWithFor:title:" => {
+            let fresh = match drag_preview_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "parameters" => DispatchValue::Object(state.parameters),
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "title" => {
+            if !state.title_text.is_empty() {
+                DispatchValue::Text(state.title_text.clone())
+            } else {
+                DispatchValue::Object(state.title)
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDragPreview: view={} parameters={} url={}>",
+            state.view, state.parameters, state.url
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -6273,6 +10500,22 @@ fn accessibility_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
 // ---------------------------------------------------------------
 
 pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
+    // Gate widening 227: list cells
+    // alloc as views, so their aux
+    // state is set up here, not in
+    // setup_aux_state.
+    if rt.class_inherits(class_name, "UICollectionViewListCell") {
+        rt.wave2
+            .collection_view_list_cells
+            .entry(view.0 as u64)
+            .or_insert_with(CollectionViewListCellState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorWell") {
+        rt.wave2
+            .color_wells
+            .entry(view.0 as u64)
+            .or_insert_with(ColorWellState::default);
+    }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
             let content = rt.alloc_view("UIView").unwrap_or(ViewId(0));
@@ -6511,6 +10754,329 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DrawingContextState::default);
     }
+    if rt.class_inherits(class_name, "NSDataAsset") {
+        rt.wave2
+            .data_assets
+            .entry(handle)
+            .or_insert_with(DataAssetState::default);
+    }
+    if rt.class_inherits(class_name, "UIMenuItem") {
+        rt.wave2
+            .menu_items
+            .entry(handle)
+            .or_insert_with(MenuItemState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotor") {
+        rt.wave2
+            .custom_rotors
+            .entry(handle)
+            .or_insert_with(CustomRotorState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarButtonItemGroup") {
+        rt.wave2
+            .bar_button_groups
+            .entry(handle)
+            .or_insert_with(BarButtonGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotorItemResult") {
+        rt.wave2
+            .rotor_item_results
+            .entry(handle)
+            .or_insert_with(RotorItemResultState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccessibilityCustomRotorSearchPredicate") {
+        rt.wave2
+            .rotor_search_predicates
+            .entry(handle)
+            .or_insert_with(RotorSearchPredicateState::default);
+    }
+    if rt.class_inherits(class_name, "UIAccessibilityLocationDescriptor") {
+        rt.wave2
+            .location_descriptors
+            .entry(handle)
+            .or_insert_with(LocationDescriptorState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarMinimization") {
+        rt.wave2
+            .bar_minimizations
+            .entry(handle)
+            .or_insert_with(BarMinimizationState::default);
+    }
+    if rt.class_inherits(class_name, "UIActivityItemsConfiguration") {
+        rt.wave2
+            .activity_items_configurations
+            .entry(handle)
+            .or_insert_with(ActivityItemsConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIBarButtonItemBadge") {
+        rt.wave2
+            .bar_button_item_badges
+            .entry(handle)
+            .or_insert_with(BarButtonItemBadgeState::default);
+    }
+    if rt.class_inherits(class_name, "UIBandSelectionInteraction") {
+        rt.wave2
+            .band_selection_interactions
+            .entry(handle)
+            .or_insert_with(BandSelectionInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIArrangementViewState") {
+        rt.wave2
+            .arrangement_view_states
+            .entry(handle)
+            .or_insert_with(ArrangementViewStateState::default);
+    }
+    if rt.class_inherits(class_name, "UICalendarSelection") {
+        rt.wave2
+            .calendar_selections
+            .entry(handle)
+            .or_insert_with(CalendarSelectionState::default);
+    }
+    if rt.class_inherits(class_name, "UICalendarViewDecoration") {
+        rt.wave2
+            .calendar_view_decorations
+            .entry(handle)
+            .or_insert_with(CalendarViewDecorationState::default);
+    }
+    if rt.class_inherits(class_name, "UICanvasFeedbackGenerator") {
+        rt.wave2
+            .canvas_feedback_generators
+            .entry(handle)
+            .or_insert_with(CanvasFeedbackGeneratorState::default);
+    }
+    if rt.class_inherits(class_name, "UICellAccessory") {
+        rt.wave2
+            .cell_accessories
+            .entry(handle)
+            .or_insert_with(CellAccessoryState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionLayoutListConfiguration") {
+        rt.wave2
+            .collection_layout_list_configurations
+            .entry(handle)
+            .or_insert_with(CollectionLayoutListConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionLayoutSectionOrthogonalScrollingProperties") {
+        rt.wave2
+            .orthogonal_scrolling_properties
+            .entry(handle)
+            .or_insert_with(OrthogonalScrollingPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewCellRegistration") {
+        rt.wave2
+            .collection_view_cell_registrations
+            .entry(handle)
+            .or_insert_with(CollectionViewCellRegistrationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewCompositionalLayoutConfiguration") {
+        rt.wave2
+            .compositional_layout_configurations
+            .entry(handle)
+            .or_insert_with(CompositionalLayoutConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceReference") {
+        rt.wave2
+            .diffable_data_source_references
+            .entry(handle)
+            .or_insert_with(DiffableDataSourceState::default);
+    } else if rt.class_inherits(class_name, "UICollectionViewDiffableDataSource") {
+        rt.wave2
+            .diffable_data_sources
+            .entry(handle)
+            .or_insert_with(DiffableDataSourceState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceReorderingHandlers") {
+        rt.wave2
+            .diffable_reordering_handlers
+            .entry(handle)
+            .or_insert_with(ReorderingHandlersState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDiffableDataSourceSectionSnapshotHandlers") {
+        rt.wave2
+            .diffable_section_snapshot_handlers
+            .entry(handle)
+            .or_insert_with(SectionSnapshotHandlersState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewPlaceholder") {
+        rt.wave2
+            .collection_view_placeholders
+            .entry(handle)
+            .or_insert_with(CollectionViewPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewSupplementaryRegistration") {
+        rt.wave2
+            .collection_view_supplementary_registrations
+            .entry(handle)
+            .or_insert_with(CollectionViewSupplementaryRegistrationState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewUpdateItem") {
+        rt.wave2
+            .collection_view_update_items
+            .entry(handle)
+            .or_insert_with(CollectionViewUpdateItemState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDropPlaceholder") {
+        rt.wave2
+            .collection_view_drop_placeholders
+            .entry(handle)
+            .or_insert_with(CollectionViewDropPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewDropProposal") {
+        rt.wave2
+            .collection_view_drop_proposals
+            .entry(handle)
+            .or_insert_with(CollectionViewDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewFlowLayoutInvalidationContext") {
+        rt.wave2
+            .flow_layout_invalidation_contexts
+            .entry(handle)
+            .or_insert_with(FlowLayoutInvalidationContextState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewFocusUpdateContext") {
+        rt.wave2
+            .collection_view_focus_update_contexts
+            .entry(handle)
+            .or_insert_with(CollectionViewFocusUpdateContextState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewListCell") {
+        rt.wave2
+            .collection_view_list_cells
+            .entry(handle)
+            .or_insert_with(CollectionViewListCellState::default);
+    }
+    if rt.class_inherits(class_name, "UICollectionViewTransitionLayout") {
+        rt.wave2
+            .collection_view_transition_layouts
+            .entry(handle)
+            .or_insert_with(CollectionViewTransitionLayoutState::default);
+    }
+    if rt.class_inherits(class_name, "UICollisionBehavior") {
+        rt.wave2
+            .collision_behaviors
+            .entry(handle)
+            .or_insert_with(CollisionBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorEffect") {
+        rt.wave2
+            .color_effects
+            .entry(handle)
+            .or_insert_with(ColorEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorPickerViewController") {
+        rt.wave2
+            .color_picker_view_controllers
+            .entry(handle)
+            .or_insert_with(ColorPickerViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIGravityBehavior") {
+        rt.wave2
+            .gravity_behaviors
+            .entry(handle)
+            .or_insert_with(GravityBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIPushBehavior") {
+        rt.wave2
+            .push_behaviors
+            .entry(handle)
+            .or_insert_with(PushBehaviorState::default);
+    }
+    if rt.class_inherits(class_name, "UIColorWell") {
+        rt.wave2
+            .color_wells
+            .entry(handle)
+            .or_insert_with(ColorWellState::default);
+    }
+    if rt.class_inherits(class_name, "UICommandAlternate") {
+        rt.wave2
+            .command_alternates
+            .entry(handle)
+            .or_insert_with(CommandAlternateState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableButtonProperties") {
+        rt.wave2
+            .content_unavailable_button_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableButtonPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableConfiguration") {
+        rt.wave2
+            .content_unavailable_configurations
+            .entry(handle)
+            .or_insert_with(ContentUnavailableConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableConfigurationState") {
+        rt.wave2
+            .content_unavailable_configuration_states
+            .entry(handle)
+            .or_insert_with(ContentUnavailableConfigurationStateState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableImageProperties") {
+        rt.wave2
+            .content_unavailable_image_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableImagePropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIContentUnavailableTextProperties") {
+        rt.wave2
+            .content_unavailable_text_properties
+            .entry(handle)
+            .or_insert_with(ContentUnavailableTextPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIContextMenuInteraction") {
+        rt.wave2
+            .context_menu_interactions
+            .entry(handle)
+            .or_insert_with(ContextMenuInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UIContextMenuSystem") {
+        rt.wave2
+            .context_menu_systems
+            .entry(handle)
+            .or_insert_with(ContextMenuSystemState::default);
+    }
+    if rt.class_inherits(class_name, "UIContextualAction") {
+        rt.wave2
+            .contextual_actions
+            .entry(handle)
+            .or_insert_with(ContextualActionState::default);
+    }
+    if rt.class_inherits(class_name, "UIConversationContext") {
+        rt.wave2
+            .conversation_contexts
+            .entry(handle)
+            .or_insert_with(ConversationContextState::default);
+    }
+    if rt.class_inherits(class_name, "UICornerConfiguration") {
+        rt.wave2
+            .corner_configurations
+            .entry(handle)
+            .or_insert_with(CornerConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UICornerRadius") {
+        rt.wave2
+            .corner_radii
+            .entry(handle)
+            .or_insert_with(CornerRadiusState::default);
+    }
+    if rt.class_inherits(class_name, "UIDocumentProperties") {
+        rt.wave2
+            .document_properties
+            .entry(handle)
+            .or_insert_with(DocumentPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIDocumentViewController") {
+        rt.wave2
+            .document_view_controllers
+            .entry(handle)
+            .or_insert_with(DocumentViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIDragPreview") {
+        rt.wave2
+            .drag_previews
+            .entry(handle)
+            .or_insert_with(DragPreviewState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -6584,6 +11150,300 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UIContextMenuSystem", "shared") => {
+            if rt.wave2.context_menu_system_shared == 0 {
+                let handle = rt.alloc_aux("UIContextMenuSystem");
+                rt.wave2.context_menu_systems.insert(handle, ContextMenuSystemState::default());
+                rt.wave2.context_menu_system_shared = handle;
+            }
+            DispatchValue::Object(rt.wave2.context_menu_system_shared)
+        }
+        ("UIContextualAction", "contextualActionWithStyle:title:handler:") => {
+            let fresh = match contextual_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIContextualAction");
+            rt.wave2.contextual_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UICornerConfiguration", "capsuleConfiguration")
+        | ("UICornerConfiguration", "capsuleConfigurationWithMaximumRadius:")
+        | ("UICornerConfiguration", "configurationWithRadius:")
+        | ("UICornerConfiguration", "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformLeftRadius:uniformRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformTopRadius:uniformBottomRadius:") => {
+            let fresh = match corner_configuration_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UICornerConfiguration");
+            rt.wave2.corner_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UICornerRadius", "fixedRadius:")
+        | ("UICornerRadius", "fixed:")
+        | ("UICornerRadius", "containerConcentricRadius")
+        | ("UICornerRadius", "containerConcentricRadiusWithMinimum:")
+        | ("UICornerRadius", "containerConcentricMinimum:") => {
+            let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UICornerRadius");
+            rt.wave2.corner_radii.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIDragPreview", "previewForURL:")
+        | ("UIDragPreview", "previewForUrl:")
+        | ("UIDragPreview", "previewForURL:title:") => {
+            let fresh = match drag_preview_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIDragPreview");
+            rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
+            let Some(DispatchArg::Objects(providers)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIActivityItemsConfiguration item providers must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIActivityItemsConfiguration");
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    item_providers: providers.clone(),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIActivityItemsConfiguration", "activityItemsConfigurationWithObjects:") => {
+            let Some(DispatchArg::Objects(objects)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIActivityItemsConfiguration objects must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIActivityItemsConfiguration");
+            rt.wave2.activity_items_configurations.insert(
+                handle,
+                ActivityItemsConfigurationState {
+                    objects: objects.clone(),
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "badgeWithCount:") => {
+            let count = int_arg(args, 0);
+            if count < 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBarButtonItemBadge count must not be negative".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    string_value: count.to_string(),
+                    has_string_value: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "badgeWithString:") => {
+            let Some(DispatchArg::Text(string)) = args.first() else {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIBarButtonItemBadge string must not be nil".to_string(),
+                )));
+            };
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    string_value: string.clone(),
+                    has_string_value: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UIBarButtonItemBadge", "indicatorBadge") => {
+            let handle = rt.alloc_aux("UIBarButtonItemBadge");
+            rt.wave2.bar_button_item_badges.insert(
+                handle,
+                BarButtonItemBadgeState {
+                    is_indicator: true,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithColor:size:") => {
+            let color = object_arg(args, 0);
+            let size = int_arg(args, 1);
+            if color == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration color must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 1,
+                    color,
+                    size,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithImage:") => {
+            let image = object_arg(args, 0);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    image,
+                    size: 1,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithImage:color:size:") => {
+            let image = object_arg(args, 0);
+            let size = int_arg(args, 2);
+            if image == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration image must not be nil".to_string(),
+                )));
+            }
+            if !(0..=2).contains(&size) {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration size is unknown".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 2,
+                    color: object_arg(args, 1),
+                    image,
+                    size,
+                    custom_view_provider: 0,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICalendarViewDecoration", "decorationWithCustomViewProvider:") => {
+            let provider = object_arg(args, 0);
+            if provider == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICalendarViewDecoration custom view provider must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICalendarViewDecoration");
+            rt.wave2.calendar_view_decorations.insert(
+                handle,
+                CalendarViewDecorationState {
+                    kind: 3,
+                    custom_view_provider: provider,
+                    ..Default::default()
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewCellRegistration", "registrationWithCellClass:configurationHandler:") => {
+            let cell_class = object_arg(args, 0);
+            let handler = object_arg(args, 1);
+            if cell_class == 0 || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCellRegistration cell class and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewCellRegistration");
+            rt.wave2.collection_view_cell_registrations.insert(
+                handle,
+                CollectionViewCellRegistrationState {
+                    cell_class,
+                    cell_nib: 0,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewCellRegistration", "registrationWithCellNib:configurationHandler:") => {
+            let cell_nib = object_arg(args, 0);
+            let handler = object_arg(args, 1);
+            if cell_nib == 0 || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewCellRegistration cell nib and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewCellRegistration");
+            rt.wave2.collection_view_cell_registrations.insert(
+                handle,
+                CollectionViewCellRegistrationState {
+                    cell_class: 0,
+                    cell_nib,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewSupplementaryRegistration", "registrationWithSupplementaryClass:elementKind:configurationHandler:") => {
+            let supplementary_class = object_arg(args, 0);
+            let element_kind = text_arg(args, 1);
+            let handler = object_arg(args, 2);
+            if supplementary_class == 0 || element_kind.is_empty() || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewSupplementaryRegistration supplementary class, element kind and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewSupplementaryRegistration");
+            rt.wave2.collection_view_supplementary_registrations.insert(
+                handle,
+                CollectionViewSupplementaryRegistrationState {
+                    supplementary_class,
+                    supplementary_nib: 0,
+                    element_kind,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
+        ("UICollectionViewSupplementaryRegistration", "registrationWithSupplementaryNib:elementKind:configurationHandler:") => {
+            let supplementary_nib = object_arg(args, 0);
+            let element_kind = text_arg(args, 1);
+            let handler = object_arg(args, 2);
+            if supplementary_nib == 0 || element_kind.is_empty() || handler == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UICollectionViewSupplementaryRegistration supplementary nib, element kind and configuration handler must not be nil".to_string(),
+                )));
+            }
+            let handle = rt.alloc_aux("UICollectionViewSupplementaryRegistration");
+            rt.wave2.collection_view_supplementary_registrations.insert(
+                handle,
+                CollectionViewSupplementaryRegistrationState {
+                    supplementary_class: 0,
+                    supplementary_nib,
+                    element_kind,
+                    configuration_handler: handler,
+                },
+            );
+            DispatchValue::Object(handle)
+        }
         ("UISceneConfiguration", "configurationWithName:sessionRole:") => {
             let handle = rt.alloc_aux("UISceneConfiguration");
             rt.wave2.scene_configurations.insert(
@@ -7174,6 +12034,34 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             );
             DispatchValue::Object(handle)
         }
+        ("UIColorEffect", "effectWithColor:") => {
+            let handle = rt.alloc_aux("UIColorEffect");
+            rt.setup_aux_state(handle, "UIColorEffect");
+            let _ = color_effect_dispatch(rt, handle, "initWithColor:", args);
+            DispatchValue::Object(handle)
+        }
+        ("UICommandAlternate", "alternateWithTitle:action:modifierFlags:") => {
+            let handle = rt.alloc_aux("UICommandAlternate");
+            rt.setup_aux_state(handle, "UICommandAlternate");
+            match command_alternate_dispatch(rt, handle, "initWithTitle:action:modifierFlags:", args) {
+                Some(Ok(_)) => DispatchValue::Object(handle),
+                Some(Err(e)) => return Some(Err(e)),
+                None => DispatchValue::Object(0),
+            }
+        }
+        ("UIContentUnavailableConfiguration", "emptyConfiguration")
+        | ("UIContentUnavailableConfiguration", "loadingConfiguration")
+        | ("UIContentUnavailableConfiguration", "searchConfiguration") => {
+            let handle = rt.alloc_aux("UIContentUnavailableConfiguration");
+            rt.setup_aux_state(handle, "UIContentUnavailableConfiguration");
+            let kind = selector.trim_end_matches("Configuration").to_string();
+            rt.wave2
+                .content_unavailable_configurations
+                .entry(handle)
+                .or_default()
+                .kind = kind;
+            DispatchValue::Object(handle)
+        }
         ("UIPrintInteractionController", "sharedPrintController") => {
             let handle = rt.alloc_object("UIPrintInteractionController").unwrap_or(0);
             DispatchValue::Object(handle)
@@ -7396,6 +12284,139 @@ fn parse_visual_format(rt: &mut UIKitRuntime, format: &str, names: &[String], vi
     out
 }
 
+/// Gate widenings whose superclass
+/// has its own dispatch (list cell
+/// is a collection cell, transition
+/// layout is a layout): try their
+/// selectors before the superclass
+/// modules, fall through on None so
+/// inherited selectors still work.
+pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    if rt.wave2.collection_view_list_cells.contains_key(&object) {
+        if let Some(result) = collection_view_list_cell_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.collection_view_transition_layouts.contains_key(&object) {
+        if let Some(result) = collection_view_transition_layout_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.collision_behaviors.contains_key(&object) {
+        if let Some(result) = collision_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.color_effects.contains_key(&object) {
+        if let Some(result) = color_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    // Color picker is a view controller: containers
+    // dispatch intercepts delegate/setDelegate:, so
+    // route picker selectors first, fall through on
+    // inherited selectors.
+    if rt.wave2.color_picker_view_controllers.contains_key(&object) {
+        if let Some(result) = color_picker_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.gravity_behaviors.contains_key(&object) {
+        if let Some(result) = gravity_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.push_behaviors.contains_key(&object) {
+        if let Some(result) = push_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    // Color well is a control: route its selectors
+    // before controls/containers title handling,
+    // fall through on inherited selectors.
+    if rt.wave2.color_wells.contains_key(&object) {
+        if let Some(result) = color_well_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.command_alternates.contains_key(&object) {
+        if let Some(result) = command_alternate_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_button_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_button_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_configurations.contains_key(&object) {
+        if let Some(result) = content_unavailable_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_configuration_states.contains_key(&object) {
+        if let Some(result) = content_unavailable_configuration_state_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_image_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_image_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.content_unavailable_text_properties.contains_key(&object) {
+        if let Some(result) = content_unavailable_text_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.context_menu_interactions.contains_key(&object) {
+        if let Some(result) = context_menu_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.context_menu_systems.contains_key(&object) {
+        if let Some(result) = context_menu_system_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.contextual_actions.contains_key(&object) {
+        if let Some(result) = contextual_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.conversation_contexts.contains_key(&object) {
+        if let Some(result) = conversation_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.corner_configurations.contains_key(&object) {
+        if let Some(result) = corner_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.corner_radii.contains_key(&object) {
+        if let Some(result) = corner_radius_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.document_properties.contains_key(&object) {
+        if let Some(result) = document_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.document_view_controllers.contains_key(&object) {
+        if let Some(result) = document_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.drag_previews.contains_key(&object) {
+        if let Some(result) = drag_preview_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    None
+}
+
 pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, object: u64, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     if object == APP_HANDLE {
         return app_dispatch(rt, selector, args);
@@ -7470,6 +12491,126 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     if rt.wave2.renderers.contains_key(&object) {
         return renderer_dispatch(rt, object, selector, args);
     }
+    if rt.wave2.canvas_feedback_generators.contains_key(&object) {
+        return canvas_feedback_generator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.cell_accessories.contains_key(&object) {
+        return cell_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_layout_list_configurations.contains_key(&object) {
+        return collection_layout_list_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.orthogonal_scrolling_properties.contains_key(&object) {
+        return orthogonal_scrolling_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_cell_registrations.contains_key(&object) {
+        return collection_view_cell_registration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.compositional_layout_configurations.contains_key(&object) {
+        return compositional_layout_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.diffable_data_sources.contains_key(&object) {
+        return diffable_data_source_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.diffable_data_source_references.contains_key(&object) {
+        return diffable_data_source_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.diffable_reordering_handlers.contains_key(&object) {
+        return diffable_handlers_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.diffable_section_snapshot_handlers.contains_key(&object) {
+        return diffable_handlers_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.collection_view_drop_proposals.contains_key(&object) {
+        return collection_view_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.flow_layout_invalidation_contexts.contains_key(&object) {
+        return flow_layout_invalidation_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_focus_update_contexts.contains_key(&object) {
+        return collection_view_focus_update_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_list_cells.contains_key(&object) {
+        return collection_view_list_cell_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_transition_layouts.contains_key(&object) {
+        return collection_view_transition_layout_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collision_behaviors.contains_key(&object) {
+        return collision_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_effects.contains_key(&object) {
+        return color_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_picker_view_controllers.contains_key(&object) {
+        return color_picker_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.gravity_behaviors.contains_key(&object) {
+        return gravity_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.push_behaviors.contains_key(&object) {
+        return push_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.color_wells.contains_key(&object) {
+        return color_well_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.command_alternates.contains_key(&object) {
+        return command_alternate_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_button_properties.contains_key(&object) {
+        return content_unavailable_button_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_configurations.contains_key(&object) {
+        return content_unavailable_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_configuration_states.contains_key(&object) {
+        return content_unavailable_configuration_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_image_properties.contains_key(&object) {
+        return content_unavailable_image_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.content_unavailable_text_properties.contains_key(&object) {
+        return content_unavailable_text_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.context_menu_interactions.contains_key(&object) {
+        return context_menu_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.context_menu_systems.contains_key(&object) {
+        return context_menu_system_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.contextual_actions.contains_key(&object) {
+        return contextual_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.conversation_contexts.contains_key(&object) {
+        return conversation_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.corner_configurations.contains_key(&object) {
+        return corner_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.corner_radii.contains_key(&object) {
+        return corner_radius_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.document_properties.contains_key(&object) {
+        return document_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.document_view_controllers.contains_key(&object) {
+        return document_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.drag_previews.contains_key(&object) {
+        return drag_preview_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
+        return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_update_items.contains_key(&object) {
+        return collection_view_update_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_placeholders.contains_key(&object) {
+        return collection_view_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.collection_view_supplementary_registrations.contains_key(&object) {
+        return collection_view_supplementary_registration_dispatch(rt, object, selector, args);
+    }
     if rt.wave2.feedback.contains_key(&object) {
         return feedback_dispatch(rt, object, selector, args);
     }
@@ -7505,6 +12646,48 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.drawing_contexts.contains_key(&object) {
         return drawing_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.data_assets.contains_key(&object) {
+        return data_asset_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.menu_items.contains_key(&object) {
+        return menu_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.custom_rotors.contains_key(&object) {
+        return custom_rotor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_button_groups.contains_key(&object) {
+        return bar_button_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.rotor_item_results.contains_key(&object) {
+        return rotor_item_result_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.rotor_search_predicates.contains_key(&object) {
+        return rotor_search_predicate_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.location_descriptors.contains_key(&object) {
+        return location_descriptor_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_minimizations.contains_key(&object) {
+        return bar_minimization_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.activity_items_configurations.contains_key(&object) {
+        return activity_items_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.bar_button_item_badges.contains_key(&object) {
+        return bar_button_item_badge_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.band_selection_interactions.contains_key(&object) {
+        return band_selection_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.arrangement_view_states.contains_key(&object) {
+        return arrangement_view_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.calendar_selections.contains_key(&object) {
+        return calendar_selection_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.calendar_view_decorations.contains_key(&object) {
+        return calendar_view_decoration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.shortcut_items.contains_key(&object) {
         return shortcut_dispatch(rt, object, selector, args);
@@ -8568,6 +13751,932 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("actualTrackingAdjustment", "d@:"),
             ("totalBounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("copyWithZone:", "@@:^v"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "NSDataAsset" => vec![
+            ("init", "@@:"),
+            ("initWithName:", "@@:@"),
+            ("initWithName:bundle:", "@@:@ @"),
+            ("initWithName:data:typeIdentifier:", "@@:@ @ @"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("data", "@@:"),
+            ("typeIdentifier", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIMenuItem" => vec![
+            ("init", "@@:"),
+            ("initWithTitle:action:", "@@:@ :"),
+            ("initWithCoder:", "@@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("action", ":@:"),
+            ("setAction:", "v@::"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotor" => vec![
+            ("init", "@@:"),
+            ("initWithName:itemSearch:", "@@:@ @?"),
+            ("initWithName:itemSearchBlock:", "@@:@ @?"),
+            ("initWithAttributedName:itemSearch:", "@@:@ @?"),
+            ("initWithAttributedName:itemSearchBlock:", "@@:@ @?"),
+            ("initWithSystemType:itemSearch:", "@@:q @?"),
+            ("initWithSystemType:itemSearchBlock:", "@@:q @?"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("setName:", "v@:@"),
+            ("attributedName", "@@:"),
+            ("setAttributedName:", "v@:@"),
+            ("systemRotorType", "q@:"),
+            ("itemSearchBlock", "@?@:"),
+            ("setItemSearchBlock:", "v@:@?"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarButtonItemGroup" => vec![
+            ("init", "@@:"),
+            ("initWithBarButtonItems:representativeItem:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("barButtonItems", "@@:"),
+            ("setBarButtonItems:", "v@:@"),
+            ("representativeItem", "@@:"),
+            ("isHidden", "B@:"),
+            ("hidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("alwaysAvailable", "B@:"),
+            ("setAlwaysAvailable:", "v@:B"),
+            ("menuRepresentation", "@@:"),
+            ("setMenuRepresentation:", "v@:@"),
+            ("isDisplayingRepresentativeItem", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotorItemResult" => vec![
+            ("init", "@@:"),
+            ("initWithTargetElement:targetRange:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("targetElement", "@@:"),
+            ("setTargetElement:", "v@:@"),
+            ("targetRange", "@@:"),
+            ("setTargetRange:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityCustomRotorSearchPredicate" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("currentItem", "@@:"),
+            ("setCurrentItem:", "v@:@"),
+            ("searchDirection", "q@:"),
+            ("setSearchDirection:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIAccessibilityLocationDescriptor" => vec![
+            ("init", "@@:"),
+            ("initWithName:point:inView:", "@@:@{CGPoint}@"),
+            ("initWithAttributedName:point:inView:", "@@:@{CGPoint}@"),
+            ("initWithName:view:", "@@:@ @"),
+            ("initWithCoder:", "@@:@"),
+            ("name", "@@:"),
+            ("attributedName", "@@:"),
+            ("point", "{CGPoint}@:"),
+            ("view", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarMinimization" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimizationBehavior", "q@:"),
+            ("setMinimizationBehavior:", "v@:q"),
+            ("restorationBehavior", "q@:"),
+            ("setRestorationBehavior:", "v@:q"),
+            ("safeAreaAdjustment", "q@:"),
+            ("setSafeAreaAdjustment:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIActivityItemsConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithItemProviders:", "@@:@"),
+            ("initWithObjects:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("activityItemsConfigurationWithItemProviders:", "@@:@"),
+            ("activityItemsConfigurationWithObjects:", "@@:@"),
+            ("itemProviders", "@@:"),
+            ("objects", "@@:"),
+            ("localObject", "@@:"),
+            ("setLocalObject:", "v@:@"),
+            ("supportedInteractions", "Q@:"),
+            ("setSupportedInteractions:", "v@:Q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBarButtonItemBadge" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("badgeWithCount:", "@@:q"),
+            ("badgeWithString:", "@@:@"),
+            ("indicatorBadge", "@@:"),
+            ("stringValue", "@@:"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("foregroundColor", "@@:"),
+            ("setForegroundColor:", "v@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIBandSelectionInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithSelectionHandler:", "@@:@"),
+            ("initWithCoder:", "@@:@"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("state", "q@:"),
+            ("selectionRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("initialModifierFlags", "Q@:"),
+            ("selectionHandler", "@@:"),
+            ("shouldBeginHandler", "@@:"),
+            ("setShouldBeginHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIArrangementViewState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("hidden", "B@:"),
+            ("isHidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("splitAxis", "q@:"),
+            ("setSplitAxis:", "v@:q"),
+            ("zIndex", "q@:"),
+            ("setZIndex:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICalendarSelection" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("updateSelectableDates", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICalendarViewDecoration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithImage:color:size:", "@@:@@q"),
+            ("initWithCustomViewProvider:", "@@:@"),
+            ("decorationWithColor:size:", "@@:@q"),
+            ("decorationWithImage:", "@@:@"),
+            ("decorationWithImage:color:size:", "@@:@@q"),
+            ("decorationWithCustomViewProvider:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICanvasFeedbackGenerator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("prepare", "v@:"),
+            ("alignmentOccurredAt:", "v@:{CGPoint=dd}"),
+            ("pathCompletedAt:", "v@:{CGPoint=dd}"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICellAccessory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("displayedState", "q@:"),
+            ("setDisplayedState:", "v@:q"),
+            ("isHidden", "B@:"),
+            ("hidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("reservedLayoutWidth", "d@:"),
+            ("setReservedLayoutWidth:", "v@:d"),
+            ("tintColor", "@@:"),
+            ("setTintColor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionLayoutListConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithAppearance:", "@@:q"),
+            ("initWithCoder:", "@@:@"),
+            ("appearance", "q@:"),
+            ("showsSeparators", "B@:"),
+            ("setShowsSeparators:", "v@:B"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("separatorConfiguration", "@@:"),
+            ("setSeparatorConfiguration:", "v@:@"),
+            ("headerMode", "q@:"),
+            ("setHeaderMode:", "v@:q"),
+            ("footerMode", "q@:"),
+            ("setFooterMode:", "v@:q"),
+            ("headerTopPadding", "d@:"),
+            ("setHeaderTopPadding:", "v@:d"),
+            ("leadingSwipeActionsConfigurationProvider", "@@:"),
+            ("setLeadingSwipeActionsConfigurationProvider:", "v@:@"),
+            ("trailingSwipeActionsConfigurationProvider", "@@:"),
+            ("setTrailingSwipeActionsConfigurationProvider:", "v@:@"),
+            ("itemSeparatorHandler", "@@:"),
+            ("setItemSeparatorHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionLayoutSectionOrthogonalScrollingProperties" => vec![
+            ("init", "@@:"),
+            ("initWithBounce:decelerationRate:", "@@:qq"),
+            ("initWithCoder:", "@@:@"),
+            ("bounce", "q@:"),
+            ("setBounce:", "v@:q"),
+            ("decelerationRate", "q@:"),
+            ("setDecelerationRate:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewCellRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("registrationWithCellClass:configurationHandler:", "@@:@@"),
+            ("registrationWithCellNib:configurationHandler:", "@@:@@"),
+            ("cellClass", "#@:"),
+            ("cellNib", "@@:"),
+            ("configurationHandler", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewCompositionalLayoutConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("scrollDirection", "q@:"),
+            ("setScrollDirection:", "v@:q"),
+            ("interSectionSpacing", "d@:"),
+            ("setInterSectionSpacing:", "v@:d"),
+            ("contentInsetsReference", "q@:"),
+            ("setContentInsetsReference:", "v@:q"),
+            ("boundarySupplementaryItems", "@@:"),
+            ("setBoundarySupplementaryItems:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSource" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCollectionView:cellProvider:", "@@:@@"),
+            ("collectionView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("supplementaryViewProvider", "@@:"),
+            ("setSupplementaryViewProvider:", "v@:@"),
+            ("reorderingHandlers", "@@:"),
+            ("setReorderingHandlers:", "v@:@"),
+            ("sectionSnapshotHandlers", "@@:"),
+            ("setSectionSnapshotHandlers:", "v@:@"),
+            ("applySnapshot:animatingDifferences:", "v@:@B"),
+            ("applySnapshot:animatingDifferences:completion:", "v@:@B@"),
+            ("applySnapshot:toSection:animatingDifferences:", "v@:@@B"),
+            ("applySnapshot:toSection:animatingDifferences:completion:", "v@:@@B@"),
+            ("applySnapshotUsingReloadData:", "v@:@"),
+            ("applySnapshotUsingReloadData:completion:", "v@:@@"),
+            ("snapshot", "@@:"),
+            ("snapshotForSection:", "@@:@"),
+            ("indexForSectionIdentifier:", "q@:@"),
+            ("indexPathForItemIdentifier:", "@@:@"),
+            ("itemIdentifierForIndexPath:", "@@:@"),
+            ("sectionIdentifierForIndex:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceReference" => vec![
+            ("initWithCollectionView:cellProvider:", "@@:@@"),
+            ("collectionView", "@@:"),
+            ("cellProvider", "@@:"),
+            ("supplementaryViewProvider", "@@:"),
+            ("reorderingHandlers", "@@:"),
+            ("sectionSnapshotHandlers", "@@:"),
+            ("applySnapshot:animatingDifferences:", "v@:@B"),
+            ("applySnapshot:animatingDifferences:completion:", "v@:@B@"),
+            ("applySnapshot:toSection:animatingDifferences:", "v@:@@B"),
+            ("applySnapshot:toSection:animatingDifferences:completion:", "v@:@@B@"),
+            ("applySnapshotUsingReloadData:", "v@:@"),
+            ("applySnapshotUsingReloadData:completion:", "v@:@@"),
+            ("snapshot", "@@:"),
+            ("snapshotForSection:", "@@:@"),
+            ("indexForSectionIdentifier:", "q@:@"),
+            ("indexPathForItemIdentifier:", "@@:@"),
+            ("itemIdentifierFor:", "@@:@"),
+            ("sectionIdentifierFor:", "@@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceReorderingHandlers" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("canReorderItemHandler", "@@:"),
+            ("setCanReorderItemHandler:", "v@:@"),
+            ("willReorderHandler", "@@:"),
+            ("setWillReorderHandler:", "v@:@"),
+            ("didReorderHandler", "@@:"),
+            ("setDidReorderHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDiffableDataSourceSectionSnapshotHandlers" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("shouldExpandItemHandler", "@@:"),
+            ("setShouldExpandItemHandler:", "v@:@"),
+            ("shouldCollapseItemHandler", "@@:"),
+            ("setShouldCollapseItemHandler:", "v@:@"),
+            ("snapshotForExpandingParentItemHandler", "@@:"),
+            ("setSnapshotForExpandingParentItemHandler:", "v@:@"),
+            ("willExpandItemHandler", "@@:"),
+            ("setWillExpandItemHandler:", "v@:@"),
+            ("willCollapseItemHandler", "@@:"),
+            ("setWillCollapseItemHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:", "@@:@@"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewSupplementaryRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:", "@@:@@@"),
+            ("registrationWithSupplementaryNib:elementKind:configurationHandler:", "@@:@@@"),
+            ("supplementaryClass", "#@:"),
+            ("supplementaryNib", "@@:"),
+            ("elementKind", "@@:"),
+            ("configurationHandler", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewUpdateItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:", "@@:q@@"),
+            ("updateAction", "q@:"),
+            ("indexPathBeforeUpdate", "@@:"),
+            ("indexPathAfterUpdate", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDropPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:", "@@:@@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", "@@:@@@"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("previewParametersProvider", "@@:"),
+            ("setPreviewParametersProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithOperation:", "@@:q"),
+            ("initWithDropOperation:", "@@:q"),
+            ("initWithOperation:intent:", "@@:qq"),
+            ("initWithDropOperation:intent:", "@@:qq"),
+            ("operation", "q@:"),
+            ("intent", "q@:"),
+            ("isPrecise", "B@:"),
+            ("precise", "B@:"),
+            ("setPrecise:", "v@:B"),
+            ("prefersFullSizePreview", "B@:"),
+            ("setPrefersFullSizePreview:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewFlowLayoutInvalidationContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("invalidateFlowLayoutAttributes", "B@:"),
+            ("setInvalidateFlowLayoutAttributes:", "v@:B"),
+            ("invalidateFlowLayoutDelegateMetrics", "B@:"),
+            ("setInvalidateFlowLayoutDelegateMetrics:", "v@:B"),
+            ("invalidateEverything", "B@:"),
+            ("setInvalidateEverything:", "v@:B"),
+            ("invalidateDataSourceCounts", "B@:"),
+            ("setInvalidateDataSourceCounts:", "v@:B"),
+            ("contentOffsetAdjustment", "{CGPoint}@:"),
+            ("setContentOffsetAdjustment:", "v@:{CGPoint}"),
+            ("contentSizeAdjustment", "{CGSize}@:"),
+            ("setContentSizeAdjustment:", "v@:{CGSize}"),
+            ("invalidateItemsAtIndexPaths:", "v@:@"),
+            ("invalidateSupplementaryElementsOfKind:atIndexPaths:", "v@:@@"),
+            ("invalidateDecorationElementsOfKind:atIndexPaths:", "v@:@@"),
+            ("invalidatedItemIndexPaths", "@@:"),
+            ("invalidatedSupplementaryIndexPaths", "@@:"),
+            ("invalidatedDecorationIndexPaths", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewFocusUpdateContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("previouslyFocusedIndexPath", "@@:"),
+            ("setPreviouslyFocusedIndexPath:", "v@:@"),
+            ("nextFocusedIndexPath", "@@:"),
+            ("setNextFocusedIndexPath:", "v@:@"),
+            ("previouslyFocusedView", "@@:"),
+            ("setPreviouslyFocusedView:", "v@:@"),
+            ("nextFocusedView", "@@:"),
+            ("setNextFocusedView:", "v@:@"),
+            ("focusHeading", "q@:"),
+            ("setFocusHeading:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewListCell" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect}"),
+            ("accessories", "@@:"),
+            ("setAccessories:", "v@:@"),
+            ("defaultContentConfiguration", "@@:"),
+            ("setDefaultContentConfiguration:", "v@:@"),
+            ("separatorLayoutGuide", "@@:"),
+            ("setSeparatorLayoutGuide:", "v@:@"),
+            ("indentationLevel", "q@:"),
+            ("setIndentationLevel:", "v@:q"),
+            ("indentationWidth", "d@:"),
+            ("setIndentationWidth:", "v@:d"),
+            ("indentsAccessories", "B@:"),
+            ("setIndentsAccessories:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollectionViewTransitionLayout" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCurrentLayout:nextLayout:", "@@:@@"),
+            ("currentLayout", "@@:"),
+            ("nextLayout", "@@:"),
+            ("transitionProgress", "d@:"),
+            ("setTransitionProgress:", "v@:d"),
+            ("updateValue:forAnimatedKey:", "v@:d@"),
+            ("valueForAnimatedKey:", "d@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICollisionBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("collisionMode", "Q@:"),
+            ("setCollisionMode:", "v@:Q"),
+            ("collisionDelegate", "@@:"),
+            ("setCollisionDelegate:", "v@:@"),
+            ("translatesReferenceBoundsIntoBoundary", "B@:"),
+            ("setTranslatesReferenceBoundsIntoBoundary:", "v@:B"),
+            ("setTranslatesReferenceBoundsIntoBoundaryWithInsets:", "v@:{UIEdgeInsets}"),
+            ("setTranslatesReferenceBoundsIntoBoundaryWith:", "v@:{UIEdgeInsets}"),
+            ("addBoundaryWithIdentifier:forPath:", "v@:@@"),
+            ("addBoundaryWithIdentifier:fromPoint:toPoint:", "v@:@{CGPoint}{CGPoint}"),
+            ("addBoundaryWithIdentifier:from:to:", "v@:@{CGPoint}{CGPoint}"),
+            ("boundaryIdentifiers", "@@:"),
+            ("boundaryWithIdentifier:", "@@:@"),
+            ("removeBoundaryWithIdentifier:", "v@:@"),
+            ("removeAllBoundaries", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithColor:", "@@:@"),
+            ("effectWithColor:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorPickerViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithNibName:bundle:", "@@:@@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("selectedColor", "@@:"),
+            ("setSelectedColor:", "v@:@"),
+            ("supportsAlpha", "B@:"),
+            ("setSupportsAlpha:", "v@:B"),
+            ("supportsEyedropper", "B@:"),
+            ("setSupportsEyedropper:", "v@:B"),
+            ("maximumLinearExposure", "d@:"),
+            ("setMaximumLinearExposure:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIGravityBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("gravityDirection", "{CGVector=dd}@:"),
+            ("setGravityDirection:", "v@:{CGVector=dd}"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("magnitude", "d@:"),
+            ("setMagnitude:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPushBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:mode:", "@@:@Q"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("mode", "Q@:"),
+            ("pushDirection", "{CGVector=dd}@:"),
+            ("setPushDirection:", "v@:{CGVector=dd}"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("magnitude", "d@:"),
+            ("setMagnitude:", "v@:d"),
+            ("isActive", "B@:"),
+            ("active", "B@:"),
+            ("setActive:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIColorWell" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect}"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("selectedColor", "@@:"),
+            ("setSelectedColor:", "v@:@"),
+            ("supportsAlpha", "B@:"),
+            ("setSupportsAlpha:", "v@:B"),
+            ("supportsEyedropper", "B@:"),
+            ("maximumLinearExposure", "d@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICommandAlternate" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:action:modifierFlags:", "@@:@@Q"),
+            ("alternateWithTitle:action:modifierFlags:", "@@:@@Q"),
+            ("title", "@@:"),
+            ("action", "@@:"),
+            ("modifierFlags", "Q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableButtonProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("menu", "@@:"),
+            ("setMenu:", "v@:@"),
+            ("primaryAction", "@@:"),
+            ("setPrimaryAction:", "v@:@"),
+            ("role", "@@:"),
+            ("setRole:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("emptyConfiguration", "@@:"),
+            ("loadingConfiguration", "@@:"),
+            ("searchConfiguration", "@@:"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("imageProperties", "@@:"),
+            ("setImageProperties:", "v@:@"),
+            ("attributedText", "@@:"),
+            ("setAttributedText:", "v@:@"),
+            ("textProperties", "@@:"),
+            ("setTextProperties:", "v@:@"),
+            ("secondaryAttributedText", "@@:"),
+            ("setSecondaryAttributedText:", "v@:@"),
+            ("secondaryTextProperties", "@@:"),
+            ("setSecondaryTextProperties:", "v@:@"),
+            ("button", "@@:"),
+            ("setButton:", "v@:@"),
+            ("buttonProperties", "@@:"),
+            ("setButtonProperties:", "v@:@"),
+            ("secondaryButton", "@@:"),
+            ("setSecondaryButton:", "v@:@"),
+            ("secondaryButtonProperties", "@@:"),
+            ("setSecondaryButtonProperties:", "v@:@"),
+            ("background", "@@:"),
+            ("setBackground:", "v@:@"),
+            ("text", "@@:"),
+            ("setText:", "v@:@"),
+            ("secondaryText", "@@:"),
+            ("setSecondaryText:", "v@:@"),
+            ("alignment", "q@:"),
+            ("setAlignment:", "v@:q"),
+            ("axesPreservingSuperviewLayoutMargins", "Q@:"),
+            ("setAxesPreservingSuperviewLayoutMargins:", "v@:Q"),
+            ("directionalLayoutMargins", "{NSDirectionalEdgeInsets=dddd}@:"),
+            ("setDirectionalLayoutMargins:", "v@:{NSDirectionalEdgeInsets=dddd}"),
+            ("imageToTextPadding", "d@:"),
+            ("setImageToTextPadding:", "v@:d"),
+            ("textToSecondaryTextPadding", "d@:"),
+            ("setTextToSecondaryTextPadding:", "v@:d"),
+            ("textToButtonPadding", "d@:"),
+            ("setTextToButtonPadding:", "v@:d"),
+            ("buttonToSecondaryButtonPadding", "d@:"),
+            ("setButtonToSecondaryButtonPadding:", "v@:d"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableConfigurationState" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTraitCollection:", "@@:@"),
+            ("traitCollection", "@@:"),
+            ("setTraitCollection:", "v@:@"),
+            ("searchText", "@@:"),
+            ("setSearchText:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableImageProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("tintColor", "@@:"),
+            ("setTintColor:", "v@:@"),
+            ("preferredSymbolConfiguration", "@@:"),
+            ("setPreferredSymbolConfiguration:", "v@:@"),
+            ("maximumSize", "{CGSize=dd}@:"),
+            ("setMaximumSize:", "v@:{CGSize=dd}"),
+            ("cornerRadius", "d@:"),
+            ("setCornerRadius:", "v@:d"),
+            ("accessibilityIgnoresInvertColors", "B@:"),
+            ("setAccessibilityIgnoresInvertColors:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContentUnavailableTextProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("lineBreakMode", "q@:"),
+            ("setLineBreakMode:", "v@:q"),
+            ("numberOfLines", "q@:"),
+            ("setNumberOfLines:", "v@:q"),
+            ("adjustsFontSizeToFitWidth", "B@:"),
+            ("setAdjustsFontSizeToFitWidth:", "v@:B"),
+            ("minimumScaleFactor", "d@:"),
+            ("setMinimumScaleFactor:", "v@:d"),
+            ("allowsDefaultTighteningForTruncation", "B@:"),
+            ("setAllowsDefaultTighteningForTruncation:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextMenuInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDelegate:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("menuAppearance", "q@:"),
+            ("setMenuAppearance:", "v@:q"),
+            ("appearance", "q@:"),
+            ("setAppearance:", "v@:q"),
+            ("dismissMenu", "v@:"),
+            ("updateVisibleMenuWithBlock:", "v@:@"),
+            ("updateVisibleMenu:", "v@:@"),
+            ("locationInView:", "{CGPoint=dd}@:@"),
+            ("locationIn:", "{CGPoint=dd}@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextMenuSystem" => vec![
+            ("shared", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("setNeedsRebuild", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIContextualAction" => vec![
+            ("contextualActionWithStyle:title:handler:", "@@:q@@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyle:title:handler:", "@@:q@@"),
+            ("style", "q@:"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("handler", "@@:"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIConversationContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("entries", "@@:"),
+            ("setEntries:", "v@:@"),
+            ("participantNameByIdentifier", "@@:"),
+            ("setParticipantNameByIdentifier:", "v@:@"),
+            ("responsePrimaryRecipientIdentifiers", "@@:"),
+            ("setResponsePrimaryRecipientIdentifiers:", "v@:@"),
+            ("selfIdentifiers", "@@:"),
+            ("setSelfIdentifiers:", "v@:@"),
+            ("threadIdentifier", "@@:"),
+            ("setThreadIdentifier:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICornerConfiguration" => vec![
+            ("capsuleConfiguration", "@@:"),
+            ("capsuleConfigurationWithMaximumRadius:", "@@:d"),
+            ("configurationWithRadius:", "@@:d"),
+            ("configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:", "@@:dddd"),
+            ("configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:", "@@:ddd"),
+            ("configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:", "@@:ddd"),
+            ("configurationWithUniformLeftRadius:uniformRightRadius:", "@@:dd"),
+            ("configurationWithUniformRadius:", "@@:d"),
+            ("configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:", "@@:ddd"),
+            ("configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:", "@@:ddd"),
+            ("configurationWithUniformTopRadius:uniformBottomRadius:", "@@:dd"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("topLeftRadius", "d@:"),
+            ("topRightRadius", "d@:"),
+            ("bottomLeftRadius", "d@:"),
+            ("bottomRightRadius", "d@:"),
+            ("maximumRadius", "d@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICornerRadius" => vec![
+            ("fixedRadius:", "@@:d"),
+            ("fixed:", "@@:d"),
+            ("containerConcentricRadius", "@@:"),
+            ("containerConcentricRadiusWithMinimum:", "@@:d"),
+            ("containerConcentricMinimum:", "@@:d"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("radius", "d@:"),
+            ("minimumRadius", "d@:"),
+            ("isContainerConcentric", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDocumentProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("initWithMetadata:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("setUrl:", "v@:@"),
+            ("setURL:", "v@:@"),
+            ("metadata", "@@:"),
+            ("setMetadata:", "v@:@"),
+            ("wantsIconRepresentation", "B@:"),
+            ("setWantsIconRepresentation:", "v@:B"),
+            ("activityViewControllerProvider", "@@:"),
+            ("setActivityViewControllerProvider:", "v@:@"),
+            ("dragItemsProvider", "@@:"),
+            ("setDragItemsProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDocumentViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDocument:", "@@:@"),
+            ("document", "@@:"),
+            ("setDocument:", "v@:@"),
+            ("launchOptions", "@@:"),
+            ("setLaunchOptions:", "v@:@"),
+            ("primaryAction", "@@:"),
+            ("setPrimaryAction:", "v@:@"),
+            ("secondaryAction", "@@:"),
+            ("setSecondaryAction:", "v@:@"),
+            ("backgroundAccessoryView", "@@:"),
+            ("setBackgroundAccessoryView:", "v@:@"),
+            ("foregroundAccessoryView", "@@:"),
+            ("setForegroundAccessoryView:", "v@:@"),
+            ("browserViewController", "@@:"),
+            ("setBrowserViewController:", "v@:@"),
+            ("documentTargetView", "@@:"),
+            ("setDocumentTargetView:", "v@:@"),
+            ("undoRedoItemGroup", "@@:"),
+            ("setUndoRedoItemGroup:", "v@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("createDocumentActionWithIntent:", "@@:@"),
+            ("openDocumentCompletionHandler:", "v@:@"),
+            ("documentDidOpen", "v@:"),
+            ("navigationItemDidUpdate", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDragPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:parameters:", "@@:@@"),
+            ("initWithForURL:", "@@:@"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForURL:title:", "@@:@@"),
+            ("initWithFor:title:", "@@:@@"),
+            ("previewForURL:", "@@:@"),
+            ("previewForUrl:", "@@:@"),
+            ("previewForURL:title:", "@@:@@"),
+            ("view", "@@:"),
+            ("parameters", "@@:"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("title", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
