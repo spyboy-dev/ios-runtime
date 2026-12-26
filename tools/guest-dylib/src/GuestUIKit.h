@@ -6230,4 +6230,41 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIHoverEffectLayer : NSObject {
+@public
+    id _containerView;
+    id _hoverStyle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContainerView:(id)containerView style:(id)style;
+- (id)containerView;
+- (id)hoverStyle;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPencilHoverPose : NSObject {
+@public
+    CGPoint _location;
+    double _zOffset;
+    double _altitudeAngle;
+    double _azimuthAngle;
+    CGPoint _azimuthUnitVector;
+    double _rollAngle;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGPoint)location;
+- (double)zOffset;
+- (double)altitudeAngle;
+- (double)azimuthAngle;
+- (CGPoint)azimuthUnitVector;
+- (double)rollAngle;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

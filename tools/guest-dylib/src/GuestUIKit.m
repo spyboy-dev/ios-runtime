@@ -20544,3 +20544,66 @@ static double gu_atan2(double y, double x) {
         _effect, _shape, (int)_enabled];
 }
 @end
+
+@implementation UIHoverEffectLayer
+- (id)init {
+    self = [super init];
+    if (self) { _containerView = nil; _hoverStyle = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContainerView:(id)containerView style:(id)style {
+    self = [super init];
+    if (self) { _containerView = containerView; _hoverStyle = style; }
+    return self;
+}
+- (id)containerView { return _containerView; }
+- (id)hoverStyle { return _hoverStyle; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverEffectLayer alloc]
+        initWithContainerView:_containerView style:_hoverStyle];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverEffectLayer: containerView=%@ hoverStyle=%@>",
+        _containerView, _hoverStyle];
+}
+@end
+
+@implementation UIPencilHoverPose
+- (id)init {
+    self = [super init];
+    if (self) {
+        _location.x = 0; _location.y = 0;
+        _zOffset = 0; _altitudeAngle = 0;
+        _azimuthAngle = 0;
+        _azimuthUnitVector.x = 0; _azimuthUnitVector.y = 0;
+        _rollAngle = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGPoint)location { return _location; }
+- (double)zOffset { return _zOffset; }
+- (double)altitudeAngle { return _altitudeAngle; }
+- (double)azimuthAngle { return _azimuthAngle; }
+- (CGPoint)azimuthUnitVector { return _azimuthUnitVector; }
+- (double)rollAngle { return _rollAngle; }
+- (id)copyWithZone:(void *)zone {
+    UIPencilHoverPose *copy = [[UIPencilHoverPose alloc] init];
+    copy->_location = _location;
+    copy->_zOffset = _zOffset;
+    copy->_altitudeAngle = _altitudeAngle;
+    copy->_azimuthAngle = _azimuthAngle;
+    copy->_azimuthUnitVector = _azimuthUnitVector;
+    copy->_rollAngle = _rollAngle;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPencilHoverPose: zOffset=%f altitudeAngle=%f azimuthAngle=%f rollAngle=%f>",
+        _zOffset, _altitudeAngle, _azimuthAngle, _rollAngle];
+}
+@end
