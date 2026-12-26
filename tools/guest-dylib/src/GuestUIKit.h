@@ -5812,4 +5812,103 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIDynamicAnimator : NSObject {
+@public
+    id _referenceView;
+    id _collectionLayout;
+    id _delegate;
+    id _behaviors;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithReferenceView:(id)view;
+- (id)initWithCollectionViewLayout:(id)layout;
+- (id)referenceView;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)behaviors;
+- (void)addBehavior:(id)behavior;
+- (void)removeBehavior:(id)behavior;
+- (void)removeAllBehaviors;
+- (BOOL)isRunning;
+- (BOOL)running;
+- (double)elapsedTime;
+- (void)updateItemUsingCurrentState:(id)item;
+- (id)itemsInRect:(CGRect)rect;
+- (id)itemsIn:(CGRect)rect;
+- (id)layoutAttributesForCellAtIndexPath:(id)indexPath;
+- (id)layoutAttributesForCellAt:(id)indexPath;
+- (id)layoutAttributesForSupplementaryViewOfKind:(id)kind
+    atIndexPath:(id)indexPath;
+- (id)layoutAttributesForSupplementaryViewOfKind:(id)kind
+    at:(id)indexPath;
+- (id)layoutAttributesForDecorationViewOfKind:(id)kind
+    atIndexPath:(id)indexPath;
+- (id)layoutAttributesForDecorationViewOfKind:(id)kind
+    at:(id)indexPath;
+- (NSString *)description;
+@end
+
+@interface UIDynamicItemBehavior : NSObject {
+@public
+    id _items;
+    id _childBehaviors;
+    id _dynamicAnimator;
+    id _action;
+    BOOL _allowsRotation;
+    BOOL _anchored;
+    double _density;
+    double _elasticity;
+    double _friction;
+    double _resistance;
+    double _angularResistance;
+    double _charge;
+    id _velocityItems;
+    id _linearX;
+    id _linearY;
+    id _angularItems;
+    id _angularValues;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (id)childBehaviors;
+- (void)addChildBehavior:(id)behavior;
+- (void)removeChildBehavior:(id)behavior;
+- (id)dynamicAnimator;
+- (void)willMoveToAnimator:(id)animator;
+- (void)willMoveTo:(id)animator;
+- (id)action;
+- (void)setAction:(id)action;
+- (BOOL)allowsRotation;
+- (void)setAllowsRotation:(BOOL)allows;
+- (BOOL)anchored;
+- (BOOL)isAnchored;
+- (void)setAnchored:(BOOL)anchored;
+- (double)density;
+- (void)setDensity:(double)value;
+- (double)elasticity;
+- (void)setElasticity:(double)value;
+- (double)friction;
+- (void)setFriction:(double)value;
+- (double)resistance;
+- (void)setResistance:(double)value;
+- (double)angularResistance;
+- (void)setAngularResistance:(double)value;
+- (double)charge;
+- (void)setCharge:(double)value;
+- (void)addLinearVelocity:(CGVector)velocity forItem:(id)item;
+- (void)addLinearVelocity:(CGVector)velocity for:(id)item;
+- (CGVector)linearVelocityForItem:(id)item;
+- (CGVector)linearVelocityFor:(id)item;
+- (void)addAngularVelocity:(double)velocity forItem:(id)item;
+- (void)addAngularVelocity:(double)velocity for:(id)item;
+- (double)angularVelocityForItem:(id)item;
+- (double)angularVelocityFor:(id)item;
+- (NSString *)description;
+@end
+
 #endif
