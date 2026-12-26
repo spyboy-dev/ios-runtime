@@ -3829,6 +3829,8 @@ impl UIKitRuntime {
             ("UIPointerHoverEffect", Some("UIPointerEffect")),
             ("UIPointerHighlightEffect", Some("UIPointerEffect")),
             ("UIPointerLiftEffect", Some("UIPointerEffect")),
+            ("UIPointerShape", Some("NSObject")),
+            ("UIPointerStyle", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17073,6 +17075,105 @@ mod tests {
         assert_eq!(send(&mut rt, lift, "isEqual:", l, &[DispatchArg::Object(h)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, lift, "hash", l, &[]), DispatchValue::Int(l));
+    }
+
+    #[test]
+    fn pointer_shape_and_pointer_style_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let shape = "UIPointerShape";
+        let style = "UIPointerStyle";
+
+        let s = rt.alloc_aux(shape);
+        rt.setup_aux_state(s, shape);
+        send(&mut rt, shape, "init", s, &[]);
+        assert_eq!(send(&mut rt, shape, "shapeKind", s, &[]), DispatchValue::Int(0));
+        let made = match rt.dispatch_class(shape, "shapeWithRoundedRect:cornerRadius:",
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)), DispatchArg::Number(6.0)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("shapeWithRoundedRect:cornerRadius: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, shape, "shapeKind", made, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, shape, "rectX", made, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, shape, "rectWidth", made, &[]), DispatchValue::Double(30.0));
+        assert_eq!(send(&mut rt, shape, "cornerRadius", made, &[]), DispatchValue::Double(6.0));
+        let path_shape = match rt.dispatch_class(shape, "shapeWithPath:", &[DispatchArg::Object(111)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("shapeWithPath: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, shape, "shapeKind", path_shape, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, shape, "path", path_shape, &[]), DispatchValue::Object(111));
+        let beam = match rt.dispatch_class(shape, "beamWithPreferredLength:axis:",
+            &[DispatchArg::Number(24.0), DispatchArg::Int(1)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("beamWithPreferredLength:axis: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, shape, "shapeKind", beam, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, shape, "beamLength", beam, &[]), DispatchValue::Double(24.0));
+        assert_eq!(send(&mut rt, shape, "axis", beam, &[]), DispatchValue::Int(1));
+        let scopy = match send(&mut rt, shape, "copy", made, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(scopy, made);
+        assert_eq!(send(&mut rt, shape, "cornerRadius", scopy, &[]), DispatchValue::Double(6.0));
+        match send(&mut rt, shape, "description", made, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerShape") && t.contains("kind=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let st = rt.alloc_aux(style);
+        rt.setup_aux_state(st, style);
+        send(&mut rt, style, "initWithEffect:shape:", st,
+            &[DispatchArg::Object(222), DispatchArg::Object(made)]);
+        assert_eq!(send(&mut rt, style, "effect", st, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, style, "shape", st, &[]), DispatchValue::Object(made));
+        assert_eq!(send(&mut rt, style, "isHidden", st, &[]), DispatchValue::Int(0));
+        send(&mut rt, style, "setAccessories:", st, &[DispatchArg::Objects(vec![7, 8])]);
+        assert_eq!(send(&mut rt, style, "accessories", st, &[]), DispatchValue::Objects(vec![7, 8]));
+        let hidden = match rt.dispatch_class(style, "hiddenPointerStyle", &[]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("hiddenPointerStyle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "isHidden", hidden, &[]), DispatchValue::Int(1));
+        let system = match rt.dispatch_class(style, "systemPointerStyle", &[]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("systemPointerStyle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "isSystem", system, &[]), DispatchValue::Int(1));
+        let constrained = match rt.dispatch_class(style, "styleWithShape:constrainedAxes:",
+            &[DispatchArg::Object(beam), DispatchArg::Int(2)]).unwrap() {
+            DispatchValue::Object(c) => c,
+            other => panic!("styleWithShape:constrainedAxes: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "shape", constrained, &[]), DispatchValue::Object(beam));
+        assert_eq!(send(&mut rt, style, "constrainedAxes", constrained, &[]), DispatchValue::Int(2));
+        let stcopy = match send(&mut rt, style, "copyWithZone:", st, &[DispatchArg::Object(0)]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copyWithZone: {other:?}"),
+        };
+        assert_ne!(stcopy, st);
+        assert_eq!(send(&mut rt, style, "effect", stcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, style, "description", st, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerStyle") && t.contains("effect=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, shape, "init", made, &[]);
+        assert_eq!(send(&mut rt, shape, "shapeKind", made, &[]), DispatchValue::Int(0));
+        send(&mut rt, style, "initWithCoder:", st, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, style, "effect", st, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(shape, "effect", s, &[]).is_err());
+        assert!(rt.dispatch_value(style, "beamLength", st, &[]).is_err());
+        assert_eq!(send(&mut rt, shape, "isEqual:", s, &[DispatchArg::Object(s)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, style, "isEqual:", st, &[DispatchArg::Object(s)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, style, "hash", st, &[]), DispatchValue::Int(st));
     }
 
     #[test]

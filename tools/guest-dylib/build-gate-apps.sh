@@ -612,3 +612,5 @@ build_one focusguide GateFocusGuideApp com.example.gate.focusguide
 build_one pointerhovereffect GatePointerHoverEffectApp com.example.gate.pointerhovereffect
 build_one pointerhighlighteffect GatePointerHighlightEffectApp com.example.gate.pointerhighlighteffect
 build_one pointerlifteffect GatePointerLiftEffectApp com.example.gate.pointerlifteffect
+build_one pointershape GatePointerShapeApp com.example.gate.pointershape
+build_one pointerstyle GatePointerStyleApp com.example.gate.pointerstyle

@@ -10846,6 +10846,95 @@ fn pointer_lift_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &s
     Some(Ok(result))
 }
 
+fn pointer_shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 272.
+    // Shape values held
+    // real; copy keeps them,
+    // re-init clears them.
+    // Nothing is rendered.
+    let state = rt.wave2.pointer_shapes.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_shapes.insert(handle, PointerShapeState::default());
+            DispatchValue::Object(handle)
+        }
+        "shapeKind" => dv_int(state.kind),
+        "rectX" => DispatchValue::Double(state.rect_x),
+        "rectY" => DispatchValue::Double(state.rect_y),
+        "rectWidth" => DispatchValue::Double(state.rect_width),
+        "rectHeight" => DispatchValue::Double(state.rect_height),
+        "cornerRadius" => DispatchValue::Double(state.corner_radius),
+        "path" => DispatchValue::Object(state.path),
+        "beamLength" => DispatchValue::Double(state.beam_length),
+        "axis" => dv_int(state.axis),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerShape");
+            rt.wave2.pointer_shapes.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerShape: kind={} rect=({}, {}, {}, {}) cornerRadius={} path={} beamLength={} axis={}>",
+            state.kind, state.rect_x, state.rect_y, state.rect_width, state.rect_height,
+            state.corner_radius, state.path, state.beam_length, state.axis
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pointer_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 273.
+    // Effect/shape/accessory
+    // handles held real;
+    // copy keeps them,
+    // re-init clears them.
+    // Nothing is rendered.
+    let state = rt.wave2.pointer_styles.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithEffect:shape:" => {
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState {
+                effect: object_arg(args, 0), shape: object_arg(args, 1), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "initWithShape:constrainedAxes:" => {
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState {
+                shape: object_arg(args, 0), constrained_axes: int_arg(args, 1), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(state.effect),
+        "shape" => DispatchValue::Object(state.shape),
+        "constrainedAxes" => dv_int(state.constrained_axes),
+        "hidden" | "isHidden" => dv_int(i64::from(state.hidden)),
+        "system" | "isSystem" => dv_int(i64::from(state.system)),
+        "accessories" => DispatchValue::Objects(state.accessories.clone()),
+        "setAccessories:" => {
+            rt.wave2.pointer_styles.entry(handle).or_default().accessories = objects_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerStyle");
+            rt.wave2.pointer_styles.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerStyle: effect={} shape={} constrainedAxes={} hidden={} system={} accessories={:?}>",
+            state.effect, state.shape, state.constrained_axes, state.hidden, state.system, state.accessories
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12784,6 +12873,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PointerLiftEffectState::default);
     }
+    if rt.class_inherits(class_name, "UIPointerShape") {
+        rt.wave2
+            .pointer_shapes
+            .entry(handle)
+            .or_insert_with(PointerShapeState::default);
+    }
+    if rt.class_inherits(class_name, "UIPointerStyle") {
+        rt.wave2
+            .pointer_styles
+            .entry(handle)
+            .or_insert_with(PointerStyleState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12928,6 +13029,64 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         ("UIPointerLiftEffect", "effectWithPreview:") => {
             let handle = rt.alloc_aux("UIPointerLiftEffect");
             rt.wave2.pointer_lift_effects.insert(handle, PointerLiftEffectState { preview: object_arg(args, 0) });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerShape", "shapeWithRoundedRect:") => {
+            let r = rect_arg(args, 0);
+            let handle = rt.alloc_aux("UIPointerShape");
+            rt.wave2.pointer_shapes.insert(handle, PointerShapeState {
+                kind: 1, rect_x: f64::from(r.origin.x), rect_y: f64::from(r.origin.y),
+                rect_width: f64::from(r.size.width), rect_height: f64::from(r.size.height),
+                corner_radius: 10.0, ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerShape", "shapeWithRoundedRect:cornerRadius:") => {
+            let r = rect_arg(args, 0);
+            let handle = rt.alloc_aux("UIPointerShape");
+            rt.wave2.pointer_shapes.insert(handle, PointerShapeState {
+                kind: 1, rect_x: f64::from(r.origin.x), rect_y: f64::from(r.origin.y),
+                rect_width: f64::from(r.size.width), rect_height: f64::from(r.size.height),
+                corner_radius: float_arg(args, 1), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerShape", "shapeWithPath:") => {
+            let handle = rt.alloc_aux("UIPointerShape");
+            rt.wave2.pointer_shapes.insert(handle, PointerShapeState {
+                kind: 2, path: object_arg(args, 0), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerShape", "beamWithPreferredLength:axis:") => {
+            let handle = rt.alloc_aux("UIPointerShape");
+            rt.wave2.pointer_shapes.insert(handle, PointerShapeState {
+                kind: 3, beam_length: float_arg(args, 0), axis: int_arg(args, 1), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerStyle", "systemPointerStyle") => {
+            let handle = rt.alloc_aux("UIPointerStyle");
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState { system: true, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerStyle", "hiddenPointerStyle") => {
+            let handle = rt.alloc_aux("UIPointerStyle");
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState { hidden: true, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerStyle", "styleWithEffect:shape:") => {
+            let handle = rt.alloc_aux("UIPointerStyle");
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState {
+                effect: object_arg(args, 0), shape: object_arg(args, 1), ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIPointerStyle", "styleWithShape:constrainedAxes:") => {
+            let handle = rt.alloc_aux("UIPointerStyle");
+            rt.wave2.pointer_styles.insert(handle, PointerStyleState {
+                shape: object_arg(args, 0), constrained_axes: int_arg(args, 1), ..Default::default()
+            });
             DispatchValue::Object(handle)
         }
         ("UIEditMenuConfiguration", "configurationWithIdentifier:sourcePoint:") => {
@@ -14299,6 +14458,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.pointer_shapes.contains_key(&object) {
+        if let Some(result) = pointer_shape_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pointer_styles.contains_key(&object) {
+        if let Some(result) = pointer_style_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14549,6 +14718,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.pointer_lift_effects.contains_key(&object) {
         return pointer_lift_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_shapes.contains_key(&object) {
+        return pointer_shape_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_styles.contains_key(&object) {
+        return pointer_style_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17001,6 +17176,52 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("effectWithPreview:", "@@:@"),
             ("preview", "@@:"),
             ("setPreview:", "v@:@"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerShape" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("shapeWithRoundedRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("shapeWithRoundedRect:cornerRadius:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}d"),
+            ("shapeWithPath:", "@@:@"),
+            ("beamWithPreferredLength:axis:", "@@:dq"),
+            ("shapeKind", "q@:"),
+            ("rectX", "d@:"),
+            ("rectY", "d@:"),
+            ("rectWidth", "d@:"),
+            ("rectHeight", "d@:"),
+            ("cornerRadius", "d@:"),
+            ("path", "@@:"),
+            ("beamLength", "d@:"),
+            ("axis", "q@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerStyle" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithEffect:shape:", "@@:@@"),
+            ("initWithShape:constrainedAxes:", "@@:@q"),
+            ("systemPointerStyle", "@@:"),
+            ("hiddenPointerStyle", "@@:"),
+            ("styleWithEffect:shape:", "@@:@@"),
+            ("styleWithShape:constrainedAxes:", "@@:@q"),
+            ("effect", "@@:"),
+            ("shape", "@@:"),
+            ("constrainedAxes", "q@:"),
+            ("hidden", "B@:"),
+            ("isHidden", "B@:"),
+            ("system", "B@:"),
+            ("isSystem", "B@:"),
+            ("accessories", "@@:"),
+            ("setAccessories:", "v@:@"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),
