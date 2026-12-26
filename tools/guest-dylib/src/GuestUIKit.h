@@ -6650,6 +6650,44 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISceneOpenExternalURLOptions : NSObject {
+@public
+    BOOL _universalLinksOnly;
+    id _eventAttribution;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)universalLinksOnly;
+- (void)setUniversalLinksOnly:(BOOL)value;
+- (id)eventAttribution;
+- (void)setEventAttribution:(id)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneOpenURLOptions : NSObject {
+@public
+    NSString *_sourceApplication;
+    id _annotation;
+    BOOL _openInPlace;
+    id _eventAttribution;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)sourceApplication;
+- (void)setSourceApplication:(NSString *)value;
+- (id)annotation;
+- (void)setAnnotation:(id)value;
+- (BOOL)openInPlace;
+- (void)setOpenInPlace:(BOOL)value;
+- (id)eventAttribution;
+- (void)setEventAttribution:(id)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

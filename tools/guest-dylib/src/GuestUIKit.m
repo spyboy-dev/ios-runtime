@@ -22176,3 +22176,79 @@ static BOOL guestWidenFinite(double v) {
         _conditions];
 }
 @end
+
+@implementation UISceneOpenExternalURLOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _universalLinksOnly = NO;
+        _eventAttribution = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)universalLinksOnly { return _universalLinksOnly; }
+- (void)setUniversalLinksOnly:(BOOL)value {
+    _universalLinksOnly = value;
+}
+- (id)eventAttribution { return _eventAttribution; }
+- (void)setEventAttribution:(id)value {
+    _eventAttribution = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneOpenExternalURLOptions *copy =
+        [[UISceneOpenExternalURLOptions alloc] init];
+    copy->_universalLinksOnly = _universalLinksOnly;
+    copy->_eventAttribution = _eventAttribution;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneOpenExternalURLOptions: universalLinksOnly=%d eventAttribution=%@>",
+        (int)_universalLinksOnly, _eventAttribution];
+}
+@end
+
+@implementation UISceneOpenURLOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _sourceApplication = nil;
+        _annotation = nil;
+        _openInPlace = NO;
+        _eventAttribution = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSString *)sourceApplication { return _sourceApplication; }
+- (void)setSourceApplication:(NSString *)value {
+    if (value && [value length] == 0) return;
+    _sourceApplication = value;
+}
+- (id)annotation { return _annotation; }
+- (void)setAnnotation:(id)value { _annotation = value; }
+- (BOOL)openInPlace { return _openInPlace; }
+- (void)setOpenInPlace:(BOOL)value { _openInPlace = value; }
+- (id)eventAttribution { return _eventAttribution; }
+- (void)setEventAttribution:(id)value {
+    _eventAttribution = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneOpenURLOptions *copy =
+        [[UISceneOpenURLOptions alloc] init];
+    copy->_sourceApplication = _sourceApplication;
+    copy->_annotation = _annotation;
+    copy->_openInPlace = _openInPlace;
+    copy->_eventAttribution = _eventAttribution;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneOpenURLOptions: sourceApplication=%@ annotation=%@ openInPlace=%d eventAttribution=%@>",
+        _sourceApplication, _annotation,
+        (int)_openInPlace, _eventAttribution];
+}
+@end
