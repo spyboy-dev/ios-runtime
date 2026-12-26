@@ -4405,7 +4405,61 @@ pub mod libsys_fn {
     pub const MBR_UUID_TO_SID: u32 = 1914;
     pub const MBR_CHECK_MEMBERSHIP: u32 = 1915;
     pub const MBR_IDENTIFIER_TO_UUID: u32 = 1916;
-    pub const LAST: u32 = 1916;
+    // aio_* POSIX asynchronous I/O family past
+    // mbr_identifier_to_uuid so no existing
+    // index moves: all seven were registry
+    // symbols only, no alias or handler.
+    // Operations complete synchronously on
+    // this bridge (the pread/pwrite/fsync
+    // mechanisms on the same guest fd table),
+    // so by the time aio_read/aio_write/
+    // aio_fsync answer 0 the operation is
+    // done: aio_error answers 0 or the errno
+    // value the operation failed with (never
+    // EINPROGRESS), aio_return the byte count
+    // (0 for fsync) or -1 with that errno,
+    // aio_cancel AIO_ALLDONE (2), and
+    // aio_suspend 0 at once when any listed
+    // aiocb was submitted. Completions are
+    // kept by aiocb address until the aiocb
+    // is resubmitted, so error-then-return
+    // and a repeated return read the same
+    // result. struct aiocb head (arm64):
+    // aio_fildes i32 at 0, aio_offset i64 at
+    // 8, aio_buf at 16, aio_nbytes at 24;
+    // aio_reqprio/sigevent/lio_opcode past 32
+    // are not read (no signal is delivered
+    // for an operation already complete on
+    // return). A NULL/short aiocb is -1/
+    // EFAULT at submission; a negative
+    // offset or nbytes past SSIZE_MAX
+    // completes EINVAL, a NULL buf with
+    // nbytes EFAULT, an unknown fd EBADF and
+    // a non-file fd ESPIPE (aio_fsync keeps
+    // the fsync rule: a live non-file fd
+    // completes 0). aio_fsync takes O_SYNC
+    // (0x80) or O_DSYNC (0x400000), else
+    // -1/EINVAL before any completion is
+    // stored. An aiocb never submitted is
+    // EINVAL to aio_error (as the value),
+    // aio_return and aio_cancel (-1, errno
+    // set); aio_cancel with a NULL aiocb is
+    // AIO_ALLDONE for an open fd (nothing is
+    // ever pending) and -1/EBADF for a
+    // closed one, and an fd that does not
+    // match the aiocb's is -1/EINVAL.
+    // aio_suspend ignores its timeout (no
+    // wait is needed), skips NULL entries,
+    // and is -1/EINVAL for a NULL list,
+    // nent <= 0, or no submitted entry.
+    pub const AIO_READ: u32 = 1917;
+    pub const AIO_WRITE: u32 = 1918;
+    pub const AIO_ERROR: u32 = 1919;
+    pub const AIO_RETURN: u32 = 1920;
+    pub const AIO_CANCEL: u32 = 1921;
+    pub const AIO_SUSPEND: u32 = 1922;
+    pub const AIO_FSYNC: u32 = 1923;
+    pub const LAST: u32 = 1923;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5563,6 +5617,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_mbr_uuid_to_sid" => f::MBR_UUID_TO_SID,
         "_mbr_check_membership" => f::MBR_CHECK_MEMBERSHIP,
         "_mbr_identifier_to_uuid" => f::MBR_IDENTIFIER_TO_UUID,
+        "_aio_read" => f::AIO_READ,
+        "_aio_write" => f::AIO_WRITE,
+        "_aio_error" => f::AIO_ERROR,
+        "_aio_return" => f::AIO_RETURN,
+        "_aio_cancel" => f::AIO_CANCEL,
+        "_aio_suspend" => f::AIO_SUSPEND,
+        "_aio_fsync" => f::AIO_FSYNC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6647,6 +6708,12 @@ pub struct LibSysState {
     wtmpx_path: Option<String>,
     wtmpx_entries: Option<Vec<UtmpxEnt>>,
     wtmpx_cursor: usize,
+    /// aio_* completions by guest aiocb
+    /// address: (error, return value, fd).
+    /// Operations complete synchronously, so
+    /// an entry exists only once done. See
+    /// AIO_READ.
+    aio_done: HashMap<u64, (i32, i64, i32)>,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7054,6 +7121,7 @@ impl LibSysState {
             wtmpx_path: None,
             wtmpx_entries: None,
             wtmpx_cursor: 0,
+            aio_done: HashMap::new(),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -25009,6 +25077,215 @@ pub fn call_libsys_fn(
                         return Ok(());
                     }
                     ret(gate, 0);
+                }
+            }
+        }
+        f::AIO_READ | f::AIO_WRITE | f::AIO_ERROR
+        | f::AIO_RETURN | f::AIO_CANCEL
+        | f::AIO_SUSPEND | f::AIO_FSYNC => {
+            // aio_* family; see AIO_READ.
+            let mut state = cell.borrow_mut();
+            // aiocb head: fd, offset, buf, nbytes.
+            let aiocb_head = |core: &BridgeCore,
+                              cb: u64|
+             -> Option<(i32, i64, u64, u64)> {
+                if cb == 0 {
+                    return None;
+                }
+                let raw = guest_bytes(core, cb, 32);
+                if raw.len() != 32 {
+                    return None;
+                }
+                let fd = i32::from_le_bytes(
+                    raw[0..4].try_into().unwrap());
+                let offset = i64::from_le_bytes(
+                    raw[8..16].try_into().unwrap());
+                let buf = u64::from_le_bytes(
+                    raw[16..24].try_into().unwrap());
+                let nbytes = u64::from_le_bytes(
+                    raw[24..32].try_into().unwrap());
+                Some((fd, offset, buf, nbytes))
+            };
+            match index {
+                f::AIO_READ | f::AIO_WRITE => {
+                    let Some((fd, offset, buf, nbytes)) =
+                        aiocb_head(core, x[0])
+                    else {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let done: (i32, i64) =
+                        if offset < 0
+                            || nbytes > i64::MAX as u64
+                        {
+                            (EINVAL, -1)
+                        } else if buf == 0 && nbytes > 0 {
+                            (EFAULT, -1)
+                        } else {
+                            match state.libsys.fds.get(&fd) {
+                                Some(Fd::File(file)) => {
+                                    use std::os::unix::fs::FileExt;
+                                    let at = offset as u64;
+                                    let result =
+                                        if index == f::AIO_READ {
+                                            let mut data = vec![
+                                                0u8;
+                                                nbytes as usize
+                                            ];
+                                            let read = file
+                                                .read_at(
+                                                    &mut data, at);
+                                            if let Ok(n) = read {
+                                                put_bytes(
+                                                    core, buf,
+                                                    &data[..n]);
+                                            }
+                                            read
+                                        } else {
+                                            let data = guest_bytes(
+                                                core, buf,
+                                                nbytes as usize);
+                                            if data.len()
+                                                != nbytes as usize
+                                            {
+                                                Err(std::io::Error::
+                                                    from_raw_os_error(
+                                                        EFAULT))
+                                            } else {
+                                                file.write_at(
+                                                    &data, at)
+                                            }
+                                        };
+                                    match result {
+                                        Ok(n) => (0, n as i64),
+                                        Err(e) => {
+                                            (errno_of(&e), -1)
+                                        }
+                                    }
+                                }
+                                Some(_) => (ESPIPE, -1),
+                                None => (EBADF, -1),
+                            }
+                        };
+                    state.libsys.aio_done.insert(
+                        x[0], (done.0, done.1, fd));
+                    ret(gate, 0);
+                }
+                f::AIO_FSYNC => {
+                    // aio_fsync(op, aiocb)
+                    let op = x[0] as i32;
+                    if op != 0x80 && op != 0x40_0000 {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let Some((fd, _, _, _)) =
+                        aiocb_head(core, x[1])
+                    else {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let done: (i32, i64) =
+                        match state.libsys.fds.get(&fd) {
+                            Some(Fd::File(file)) => {
+                                let synced = if op == 0x80 {
+                                    file.sync_all()
+                                } else {
+                                    file.sync_data()
+                                };
+                                match synced {
+                                    Ok(()) => (0, 0),
+                                    Err(e) => {
+                                        (errno_of(&e), -1)
+                                    }
+                                }
+                            }
+                            // fsync rule for a live
+                            // non-file descriptor.
+                            Some(_) => (0, 0),
+                            None => (EBADF, -1),
+                        };
+                    state.libsys.aio_done.insert(
+                        x[1], (done.0, done.1, fd));
+                    ret(gate, 0);
+                }
+                f::AIO_ERROR => {
+                    // The errno value itself, 0 when
+                    // the operation succeeded.
+                    let error = state
+                        .libsys
+                        .aio_done
+                        .get(&x[0])
+                        .map(|done| done.0)
+                        .unwrap_or(EINVAL);
+                    ret_i64(gate, i64::from(error));
+                }
+                f::AIO_RETURN => {
+                    match state.libsys.aio_done.get(&x[0]) {
+                        Some(&(0, n, _)) => ret_i64(gate, n),
+                        Some(&(error, _, _)) => {
+                            fail(core, &mut state, gate, error)
+                        }
+                        None => {
+                            fail(core, &mut state, gate, EINVAL)
+                        }
+                    }
+                }
+                f::AIO_CANCEL => {
+                    // aio_cancel(fd, aiocb): nothing
+                    // is ever pending, so a known
+                    // operation is AIO_ALLDONE (2).
+                    let fd = x[0] as i32;
+                    if x[1] != 0 {
+                        match state.libsys.aio_done.get(&x[1])
+                        {
+                            Some(&(_, _, done_fd))
+                                if done_fd == fd =>
+                            {
+                                ret_i64(gate, 2)
+                            }
+                            _ => fail(
+                                core, &mut state, gate, EINVAL),
+                        }
+                    } else if state.libsys.fds.contains_key(&fd)
+                    {
+                        ret_i64(gate, 2);
+                    } else {
+                        fail(core, &mut state, gate, EBADF);
+                    }
+                }
+                _ => {
+                    // aio_suspend(list, nent, timeout):
+                    // the timeout is not read, every
+                    // submitted operation is done.
+                    let nent = x[1] as i32;
+                    if x[0] == 0 || nent <= 0 {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let raw = guest_bytes(
+                        core, x[0], nent as usize * 8);
+                    if raw.len() != nent as usize * 8 {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let submitted = raw
+                        .chunks_exact(8)
+                        .map(|chunk| {
+                            u64::from_le_bytes(
+                                chunk.try_into().unwrap())
+                        })
+                        .any(|cb| {
+                            cb != 0
+                                && state
+                                    .libsys
+                                    .aio_done
+                                    .contains_key(&cb)
+                        });
+                    if submitted {
+                        ret(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EINVAL);
+                    }
                 }
             }
         }
