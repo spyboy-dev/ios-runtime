@@ -16867,7 +16867,10 @@ mod tests {
         let layer = "UIHoverEffectLayer";
         let pose = "UIPencilHoverPose";
 
-        let l = alloc(&mut rt, layer);
+        // Superclass CALayer lives in the QuartzCore registry,
+        // so alloc goes through the aux path like the bridge.
+        let l = rt.alloc_aux(layer);
+        rt.setup_aux_state(l, layer);
         send(&mut rt, layer, "initWithContainerView:style:", l,
             &[DispatchArg::Object(111), DispatchArg::Object(222)]);
         assert_eq!(send(&mut rt, layer, "containerView", l, &[]), DispatchValue::Object(111));
