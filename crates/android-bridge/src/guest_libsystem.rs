@@ -4053,7 +4053,39 @@ pub mod libsys_fn {
     pub const TFIND: u32 = 1872;
     pub const TDELETE: u32 = 1873;
     pub const TWALK: u32 = 1874;
-    pub const LAST: u32 = 1874;
+    // getdate/getdate_err past twalk so no
+    // existing index moves: both were registry
+    // symbols only (getdate_err a data symbol),
+    // no alias or handler. getdate(string) reads
+    // the DATEMSK template file from the guest
+    // filesystem view, tries each line as a
+    // strptime format (the bridge engine, C
+    // locale) and answers a pointer to one
+    // static struct tm (56 bytes, UTC zone,
+    // overwritten per call) for the first line
+    // that consumes the whole input bar trailing
+    // whitespace. Fields a template does not set
+    // keep the current guest time; a weekday-only
+    // template lands on the next such weekday
+    // (today included), a month-only template on
+    // the first of the next such month (this
+    // month included), and a time-only template
+    // on the next such hour (today when it is
+    // still ahead). wday/yday are recomputed
+    // from the final date, tm_isdst 0, gmtoff
+    // and zone from %z/%Z when given else
+    // 0/"UTC". Failure answers NULL and sets
+    // the getdate_err data slot: 1 DATEMSK
+    // unset, 2 template file cannot be opened,
+    // 3 file status failed, 4 not a regular
+    // file, 5 read error, 7 no template matches
+    // (NULL/unreadable input included, where
+    // libc would fault), 8 a template matches
+    // but the date is invalid (February 31).
+    // Success clears getdate_err to 0. errno is
+    // left alone, as in libc.
+    pub const GETDATE: u32 = 1875;
+    pub const LAST: u32 = 1875;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5169,6 +5201,7 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_tfind" => f::TFIND,
         "_tdelete" => f::TDELETE,
         "_twalk" => f::TWALK,
+        "_getdate" => f::GETDATE,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6187,6 +6220,11 @@ pub struct LibSysState {
     opterr_slot: u64,
     optreset_slot: u64,
     optarg_slot: u64,
+    /// getdate static struct tm (56 bytes) and
+    /// the getdate_err data slot; 0 until first
+    /// use, allocated once and overwritten.
+    getdate_tm_slot: u64,
+    getdate_err_slot: u64,
     /// netdb static result buffers (hostent 32
     /// bytes, servent 32 bytes, protoent 24
     /// bytes, netent 24 bytes), allocated once
@@ -6591,6 +6629,8 @@ impl LibSysState {
             opterr_slot: 0,
             optreset_slot: 0,
             optarg_slot: 0,
+            getdate_tm_slot: 0,
+            getdate_err_slot: 0,
             netdb_hostent: 0,
             netdb_servent: 0,
             netdb_protoent: 0,
@@ -11600,6 +11640,7 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
         }
         "_environ" => Some(libsys.ensure_environ(core)),
         "_h_errno" => Some(libsys.ensure_h_errno_slot(core)),
+        "_getdate_err" => Some(libsys.ensure_getdate_err_slot(core)),
         "_optind" | "_optopt" | "_opterr" | "_optreset" | "_optarg" => {
             libsys.ensure_getopt_slots(core);
             Some(match name {
@@ -18225,6 +18266,36 @@ impl LibSysState {
         let slot = self.ensure_h_errno_slot(core);
         put_bytes(core, slot, &code.to_le_bytes());
     }
+
+    fn ensure_getdate_err_slot(
+        &mut self,
+        core: &mut BridgeCore,
+    ) -> u64 {
+        if self.getdate_err_slot == 0 {
+            self.getdate_err_slot = core.data_alloc(4, 4);
+            put_bytes(
+                core,
+                self.getdate_err_slot,
+                &0i32.to_le_bytes(),
+            );
+        }
+        self.getdate_err_slot
+    }
+
+    fn set_getdate_err(&mut self, core: &mut BridgeCore, code: i32) {
+        let slot = self.ensure_getdate_err_slot(core);
+        put_bytes(core, slot, &code.to_le_bytes());
+    }
+
+    fn ensure_getdate_tm_slot(
+        &mut self,
+        core: &mut BridgeCore,
+    ) -> u64 {
+        if self.getdate_tm_slot == 0 {
+            self.getdate_tm_slot = core.data_alloc(56, 8);
+        }
+        self.getdate_tm_slot
+    }
 }
 
 /// Allocate a NUL-terminated copy of `text` on the
@@ -22454,6 +22525,113 @@ pub fn call_libsys_fn(
                 tree_walk(core, x[0], x[1], 0)?;
             }
             ret(gate, 0);
+        }
+        f::GETDATE => {
+            // getdate(string): see the GETDATE
+            // index note for the DATEMSK template
+            // rules and the getdate_err codes.
+            let input = if x[0] == 0 {
+                None
+            } else {
+                core.read_cstr(x[0]).ok()
+            };
+            let mut state = cell.borrow_mut();
+            let datemsk = state
+                .libsys
+                .env_value("DATEMSK")
+                .map(str::to_string);
+            let Some(datemsk) = datemsk else {
+                state.libsys.set_getdate_err(core, 1);
+                ret(gate, 0);
+                return Ok(());
+            };
+            let host = match state
+                .libsys
+                .resolve_path_checked(&datemsk, true)
+            {
+                Ok((host, _)) => host,
+                Err(_) => {
+                    state.libsys.set_getdate_err(core, 2);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+            };
+            let meta = match std::fs::metadata(&host) {
+                Ok(meta) => meta,
+                Err(e)
+                    if e.kind()
+                        == std::io::ErrorKind::NotFound =>
+                {
+                    state.libsys.set_getdate_err(core, 2);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                Err(_) => {
+                    state.libsys.set_getdate_err(core, 3);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+            };
+            if !meta.is_file() {
+                state.libsys.set_getdate_err(core, 4);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let templates = match std::fs::read(&host) {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    state.libsys.set_getdate_err(core, 5);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+            };
+            let Some(input) = input else {
+                state.libsys.set_getdate_err(core, 7);
+                ret(gate, 0);
+                return Ok(());
+            };
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            match getdate_parse(
+                input.as_bytes(),
+                &templates,
+                now,
+            ) {
+                Ok((tm, gmtoff, zone)) => {
+                    let slot =
+                        state.libsys.ensure_getdate_tm_slot(core);
+                    let mut bytes = [0u8; 56];
+                    for (i, value) in tm.iter().enumerate() {
+                        bytes[i * 4..i * 4 + 4].copy_from_slice(
+                            &value.to_le_bytes(),
+                        );
+                    }
+                    bytes[40..48].copy_from_slice(
+                        &gmtoff.unwrap_or(0).to_le_bytes(),
+                    );
+                    put_bytes(core, slot, &bytes);
+                    let zone = zone.unwrap_or_else(|| {
+                        "UTC".to_string()
+                    });
+                    let zone_addr =
+                        core.data_alloc(zone.len() + 1, 1);
+                    write_cstr(
+                        core,
+                        zone_addr,
+                        &zone,
+                        zone.len() + 1,
+                    );
+                    core.write_u64(slot + 48, zone_addr);
+                    state.libsys.set_getdate_err(core, 0);
+                    ret(gate, slot);
+                }
+                Err(code) => {
+                    state.libsys.set_getdate_err(core, code);
+                    ret(gate, 0);
+                }
+            }
         }
         f::GETW => {
             let mut buf = [0u8; 4];
@@ -36582,6 +36760,132 @@ fn format_asctime(tm: [i32; 9]) -> Option<String> {
     ))
 }
 
+/// getdate template matching: see the GETDATE
+/// index note. `templates` is the whole DATEMSK
+/// file, one strptime format per line (a final
+/// line without a newline still counts, a
+/// trailing newline makes no empty template).
+/// Answers the nine tm fields plus the %z/%Z
+/// gmtoff/zone, or the getdate_err code 7 (no
+/// line matches) or 8 (a line matches but the
+/// resulting date does not exist).
+fn getdate_parse(
+    input: &[u8],
+    templates: &[u8],
+    now: i64,
+) -> Result<([i32; 9], Option<i64>, Option<String>), i32> {
+    let current = tm_fields_from_epoch(now);
+    let mut invalid = false;
+    let mut lines: Vec<&[u8]> =
+        templates.split(|&c| c == b'\n').collect();
+    if templates.last() == Some(&b'\n') {
+        lines.pop();
+    }
+    for line in lines {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut state = StrptimeState {
+            tm: current,
+            ..Default::default()
+        };
+        let Some(consumed) =
+            strptime_parse(input, 0, line, &mut state)
+        else {
+            continue;
+        };
+        if !input[consumed..]
+            .iter()
+            .all(|c| c.is_ascii_whitespace())
+        {
+            continue;
+        }
+        if let Some(hour12) = state.hour12 {
+            let mut hour = hour12 % 12;
+            if state.pm == Some(true) {
+                hour += 12;
+            }
+            state.tm[2] = hour;
+        }
+        let date_set = state.year_set
+            || state.mon_set
+            || state.mday_set
+            || state.yday_set;
+        if state.wday_set && !date_set {
+            // Weekday only: the next such day,
+            // today included, at the current time
+            // of day unless the template set one.
+            let delta = (state.tm[6] - current[6]).rem_euclid(7);
+            let days = days_from_civil(
+                current[5] as i64 + 1900,
+                current[4] as u32 + 1,
+                current[3] as u32,
+            ) + delta as i64;
+            let (year, month, day) = civil_from_days(days);
+            state.tm[5] = (year - 1900) as i32;
+            state.tm[4] = month as i32 - 1;
+            state.tm[3] = day as i32;
+        } else if state.mon_set
+            && !state.year_set
+            && !state.mday_set
+            && !state.yday_set
+        {
+            // Month only: the first of the next
+            // such month, this month included.
+            if state.tm[4] < current[4] {
+                state.tm[5] = current[5] + 1;
+            }
+            state.tm[3] = 1;
+        } else if state.hour_set && !date_set && !state.wday_set {
+            // Time only: today when the hour is
+            // still ahead, tomorrow otherwise.
+            if state.tm[2] < current[2] {
+                let days = days_from_civil(
+                    current[5] as i64 + 1900,
+                    current[4] as u32 + 1,
+                    current[3] as u32,
+                ) + 1;
+                let (year, month, day) =
+                    civil_from_days(days);
+                state.tm[5] = (year - 1900) as i32;
+                state.tm[4] = month as i32 - 1;
+                state.tm[3] = day as i32;
+            }
+        }
+        strptime_derive(&mut state);
+        // The final date must exist: a template
+        // that matched February 31 is error 8,
+        // and a later template may still match.
+        let year = state.tm[5] as i64 + 1900;
+        let leap = year % 4 == 0
+            && (year % 100 != 0 || year % 400 == 0);
+        let month_days = [
+            31,
+            if leap { 29 } else { 28 },
+            31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+        ];
+        if !(0..=11).contains(&state.tm[4])
+            || state.tm[3] < 1
+            || state.tm[3]
+                > month_days[state.tm[4] as usize]
+        {
+            invalid = true;
+            continue;
+        }
+        // wday/yday from the final date, whatever
+        // the template named.
+        let days = days_from_civil(
+            year,
+            state.tm[4] as u32 + 1,
+            state.tm[3] as u32,
+        );
+        state.tm[6] = (days + 4).rem_euclid(7) as i32;
+        state.tm[7] =
+            (days - days_from_civil(year, 1, 1)) as i32;
+        state.tm[8] = 0;
+        return Ok((state.tm, state.gmtoff, state.zone));
+    }
+    Err(if invalid { 8 } else { 7 })
+}
+
 /// strptime over the caller's struct tm; see the
 /// STRPTIME index comment. Returns bytes consumed
 /// from the input, or a Darwin errno (EFAULT for a
@@ -36648,6 +36952,7 @@ struct StrptimeState {
     mday_set: bool,
     yday_set: bool,
     wday_set: bool,
+    hour_set: bool,
     hour12: Option<i32>,
     pm: Option<bool>,
     century: Option<i64>,
@@ -37038,9 +37343,11 @@ fn strptime_parse(
                     b'H' | b'k' => {
                         state.tm[2] = value as i32;
                         state.hour12 = None;
+                        state.hour_set = true;
                     }
                     b'I' | b'l' => {
                         state.hour12 = Some(value as i32);
+                        state.hour_set = true;
                     }
                     b'j' => {
                         state.tm[7] = value as i32 - 1;
@@ -61453,7 +61760,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TWALK);
+        assert_eq!(f::LAST, f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61598,7 +61905,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TWALK);
+        assert_eq!(f::LAST, f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61702,7 +62009,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TWALK);
+        assert_eq!(f::LAST, f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -61924,7 +62231,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TWALK);
+        assert_eq!(f::LAST, f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let decpt = core.data_alloc(4, 4);
@@ -62075,7 +62382,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::TWALK);
+        assert_eq!(f::LAST, f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
