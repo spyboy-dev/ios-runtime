@@ -11456,6 +11456,171 @@ fn preview_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &s
     Some(Ok(result))
 }
 
+fn print_page_renderer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 280. Heights
+    // and formatters held real.
+    // Negative/non-finite height,
+    // nil formatter or negative
+    // page index raise
+    // NSInvalidArgumentException,
+    // old values stay. No paper
+    // assigned, rects zero, draw
+    // calls record only.
+    let state = rt.wave2.print_page_renderers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrintPageRenderer {what}"
+        ))))
+    };
+    let height = |args: &[DispatchArg]| -> Option<f64> {
+        match args.first() {
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+            _ => None,
+        }
+    };
+    let page_index = |args: &[DispatchArg], i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v),
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 && v.fract() == 0.0 => Some(*v as i64),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_page_renderers.insert(handle, PrintPageRendererState::default());
+            DispatchValue::Object(handle)
+        }
+        "headerHeight" => DispatchValue::Double(state.header_height),
+        "footerHeight" => DispatchValue::Double(state.footer_height),
+        "setHeaderHeight:" => {
+            let v = match height(args) { Some(v) => v, None => return invalid("headerHeight must be finite and not negative") };
+            let mut fresh = state.clone(); fresh.header_height = v;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "setFooterHeight:" => {
+            let v = match height(args) { Some(v) => v, None => return invalid("footerHeight must be finite and not negative") };
+            let mut fresh = state.clone(); fresh.footer_height = v;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "paperRect" | "printableRect" => DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)),
+        "numberOfPages" => dv_int(state.formatters.iter().map(|(_, start)| start + 1).max().unwrap_or(0)),
+        "printFormatters" => DispatchValue::Objects(state.formatters.iter().map(|(f, _)| *f).collect()),
+        "setPrintFormatters:" => {
+            let list = match args.first() {
+                Some(DispatchArg::Objects(v)) if v.iter().all(|o| *o != 0) => v.clone(),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) | None => Vec::new(),
+                _ => return invalid("printFormatters must not contain nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.formatters = list.into_iter().map(|f| (f, 0)).collect();
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "addPrintFormatter:startingAtPageAtIndex:" | "addPrintFormatter:startingAtPageAt:" => {
+            let formatter = object_arg(args, 0);
+            if formatter == 0 { return invalid("print formatter must not be nil"); }
+            let start = match page_index(args, 1) { Some(v) => v, None => return invalid("starting page index must not be negative") };
+            let mut fresh = state.clone();
+            fresh.formatters.push((formatter, start));
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "printFormattersForPageAtIndex:" | "printFormattersForPageAt:" => {
+            let index = match page_index(args, 0) { Some(v) => v, None => return invalid("page index must not be negative") };
+            DispatchValue::Objects(state.formatters.iter()
+                .filter(|(_, start)| *start <= index).map(|(f, _)| *f).collect())
+        }
+        "prepareForDrawingPages:" => {
+            let range = match args.first() {
+                Some(DispatchArg::Range(loc, len)) => (*loc, *len),
+                _ => return invalid("page range is required"),
+            };
+            let mut fresh = state.clone(); fresh.prepared_range = range;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "drawPageAtIndex:inRect:" | "drawPageAt:in:"
+        | "drawContentForPageAtIndex:inRect:" | "drawContentForPageAt:in:"
+        | "drawHeaderForPageAtIndex:inRect:" | "drawHeaderForPageAt:in:"
+        | "drawFooterForPageAtIndex:inRect:" | "drawFooterForPageAt:in:" => {
+            if page_index(args, 0).is_none() { return invalid("page index must not be negative"); }
+            match args.get(1) {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite() && r.origin.y.is_finite()
+                    && r.size.width.is_finite() && r.size.height.is_finite()
+                    && r.size.width >= 0.0 && r.size.height >= 0.0 => {}
+                _ => return invalid("draw rect must be finite with non-negative size"),
+            }
+            let mut fresh = state.clone(); fresh.drawn_pages += 1;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "drawPrintFormatter:forPageAtIndex:" | "drawPrintFormatter:forPageAt:" => {
+            if object_arg(args, 0) == 0 { return invalid("print formatter must not be nil"); }
+            if page_index(args, 1).is_none() { return invalid("page index must not be negative"); }
+            let mut fresh = state.clone(); fresh.drawn_pages += 1;
+            rt.wave2.print_page_renderers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "currentRenderingQualityForRequestedRenderingQuality:"
+        | "currentRenderingQualityForRequested:" => {
+            match page_index(args, 0) {
+                Some(v) => dv_int(v),
+                None => return invalid("rendering quality must not be negative"),
+            }
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintPageRenderer");
+            rt.wave2.print_page_renderers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintPageRenderer: headerHeight={} footerHeight={} formatters={} drawn={}>",
+            state.header_height, state.footer_height, state.formatters.len(), state.drawn_pages
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn print_paper_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 281. Paper
+    // size and printable rect
+    // held real; plain init is
+    // zero (papers come from a
+    // printer, not faked here).
+    let state = rt.wave2.print_papers.get(&handle).cloned().unwrap_or_default();
+    let rect = CGRect::new(
+        state.printable_rect.0 as f32, state.printable_rect.1 as f32,
+        state.printable_rect.2 as f32, state.printable_rect.3 as f32);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_papers.insert(handle, PrintPaperState::default());
+            DispatchValue::Object(handle)
+        }
+        "paperSize" => DispatchValue::Size(CGSize::new(
+            state.paper_size.0 as f32, state.paper_size.1 as f32)),
+        "printableRect" | "printRect" => DispatchValue::Rect(rect),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintPaper");
+            rt.wave2.print_papers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintPaper: paperSize={}x{}>",
+            state.paper_size.0, state.paper_size.1
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13442,6 +13607,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PreviewInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIPrintPageRenderer") {
+        rt.wave2
+            .print_page_renderers
+            .entry(handle)
+            .or_insert_with(PrintPageRendererState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrintPaper") {
+        rt.wave2
+            .print_papers
+            .entry(handle)
+            .or_insert_with(PrintPaperState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13549,6 +13726,36 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let handle = rt.alloc_aux("UIPreviewActionGroup");
             rt.wave2.preview_action_groups.insert(handle, fresh);
             DispatchValue::Object(handle)
+        }
+        ("UIPrintPaper", "bestPaperForPageSize:withPapersFromArray:")
+        | ("UIPrintPaper", "bestPaperForPageSize:withPapersFrom:") => {
+            // Smallest paper that fits
+            // the page size, else the
+            // largest paper; nil/empty
+            // list gives nil. Bad size
+            // raises.
+            let want = match args.first() {
+                Some(DispatchArg::Size(s)) if s.width.is_finite() && s.height.is_finite()
+                    && s.width >= 0.0 && s.height >= 0.0 => (s.width as f64, s.height as f64),
+                _ => return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrintPaper page size must be finite and not negative".into()))),
+            };
+            let papers = match args.get(1) {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => Vec::new(),
+            };
+            let sized: Vec<(u64, (f64, f64))> = papers.into_iter().filter(|p| *p != 0)
+                .map(|p| (p, rt.wave2.print_papers.get(&p)
+                    .map(|s| s.paper_size).unwrap_or((0.0, 0.0))))
+                .collect();
+            let fitting = sized.iter()
+                .filter(|(_, s)| s.0 >= want.0 && s.1 >= want.1)
+                .min_by(|a, b| (a.1.0 * a.1.1).partial_cmp(&(b.1.0 * b.1.1))
+                    .unwrap_or(std::cmp::Ordering::Equal));
+            let best = fitting.or_else(|| sized.iter()
+                .max_by(|a, b| (a.1.0 * a.1.1).partial_cmp(&(b.1.0 * b.1.1))
+                    .unwrap_or(std::cmp::Ordering::Equal)));
+            DispatchValue::Object(best.map(|(p, _)| *p).unwrap_or(0))
         }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
@@ -15067,6 +15274,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.print_page_renderers.contains_key(&object) {
+        if let Some(result) = print_page_renderer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.print_papers.contains_key(&object) {
+        if let Some(result) = print_paper_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15341,6 +15558,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.preview_interactions.contains_key(&object) {
         return preview_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_page_renderers.contains_key(&object) {
+        return print_page_renderer_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_papers.contains_key(&object) {
+        return print_paper_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17959,6 +18182,55 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("cancel", "v@:"),
             ("locationInCoordinateSpace:", "{CGPoint=dd}@:@"),
             ("locationIn:", "{CGPoint=dd}@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintPageRenderer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("headerHeight", "d@:"),
+            ("setHeaderHeight:", "v@:d"),
+            ("footerHeight", "d@:"),
+            ("setFooterHeight:", "v@:d"),
+            ("paperRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("printableRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("numberOfPages", "q@:"),
+            ("printFormatters", "@@:"),
+            ("setPrintFormatters:", "v@:@"),
+            ("addPrintFormatter:startingAtPageAtIndex:", "v@:@q"),
+            ("addPrintFormatter:startingAtPageAt:", "v@:@q"),
+            ("printFormattersForPageAtIndex:", "@@:q"),
+            ("printFormattersForPageAt:", "@@:q"),
+            ("prepareForDrawingPages:", "v@:{_NSRange=QQ}"),
+            ("drawPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawContentForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawContentForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawHeaderForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawHeaderForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawFooterForPageAtIndex:inRect:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawFooterForPageAt:in:", "v@:q{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("drawPrintFormatter:forPageAtIndex:", "v@:@q"),
+            ("drawPrintFormatter:forPageAt:", "v@:@q"),
+            ("currentRenderingQualityForRequestedRenderingQuality:", "q@:q"),
+            ("currentRenderingQualityForRequested:", "q@:q"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintPaper" => vec![
+            ("bestPaperForPageSize:withPapersFromArray:", "@@:{CGSize=dd}@"),
+            ("bestPaperForPageSize:withPapersFrom:", "@@:{CGSize=dd}@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("paperSize", "{CGSize=dd}@:"),
+            ("printableRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("printRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

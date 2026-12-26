@@ -337,6 +337,8 @@ pub struct Wave2State {
     pub preview_actions: HashMap<u64, PreviewActionState>,
     pub preview_action_groups: HashMap<u64, PreviewActionGroupState>,
     pub preview_interactions: HashMap<u64, PreviewInteractionState>,
+    pub print_page_renderers: HashMap<u64, PrintPageRendererState>,
+    pub print_papers: HashMap<u64, PrintPaperState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3617,6 +3619,38 @@ pub struct PreviewInteractionState {
     pub view: u64,
     pub delegate: u64,
     pub cancelled: bool,
+}
+
+/// A UIPrintPageRenderer
+/// (gate widening 280).
+/// Header/footer heights and
+/// formatters with their start
+/// pages held real. No paper
+/// is assigned by a printer
+/// here, so paper/printable
+/// rects stay zero and draw
+/// calls only record; nothing
+/// is printed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPageRendererState {
+    pub header_height: f64,
+    pub footer_height: f64,
+    pub formatters: Vec<(u64, i64)>,
+    pub prepared_range: (u64, u64),
+    pub drawn_pages: i64,
+}
+
+/// A UIPrintPaper
+/// (gate widening 281).
+/// Paper size and printable
+/// rect held real; plain init
+/// is zero because papers are
+/// normally supplied by a
+/// printer, which is not faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintPaperState {
+    pub paper_size: (f64, f64),
+    pub printable_rect: (f64, f64, f64, f64),
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9279,6 +9313,10 @@ impl UIKitRuntime {
             Some("UIPreviewActionGroup")
         } else if w.preview_interactions.contains_key(&handle) {
             Some("UIPreviewInteraction")
+        } else if w.print_page_renderers.contains_key(&handle) {
+            Some("UIPrintPageRenderer")
+        } else if w.print_papers.contains_key(&handle) {
+            Some("UIPrintPaper")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

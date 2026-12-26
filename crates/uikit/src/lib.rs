@@ -3840,6 +3840,8 @@ impl UIKitRuntime {
             ("UIPreviewAction", Some("NSObject")),
             ("UIPreviewActionGroup", Some("NSObject")),
             ("UIPreviewInteraction", Some("NSObject")),
+            ("UIPrintPageRenderer", Some("NSObject")),
+            ("UIPrintPaper", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17515,6 +17517,162 @@ mod tests {
         assert_eq!(send(&mut rt, pi, "isEqual:", i, &[DispatchArg::Object(g)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pi, "hash", i, &[]), DispatchValue::Int(i));
+    }
+
+    #[test]
+    fn print_page_renderer_and_print_paper_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pr = "UIPrintPageRenderer";
+        let pp = "UIPrintPaper";
+
+        let r = rt.alloc_aux(pr);
+        rt.setup_aux_state(r, pr);
+        send(&mut rt, pr, "init", r, &[]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, pr, "setHeaderHeight:", r, &[DispatchArg::Number(36.0)]);
+        send(&mut rt, pr, "setFooterHeight:", r, &[DispatchArg::Number(24.0)]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(36.0));
+        assert_eq!(send(&mut rt, pr, "footerHeight", r, &[]),
+            DispatchValue::Double(24.0));
+        // Negative height raises, old stays.
+        let err = rt.dispatch_value(pr, "setHeaderHeight:", r,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pr, "setFooterHeight:", r,
+            &[DispatchArg::Number(f64::NAN)]).is_err());
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(36.0));
+        // No paper assigned: rects zero, no pages yet.
+        assert_eq!(send(&mut rt, pr, "paperRect", r, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(111), DispatchArg::Int(0)]);
+        send(&mut rt, pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(222), DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(0)]), DispatchValue::Objects(vec![111]));
+        assert_eq!(send(&mut rt, pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(5)]), DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(3));
+        // Nil formatter / negative page raise, list stays.
+        assert!(rt.dispatch_value(pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(0), DispatchArg::Int(0)]).is_err());
+        assert!(rt.dispatch_value(pr, "addPrintFormatter:startingAtPageAtIndex:", r,
+            &[DispatchArg::Object(333), DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(pr, "printFormattersForPageAtIndex:", r,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, pr, "prepareForDrawingPages:", r,
+            &[DispatchArg::Range(0, 3)]);
+        send(&mut rt, pr, "drawPageAtIndex:inRect:", r,
+            &[DispatchArg::Int(0),
+              DispatchArg::Rect(coregraphics::CGRect::new(0.0, 0.0, 612.0, 792.0))]);
+        send(&mut rt, pr, "drawPrintFormatter:forPageAtIndex:", r,
+            &[DispatchArg::Object(111), DispatchArg::Int(0)]);
+        assert!(rt.dispatch_value(pr, "drawPageAtIndex:inRect:", r,
+            &[DispatchArg::Int(-1),
+              DispatchArg::Rect(coregraphics::CGRect::new(0.0, 0.0, 1.0, 1.0))]).is_err());
+        assert_eq!(send(&mut rt,
+            pr, "currentRenderingQualityForRequestedRenderingQuality:", r,
+            &[DispatchArg::Int(1)]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(pr,
+            "currentRenderingQualityForRequestedRenderingQuality:", r,
+            &[DispatchArg::Int(-1)]).is_err());
+        match send(&mut rt, pr, "description", r, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrintPageRenderer")
+                && t.contains("formatters=2") && t.contains("drawn=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let rcopy = match send(&mut rt, pr, "copy", r, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(rcopy, r);
+        assert_eq!(send(&mut rt, pr, "printFormatters", rcopy, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        // setPrintFormatters replaces; nil clears.
+        send(&mut rt, pr, "setPrintFormatters:", r,
+            &[DispatchArg::Objects(vec![444])]);
+        assert_eq!(send(&mut rt, pr, "numberOfPages", r, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, pr, "setPrintFormatters:", r, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "printFormatters", r, &[]),
+            DispatchValue::Objects(vec![]));
+
+        let paper = rt.alloc_aux(pp);
+        rt.setup_aux_state(paper, pp);
+        send(&mut rt, pp, "init", paper, &[]);
+        assert_eq!(send(&mut rt, pp, "paperSize", paper, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, pp, "printableRect", paper, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, pp, "printRect", paper, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        // Sized papers as a printer would supply them.
+        let letter = rt.alloc_aux(pp);
+        rt.wave2.print_papers.insert(letter, wave2::PrintPaperState {
+            paper_size: (612.0, 792.0),
+            printable_rect: (18.0, 18.0, 576.0, 756.0),
+        });
+        let legal = rt.alloc_aux(pp);
+        rt.wave2.print_papers.insert(legal, wave2::PrintPaperState {
+            paper_size: (612.0, 1008.0),
+            printable_rect: (18.0, 18.0, 576.0, 972.0),
+        });
+        assert_eq!(send(&mut rt, pp, "paperSize", letter, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(612.0, 792.0)));
+        let best = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(500.0, 700.0)),
+              DispatchArg::Objects(vec![legal, letter])]).unwrap();
+        assert_eq!(best, DispatchValue::Object(letter));
+        // Nothing fits: largest paper wins.
+        let best = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(700.0, 1200.0)),
+              DispatchArg::Objects(vec![letter, legal])]).unwrap();
+        assert_eq!(best, DispatchValue::Object(legal));
+        // Empty list gives nil; bad size raises.
+        assert_eq!(rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(100.0, 100.0)),
+              DispatchArg::Objects(vec![])]).unwrap(),
+            DispatchValue::Object(0));
+        let err = rt.dispatch_class(pp, "bestPaperForPageSize:withPapersFromArray:",
+            &[DispatchArg::Size(coregraphics::CGSize::new(-1.0, 100.0)),
+              DispatchArg::Objects(vec![letter])]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        let pcopy = match send(&mut rt, pp, "copy", letter, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, letter);
+        assert_eq!(send(&mut rt, pp, "paperSize", pcopy, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(612.0, 792.0)));
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pr, "initWithCoder:", r, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pr, "headerHeight", r, &[]),
+            DispatchValue::Double(0.0));
+        send(&mut rt, pp, "initWithCoder:", letter, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pp, "paperSize", letter, &[]),
+            DispatchValue::Size(coregraphics::CGSize::new(0.0, 0.0)));
+        assert!(rt.dispatch_value(pr, "paperSize", r, &[]).is_err());
+        assert!(rt.dispatch_value(pp, "headerHeight", paper, &[]).is_err());
+        assert_eq!(send(&mut rt, pr, "isEqual:", r, &[DispatchArg::Object(r)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pp, "isEqual:", paper, &[DispatchArg::Object(r)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pp, "hash", paper, &[]), DispatchValue::Int(paper));
     }
 
     #[test]
