@@ -12820,6 +12820,153 @@ fn scene_open_url_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector:
     Some(Ok(result))
 }
 
+fn scene_size_restrictions_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 296. Minimum
+    // and maximum sizes and
+    // allowsFullScreen held real;
+    // negative, non-finite and
+    // wrong types raise, old
+    // values stay. No scene is
+    // resized.
+    let state = rt.wave2.scene_size_restrictions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneSizeRestrictions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let size_at = |i: usize| -> Option<(f32, f32)> {
+        match args.get(i) {
+            Some(DispatchArg::Size(s))
+                if s.width.is_finite() && s.height.is_finite()
+                    && s.width >= 0.0 && s.height >= 0.0 =>
+            {
+                Some((s.width, s.height))
+            }
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_size_restrictions.insert(handle, SceneSizeRestrictionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimumSize" => DispatchValue::Size(CGSize::new(state.minimum_width, state.minimum_height)),
+        "setMinimumSize:" => {
+            let Some((width, height)) = size_at(0) else {
+                return invalid("minimumSize must be a finite non-negative CGSize");
+            };
+            let mut fresh = state.clone();
+            fresh.minimum_width = width;
+            fresh.minimum_height = height;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximumSize" => DispatchValue::Size(CGSize::new(state.maximum_width, state.maximum_height)),
+        "setMaximumSize:" => {
+            let Some((width, height)) = size_at(0) else {
+                return invalid("maximumSize must be a finite non-negative CGSize");
+            };
+            let mut fresh = state.clone();
+            fresh.maximum_width = width;
+            fresh.maximum_height = height;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsFullScreen" => dv_int(i64::from(state.allows_full_screen)),
+        "setAllowsFullScreen:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("allowsFullScreen must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.allows_full_screen = value;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneSizeRestrictions");
+            rt.wave2.scene_size_restrictions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneSizeRestrictions: minimumSize={}x{} maximumSize={}x{} allowsFullScreen={}>",
+            state.minimum_width, state.minimum_height,
+            state.maximum_width, state.maximum_height,
+            state.allows_full_screen
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_windowing_behaviors_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 297. Closable
+    // and miniaturizable held
+    // real; wrong types raise,
+    // old values stay. No window
+    // is closed or miniaturized.
+    let state = rt.wave2.scene_windowing_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneWindowingBehaviors {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_windowing_behaviors.insert(handle, SceneWindowingBehaviorsState::default());
+            DispatchValue::Object(handle)
+        }
+        "isClosable" | "closable" => dv_int(i64::from(state.closable)),
+        "setClosable:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("closable must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.closable = value;
+            rt.wave2.scene_windowing_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isMiniaturizable" | "miniaturizable" => dv_int(i64::from(state.miniaturizable)),
+        "setMiniaturizable:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("miniaturizable must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.miniaturizable = value;
+            rt.wave2.scene_windowing_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneWindowingBehaviors");
+            rt.wave2.scene_windowing_behaviors.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneWindowingBehaviors: closable={} miniaturizable={}>",
+            state.closable, state.miniaturizable
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14902,6 +15049,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SceneOpenURLOptionsState::default);
     }
+    if rt.class_inherits(class_name, "UISceneSizeRestrictions") {
+        rt.wave2
+            .scene_size_restrictions
+            .entry(handle)
+            .or_insert_with(SceneSizeRestrictionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneWindowingBehaviors") {
+        rt.wave2
+            .scene_windowing_behaviors
+            .entry(handle)
+            .or_insert_with(SceneWindowingBehaviorsState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16692,6 +16851,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scene_size_restrictions.contains_key(&object) {
+        if let Some(result) = scene_size_restrictions_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_windowing_behaviors.contains_key(&object) {
+        if let Some(result) = scene_windowing_behaviors_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17014,6 +17183,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_open_url_options.contains_key(&object) {
         return scene_open_url_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_size_restrictions.contains_key(&object) {
+        return scene_size_restrictions_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_windowing_behaviors.contains_key(&object) {
+        return scene_windowing_behaviors_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -19919,6 +20094,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setOpenInPlace:", "v@:B"),
             ("eventAttribution", "@@:"),
             ("setEventAttribution:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneSizeRestrictions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimumSize", "{CGSize=dd}@:"),
+            ("setMinimumSize:", "v@:{CGSize=dd}"),
+            ("maximumSize", "{CGSize=dd}@:"),
+            ("setMaximumSize:", "v@:{CGSize=dd}"),
+            ("allowsFullScreen", "B@:"),
+            ("setAllowsFullScreen:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneWindowingBehaviors" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isClosable", "B@:"),
+            ("closable", "B@:"),
+            ("setClosable:", "v@:B"),
+            ("isMiniaturizable", "B@:"),
+            ("miniaturizable", "B@:"),
+            ("setMiniaturizable:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

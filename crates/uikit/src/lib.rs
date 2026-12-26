@@ -3855,6 +3855,8 @@ impl UIKitRuntime {
             ("UISceneDestructionCondition", Some("NSObject")),
             ("UISceneDestructionRequestOptions", Some("NSObject")),
             ("UISceneOpenExternalURLOptions", Some("NSObject")),
+            ("UISceneSizeRestrictions", Some("NSObject")),
+            ("UISceneWindowingBehaviors", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18220,6 +18222,115 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn scene_size_restrictions_and_windowing_behaviors_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let sr = "UISceneSizeRestrictions";
+        let wb = "UISceneWindowingBehaviors";
+
+        let s = rt.alloc_aux(sr);
+        rt.setup_aux_state(s, sr);
+        send(&mut rt, sr, "init", s, &[]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sr, "setMinimumSize:", s,
+            &[DispatchArg::Size(CGSize::new(320.0, 480.0))]);
+        send(&mut rt, sr, "setMaximumSize:", s,
+            &[DispatchArg::Size(CGSize::new(1024.0, 1366.0))]);
+        send(&mut rt, sr, "setAllowsFullScreen:", s, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(1024.0, 1366.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(sr, "setMinimumSize:", s,
+            &[DispatchArg::Size(CGSize::new(-1.0, 480.0))]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sr, "setMaximumSize:", s,
+            &[DispatchArg::Size(CGSize::new(f32::NAN, 10.0))]).is_err());
+        assert!(rt.dispatch_value(sr, "setAllowsFullScreen:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sr, "setMinimumSize:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(1024.0, 1366.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(1));
+        let scopy = obj(send(&mut rt, sr, "copy", s, &[]));
+        assert_ne!(scopy, s);
+        assert_eq!(send(&mut rt, sr, "minimumSize", scopy, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        send(&mut rt, sr, "init", s, &[]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(0));
+
+        let w = rt.alloc_aux(wb);
+        rt.setup_aux_state(w, wb);
+        send(&mut rt, wb, "init", w, &[]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, wb, "setClosable:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, wb, "setMiniaturizable:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "closable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "miniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(wb, "setClosable:", w,
+            &[DispatchArg::Text("yes".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(wb, "setMiniaturizable:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        let wcopy = obj(send(&mut rt, wb, "copy", w, &[]));
+        assert_ne!(wcopy, w);
+        assert_eq!(send(&mut rt, wb, "isClosable", wcopy, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, wb, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sr, "isClosable", s, &[]).is_err());
+        assert!(rt.dispatch_value(wb, "minimumSize", w, &[]).is_err());
+        assert_eq!(send(&mut rt, sr, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", s,
+            &[DispatchArg::Object(scopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, wb, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn scene_open_external_and_open_url_options_hold_real_values() {

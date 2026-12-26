@@ -353,6 +353,8 @@ pub struct Wave2State {
     pub scene_destruction_request_options: HashMap<u64, SceneDestructionRequestOptionsState>,
     pub scene_open_external_url_options: HashMap<u64, SceneOpenExternalURLOptionsState>,
     pub scene_open_url_options: HashMap<u64, SceneOpenURLOptionsState>,
+    pub scene_size_restrictions: HashMap<u64, SceneSizeRestrictionsState>,
+    pub scene_windowing_behaviors: HashMap<u64, SceneWindowingBehaviorsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3861,6 +3863,31 @@ pub struct SceneOpenURLOptionsState {
     pub annotation: u64,
     pub open_in_place: bool,
     pub event_attribution: u64,
+}
+
+/// A UISceneSizeRestrictions
+/// (gate widening 296). Minimum
+/// and maximum sizes and
+/// allowsFullScreen held real;
+/// no scene is resized.
+#[derive(Debug, Clone, Default)]
+pub struct SceneSizeRestrictionsState {
+    pub minimum_width: f32,
+    pub minimum_height: f32,
+    pub maximum_width: f32,
+    pub maximum_height: f32,
+    pub allows_full_screen: bool,
+}
+
+/// A UISceneWindowingBehaviors
+/// (gate widening 297). Closable
+/// and miniaturizable held real;
+/// no window is closed or
+/// miniaturized.
+#[derive(Debug, Clone, Default)]
+pub struct SceneWindowingBehaviorsState {
+    pub closable: bool,
+    pub miniaturizable: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9555,6 +9582,10 @@ impl UIKitRuntime {
             Some("UISceneOpenExternalURLOptions")
         } else if w.scene_open_url_options.contains_key(&handle) {
             Some("UISceneOpenURLOptions")
+        } else if w.scene_size_restrictions.contains_key(&handle) {
+            Some("UISceneSizeRestrictions")
+        } else if w.scene_windowing_behaviors.contains_key(&handle) {
+            Some("UISceneWindowingBehaviors")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
