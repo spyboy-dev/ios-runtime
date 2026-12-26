@@ -24791,7 +24791,7 @@ pub fn call_libsys_fn(
             ];
             let mut state = cell.borrow_mut();
             let fail_mbr = |state: &mut HleState,
-                            core: &BridgeCore,
+                            core: &mut BridgeCore,
                             gate: &mut DirectGate,
                             e: i32| {
                 state.libsys.set_errno(core, e);
@@ -66606,6 +66606,175 @@ mod tests {
             ENOTTY
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mbr_membership_family_guest_round_trip() {
+        // mbr_* were registry-only. Modelled
+        // identities only: uid 501 mobile,
+        // gid 20 staff.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mbr_uid_to_uuid", f::MBR_UID_TO_UUID),
+            ("_mbr_gid_to_uuid", f::MBR_GID_TO_UUID),
+            ("_mbr_uuid_to_id", f::MBR_UUID_TO_ID),
+            ("_mbr_sid_to_uuid", f::MBR_SID_TO_UUID),
+            ("_mbr_uuid_to_sid", f::MBR_UUID_TO_SID),
+            ("_mbr_check_membership", f::MBR_CHECK_MEMBERSHIP),
+            ("_mbr_identifier_to_uuid", f::MBR_IDENTIFIER_TO_UUID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::MBR_IDENTIFIER_TO_UUID);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let user_uuid: [u8; 16] = [
+            0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd, 0xcc, 0xcc,
+            0xbb, 0xbb, 0xaa, 0xaa, 0x00, 0x00, 0x01, 0xf5,
+        ];
+        let group_uuid: [u8; 16] = [
+            0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd,
+            0xef, 0xab, 0xcd, 0xef, 0x00, 0x00, 0x00, 0x14,
+        ];
+        let uu = core.data_alloc(16, 1);
+        let gu = core.data_alloc(16, 1);
+        assert_eq!(call(&mut core, f::MBR_UID_TO_UUID,
+                        [501, uu, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, uu, 16), user_uuid);
+        assert_eq!(call(&mut core, f::MBR_GID_TO_UUID,
+                        [20, gu, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, gu, 16), group_uuid);
+        // Unknown ids: errno value, not -1, and
+        // the output buffer is untouched.
+        for (index, id) in [(f::MBR_UID_TO_UUID, 0u64),
+                            (f::MBR_UID_TO_UUID, 502),
+                            (f::MBR_GID_TO_UUID, 501),
+                            (f::MBR_GID_TO_UUID, 80)] {
+            assert_eq!(call(&mut core, index,
+                            [id, uu, 0, 0, 0, 0, 0, 0, 0]),
+                       i64::from(ENOENT));
+            assert_eq!(cell.borrow_mut().libsys
+                           .errno_value(&mut core), ENOENT);
+        }
+        assert_eq!(guest_bytes(&core, uu, 16), user_uuid);
+        assert_eq!(call(&mut core, f::MBR_UID_TO_UUID,
+                        [501, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // uuid -> id/type round trip, NULL outs ok.
+        let id = core.data_alloc(4, 4);
+        let ty = core.data_alloc(4, 4);
+        let i32_at = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4).try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [uu, id, ty, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!((i32_at(&core, id), i32_at(&core, ty)), (501, 0));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [gu, id, ty, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!((i32_at(&core, id), i32_at(&core, ty)), (20, 1));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [uu, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let other = core.data_alloc(16, 1);
+        core.write_bytes(other, &[7u8; 16]).unwrap();
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [other, id, ty, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [0, id, ty, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // Membership: mobile in staff is 1;
+        // anything else modelled-unknown is
+        // ENOENT, never a guessed answer.
+        let member = core.data_alloc(4, 4);
+        core.write_bytes(member, &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP,
+                        [uu, gu, member, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, member), 1);
+        for x in [[other, gu, member, 0, 0, 0, 0, 0, 0],
+                  [uu, other, member, 0, 0, 0, 0, 0, 0],
+                  [gu, uu, member, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP, x),
+                       i64::from(ENOENT));
+        }
+        assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP,
+                        [uu, gu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // SID: no NT directory, so no invented
+        // SID either way; malformed is EINVAL.
+        let sid = core.data_alloc(72, 4);
+        let mut sid_bytes = [0u8; 72];
+        sid_bytes[0] = 1; // revision
+        sid_bytes[1] = 5; // authcount
+        sid_bytes[7] = 5; // NT authority
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_SID,
+                        [uu, sid, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_SID,
+                        [gu, sid, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        sid_bytes[0] = 2;
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        sid_bytes[0] = 1;
+        sid_bytes[1] = 17;
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [0, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // identifier_to_uuid: UID/GID/UUID types
+        // round-trip the modelled identities.
+        let ident = core.data_alloc(16, 4);
+        let out = core.data_alloc(16, 1);
+        core.write_bytes(ident, &501u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 4, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), user_uuid);
+        core.write_bytes(ident, &20u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [1, ident, 4, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), group_uuid);
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [3, gu, 16, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), group_uuid);
+        // Unknown id/uuid, bad type, bad size.
+        core.write_bytes(ident, &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [3, other, 16, out, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [99, ident, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 8, out, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, 0, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
     }
 
 }
