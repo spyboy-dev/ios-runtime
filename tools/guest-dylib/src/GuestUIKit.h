@@ -6109,6 +6109,69 @@ typedef struct CATransform3D {
 } CATransform3D;
 #define CATransform3DIdentity \
     (CATransform3D){1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+@interface UIPointerShape : NSObject {
+@public
+    NSInteger _shapeKind;
+    double _rectX;
+    double _rectY;
+    double _rectWidth;
+    double _rectHeight;
+    double _cornerRadius;
+    id _path;
+    double _beamLength;
+    NSInteger _axis;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)shapeWithRoundedRect:(CGRect)rect;
++ (id)shapeWithRoundedRect:(CGRect)rect cornerRadius:(double)cornerRadius;
++ (id)shapeWithPath:(id)path;
++ (id)beamWithPreferredLength:(double)length axis:(NSInteger)axis;
+- (NSInteger)shapeKind;
+- (double)rectX;
+- (double)rectY;
+- (double)rectWidth;
+- (double)rectHeight;
+- (double)cornerRadius;
+- (id)path;
+- (double)beamLength;
+- (NSInteger)axis;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPointerStyle : NSObject {
+@public
+    id _effect;
+    id _shape;
+    NSInteger _constrainedAxes;
+    BOOL _hidden;
+    BOOL _system;
+    id _accessories;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithEffect:(id)effect shape:(id)shape;
+- (id)initWithShape:(id)shape constrainedAxes:(NSInteger)axes;
++ (id)systemPointerStyle;
++ (id)hiddenPointerStyle;
++ (id)styleWithEffect:(id)effect shape:(id)shape;
++ (id)styleWithShape:(id)shape constrainedAxes:(NSInteger)axes;
+- (id)effect;
+- (id)shape;
+- (NSInteger)constrainedAxes;
+- (BOOL)hidden;
+- (BOOL)isHidden;
+- (BOOL)system;
+- (BOOL)isSystem;
+- (id)accessories;
+- (void)setAccessories:(id)accessories;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
