@@ -65062,7 +65062,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65604,7 +65604,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65749,7 +65749,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65853,7 +65853,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -66075,7 +66075,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let decpt = core.data_alloc(4, 4);
@@ -66226,7 +66226,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -66437,7 +66437,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_getdate"),
                    Some(f::GETDATE));
         assert!((f::FIRST..=f::LAST).contains(&f::GETDATE));
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, x: [u64; 9]| -> u64 {
@@ -66633,7 +66633,7 @@ mod tests {
                    Some(f::GLOB_B));
         assert!((f::FIRST..=f::LAST).contains(&f::FPARSELN));
         assert!((f::FIRST..=f::LAST).contains(&f::GLOB_B));
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67248,7 +67248,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -68060,7 +68060,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
