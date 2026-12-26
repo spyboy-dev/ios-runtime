@@ -63841,7 +63841,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GROUP_FROM_GID);
+        assert!((f::FIRST..=f::LAST).contains(&f::GROUP_FROM_GID));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -64064,6 +64064,214 @@ mod tests {
                 None => assert_eq!(addr, 0),
             }
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cgetmatch_ustr_set_first_next_guest_round_trip() {
+        // cgetmatch/cgetustr/cgetset/cgetfirst/
+        // cgetnext were registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_cgetmatch", f::CGETMATCH),
+            ("_cgetustr", f::CGETUSTR),
+            ("_cgetset", f::CGETSET),
+            ("_cgetfirst", f::CGETFIRST),
+            ("_cgetnext", f::CGETNEXT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::CGETNEXT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-cgetseq-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("capdb"),
+            "alpha|a:co#1:xx=hi\\040there:tc=beta:\n\
+             beta|b:co#2:yy=2:\n\
+             part|p:tc=missing:\n\
+             loop|l:tc=loop:\n",
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let dbpath = write_cstr(&mut core, "/capdb");
+        let db = core.data_alloc(16, 8);
+        core.write_u64(db, dbpath);
+        core.write_u64(db + 8, 0);
+        let bufp = core.data_alloc(8, 8);
+        // cgetset entry is searched before the file.
+        let entry = write_cstr(
+            &mut core,
+            "alpha|a:co#99:xx=hi\\040there:",
+        );
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [entry, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let name = write_cstr(&mut core, "alpha");
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETENT,
+                 [bufp, db, name, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let record = core.read_u64(bufp).unwrap();
+        assert!(read_cstr_lossy(&core, record)
+            .contains("co#99"));
+        // cgetmatch: either name hits, others miss.
+        for (probe, want) in
+            [("alpha", 0i64), ("a", 0), ("beta", -1)]
+        {
+            let probe = write_cstr(&mut core, probe);
+            assert_eq!(
+                call(&mut core, f::CGETMATCH,
+                     [record, probe, 0, 0, 0, 0, 0, 0, 0])
+                    as i64,
+                want
+            );
+        }
+        assert_eq!(
+            call(&mut core, f::CGETMATCH,
+                 [0, name, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        // cgetustr keeps escapes literal; cgetstr
+        // decodes the same value.
+        let xx = write_cstr(&mut core, "xx");
+        let strp = core.data_alloc(8, 8);
+        let rc = call(
+            &mut core,
+            f::CGETUSTR,
+            [record, xx, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 11);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "hi\\040there");
+        let rc = call(
+            &mut core,
+            f::CGETSTR,
+            [record, xx, strp, 0, 0, 0, 0, 0, 0],
+        ) as i64;
+        assert_eq!(rc, 8);
+        let addr = core.read_u64(strp).unwrap();
+        assert_eq!(read_cstr_lossy(&core, addr),
+                   "hi there");
+        let nope = write_cstr(&mut core, "nope");
+        assert_eq!(
+            call(&mut core, f::CGETUSTR,
+                 [record, nope, strp, 0, 0, 0, 0, 0, 0])
+                as i64,
+            -1
+        );
+        // Sequential walk: set entry, then file
+        // records in order with tc expansion,
+        // unresolved tc answers 2, loop -2, EOF 0.
+        let mut seq = |core: &mut BridgeCore, index: u32|
+         -> (i64, String) {
+            core.write_u64(bufp, 0);
+            let rc = call(
+                core,
+                index,
+                [bufp, db, 0, 0, 0, 0, 0, 0, 0],
+            ) as i64;
+            let addr = core.read_u64(bufp).unwrap();
+            let text = if addr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, addr)
+            };
+            (rc, text)
+        };
+        let (rc, text) = seq(&mut core, f::CGETFIRST);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        // cgetset fails while sequential access open.
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [entry, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.starts_with("alpha|a:co#1"));
+        assert!(text.contains("yy=2"));
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!((rc, text.starts_with("beta|b")), (1, true));
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 2);
+        assert!(text.contains("tc=missing"));
+        assert_eq!(seq(&mut core, f::CGETNEXT).0, -2);
+        assert_eq!(seq(&mut core, f::CGETNEXT).0, 0);
+        // After completion the next call restarts;
+        // cgetclose resets mid-walk without erasing
+        // the cgetset entry.
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        assert_eq!(
+            call(&mut core, f::CGETCLOSE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let (rc, text) = seq(&mut core, f::CGETNEXT);
+        assert_eq!(rc, 1);
+        assert!(text.contains("co#99"));
+        call(&mut core, f::CGETCLOSE,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // NULL removes the set entry; file record
+        // answers again.
+        assert_eq!(
+            call(&mut core, f::CGETSET,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETENT,
+                 [bufp, db, name, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        let record = core.read_u64(bufp).unwrap();
+        assert!(read_cstr_lossy(&core, record)
+            .contains("co#1"));
+        // No file openable is a system error; NULL
+        // arguments likewise.
+        let missing = write_cstr(&mut core, "/no-such-db");
+        let only_missing = core.data_alloc(16, 8);
+        core.write_u64(only_missing, missing);
+        core.write_u64(only_missing + 8, 0);
+        core.write_u64(bufp, 0);
+        assert_eq!(
+            call(&mut core, f::CGETFIRST,
+                 [bufp, only_missing, 0, 0, 0, 0, 0, 0, 0])
+                as i64,
+            -1
+        );
+        assert_eq!(
+            call(&mut core, f::CGETNEXT,
+                 [0, db, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
