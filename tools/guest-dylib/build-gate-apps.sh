@@ -614,3 +614,7 @@ build_one pointerhighlighteffect GatePointerHighlightEffectApp com.example.gate.
 build_one pointerlifteffect GatePointerLiftEffectApp com.example.gate.pointerlifteffect
 build_one pointershape GatePointerShapeApp com.example.gate.pointershape
 build_one pointerstyle GatePointerStyleApp com.example.gate.pointerstyle
+build_one popoverbackgroundview GatePopoverBackgroundViewApp com.example.gate.popoverbackgroundview
+build_one popovercontroller GatePopoverControllerApp com.example.gate.popovercontroller
+build_one pressesevent GatePressesEventApp com.example.gate.pressesevent
+build_one previewaction GatePreviewActionApp com.example.gate.previewaction

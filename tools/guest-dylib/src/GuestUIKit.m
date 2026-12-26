@@ -20987,3 +20987,226 @@ static double gu_atan2(double y, double x) {
         _effect, _shape, (long)_constrainedAxes, (int)_hidden, (int)_system, _accessories];
 }
 @end
+
+static BOOL guestPopoverDirectionValid(NSInteger d) {
+    return d == -1 || (d >= 0 && d <= 15);
+}
+static BOOL guestPopoverFinite(double v) {
+    return v > -1.0e308 && v < 1.0e308;
+}
+
+@implementation UIPopoverBackgroundView
+- (id)init {
+    self = [super init];
+    if (self) {
+        _arrowDirection = -1;
+        _arrowOffset = 0;
+        _wantsDefaultContentAppearance = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFrame:(CGRect)frame {
+    if (!guestPopoverFinite(frame.origin.x) || !guestPopoverFinite(frame.origin.y)
+        || !guestPopoverFinite(frame.size.width) || !guestPopoverFinite(frame.size.height)
+        || frame.size.width < 0 || frame.size.height < 0) return nil;
+    self = [super initWithFrame:frame];
+    if (self) {
+        _arrowDirection = -1;
+        _arrowOffset = 0;
+        _wantsDefaultContentAppearance = YES;
+    }
+    return self;
+}
+- (NSInteger)arrowDirection { return _arrowDirection; }
+- (void)setArrowDirection:(NSInteger)direction {
+    if (!guestPopoverDirectionValid(direction)) return;
+    _arrowDirection = direction;
+}
+- (double)arrowOffset { return _arrowOffset; }
+- (void)setArrowOffset:(double)offset {
+    if (!guestPopoverFinite(offset)) return;
+    _arrowOffset = offset;
+}
+- (BOOL)wantsDefaultContentAppearance { return _wantsDefaultContentAppearance; }
+- (void)setWantsDefaultContentAppearance:(BOOL)wants {
+    _wantsDefaultContentAppearance = wants;
+}
++ (double)arrowBase { return 0; }
++ (double)arrowHeight { return 0; }
++ (UIEdgeInsets)contentViewInsets { return UIEdgeInsetsMake(0, 0, 0, 0); }
+- (double)arrowBase { return 0; }
+- (double)arrowHeight { return 0; }
+- (UIEdgeInsets)contentViewInsets { return UIEdgeInsetsMake(0, 0, 0, 0); }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPopoverBackgroundView: arrowDirection=%ld arrowOffset=%g wantsDefaultContentAppearance=%d>",
+        (long)_arrowDirection, _arrowOffset, (int)_wantsDefaultContentAppearance];
+}
+@end
+
+@implementation UIPopoverController
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentViewController = nil;
+        _contentView = nil;
+        _delegate = nil;
+        _backgroundColor = nil;
+        _backgroundViewClass = nil;
+        _passthroughViews = nil;
+        _popoverContentSize = (CGSize){0, 0};
+        _popoverLayoutMargins = UIEdgeInsetsMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentViewController:(id)controller {
+    if (!controller) return nil;
+    self = [self init];
+    if (self) _contentViewController = controller;
+    return self;
+}
+- (id)contentViewController { return _contentViewController; }
+- (void)setContentViewController:(id)controller {
+    if (!controller) return;
+    _contentViewController = controller;
+}
+- (void)setContentViewController:(id)controller animated:(BOOL)animated {
+    [self setContentViewController:controller];
+}
+- (id)contentView { return _contentView; }
+- (void)setContentView:(id)view animated:(BOOL)animated {
+    if (!view) return;
+    _contentView = view;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color { _backgroundColor = color; }
+- (id)popoverBackgroundViewClass { return _backgroundViewClass; }
+- (id)backgroundViewClass { return _backgroundViewClass; }
+- (void)setPopoverBackgroundViewClass:(id)cls { _backgroundViewClass = cls; }
+- (id)passthroughViews { return _passthroughViews; }
+- (void)setPassthroughViews:(id)views { _passthroughViews = views; }
+- (CGSize)popoverContentSize { return _popoverContentSize; }
+- (CGSize)contentSize { return _popoverContentSize; }
+- (void)setPopoverContentSize:(CGSize)size {
+    if (!guestPopoverFinite(size.width) || !guestPopoverFinite(size.height)
+        || size.width < 0 || size.height < 0) return;
+    _popoverContentSize = size;
+}
+- (void)setPopoverContentSize:(CGSize)size animated:(BOOL)animated {
+    [self setPopoverContentSize:size];
+}
+- (void)setContentSize:(CGSize)size animated:(BOOL)animated {
+    [self setPopoverContentSize:size];
+}
+- (UIEdgeInsets)popoverLayoutMargins { return _popoverLayoutMargins; }
+- (UIEdgeInsets)layoutMargins { return _popoverLayoutMargins; }
+- (void)setPopoverLayoutMargins:(UIEdgeInsets)margins {
+    if (!guestPopoverFinite(margins.top) || !guestPopoverFinite(margins.left)
+        || !guestPopoverFinite(margins.bottom) || !guestPopoverFinite(margins.right)) return;
+    _popoverLayoutMargins = margins;
+}
+- (NSInteger)popoverArrowDirection { return -1; }
+- (NSInteger)arrowDirection { return -1; }
+- (BOOL)isPopoverVisible { return NO; }
+- (BOOL)popoverVisible { return NO; }
+- (void)presentPopoverFromRect:(CGRect)rect inView:(id)view
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated {
+    // Nothing is presented.
+    (void)rect; (void)view; (void)directions; (void)animated;
+}
+- (void)presentPopoverFromBarButtonItem:(id)item
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated {
+    (void)item; (void)directions; (void)animated;
+}
+- (void)dismissPopoverAnimated:(BOOL)animated { (void)animated; }
+- (void)dismissAnimated:(BOOL)animated { (void)animated; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPopoverController: contentViewController=%@ delegate=%@ visible=0>",
+        _contentViewController, _delegate];
+}
+@end
+
+@implementation UIPressesEvent
+- (id)init {
+    self = [super init];
+    if (self) {
+        _presses = nil;
+        _timestamp = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)type { return 3; }
+- (NSInteger)subtype { return 0; }
+- (double)timestamp { return _timestamp; }
+- (id)allPresses { return _presses; }
+- (id)pressesForGestureRecognizer:(id)recognizer {
+    if (!recognizer) return nil;
+    return _presses;
+}
+- (id)pressesFor:(id)recognizer {
+    return [self pressesForGestureRecognizer:recognizer];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPressesEvent *copy = [[UIPressesEvent alloc] init];
+    copy->_presses = _presses;
+    copy->_timestamp = _timestamp;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPressesEvent: type=3 subtype=0 timestamp=%g allPresses=%@>",
+        _timestamp, _presses];
+}
+@end
+
+@implementation UIPreviewAction
++ (id)actionWithTitle:(id)title style:(NSInteger)style handler:(id)handler {
+    return [[UIPreviewAction alloc] initWithTitle:title style:style handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _style = 0;
+        _handler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title style:(NSInteger)style handler:(id)handler {
+    if (!title || [title length] == 0) return nil;
+    if (style < 0 || style > 2) return nil;
+    if (!handler) return nil;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _style = style;
+        _handler = handler;
+    }
+    return self;
+}
+- (id)title { return _title; }
+- (NSInteger)style { return _style; }
+- (id)handler { return _handler; }
+- (id)copyWithZone:(void *)zone {
+    UIPreviewAction *copy = [[UIPreviewAction alloc] init];
+    copy->_title = _title;
+    copy->_style = _style;
+    copy->_handler = _handler;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewAction: title=%@ style=%ld handler=%@>",
+        _title, (long)_style, _handler];
+}
+@end
+

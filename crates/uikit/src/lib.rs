@@ -3831,6 +3831,10 @@ impl UIKitRuntime {
             ("UIPointerLiftEffect", Some("UIPointerEffect")),
             ("UIPointerShape", Some("NSObject")),
             ("UIPointerStyle", Some("NSObject")),
+            ("UIPopoverBackgroundView", Some("UIView")),
+            ("UIPopoverController", Some("NSObject")),
+            ("UIPressesEvent", Some("UIEvent")),
+            ("UIPreviewAction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17174,6 +17178,225 @@ mod tests {
         assert_eq!(send(&mut rt, style, "isEqual:", st, &[DispatchArg::Object(s)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, style, "hash", st, &[]), DispatchValue::Int(st));
+    }
+
+    #[test]
+    fn popover_background_view_and_popover_controller_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let bg = "UIPopoverBackgroundView";
+        let pc = "UIPopoverController";
+
+        let b = rt.alloc_aux(bg);
+        rt.setup_aux_state(b, bg);
+        send(&mut rt, bg, "initWithFrame:", b,
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 300.0, 200.0))]);
+        // Unknown direction (-1 as u64), offset 0, default appearance on.
+        assert_eq!(send(&mut rt, bg, "arrowDirection", b, &[]), DispatchValue::Int(u64::MAX));
+        assert_eq!(send(&mut rt, bg, "arrowOffset", b, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, bg, "wantsDefaultContentAppearance", b, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bg, "frame", b, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 300.0, 200.0)));
+        send(&mut rt, bg, "setArrowDirection:", b, &[DispatchArg::Int(8)]);
+        send(&mut rt, bg, "setArrowOffset:", b, &[DispatchArg::Number(-12.5)]);
+        send(&mut rt, bg, "setWantsDefaultContentAppearance:", b, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, bg, "arrowDirection", b, &[]), DispatchValue::Int(8));
+        assert_eq!(send(&mut rt, bg, "arrowOffset", b, &[]), DispatchValue::Double(-12.5));
+        assert_eq!(send(&mut rt, bg, "wantsDefaultContentAppearance", b, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bg, "arrowBase", b, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, bg, "contentViewInsets", b, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+        // Invalid values raise, old values stay.
+        let err = rt.dispatch_value(bg, "setArrowDirection:", b, &[DispatchArg::Int(16)])
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(bg, "setArrowOffset:", b,
+            &[DispatchArg::Number(f64::NAN)]).is_err());
+        assert!(rt.dispatch_value(bg, "setArrowOffset:", b,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, bg, "arrowDirection", b, &[]), DispatchValue::Int(8));
+        assert_eq!(send(&mut rt, bg, "arrowOffset", b, &[]), DispatchValue::Double(-12.5));
+        match send(&mut rt, bg, "description", b, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPopoverBackgroundView")
+                && t.contains("arrowDirection=8"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let c = rt.alloc_aux(pc);
+        rt.setup_aux_state(c, pc);
+        send(&mut rt, pc, "initWithContentViewController:", c, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, pc, "contentViewController", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, pc, "isPopoverVisible", c, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pc, "popoverArrowDirection", c, &[]), DispatchValue::Int(u64::MAX));
+        send(&mut rt, pc, "setDelegate:", c, &[DispatchArg::Object(222)]);
+        send(&mut rt, pc, "setBackgroundColor:", c, &[DispatchArg::Object(333)]);
+        send(&mut rt, pc, "setPopoverBackgroundViewClass:", c, &[DispatchArg::Object(444)]);
+        send(&mut rt, pc, "setPassthroughViews:", c, &[DispatchArg::Objects(vec![7, 8])]);
+        send(&mut rt, pc, "setPopoverContentSize:", c,
+            &[DispatchArg::Size(CGSize::new(320.0, 480.0))]);
+        send(&mut rt, pc, "setPopoverLayoutMargins:", c,
+            &[DispatchArg::Insets(1.0, 2.0, 3.0, 4.0)]);
+        assert_eq!(send(&mut rt, pc, "delegate", c, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, pc, "backgroundColor", c, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, pc, "popoverBackgroundViewClass", c, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, pc, "passthroughViews", c, &[]),
+            DispatchValue::Objects(vec![7, 8]));
+        assert_eq!(send(&mut rt, pc, "popoverContentSize", c, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        assert_eq!(send(&mut rt, pc, "popoverLayoutMargins", c, &[]),
+            DispatchValue::Insets(1.0, 2.0, 3.0, 4.0));
+        // Present validates but presents nothing; dismiss is a no-op.
+        send(&mut rt, pc, "presentPopoverFromRect:inView:permittedArrowDirections:animated:", c,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 10.0, 10.0)),
+              DispatchArg::Object(555), DispatchArg::Int(15), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, pc, "isPopoverVisible", c, &[]), DispatchValue::Int(0));
+        send(&mut rt, pc, "dismissPopoverAnimated:", c, &[DispatchArg::Bool(true)]);
+        // Nil content / bad size / nil passthrough item raise, old stays.
+        let err = rt.dispatch_value(pc, "initWithContentViewController:", c,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pc, "setPopoverContentSize:", c,
+            &[DispatchArg::Size(CGSize::new(-1.0, 10.0))]).is_err());
+        assert!(rt.dispatch_value(pc, "setPassthroughViews:", c,
+            &[DispatchArg::Objects(vec![7, 0])]).is_err());
+        assert_eq!(send(&mut rt, pc, "contentViewController", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, pc, "passthroughViews", c, &[]),
+            DispatchValue::Objects(vec![7, 8]));
+        // Nil clears delegate/color/class/passthrough.
+        send(&mut rt, pc, "setDelegate:", c, &[DispatchArg::Object(0)]);
+        send(&mut rt, pc, "setPassthroughViews:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "delegate", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pc, "passthroughViews", c, &[]),
+            DispatchValue::Objects(vec![]));
+        match send(&mut rt, pc, "description", c, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPopoverController")
+                && t.contains("visible=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, bg, "init", b, &[]);
+        assert_eq!(send(&mut rt, bg, "arrowDirection", b, &[]), DispatchValue::Int(u64::MAX));
+        send(&mut rt, pc, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pc, "contentViewController", c, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(bg, "contentViewController", b, &[]).is_err()
+            || rt.dispatch_value(bg, "contentViewController", b, &[]).is_err());
+        assert!(rt.dispatch_value(pc, "arrowOffset", c, &[]).is_err()
+            || rt.dispatch_value(pc, "arrowOffset", c, &[]).is_err());
+        assert_eq!(send(&mut rt, bg, "isEqual:", b, &[DispatchArg::Object(b)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pc, "isEqual:", c, &[DispatchArg::Object(b)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pc, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn presses_event_and_preview_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pe = "UIPressesEvent";
+        let pa = "UIPreviewAction";
+
+        let e = rt.alloc_aux(pe);
+        rt.setup_aux_state(e, pe);
+        send(&mut rt, pe, "init", e, &[]);
+        // Type presses (3), subtype none, no presses synthesized.
+        assert_eq!(send(&mut rt, pe, "type", e, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, pe, "subtype", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pe, "timestamp", e, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pe, "allPresses", e, &[]),
+            DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, pe, "pressesForGestureRecognizer:", e,
+            &[DispatchArg::Object(777)]), DispatchValue::Objects(vec![]));
+        // Nil recognizer raises NSInvalidArgumentException.
+        let err = rt.dispatch_value(pe, "pressesForGestureRecognizer:", e,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pe, "pressesFor:", e,
+            &[DispatchArg::Text("x".into())]).is_err());
+        let ecopy = match send(&mut rt, pe, "copy", e, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, pe, "type", ecopy, &[]), DispatchValue::Int(3));
+        match send(&mut rt, pe, "description", e, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPressesEvent")
+                && t.contains("type=3"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let a = rt.alloc_aux(pa);
+        rt.setup_aux_state(a, pa);
+        send(&mut rt, pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("Share".into()), DispatchArg::Int(2),
+              DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text("Share".into()));
+        assert_eq!(send(&mut rt, pa, "style", a, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, pa, "handler", a, &[]), DispatchValue::Object(999));
+        // Empty title / bad style / nil handler raise, old stays.
+        let err = rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text(String::new()), DispatchArg::Int(0),
+              DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(3),
+              DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(pa, "initWithTitle:style:handler:", a,
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(0),
+              DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text("Share".into()));
+        // Factory holds the same real values; invalid factory raises.
+        let made = match rt.dispatch_class(pa, "actionWithTitle:style:handler:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Int(1),
+              DispatchArg::Object(555)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("actionWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, pa, "title", made, &[]),
+            DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, pa, "style", made, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pa, "handler", made, &[]), DispatchValue::Object(555));
+        assert!(rt.dispatch_class(pa, "actionWithTitle:style:handler:",
+            &[DispatchArg::Text("X".into()), DispatchArg::Int(9),
+              DispatchArg::Object(1)]).is_err());
+        let acopy = match send(&mut rt, pa, "copy", a, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(acopy, a);
+        assert_eq!(send(&mut rt, pa, "title", acopy, &[]),
+            DispatchValue::Text("Share".into()));
+        match send(&mut rt, pa, "description", a, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPreviewAction")
+                && t.contains("style=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init clears; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, pe, "initWithCoder:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, pe, "allPresses", e, &[]),
+            DispatchValue::Objects(vec![]));
+        send(&mut rt, pa, "init", a, &[]);
+        assert_eq!(send(&mut rt, pa, "title", a, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, pa, "handler", a, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pe, "title", e, &[]).is_err());
+        assert!(rt.dispatch_value(pa, "allPresses", a, &[]).is_err());
+        assert_eq!(send(&mut rt, pe, "isEqual:", e, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pa, "isEqual:", a, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pa, "hash", a, &[]), DispatchValue::Int(a));
     }
 
     #[test]

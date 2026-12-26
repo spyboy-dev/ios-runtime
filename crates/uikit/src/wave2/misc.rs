@@ -10935,6 +10935,395 @@ fn pointer_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn popover_direction_arg(arg: Option<&DispatchArg>) -> Option<i64> {
+    let v = match arg {
+        Some(DispatchArg::Int(v)) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 && v.is_finite() => *v as i64,
+        _ => return None,
+    };
+    if v == -1 || (0..=15).contains(&v) { Some(v) } else { None }
+}
+
+fn popover_background_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 274. Arrow
+    // direction/offset, default
+    // appearance flag and frame
+    // held real. Invalid values
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. Nothing is drawn.
+    let class = "UIPopoverBackgroundView";
+    let state = rt.wave2.popover_background_views.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.popover_background_views.insert(handle, PopoverBackgroundViewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithFrame:" => {
+            let r = match args.first() {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite() && r.origin.y.is_finite()
+                    && r.size.width.is_finite() && r.size.height.is_finite()
+                    && r.size.width >= 0.0 && r.size.height >= 0.0 => *r,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            rt.wave2.popover_background_views.insert(handle, PopoverBackgroundViewState {
+                frame_x: f64::from(r.origin.x), frame_y: f64::from(r.origin.y),
+                frame_width: f64::from(r.size.width), frame_height: f64::from(r.size.height),
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "frame" | "bounds" => DispatchValue::Rect(CGRect::new(
+            state.frame_x as f32, state.frame_y as f32,
+            state.frame_width as f32, state.frame_height as f32)),
+        "setFrame:" => {
+            let r = match args.first() {
+                Some(DispatchArg::Rect(r)) if r.origin.x.is_finite() && r.origin.y.is_finite()
+                    && r.size.width.is_finite() && r.size.height.is_finite()
+                    && r.size.width >= 0.0 && r.size.height >= 0.0 => *r,
+                _ => return invalid("frame must be a finite rect with non-negative size"),
+            };
+            let e = rt.wave2.popover_background_views.entry(handle).or_default();
+            e.frame_x = f64::from(r.origin.x); e.frame_y = f64::from(r.origin.y);
+            e.frame_width = f64::from(r.size.width); e.frame_height = f64::from(r.size.height);
+            DispatchValue::Void
+        }
+        "arrowDirection" => dv_int(state.arrow_direction),
+        "setArrowDirection:" => {
+            let v = match popover_direction_arg(args.first()) {
+                Some(v) => v,
+                None => return invalid("arrowDirection must be a UIPopoverArrowDirection mask or unknown"),
+            };
+            rt.wave2.popover_background_views.entry(handle).or_default().arrow_direction = v;
+            DispatchValue::Void
+        }
+        "arrowOffset" => DispatchValue::Double(state.arrow_offset),
+        "setArrowOffset:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("arrowOffset must be finite"),
+            };
+            rt.wave2.popover_background_views.entry(handle).or_default().arrow_offset = v;
+            DispatchValue::Void
+        }
+        "wantsDefaultContentAppearance" => dv_int(i64::from(state.wants_default_content_appearance)),
+        "setWantsDefaultContentAppearance:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => *v == 1,
+                _ => return invalid("wantsDefaultContentAppearance must be a boolean"),
+            };
+            rt.wave2.popover_background_views.entry(handle).or_default()
+                .wants_default_content_appearance = v;
+            DispatchValue::Void
+        }
+        // Subclass override points;
+        // the base view claims no
+        // arrow geometry of its own.
+        "arrowBase" | "arrowHeight" => DispatchValue::Double(0.0),
+        "contentViewInsets" => DispatchValue::Insets(0.0, 0.0, 0.0, 0.0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPopoverBackgroundView: arrowDirection={} arrowOffset={} wantsDefaultContentAppearance={}>",
+            state.arrow_direction, state.arrow_offset,
+            state.wants_default_content_appearance
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn popover_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 275. Content,
+    // delegate, color, class,
+    // passthrough views, size
+    // and margins held real.
+    // Nil content, wrong-typed
+    // or non-finite parts raise
+    // NSInvalidArgument-
+    // Exception, old values
+    // stay. Present/dismiss do
+    // not present anything:
+    // visible stays false.
+    let class = "UIPopoverController";
+    let state = rt.wave2.popover_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let object_or_nil = |arg: Option<&DispatchArg>| -> Option<u64> {
+        match arg {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.popover_controllers.insert(handle, PopoverControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentViewController:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) if v != 0 => v,
+                _ => return invalid("contentViewController must not be nil"),
+            };
+            rt.wave2.popover_controllers.insert(handle, PopoverControllerState {
+                content_view_controller: v, ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "contentViewController" => DispatchValue::Object(state.content_view_controller),
+        "setContentViewController:" | "setContentViewController:animated:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) if v != 0 => v,
+                _ => return invalid("contentViewController must not be nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().content_view_controller = v;
+            DispatchValue::Void
+        }
+        "contentView" => DispatchValue::Object(state.content_view),
+        "setContentView:animated:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) if v != 0 => v,
+                _ => return invalid("contentView must not be nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().content_view = v;
+            DispatchValue::Void
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) => v,
+                None => return invalid("delegate must be an object or nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().delegate = v;
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) => v,
+                None => return invalid("backgroundColor must be an object or nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().background_color = v;
+            DispatchValue::Void
+        }
+        "popoverBackgroundViewClass" | "backgroundViewClass" =>
+            DispatchValue::Object(state.background_view_class),
+        "setPopoverBackgroundViewClass:" => {
+            let v = match object_or_nil(args.first()) {
+                Some(v) => v,
+                None => return invalid("popoverBackgroundViewClass must be a class or nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().background_view_class = v;
+            DispatchValue::Void
+        }
+        "passthroughViews" => DispatchValue::Objects(state.passthrough_views.clone()),
+        "setPassthroughViews:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Objects(v)) if v.iter().all(|o| *o != 0) => v.clone(),
+                Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => Vec::new(),
+                _ => return invalid("passthroughViews must be an array of views or nil"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().passthrough_views = v;
+            DispatchValue::Void
+        }
+        "popoverContentSize" | "contentSize" =>
+            DispatchValue::Size(CGSize::new(state.content_width, state.content_height)),
+        "setPopoverContentSize:" | "setPopoverContentSize:animated:" | "setContentSize:animated:" => {
+            let s = match args.first() {
+                Some(DispatchArg::Size(s)) if s.width.is_finite() && s.height.is_finite()
+                    && s.width >= 0.0 && s.height >= 0.0 => *s,
+                _ => return invalid("popoverContentSize must be a finite size with non-negative parts"),
+            };
+            let e = rt.wave2.popover_controllers.entry(handle).or_default();
+            e.content_width = s.width; e.content_height = s.height;
+            DispatchValue::Void
+        }
+        "popoverLayoutMargins" | "layoutMargins" => DispatchValue::Insets(
+            state.layout_margins.0, state.layout_margins.1,
+            state.layout_margins.2, state.layout_margins.3),
+        "setPopoverLayoutMargins:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Insets(t, l, b, r))
+                    if t.is_finite() && l.is_finite() && b.is_finite() && r.is_finite() =>
+                    (*t, *l, *b, *r),
+                _ => return invalid("popoverLayoutMargins must be finite insets"),
+            };
+            rt.wave2.popover_controllers.entry(handle).or_default().layout_margins = v;
+            DispatchValue::Void
+        }
+        "popoverArrowDirection" | "arrowDirection" => dv_int(state.arrow_direction),
+        "isPopoverVisible" | "popoverVisible" => dv_int(0),
+        "presentPopoverFromRect:inView:permittedArrowDirections:animated:" => {
+            let ok_rect = matches!(args.first(), Some(DispatchArg::Rect(r))
+                if r.origin.x.is_finite() && r.origin.y.is_finite()
+                    && r.size.width.is_finite() && r.size.height.is_finite());
+            if !ok_rect || object_or_nil(args.get(1)).filter(|v| *v != 0).is_none()
+                || popover_direction_arg(args.get(2)).is_none() {
+                return invalid("present rect, view and permittedArrowDirections must be valid");
+            }
+            DispatchValue::Void
+        }
+        "presentPopoverFromBarButtonItem:permittedArrowDirections:animated:"
+        | "presentFrom:permittedArrowDirections:animated:" => {
+            if object_or_nil(args.first()).filter(|v| *v != 0).is_none()
+                || popover_direction_arg(args.get(1)).is_none() {
+                return invalid("present item and permittedArrowDirections must be valid");
+            }
+            DispatchValue::Void
+        }
+        "presentFrom:in:permittedArrowDirections:animated:" => {
+            if object_or_nil(args.first()).filter(|v| *v != 0).is_none()
+                || object_or_nil(args.get(1)).filter(|v| *v != 0).is_none()
+                || popover_direction_arg(args.get(2)).is_none() {
+                return invalid("present source, view and permittedArrowDirections must be valid");
+            }
+            DispatchValue::Void
+        }
+        "dismissPopoverAnimated:" | "dismissAnimated:" => DispatchValue::Void,
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPopoverController: contentViewController={} delegate={} popoverContentSize=({}, {}) visible=0>",
+            state.content_view_controller, state.delegate,
+            state.content_width, state.content_height
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn presses_event_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 276. Press
+    // handles/timestamp held
+    // real, type presses (3).
+    // Nil recognizer raises
+    // NSInvalidArgument-
+    // Exception. No press is
+    // synthesized or delivered.
+    let class = "UIPressesEvent";
+    let state = rt.wave2.presses_events.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let presses = if state.presses.is_empty() {
+        rt.wave2.events.get(&handle).map(|e| e.press_handles.clone()).unwrap_or_default()
+    } else {
+        state.presses.clone()
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.presses_events.insert(handle, PressesEventState::default());
+            if let Some(e) = rt.wave2.events.get_mut(&handle) {
+                e.press_handles.clear();
+                e.event_type = 3;
+                e.subtype = 0;
+                e.timestamp = 0.0;
+            }
+            DispatchValue::Object(handle)
+        }
+        "type" => dv_int(3),
+        "subtype" => dv_int(0),
+        "timestamp" => DispatchValue::Double(state.timestamp),
+        "allPresses" => DispatchValue::Objects(presses),
+        "pressesForGestureRecognizer:" | "pressesFor:" => {
+            match args.first() {
+                Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => {}
+                _ => return invalid("gesture recognizer must not be nil"),
+            }
+            DispatchValue::Objects(presses)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux(class);
+            rt.wave2.presses_events.insert(copy, PressesEventState {
+                presses: presses.clone(), timestamp: state.timestamp,
+            });
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPressesEvent: type=3 subtype=0 timestamp={} allPresses={}>",
+            state.timestamp, presses.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn preview_action_parts(args: &[DispatchArg]) -> Result<PreviewActionState, UIKitError> {
+    let title = match args.first() {
+        Some(DispatchArg::Text(t)) if !t.is_empty() => t.clone(),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction title must be a non-empty string".into())),
+    };
+    let style = match args.get(1) {
+        Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+        Some(DispatchArg::Number(v)) if v.fract() == 0.0 && (0.0..=2.0).contains(v) => *v as i64,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction style must be default, selected or destructive".into())),
+    };
+    let handler = match args.get(2) {
+        Some(DispatchArg::Object(o)) | Some(DispatchArg::Guest(o)) if *o != 0 => *o,
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIPreviewAction handler must not be nil".into())),
+    };
+    Ok(PreviewActionState { title, style, handler })
+}
+
+fn preview_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 277. Title,
+    // style and handler held
+    // real. Empty title, bad
+    // style or nil handler
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. Handler not run.
+    let state = rt.wave2.preview_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.preview_actions.insert(handle, PreviewActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:style:handler:" => {
+            let fresh = match preview_action_parts(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.preview_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "style" => dv_int(state.style),
+        "handler" => DispatchValue::Object(state.handler),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPreviewAction");
+            rt.wave2.preview_actions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPreviewAction: title={} style={} handler={}>",
+            state.title, state.style, state.handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12885,6 +13274,30 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PointerStyleState::default);
     }
+    if rt.class_inherits(class_name, "UIPopoverBackgroundView") {
+        rt.wave2
+            .popover_background_views
+            .entry(handle)
+            .or_insert_with(PopoverBackgroundViewState::default);
+    }
+    if rt.class_inherits(class_name, "UIPopoverController") {
+        rt.wave2
+            .popover_controllers
+            .entry(handle)
+            .or_insert_with(PopoverControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIPressesEvent") {
+        rt.wave2
+            .presses_events
+            .entry(handle)
+            .or_insert_with(PressesEventState::default);
+    }
+    if rt.class_inherits(class_name, "UIPreviewAction") {
+        rt.wave2
+            .preview_actions
+            .entry(handle)
+            .or_insert_with(PreviewActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12979,6 +13392,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 shape: object_arg(args, 0),
                 enabled: true,
             });
+            DispatchValue::Object(handle)
+        }
+        ("UIPreviewAction", "actionWithTitle:style:handler:") => {
+            let fresh = match preview_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIPreviewAction");
+            rt.wave2.preview_actions.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -14468,6 +14887,26 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.popover_background_views.contains_key(&object) {
+        if let Some(result) = popover_background_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.popover_controllers.contains_key(&object) {
+        if let Some(result) = popover_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.presses_events.contains_key(&object) {
+        if let Some(result) = presses_event_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.preview_actions.contains_key(&object) {
+        if let Some(result) = preview_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14724,6 +15163,18 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.pointer_styles.contains_key(&object) {
         return pointer_style_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.popover_background_views.contains_key(&object) {
+        return popover_background_view_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.popover_controllers.contains_key(&object) {
+        return popover_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.presses_events.contains_key(&object) {
+        return presses_event_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.preview_actions.contains_key(&object) {
+        return preview_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -17223,6 +17674,95 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("accessories", "@@:"),
             ("setAccessories:", "v@:@"),
             ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPopoverBackgroundView" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFrame:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setFrame:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("arrowDirection", "Q@:"),
+            ("setArrowDirection:", "v@:Q"),
+            ("arrowOffset", "d@:"),
+            ("setArrowOffset:", "v@:d"),
+            ("wantsDefaultContentAppearance", "B@:"),
+            ("setWantsDefaultContentAppearance:", "v@:B"),
+            ("arrowBase", "d@:"),
+            ("arrowHeight", "d@:"),
+            ("contentViewInsets", "{UIEdgeInsets=dddd}@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPopoverController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentViewController:", "@@:@"),
+            ("contentViewController", "@@:"),
+            ("setContentViewController:", "v@:@"),
+            ("setContentViewController:animated:", "v@:@B"),
+            ("contentView", "@@:"),
+            ("setContentView:animated:", "v@:@B"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("popoverBackgroundViewClass", "#@:"),
+            ("backgroundViewClass", "#@:"),
+            ("setPopoverBackgroundViewClass:", "v@:#"),
+            ("passthroughViews", "@@:"),
+            ("setPassthroughViews:", "v@:@"),
+            ("popoverContentSize", "{CGSize=dd}@:"),
+            ("contentSize", "{CGSize=dd}@:"),
+            ("setPopoverContentSize:", "v@:{CGSize=dd}"),
+            ("setPopoverContentSize:animated:", "v@:{CGSize=dd}B"),
+            ("setContentSize:animated:", "v@:{CGSize=dd}B"),
+            ("popoverLayoutMargins", "{UIEdgeInsets=dddd}@:"),
+            ("layoutMargins", "{UIEdgeInsets=dddd}@:"),
+            ("setPopoverLayoutMargins:", "v@:{UIEdgeInsets=dddd}"),
+            ("popoverArrowDirection", "Q@:"),
+            ("arrowDirection", "Q@:"),
+            ("isPopoverVisible", "B@:"),
+            ("popoverVisible", "B@:"),
+            ("presentPopoverFromRect:inView:permittedArrowDirections:animated:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@QB"),
+            ("presentPopoverFromBarButtonItem:permittedArrowDirections:animated:", "v@:@QB"),
+            ("presentFrom:permittedArrowDirections:animated:", "v@:@QB"),
+            ("presentFrom:in:permittedArrowDirections:animated:", "v@:@@QB"),
+            ("dismissPopoverAnimated:", "v@:B"),
+            ("dismissAnimated:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPressesEvent" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("type", "q@:"),
+            ("subtype", "q@:"),
+            ("timestamp", "d@:"),
+            ("allPresses", "@@:"),
+            ("pressesForGestureRecognizer:", "@@:@"),
+            ("pressesFor:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPreviewAction" => vec![
+            ("actionWithTitle:style:handler:", "@@:@q@?"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:style:handler:", "@@:@q@?"),
+            ("title", "@@:"),
+            ("style", "q@:"),
+            ("handler", "@@:"),
+            ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),

@@ -6209,6 +6209,115 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPopoverBackgroundView : UIView {
+@public
+    NSInteger _arrowDirection;
+    double _arrowOffset;
+    BOOL _wantsDefaultContentAppearance;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (NSInteger)arrowDirection;
+- (void)setArrowDirection:(NSInteger)direction;
+- (double)arrowOffset;
+- (void)setArrowOffset:(double)offset;
+- (BOOL)wantsDefaultContentAppearance;
+- (void)setWantsDefaultContentAppearance:(BOOL)wants;
++ (double)arrowBase;
++ (double)arrowHeight;
++ (UIEdgeInsets)contentViewInsets;
+- (double)arrowBase;
+- (double)arrowHeight;
+- (UIEdgeInsets)contentViewInsets;
+- (NSString *)description;
+@end
+
+@interface UIPopoverController : NSObject {
+@public
+    id _contentViewController;
+    id _contentView;
+    id _delegate;
+    id _backgroundColor;
+    id _backgroundViewClass;
+    id _passthroughViews;
+    CGSize _popoverContentSize;
+    UIEdgeInsets _popoverLayoutMargins;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentViewController:(id)controller;
+- (id)contentViewController;
+- (void)setContentViewController:(id)controller;
+- (void)setContentViewController:(id)controller animated:(BOOL)animated;
+- (id)contentView;
+- (void)setContentView:(id)view animated:(BOOL)animated;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)popoverBackgroundViewClass;
+- (id)backgroundViewClass;
+- (void)setPopoverBackgroundViewClass:(id)cls;
+- (id)passthroughViews;
+- (void)setPassthroughViews:(id)views;
+- (CGSize)popoverContentSize;
+- (CGSize)contentSize;
+- (void)setPopoverContentSize:(CGSize)size;
+- (void)setPopoverContentSize:(CGSize)size animated:(BOOL)animated;
+- (void)setContentSize:(CGSize)size animated:(BOOL)animated;
+- (UIEdgeInsets)popoverLayoutMargins;
+- (UIEdgeInsets)layoutMargins;
+- (void)setPopoverLayoutMargins:(UIEdgeInsets)margins;
+- (NSInteger)popoverArrowDirection;
+- (NSInteger)arrowDirection;
+- (BOOL)isPopoverVisible;
+- (BOOL)popoverVisible;
+- (void)presentPopoverFromRect:(CGRect)rect inView:(id)view
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated;
+- (void)presentPopoverFromBarButtonItem:(id)item
+    permittedArrowDirections:(NSInteger)directions animated:(BOOL)animated;
+- (void)dismissPopoverAnimated:(BOOL)animated;
+- (void)dismissAnimated:(BOOL)animated;
+- (NSString *)description;
+@end
+
+@interface UIPressesEvent : NSObject {
+@public
+    id _presses;
+    double _timestamp;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)type;
+- (NSInteger)subtype;
+- (double)timestamp;
+- (id)allPresses;
+- (id)pressesForGestureRecognizer:(id)recognizer;
+- (id)pressesFor:(id)recognizer;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewAction : NSObject {
+@public
+    id _title;
+    NSInteger _style;
+    id _handler;
+}
++ (id)actionWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)title;
+- (NSInteger)style;
+- (id)handler;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
