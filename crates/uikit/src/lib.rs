@@ -3825,6 +3825,8 @@ impl UIKitRuntime {
             ("UIHinge", Some("NSObject")),
             ("UIHoverAutomaticEffect", Some("NSObject")),
             ("UIHoverHighlightEffect", Some("NSObject")),
+            ("UIHoverLiftEffect", Some("NSObject")),
+            ("UIHoverStyle", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16848,6 +16850,95 @@ mod tests {
         assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(h)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, high, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn hover_lift_effect_and_hover_style_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let lift = "UIHoverLiftEffect";
+        let style = "UIHoverStyle";
+
+        let l = alloc(&mut rt, lift);
+        send(&mut rt, lift, "init", l, &[]);
+        assert_eq!(send(&mut rt, lift, "kind", l, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, lift, "automatic", l, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lift, "highlight", l, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lift, "lift", l, &[]), DispatchValue::Int(1));
+        let lcopy = match send(&mut rt, lift, "copy", l, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(lcopy, l);
+        assert_eq!(send(&mut rt, lift, "kind", lcopy, &[]), DispatchValue::Int(2));
+        match send(&mut rt, lift, "description", l, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverLiftEffect") && t.contains("kind=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Style holds effect/shape handles as given, enabled real.
+        let s = alloc(&mut rt, style);
+        send(&mut rt, style, "initWithEffect:shape:", s,
+            &[DispatchArg::Object(l), DispatchArg::Object(4242)]);
+        assert_eq!(send(&mut rt, style, "effect", s, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", s, &[]), DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(1));
+        send(&mut rt, style, "setEnabled:", s, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(0));
+        let scopy = match send(&mut rt, style, "copy", s, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(scopy, s);
+        assert_eq!(send(&mut rt, style, "effect", scopy, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", scopy, &[]), DispatchValue::Object(4242));
+        assert_eq!(send(&mut rt, style, "isEnabled", scopy, &[]), DispatchValue::Int(0));
+        match send(&mut rt, style, "description", s, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverStyle") && t.contains("enabled=false"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Factories + initWithShape: automatic effect (0), shape held.
+        let auto = match rt.dispatch_class(style, "automaticStyle", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("automaticStyle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "effect", auto, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "shape", auto, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "isEnabled", auto, &[]), DispatchValue::Int(1));
+        let shaped = match rt.dispatch_class(style, "styleWithShape:", &[DispatchArg::Object(777)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("styleWithShape: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "shape", shaped, &[]), DispatchValue::Object(777));
+        let full = match rt.dispatch_class(style, "styleWithEffect:shape:",
+            &[DispatchArg::Object(l), DispatchArg::Object(888)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("styleWithEffect: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, style, "effect", full, &[]), DispatchValue::Object(l));
+        assert_eq!(send(&mut rt, style, "shape", full, &[]), DispatchValue::Object(888));
+
+        // Re-init clears style, restores lift kind; identity
+        // equality/hash, no selector leak between classes.
+        send(&mut rt, style, "init", s, &[]);
+        assert_eq!(send(&mut rt, style, "effect", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, style, "isEnabled", s, &[]), DispatchValue::Int(1));
+        send(&mut rt, lift, "initWithCoder:", l, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, lift, "kind", l, &[]), DispatchValue::Int(2));
+        assert!(rt.dispatch_value(lift, "effect", l, &[]).is_err());
+        assert!(rt.dispatch_value(style, "kind", s, &[]).is_err());
+        assert_eq!(send(&mut rt, lift, "isEqual:", l, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, style, "isEqual:", s, &[DispatchArg::Object(l)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, style, "hash", s, &[]), DispatchValue::Int(s));
     }
 
 }

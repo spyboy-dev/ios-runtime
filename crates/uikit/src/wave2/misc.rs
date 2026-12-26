@@ -10511,48 +10511,102 @@ fn hinge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[Di
     Some(Ok(result))
 }
 
-fn hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], highlight: bool) -> Option<Result<DispatchValue, UIKitError>> {
-    // Gate widening 262+263.
-    // Kind held real, fixed
-    // by class (0 automatic,
-    // 1 highlight); re-init
-    // restores it. No hover
-    // is tracked or drawn.
-    let (name, kind) = if highlight {
-        ("UIHoverHighlightEffect", 1)
-    } else {
-        ("UIHoverAutomaticEffect", 0)
+fn hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], kind: i64) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 262+263,
+    // lift added 264. Kind held
+    // real, fixed by class
+    // (0 automatic, 1 highlight,
+    // 2 lift); re-init restores
+    // it. No hover is tracked
+    // or drawn.
+    let name = match kind {
+        1 => "UIHoverHighlightEffect",
+        2 => "UIHoverLiftEffect",
+        _ => "UIHoverAutomaticEffect",
     };
-    let state = if highlight {
-        rt.wave2.hover_highlight_effects.get(&handle).cloned().unwrap_or(HoverEffectState { kind })
-    } else {
-        rt.wave2.hover_automatic_effects.get(&handle).cloned().unwrap_or_default()
+    let state = match kind {
+        1 => rt.wave2.hover_highlight_effects.get(&handle).cloned(),
+        2 => rt.wave2.hover_lift_effects.get(&handle).cloned(),
+        _ => rt.wave2.hover_automatic_effects.get(&handle).cloned(),
+    }
+    .unwrap_or(HoverEffectState { kind });
+    let mut insert = |rt: &mut UIKitRuntime, h: u64, s: HoverEffectState| match kind {
+        1 => { rt.wave2.hover_highlight_effects.insert(h, s); }
+        2 => { rt.wave2.hover_lift_effects.insert(h, s); }
+        _ => { rt.wave2.hover_automatic_effects.insert(h, s); }
     };
     let result = match selector {
         "init" | "initWithCoder:" => {
-            if highlight {
-                rt.wave2.hover_highlight_effects.insert(handle, HoverEffectState { kind });
-            } else {
-                rt.wave2.hover_automatic_effects.insert(handle, HoverEffectState { kind });
-            }
+            insert(rt, handle, HoverEffectState { kind });
             DispatchValue::Object(handle)
         }
         "kind" => dv_int(state.kind),
         "automatic" => dv_int(i64::from(state.kind == 0)),
         "highlight" => dv_int(i64::from(state.kind == 1)),
+        "lift" => dv_int(i64::from(state.kind == 2)),
         "copyWithZone:" | "copy" => {
             let copy = rt.alloc_aux(name);
-            if highlight {
-                rt.wave2.hover_highlight_effects.insert(copy, state.clone());
-            } else {
-                rt.wave2.hover_automatic_effects.insert(copy, state.clone());
-            }
+            insert(rt, copy, state.clone());
             DispatchValue::Object(copy)
         }
         "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
         "hash" => DispatchValue::Int(handle),
         "description" => DispatchValue::Text(format!(
             "<{name}: kind={}>", state.kind
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hover_style_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 265.
+    // Effect/shape handles and
+    // enabled held real; copy
+    // keeps them, re-init
+    // clears to automatic.
+    // No hover tracked/drawn.
+    let state = rt.wave2.hover_styles.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithEffect:shape:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: object_arg(args, 0),
+                shape: object_arg(args, 1),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        "initWithShape:" => {
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: 0,
+                shape: object_arg(args, 0),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(state.effect),
+        "shape" => DispatchValue::Object(state.shape),
+        "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let mut next = state.clone();
+            next.enabled = bool_arg(args, 0);
+            rt.wave2.hover_styles.insert(handle, next);
+            DispatchValue::Int(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHoverStyle: effect={} shape={} enabled={}>",
+            state.effect, state.shape, state.enabled
         )),
         _ => return None,
     };
@@ -12449,6 +12503,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(|| HoverEffectState { kind: 1 });
     }
+    if rt.class_inherits(class_name, "UIHoverLiftEffect") {
+        rt.wave2
+            .hover_lift_effects
+            .entry(handle)
+            .or_insert_with(|| HoverEffectState { kind: 2 });
+    }
+    if rt.class_inherits(class_name, "UIHoverStyle") {
+        rt.wave2
+            .hover_styles
+            .entry(handle)
+            .or_insert_with(HoverStyleState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12522,6 +12588,29 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
         }
     }
     let result = match (class_name, selector) {
+        ("UIHoverStyle", "automaticStyle") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState::default());
+            DispatchValue::Object(handle)
+        }
+        ("UIHoverStyle", "styleWithEffect:shape:") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: object_arg(args, 0),
+                shape: object_arg(args, 1),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
+        ("UIHoverStyle", "styleWithShape:") => {
+            let handle = rt.alloc_aux("UIHoverStyle");
+            rt.wave2.hover_styles.insert(handle, HoverStyleState {
+                effect: 0,
+                shape: object_arg(args, 0),
+                enabled: true,
+            });
+            DispatchValue::Object(handle)
+        }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
                 let handle = rt.alloc_aux("UIContextMenuSystem");
@@ -13882,12 +13971,22 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
         }
     }
     if rt.wave2.hover_automatic_effects.contains_key(&object) {
-        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, false) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 0) {
             return Some(result);
         }
     }
     if rt.wave2.hover_highlight_effects.contains_key(&object) {
-        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, true) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 1) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_lift_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, 2) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_styles.contains_key(&object) {
+        if let Some(result) = hover_style_dispatch(rt, object, selector, args) {
             return Some(result);
         }
     }
@@ -14113,10 +14212,16 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
         return hinge_dispatch(rt, object, selector, args);
     }
     if rt.wave2.hover_automatic_effects.contains_key(&object) {
-        return hover_effect_dispatch(rt, object, selector, args, false);
+        return hover_effect_dispatch(rt, object, selector, args, 0);
     }
     if rt.wave2.hover_highlight_effects.contains_key(&object) {
-        return hover_effect_dispatch(rt, object, selector, args, true);
+        return hover_effect_dispatch(rt, object, selector, args, 1);
+    }
+    if rt.wave2.hover_lift_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, 2);
+    }
+    if rt.wave2.hover_styles.contains_key(&object) {
+        return hover_style_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16460,12 +16565,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("hash", "Q@:"),
             ("description", "@@:"),
         ],
-        "UIHoverAutomaticEffect" | "UIHoverHighlightEffect" => vec![
+        "UIHoverAutomaticEffect" | "UIHoverHighlightEffect" | "UIHoverLiftEffect" => vec![
             ("init", "@@:"),
             ("initWithCoder:", "@@:@"),
             ("kind", "q@:"),
             ("automatic", "B@:"),
             ("highlight", "B@:"),
+            ("lift", "B@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverStyle" => vec![
+            ("automaticStyle", "@@:"),
+            ("styleWithEffect:shape:", "@@:@@"),
+            ("styleWithShape:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithEffect:shape:", "@@:@@"),
+            ("initWithShape:", "@@:@"),
+            ("effect", "@@:"),
+            ("shape", "@@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

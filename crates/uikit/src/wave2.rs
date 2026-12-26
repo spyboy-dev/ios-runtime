@@ -321,6 +321,8 @@ pub struct Wave2State {
     pub hinges: HashMap<u64, HingeState>,
     pub hover_automatic_effects: HashMap<u64, HoverEffectState>,
     pub hover_highlight_effects: HashMap<u64, HoverEffectState>,
+    pub hover_lift_effects: HashMap<u64, HoverEffectState>,
+    pub hover_styles: HashMap<u64, HoverStyleState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3353,6 +3355,26 @@ pub struct HoverEffectState {
 impl Default for HoverEffectState {
     fn default() -> Self {
         Self { kind: 0 }
+    }
+}
+
+/// A UIHoverStyle (gate
+/// widening 265). Effect and
+/// shape handles held as
+/// given (0 = automatic
+/// effect / no shape),
+/// enabled held real. No
+/// hover is tracked or drawn.
+#[derive(Debug, Clone)]
+pub struct HoverStyleState {
+    pub effect: u64,
+    pub shape: u64,
+    pub enabled: bool,
+}
+
+impl Default for HoverStyleState {
+    fn default() -> Self {
+        Self { effect: 0, shape: 0, enabled: true }
     }
 }
 
@@ -8984,6 +9006,10 @@ impl UIKitRuntime {
             Some("UIHoverAutomaticEffect")
         } else if w.hover_highlight_effects.contains_key(&handle) {
             Some("UIHoverHighlightEffect")
+        } else if w.hover_lift_effects.contains_key(&handle) {
+            Some("UIHoverLiftEffect")
+        } else if w.hover_styles.contains_key(&handle) {
+            Some("UIHoverStyle")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
