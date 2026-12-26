@@ -11621,6 +11621,118 @@ fn print_paper_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args
     Some(Ok(result))
 }
 
+fn print_service_extension_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 282. Queries
+    // recorded real; no print
+    // service here, so the base
+    // class returns no printer
+    // destinations. Nil print
+    // info raises, count stays.
+    let state = rt.wave2.print_service_extensions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.print_service_extensions.insert(handle, PrintServiceExtensionState::default());
+            DispatchValue::Object(handle)
+        }
+        "printerDestinationsForPrintInfo:" | "printerDestinationsFor:" => {
+            let info = object_arg(args, 0);
+            if info == 0 {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrintServiceExtension print info must not be nil".into())));
+            }
+            let mut fresh = state.clone();
+            fresh.queries += 1;
+            fresh.last_print_info = info;
+            rt.wave2.print_service_extensions.insert(handle, fresh);
+            DispatchValue::Objects(vec![])
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrintServiceExtension");
+            rt.wave2.print_service_extensions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrintServiceExtension: queries={} destinations=0>", state.queries
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn printer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 283. URL held
+    // real; display name is the
+    // URL host when known.
+    // Capabilities unknown until
+    // contacted: NO/0/empty, and
+    // contact only records, the
+    // handler is never called
+    // with a faked result.
+    let state = rt.wave2.printers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIPrinter {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.printers.insert(handle, PrinterState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinter", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return invalid("url must not be nil or empty");
+            }
+            let mut fresh = PrinterState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "displayName" => {
+            let host = state.url_text.split("://").nth(1)
+                .unwrap_or(&state.url_text)
+                .split(['/', ':', '?', '#']).next().unwrap_or("");
+            DispatchValue::Text(host.to_string())
+        }
+        "displayLocation" | "makeAndModel" => DispatchValue::Text(String::new()),
+        "supportsColor" | "supportsDuplex" => dv_int(0),
+        "supportedJobTypes" => dv_int(0),
+        "contactPrinter:" => {
+            let mut fresh = state.clone();
+            fresh.contacts += 1;
+            fresh.last_contact_handler = object_arg(args, 0);
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPrinter");
+            rt.wave2.printers.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPrinter: url={} contacts={}>", state.url_text, state.contacts
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13619,6 +13731,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PrintPaperState::default);
     }
+    if rt.class_inherits(class_name, "UIPrintServiceExtension") {
+        rt.wave2
+            .print_service_extensions
+            .entry(handle)
+            .or_insert_with(PrintServiceExtensionState::default);
+    }
+    if rt.class_inherits(class_name, "UIPrinter") {
+        rt.wave2
+            .printers
+            .entry(handle)
+            .or_insert_with(PrinterState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13756,6 +13880,22 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 .max_by(|a, b| (a.1.0 * a.1.1).partial_cmp(&(b.1.0 * b.1.1))
                     .unwrap_or(std::cmp::Ordering::Equal)));
             DispatchValue::Object(best.map(|(p, _)| *p).unwrap_or(0))
+        }
+        ("UIPrinter", "printerWithURL:") | ("UIPrinter", "printerWithUrl:") => {
+            let (url, url_text) = match widen_text_or_obj_arg(args, 0, "UIPrinter", "url") {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            if url == 0 && url_text.trim().is_empty() {
+                return Some(Err(UIKitError::InvalidState(
+                    "NSInvalidArgumentException: UIPrinter url must not be nil or empty".into())));
+            }
+            let handle = rt.alloc_aux("UIPrinter");
+            let mut fresh = PrinterState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.printers.insert(handle, fresh);
+            DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
             if rt.wave2.context_menu_system_shared == 0 {
@@ -15284,6 +15424,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.print_service_extensions.contains_key(&object) {
+        if let Some(result) = print_service_extension_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.printers.contains_key(&object) {
+        if let Some(result) = printer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15564,6 +15714,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.print_papers.contains_key(&object) {
         return print_paper_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.print_service_extensions.contains_key(&object) {
+        return print_service_extension_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.printers.contains_key(&object) {
+        return printer_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -18231,6 +18387,39 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("paperSize", "{CGSize=dd}@:"),
             ("printableRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
             ("printRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrintServiceExtension" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("printerDestinationsForPrintInfo:", "@@:@"),
+            ("printerDestinationsFor:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPrinter" => vec![
+            ("printerWithURL:", "@@:@"),
+            ("printerWithUrl:", "@@:@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("displayName", "@@:"),
+            ("displayLocation", "@@:"),
+            ("makeAndModel", "@@:"),
+            ("supportsColor", "B@:"),
+            ("supportsDuplex", "B@:"),
+            ("supportedJobTypes", "Q@:"),
+            ("contactPrinter:", "v@:@"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

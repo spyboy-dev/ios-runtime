@@ -339,6 +339,8 @@ pub struct Wave2State {
     pub preview_interactions: HashMap<u64, PreviewInteractionState>,
     pub print_page_renderers: HashMap<u64, PrintPageRendererState>,
     pub print_papers: HashMap<u64, PrintPaperState>,
+    pub print_service_extensions: HashMap<u64, PrintServiceExtensionState>,
+    pub printers: HashMap<u64, PrinterState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3651,6 +3653,32 @@ pub struct PrintPageRendererState {
 pub struct PrintPaperState {
     pub paper_size: (f64, f64),
     pub printable_rect: (f64, f64, f64, f64),
+}
+
+/// A UIPrintServiceExtension
+/// (gate widening 282). Base
+/// class queries recorded; no
+/// print service exists here,
+/// so no destinations are
+/// returned or faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrintServiceExtensionState {
+    pub queries: i64,
+    pub last_print_info: u64,
+}
+
+/// A UIPrinter (gate widening
+/// 283). URL held real;
+/// capabilities stay unknown
+/// (NO/0/empty) until a real
+/// printer is contacted, which
+/// never happens or is faked.
+#[derive(Debug, Clone, Default)]
+pub struct PrinterState {
+    pub url: u64,
+    pub url_text: String,
+    pub contacts: i64,
+    pub last_contact_handler: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9317,6 +9345,10 @@ impl UIKitRuntime {
             Some("UIPrintPageRenderer")
         } else if w.print_papers.contains_key(&handle) {
             Some("UIPrintPaper")
+        } else if w.print_service_extensions.contains_key(&handle) {
+            Some("UIPrintServiceExtension")
+        } else if w.printers.contains_key(&handle) {
+            Some("UIPrinter")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

@@ -3842,6 +3842,8 @@ impl UIKitRuntime {
             ("UIPreviewInteraction", Some("NSObject")),
             ("UIPrintPageRenderer", Some("NSObject")),
             ("UIPrintPaper", Some("NSObject")),
+            ("UIPrintServiceExtension", Some("NSObject")),
+            ("UIPrinter", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17673,6 +17675,121 @@ mod tests {
         assert_eq!(send(&mut rt, pp, "isEqual:", paper, &[DispatchArg::Object(r)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pp, "hash", paper, &[]), DispatchValue::Int(paper));
+    }
+
+    #[test]
+    fn print_service_extension_and_printer_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let pse = "UIPrintServiceExtension";
+        let up = "UIPrinter";
+
+        let ext = rt.alloc_aux(pse);
+        rt.setup_aux_state(ext, pse);
+        send(&mut rt, pse, "init", ext, &[]);
+        assert_eq!(send(&mut rt, pse, "printerDestinationsForPrintInfo:", ext,
+            &[DispatchArg::Object(555)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, pse, "printerDestinationsFor:", ext,
+            &[DispatchArg::Object(556)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrintServiceExtension")
+                && t.contains("queries=2") && t.contains("destinations=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let err = rt.dispatch_value(pse, "printerDestinationsForPrintInfo:", ext,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let ecopy = match send(&mut rt, pse, "copy", ext, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, ext);
+        match send(&mut rt, pse, "description", ecopy, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let printer = rt.alloc_aux(up);
+        rt.setup_aux_state(printer, up);
+        send(&mut rt, up, "init", printer, &[]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, up, "initWithURL:", printer,
+            &[DispatchArg::Text("ipp://office-printer.local:631/ipp/print".into())]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Text("ipp://office-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, up, "URL", printer, &[]),
+            DispatchValue::Text("ipp://office-printer.local:631/ipp/print".into()));
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+        assert_eq!(send(&mut rt, up, "displayLocation", printer, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, up, "makeAndModel", printer, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, up, "supportsColor", printer, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "supportsDuplex", printer, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "supportedJobTypes", printer, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, up, "contactPrinter:", printer,
+            &[DispatchArg::Object(999)]);
+        match send(&mut rt, up, "description", printer, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPrinter")
+                && t.contains("office-printer.local")
+                && t.contains("contacts=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let err = rt.dispatch_value(up, "initWithURL:", printer,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(up, "initWithUrl:", printer,
+            &[DispatchArg::Text("  ".into())]).is_err());
+        assert_eq!(send(&mut rt, up, "displayName", printer, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+        let made = rt.dispatch_class(up, "printerWithURL:",
+            &[DispatchArg::Object(777)]).unwrap();
+        let made = match made {
+            DispatchValue::Object(c) => c,
+            other => panic!("printerWithURL: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, up, "url", made, &[]),
+            DispatchValue::Object(777));
+        assert!(rt.dispatch_class(up, "printerWithURL:",
+            &[DispatchArg::Object(0)]).is_err());
+        let pcopy = match send(&mut rt, up, "copy", printer, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(pcopy, printer);
+        assert_eq!(send(&mut rt, up, "displayName", pcopy, &[]),
+            DispatchValue::Text("office-printer.local".into()));
+
+        send(&mut rt, pse, "initWithCoder:", ext, &[DispatchArg::Object(0)]);
+        match send(&mut rt, pse, "description", ext, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("queries=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, up, "initWithCoder:", printer, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, up, "url", printer, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(pse, "url", ext, &[]).is_err());
+        assert!(rt.dispatch_value(up, "printerDestinationsForPrintInfo:",
+            printer, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, pse, "isEqual:", ext, &[DispatchArg::Object(ext)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, up, "isEqual:", printer, &[DispatchArg::Object(ext)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, up, "hash", printer, &[]),
+            DispatchValue::Int(printer));
     }
 
     #[test]
