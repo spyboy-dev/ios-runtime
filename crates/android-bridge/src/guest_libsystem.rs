@@ -4203,7 +4203,52 @@ pub mod libsys_fn {
     pub const CGETSET: u32 = 1887;
     pub const CGETFIRST: u32 = 1888;
     pub const CGETNEXT: u32 = 1889;
-    pub const LAST: u32 = 1889;
+    // ttys database family past cgetnext so no
+    // existing index moves: all five were
+    // registry symbols only, no alias or handler.
+    // getttyent/getttynam/setttyent/endttyent
+    // read the guest /etc/ttys when that file is
+    // present in the guest filesystem view,
+    // snapshotted on open; with no such file the
+    // modelled database is the one line this
+    // guest can honestly publish, the console
+    // ("/usr/libexec/getty std.9600", vt100, on
+    // secure), and no virtual terminals are
+    // invented. Lines are name, getty, type, then
+    // on/off and secure/insecure keywords, an
+    // optional window command, and a '#'
+    // comment; getty/window may be double-quoted
+    // to hold spaces, blank and '#'-led lines
+    // are skipped, and unspecified string fields
+    // answer NULL with ty_status 0 when no flag
+    // is given (TTY_ON 0x01, TTY_SECURE 0x02).
+    // Results live in one static ttyent buffer
+    // (arm64 layout: name, getty, type at
+    // 0/8/16, status i32 at 24, window and
+    // comment at 32/40, strings packed after),
+    // overwritten by the next call like
+    // libSystem. setttyent (re)opens and rewinds,
+    // answering 1, or 0 when a present guest
+    // file cannot be read; endttyent closes,
+    // answering 1 when one was open, else 0, and
+    // the next getttyent reopens from the top.
+    // getttynam rewinds, scans for an exact
+    // ty_name match (NULL name is NULL/EFAULT,
+    // no match NULL/ENOENT) and leaves the
+    // iteration just past the match, as the BSD
+    // scan through getttyent does. ttyslot
+    // answers 0: no fd on this bridge is a
+    // terminal and the guest has no controlling
+    // terminal (the ttyname verdict), so no
+    // entry can be the current user's; like the
+    // BSD original it still runs setttyent then
+    // endttyent, closing any open iteration.
+    pub const TTYSLOT: u32 = 1890;
+    pub const GETTTYENT: u32 = 1891;
+    pub const GETTTYNAM: u32 = 1892;
+    pub const SETTTYENT: u32 = 1893;
+    pub const ENDTTYENT: u32 = 1894;
+    pub const LAST: u32 = 1894;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5334,6 +5379,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_cgetset" => f::CGETSET,
         "_cgetfirst" => f::CGETFIRST,
         "_cgetnext" => f::CGETNEXT,
+        "_ttyslot" => f::TTYSLOT,
+        "_getttyent" => f::GETTTYENT,
+        "_getttynam" => f::GETTTYNAM,
+        "_setttyent" => f::SETTYENT,
+        "_endttyent" => f::ENDTTYENT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6396,6 +6446,12 @@ pub struct LibSysState {
     cget_set_entry: Option<String>,
     cget_seq_files: Option<Vec<Vec<String>>>,
     cget_seq_cursor: (usize, usize),
+    /// ttys database snapshot and iteration
+    /// cursor; None when closed, plus the static
+    /// ttyent result buffer, 0 until first use.
+    ttyent_entries: Option<Vec<TtyEnt>>,
+    ttyent_cursor: usize,
+    ttyent_addr: u64,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6793,6 +6849,9 @@ impl LibSysState {
             cget_set_entry: None,
             cget_seq_files: None,
             cget_seq_cursor: (0, 0),
+            ttyent_entries: None,
+            ttyent_cursor: 0,
+            ttyent_addr: 0,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -11045,6 +11104,112 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// One parsed /etc/ttys line; see TTYSLOT.
+#[derive(Clone)]
+struct TtyEnt {
+    name: String,
+    getty: Option<String>,
+    ty_type: Option<String>,
+    status: i32,
+    window: Option<String>,
+    comment: Option<String>,
+}
+
+/// Modelled /etc/ttys when the guest view has no
+/// such file: the console alone, no invented
+/// virtual terminals. See TTYSLOT.
+fn ttyent_defaults() -> Vec<TtyEnt> {
+    vec![TtyEnt {
+        name: "console".to_string(),
+        getty: Some("/usr/libexec/getty std.9600".to_string()),
+        ty_type: Some("vt100".to_string()),
+        status: 0x01 | 0x02,
+        window: None,
+        comment: None,
+    }]
+}
+
+/// Parse /etc/ttys text: blank and '#'-led lines
+/// are skipped; fields split on whitespace with
+/// double-quoted fields keeping their spaces; a
+/// '#' outside quotes starts the comment. The
+/// first three fields are name, getty, type;
+/// later tokens are on/off, secure/insecure, or
+/// the window command. A line with no name field
+/// yields no entry.
+fn ttyent_parse(text: &str) -> Vec<TtyEnt> {
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut tokens: Vec<String> = Vec::new();
+        let mut comment: Option<String> = None;
+        let mut chars = line.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() {
+                chars.next();
+            } else if c == '#' {
+                chars.next();
+                let rest: String = chars.by_ref().collect();
+                let rest = rest.trim();
+                if !rest.is_empty() {
+                    comment = Some(rest.to_string());
+                }
+                break;
+            } else if c == '"' {
+                chars.next();
+                let mut token = String::new();
+                for c in chars.by_ref() {
+                    if c == '"' {
+                        break;
+                    }
+                    token.push(c);
+                }
+                tokens.push(token);
+            } else {
+                let mut token = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_whitespace() || c == '#' {
+                        break;
+                    }
+                    token.push(c);
+                    chars.next();
+                }
+                tokens.push(token);
+            }
+        }
+        let mut fields = tokens.into_iter();
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        let mut entry = TtyEnt {
+            name,
+            getty: fields.next(),
+            ty_type: fields.next(),
+            status: 0,
+            window: None,
+            comment,
+        };
+        for token in fields {
+            match token.as_str() {
+                "on" => entry.status |= 0x01,
+                "off" => entry.status &= !0x01,
+                "secure" => entry.status |= 0x02,
+                "insecure" => entry.status &= !0x02,
+                _ => {
+                    if entry.window.is_none() {
+                        entry.window = Some(token);
+                    }
+                }
+            }
+        }
+        entries.push(entry);
+    }
+    entries
 }
 
 /// Logical records of one ASCII capability database:
@@ -23487,6 +23652,164 @@ pub fn call_libsys_fn(
                 }
                 Err(()) => ret_i64(gate, -2),
             }
+        }
+        f::TTYSLOT | f::GETTTYENT | f::GETTTYNAM
+        | f::SETTYENT | f::ENDTTYENT => {
+            // ttys database family; see TTYSLOT.
+            let mut state = cell.borrow_mut();
+            if index == f::ENDTTYENT {
+                let was_open =
+                    state.libsys.ttyent_entries.take().is_some();
+                state.libsys.ttyent_cursor = 0;
+                ret_i64(gate, i64::from(was_open));
+                return Ok(());
+            }
+            if index == f::TTYSLOT {
+                // No controlling terminal, so no
+                // slot; the BSD set/end pair still
+                // closes any open iteration.
+                state.libsys.ttyent_entries = None;
+                state.libsys.ttyent_cursor = 0;
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            if index == f::GETTTYNAM && x[0] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            // (Re)open on setttyent/getttynam, and
+            // on getttyent when closed: snapshot
+            // the guest /etc/ttys when present,
+            // else the modelled console line. A
+            // present but unreadable file fails
+            // the open, as fopen would.
+            if index != f::GETTTYENT
+                || state.libsys.ttyent_entries.is_none()
+            {
+                let loaded =
+                    match state.libsys.resolve_path_checked(
+                        "/etc/ttys", true,
+                    ) {
+                        Ok((host, _)) => {
+                            match std::fs::read_to_string(&host)
+                            {
+                                Ok(text) => {
+                                    Some(ttyent_parse(&text))
+                                }
+                                Err(e) => {
+                                    state.libsys.set_errno(
+                                        core,
+                                        errno_of(&e),
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        Err(ENOENT) => {
+                            Some(ttyent_defaults())
+                        }
+                        Err(e) => {
+                            state.libsys.set_errno(core, e);
+                            None
+                        }
+                    };
+                match loaded {
+                    Some(entries) => {
+                        state.libsys.ttyent_entries =
+                            Some(entries);
+                        state.libsys.ttyent_cursor = 0;
+                    }
+                    None => {
+                        state.libsys.ttyent_entries = None;
+                        state.libsys.ttyent_cursor = 0;
+                        ret_i64(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETTYENT {
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .ttyent_entries
+                .clone()
+                .unwrap_or_default();
+            let found = if index == f::GETTTYNAM {
+                let wanted = read_cstr_lossy(core, x[0]);
+                match entries
+                    .iter()
+                    .position(|e| e.name == wanted)
+                {
+                    Some(pos) => {
+                        state.libsys.ttyent_cursor = pos + 1;
+                        Some(entries[pos].clone())
+                    }
+                    None => {
+                        state.libsys.ttyent_cursor =
+                            entries.len();
+                        state.libsys.set_errno(core, ENOENT);
+                        None
+                    }
+                }
+            } else {
+                let cursor = state.libsys.ttyent_cursor;
+                match entries.get(cursor) {
+                    Some(entry) => {
+                        state.libsys.ttyent_cursor = cursor + 1;
+                        Some(entry.clone())
+                    }
+                    None => None,
+                }
+            };
+            let Some(entry) = found else {
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.ttyent_addr == 0 {
+                state.libsys.ttyent_addr =
+                    core.data_alloc(2048, 8);
+            }
+            let buf = state.libsys.ttyent_addr;
+            // Strings packed after the 48-byte
+            // struct in fixed slots; an absent
+            // field is a NULL pointer.
+            let mut slot = |core: &mut BridgeCore,
+                            off: u64,
+                            text: &Option<String>,
+                            max: usize|
+             -> u64 {
+                match text {
+                    Some(text) => {
+                        write_cstr(core, buf + off, text, max);
+                        buf + off
+                    }
+                    None => 0,
+                }
+            };
+            let name = slot(
+                core,
+                48,
+                &Some(entry.name.clone()),
+                256,
+            );
+            let getty = slot(core, 304, &entry.getty, 512);
+            let ty_type = slot(core, 816, &entry.ty_type, 128);
+            let window = slot(core, 944, &entry.window, 512);
+            let comment =
+                slot(core, 1456, &entry.comment, 512);
+            core.write_u64(buf, name);
+            core.write_u64(buf + 8, getty);
+            core.write_u64(buf + 16, ty_type);
+            core.write_u64(
+                buf + 24,
+                u64::from(entry.status as u32),
+            );
+            core.write_u64(buf + 32, window);
+            core.write_u64(buf + 40, comment);
+            ret(gate, buf);
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
@@ -64082,7 +64405,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::CGETNEXT);
+        assert!((f::FIRST..=f::LAST).contains(&f::CGETNEXT));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
