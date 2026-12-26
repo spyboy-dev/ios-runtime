@@ -6307,4 +6307,35 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+
+@interface UIPointerHighlightEffect : NSObject {
+@public
+    id _preview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPreview:(id)preview;
++ (id)effectWithPreview:(id)preview;
+- (id)preview;
+- (void)setPreview:(id)preview;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPointerLiftEffect : NSObject {
+@public
+    id _preview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPreview:(id)preview;
++ (id)effectWithPreview:(id)preview;
+- (id)preview;
+- (void)setPreview:(id)preview;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

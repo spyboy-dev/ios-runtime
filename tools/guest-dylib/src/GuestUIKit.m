@@ -20672,3 +20672,71 @@ static double gu_atan2(double y, double x) {
         (long)_preferredTintMode, (int)_prefersShadow, (int)_prefersScaledContent];
 }
 @end
+
+@implementation UIPointerHighlightEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _preview = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPreview:(id)preview {
+    self = [self init];
+    if (self) {
+        _preview = preview;
+    }
+    return self;
+}
++ (id)effectWithPreview:(id)preview {
+    return [[UIPointerHighlightEffect alloc] initWithPreview:preview];
+}
+- (id)preview { return _preview; }
+- (void)setPreview:(id)preview { _preview = preview; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerHighlightEffect *copy = [[UIPointerHighlightEffect alloc] init];
+    copy->_preview = _preview;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerHighlightEffect: preview=%@>",
+        _preview];
+}
+@end
+
+@implementation UIPointerLiftEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _preview = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPreview:(id)preview {
+    self = [self init];
+    if (self) {
+        _preview = preview;
+    }
+    return self;
+}
++ (id)effectWithPreview:(id)preview {
+    return [[UIPointerLiftEffect alloc] initWithPreview:preview];
+}
+- (id)preview { return _preview; }
+- (void)setPreview:(id)preview { _preview = preview; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerLiftEffect *copy = [[UIPointerLiftEffect alloc] init];
+    copy->_preview = _preview;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerLiftEffect: preview=%@>",
+        _preview];
+}
+@end
