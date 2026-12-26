@@ -20481,3 +20481,66 @@ static double gu_atan2(double y, double x) {
         @"<UIHoverHighlightEffect: kind=%ld>", (long)_kind];
 }
 @end
+
+@implementation UIHoverLiftEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 2;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (BOOL)lift { return _kind == 2; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverLiftEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverLiftEffect: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIHoverStyle
++ (id)automaticStyle {
+    return [[UIHoverStyle alloc] init];
+}
++ (id)styleWithEffect:(id)effect shape:(id)shape {
+    return [[UIHoverStyle alloc] initWithEffect:effect shape:shape];
+}
++ (id)styleWithShape:(id)shape {
+    return [[UIHoverStyle alloc] initWithShape:shape];
+}
+- (id)init {
+    self = [super init];
+    if (self) { _effect = nil; _shape = nil; _enabled = YES; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithEffect:(id)effect shape:(id)shape {
+    self = [super init];
+    if (self) { _effect = effect; _shape = shape; _enabled = YES; }
+    return self;
+}
+- (id)initWithShape:(id)shape {
+    return [self initWithEffect:nil shape:shape];
+}
+- (id)effect { return _effect; }
+- (id)shape { return _shape; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)copyWithZone:(void *)zone {
+    UIHoverStyle *copy = [[UIHoverStyle alloc]
+        initWithEffect:_effect shape:_shape];
+    copy->_enabled = _enabled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverStyle: effect=%@ shape=%@ enabled=%d>",
+        _effect, _shape, (int)_enabled];
+}
+@end

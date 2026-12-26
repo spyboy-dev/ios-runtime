@@ -6192,4 +6192,42 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+
+@interface UIHoverLiftEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (BOOL)lift;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHoverStyle : NSObject {
+@public
+    id _effect;
+    id _shape;
+    BOOL _enabled;
+}
++ (id)automaticStyle;
++ (id)styleWithEffect:(id)effect shape:(id)shape;
++ (id)styleWithShape:(id)shape;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithEffect:(id)effect shape:(id)shape;
+- (id)initWithShape:(id)shape;
+- (id)effect;
+- (id)shape;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif

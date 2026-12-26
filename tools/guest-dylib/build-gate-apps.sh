@@ -604,3 +604,5 @@ build_one focusmovementhint GateFocusMovementHintApp com.example.gate.focusmovem
 build_one hinge GateHingeApp com.example.gate.hinge
 build_one hoverautomaticeffect GateHoverAutomaticEffectApp com.example.gate.hoverautomaticeffect
 build_one hoverhighlighteffect GateHoverHighlightEffectApp com.example.gate.hoverhighlighteffect
+build_one hoverlifteffect GateHoverLiftEffectApp com.example.gate.hoverlifteffect
+build_one hoverstyle GateHoverStyleApp com.example.gate.hoverstyle
