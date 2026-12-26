@@ -349,6 +349,8 @@ pub struct Wave2State {
     pub scene_accessory_registrations: HashMap<u64, SceneAccessoryRegistrationState>,
     pub scene_activation_request_options: HashMap<u64, SceneActivationRequestOptionsState>,
     pub scene_closure_confirmations: HashMap<u64, SceneClosureConfirmationState>,
+    pub scene_destruction_conditions: HashMap<u64, SceneDestructionConditionState>,
+    pub scene_destruction_request_options: HashMap<u64, SceneDestructionRequestOptionsState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3813,6 +3815,25 @@ pub struct SceneClosureConfirmationState {
     pub title: String,
     pub message: String,
     pub actions: u64,
+}
+
+/// A UISceneDestructionCondition
+/// (gate widening 292). Kind held
+/// real: 0 unspecified, 1 system
+/// disconnection, 2 user initiated
+/// dismissal. No scene is removed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneDestructionConditionState {
+    pub kind: i64,
+}
+
+/// A UISceneDestructionRequestOptions
+/// (gate widening 293). Conditions
+/// handle held real; no scene or
+/// session destruction is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneDestructionRequestOptionsState {
+    pub conditions: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9499,6 +9520,10 @@ impl UIKitRuntime {
             Some("UISceneActivationRequestOptions")
         } else if w.scene_closure_confirmations.contains_key(&handle) {
             Some("UISceneClosureConfirmation")
+        } else if w.scene_destruction_conditions.contains_key(&handle) {
+            Some("UISceneDestructionCondition")
+        } else if w.scene_destruction_request_options.contains_key(&handle) {
+            Some("UISceneDestructionRequestOptions")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

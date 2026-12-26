@@ -12567,6 +12567,98 @@ fn scene_closure_confirmation_dispatch(rt: &mut UIKitRuntime, handle: u64, selec
     Some(Ok(result))
 }
 
+fn scene_destruction_condition_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 292. Kind held
+    // real; equality and hash by
+    // kind. No scene is removed.
+    let state = rt.wave2.scene_destruction_conditions.get(&handle).cloned().unwrap_or_default();
+    let name = match state.kind {
+        1 => "systemDisconnection",
+        2 => "userInitiatedDismissal",
+        _ => "unspecified",
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_destruction_conditions.insert(handle, SceneDestructionConditionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneDestructionCondition");
+            rt.wave2.scene_destruction_conditions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle || rt.wave2.scene_destruction_conditions
+                .get(&other).map(|s| s.kind == state.kind).unwrap_or(false);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int((2920 + state.kind) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneDestructionCondition: {name}>"
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 293. Conditions
+    // handle held real; nil and
+    // wrong types raise, old value
+    // stays. Nothing is destroyed.
+    let state = rt.wave2.scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneDestructionRequestOptions {what}"
+        ))))
+    };
+    let conditions_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) if *o != 0 => Some(*o),
+            Some(DispatchArg::Guest(g)) if *g != 0 => Some(*g),
+            Some(DispatchArg::Objects(v)) if !v.is_empty() => Some(v[0]),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_destruction_request_options.insert(handle, SceneDestructionRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithConditions:" => {
+            let Some(conditions) = conditions_at(0) else {
+                return invalid("conditions must not be nil");
+            };
+            rt.wave2.scene_destruction_request_options.insert(handle,
+                SceneDestructionRequestOptionsState { conditions });
+            DispatchValue::Object(handle)
+        }
+        "conditions" => DispatchValue::Object(state.conditions),
+        "setConditions:" => {
+            let Some(conditions) = conditions_at(0) else {
+                return invalid("conditions must not be nil");
+            };
+            rt.wave2.scene_destruction_request_options.insert(handle,
+                SceneDestructionRequestOptionsState { conditions });
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneDestructionRequestOptions");
+            rt.wave2.scene_destruction_request_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneDestructionRequestOptions: conditions={}>",
+            state.conditions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14625,6 +14717,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SceneClosureConfirmationState::default);
     }
+    if rt.class_inherits(class_name, "UISceneDestructionCondition") {
+        rt.wave2
+            .scene_destruction_conditions
+            .entry(handle)
+            .or_insert_with(SceneDestructionConditionState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneDestructionRequestOptions") {
+        rt.wave2
+            .scene_destruction_request_options
+            .entry(handle)
+            .or_insert_with(SceneDestructionRequestOptionsState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -14808,6 +14912,14 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             fresh.scene_configuration = config;
             fresh.user_info = user_info;
             rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UISceneDestructionCondition", "systemDisconnection")
+        | ("UISceneDestructionCondition", "userInitiatedDismissal") => {
+            let handle = rt.alloc_aux("UISceneDestructionCondition");
+            let kind = if selector == "systemDisconnection" { 1 } else { 2 };
+            rt.wave2.scene_destruction_conditions.insert(handle,
+                SceneDestructionConditionState { kind });
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -16387,6 +16499,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scene_destruction_conditions.contains_key(&object) {
+        if let Some(result) = scene_destruction_condition_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -16697,6 +16819,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_closure_confirmations.contains_key(&object) {
         return scene_closure_confirmation_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_destruction_conditions.contains_key(&object) {
+        return scene_destruction_condition_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_destruction_request_options.contains_key(&object) {
+        return scene_destruction_request_options_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -19549,6 +19677,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setMessage:", "v@:@"),
             ("actions", "@@:"),
             ("setActions:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneDestructionCondition" => vec![
+            ("systemDisconnection", "@@:"),
+            ("userInitiatedDismissal", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneDestructionRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithConditions:", "@@:@"),
+            ("conditions", "@@:"),
+            ("setConditions:", "v@:@"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

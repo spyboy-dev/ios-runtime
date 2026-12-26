@@ -3852,6 +3852,8 @@ impl UIKitRuntime {
             ("UISceneAccessoryRegistration", Some("NSObject")),
             ("UISceneActivationRequestOptions", Some("NSObject")),
             ("UISceneClosureConfirmation", Some("NSObject")),
+            ("UISceneDestructionCondition", Some("NSObject")),
+            ("UISceneDestructionRequestOptions", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18217,6 +18219,81 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn scene_destruction_condition_and_request_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let dc = "UISceneDestructionCondition";
+        let dro = "UISceneDestructionRequestOptions";
+
+        let sys = obj(rt.dispatch_class(dc, "systemDisconnection", &[]).unwrap());
+        let sys2 = obj(rt.dispatch_class(dc, "systemDisconnection", &[]).unwrap());
+        let user = obj(rt.dispatch_class(dc, "userInitiatedDismissal", &[]).unwrap());
+        assert_ne!(sys, user);
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(sys2)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(user)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(0)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dc, "hash", sys, &[]),
+            send(&mut rt, dc, "hash", sys2, &[]));
+        assert_ne!(send(&mut rt, dc, "hash", sys, &[]),
+            send(&mut rt, dc, "hash", user, &[]));
+        match send(&mut rt, dc, "description", user, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneDestructionCondition")
+                && t.contains("userInitiatedDismissal"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let ccopy = obj(send(&mut rt, dc, "copy", sys, &[]));
+        assert_ne!(ccopy, sys);
+        assert_eq!(send(&mut rt, dc, "isEqual:", ccopy, &[DispatchArg::Object(sys)]),
+            DispatchValue::Int(1));
+        send(&mut rt, dc, "init", ccopy, &[]);
+        assert_eq!(send(&mut rt, dc, "isEqual:", ccopy, &[DispatchArg::Object(sys)]),
+            DispatchValue::Int(0));
+
+        let opts = rt.alloc_aux(dro);
+        rt.setup_aux_state(opts, dro);
+        send(&mut rt, dro, "init", opts, &[]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, dro, "initWithConditions:", opts, &[DispatchArg::Object(sys)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(sys));
+        let err = rt.dispatch_value(dro, "setConditions:", opts,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dro, "initWithConditions:", opts,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(sys));
+        send(&mut rt, dro, "setConditions:", opts, &[DispatchArg::Object(user)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(user));
+        let ocopy = obj(send(&mut rt, dro, "copy", opts, &[]));
+        assert_ne!(ocopy, opts);
+        assert_eq!(send(&mut rt, dro, "conditions", ocopy, &[]),
+            DispatchValue::Object(user));
+        send(&mut rt, dro, "initWithCoder:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dc, "conditions", sys, &[]).is_err());
+        assert!(rt.dispatch_value(dro, "systemDisconnection", opts, &[]).is_err());
+        assert_eq!(send(&mut rt, dro, "isEqual:", opts,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dro, "hash", opts, &[]),
+            DispatchValue::Int(opts));
+    }
 
     #[test]
     fn scene_activation_options_and_closure_confirmation_hold_real_values() {
