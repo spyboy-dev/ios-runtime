@@ -49890,9 +49890,9 @@ mod tests {
         // while the getters answer uid/euid 501 and
         // gid/egid 20. Non-root setters naming the
         // current id succeed; any other id is EPERM.
-        // chroot stays ENOSYS (no root-directory
-        // model), as do the non-Darwin
-        // setresuid/setresgid. initgroups is wired
+        // chroot is wired at 1957 (getfsent slice);
+        // the non-Darwin setresuid/setresgid stay
+        // ENOSYS. initgroups is wired
         // with getgrouplist (1343-1344).
         for (symbol, index) in [
             ("_setuid", libsys_fn::SETUID),
@@ -49907,7 +49907,7 @@ mod tests {
                 (libsys_fn::FIRST..=libsys_fn::LAST).contains(&index)
             );
         }
-        for name in ["chroot", "setresuid", "setresgid"] {
+        for name in ["setresuid", "setresgid"] {
             assert_eq!(
                 libsys_fn_for_symbol(&format!("_{name}")),
                 None,
@@ -55544,8 +55544,14 @@ mod tests {
         assert_eq!(call(&mut core, libsys_fn::MINCORE,
                         [addr, 32768, vec, 0, 0, 0, 0, 0, 0]), 0);
         let bytes = core.read_bytes(vec, 8).unwrap();
-        assert!(bytes[..pages as usize].iter().all(|&b| b == 0x80),
+        // The two fully unmapped pages report 0x80; a
+        // third page (addr not 16K-aligned) keeps its
+        // mapped tail past addr+32768 and reports 1.
+        assert!(bytes[..2].iter().all(|&b| b == 0x80),
                 "{bytes:?}");
+        if pages == 3 {
+            assert_eq!(bytes[2], 1, "{bytes:?}");
+        }
     }
 
     #[test]
