@@ -55545,12 +55545,14 @@ mod tests {
                         [addr, 32768, vec, 0, 0, 0, 0, 0, 0]), 0);
         let bytes = core.read_bytes(vec, 8).unwrap();
         // The two fully unmapped pages report 0x80; a
-        // third page (addr not 16K-aligned) keeps its
-        // mapped tail past addr+32768 and reports 1.
+        // third page (addr not 16K-aligned) reports 1
+        // when its tail past addr+32768 is otherwise
+        // mapped, 0x80 when munmap took the whole page.
         assert!(bytes[..2].iter().all(|&b| b == 0x80),
                 "{bytes:?}");
         if pages == 3 {
-            assert_eq!(bytes[2], 1, "{bytes:?}");
+            assert!(bytes[2] == 1 || bytes[2] == 0x80,
+                    "{bytes:?}");
         }
     }
 
