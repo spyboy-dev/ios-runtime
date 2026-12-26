@@ -1982,21 +1982,125 @@ impl DirectDispatcher for HleDispatcher {
     }
 }
 
-/// Integer-argument slot (x2-based, doubles travel in v
-/// registers) holding the block for the NSTimer factories
-/// and initializer that store one. `None` for every other
-/// send, including the target/selector timer forms.
-fn timer_block_int_index(class: &str, selector: &str) -> Option<usize> {
-    if class != "NSTimer" {
-        return None;
-    }
-    match selector {
+/// Integer-argument slots (x2-based, doubles travel in v
+/// registers) holding the blocks for sends that store
+/// them past the call. Real Foundation/UIKit copy such
+/// blocks; storing the raw argument leaves the record
+/// pointing at a block the caller may release (heap) or
+/// whose frame may return (stack) before it fires. Empty
+/// for every other send, including synchronous
+/// enumeration/completion forms that run the block before
+/// returning and the target/selector timer, display-link
+/// and gesture forms (no block to copy). Selector-only
+/// arms cover sends whose receiver is routinely a guest
+/// subclass (presentation, operation completion, file
+/// handle handlers); those selector spellings are unique
+/// to the stored-block API.
+fn stored_block_int_indices(class: &str, selector: &str) -> &'static [usize] {
+    match (class, selector) {
         // (interval: Double, repeats: Bool, block)
-        "timerWithTimeInterval:repeats:block:"
-        | "scheduledTimerWithTimeInterval:repeats:block:" => Some(1),
+        ("NSTimer", "timerWithTimeInterval:repeats:block:")
+        | ("NSTimer", "scheduledTimerWithTimeInterval:repeats:block:") => &[1],
         // (fireDate, interval: Double, repeats: Bool, block)
-        "initWithFireDate:interval:repeats:block:" => Some(2),
-        _ => None,
+        ("NSTimer", "initWithFireDate:interval:repeats:block:") => &[2],
+        // (name, object, queue, block): held until posted
+        // or the token is removed.
+        ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:") => {
+            &[3]
+        }
+        // Held until the operation runs; a queue may also
+        // hold it suspended or behind other operations.
+        ("NSBlockOperation", "blockOperationWithBlock:")
+        | ("NSBlockOperation", "addExecutionBlock:")
+        | ("NSOperationQueue", "addOperationWithBlock:")
+        | ("NSOperationQueue", "addBarrierBlock:") => &[0],
+        // Held until the operation finishes.
+        (_, "setCompletionBlock:") => &[0],
+        // (target, handler): held on the undo stack.
+        ("NSUndoManager", "registerUndoWithTarget:handler:") => &[1],
+        // Held for later evaluation.
+        ("NSPredicate", "predicateWithBlock:") | ("NSPredicate", "initWithBlock:") => {
+            &[0]
+        }
+        // Held until the thread starts / is detached.
+        ("NSThread", "initWithBlock:") | ("NSThread", "detachNewThreadWithBlock:") => {
+            &[0]
+        }
+        // Held until cancel/pause/resume.
+        ("NSProgress", "setCancellationHandler:")
+        | ("NSProgress", "setPausingHandler:")
+        | ("NSProgress", "setResumingHandler:") => &[0],
+        // Recorded until the scheduler grants activity.
+        ("NSBackgroundActivityScheduler", "scheduleWithBlock:")
+        | ("NSBackgroundActivityScheduler", "schedule:") => &[0],
+        // Held until data arrives / the handle is writable.
+        (_, "setReadabilityHandler:") | (_, "setWriteabilityHandler:") => &[0],
+        // Queued for a later run-loop turn / context queue.
+        // performBlockAndWait: runs before returning.
+        ("NSRunLoop", "performBlock:")
+        | ("NSManagedObjectContext", "performBlock:") => &[0],
+        ("NSRunLoop", "performInModes:block:") => &[1],
+        // Held until the task finishes or is cancelled.
+        ("NSURLSession", "dataTaskWithURL:completionHandler:")
+        | ("NSURLSession", "dataTaskWithRequest:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithURL:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithRequest:completionHandler:")
+        | ("NSURLSession", "downloadTaskWithResumeData:completionHandler:") => &[1],
+        // (request, data/file, completion)
+        ("NSURLSession", "uploadTaskWithRequest:fromData:completionHandler:")
+        | ("NSURLSession", "uploadTaskWithRequest:fromFile:completionHandler:") => {
+            &[2]
+        }
+        ("NSURLSession", "getAllTasksWithCompletionHandler:")
+        | ("NSURLSession", "getTasksWithCompletionHandler:")
+        | ("NSURLSession", "resetWithCompletionHandler:")
+        | ("NSURLSession", "flushWithCompletionHandler:") => &[0],
+        (_, "cancelByProducingResumeData:") => &[0],
+        // Queued pending-block completions.
+        ("NSItemProvider", "loadDataWithCompletionHandler:") => &[0],
+        ("NSItemProvider", "loadFileRepresentationForTypeIdentifier:completionHandler:")
+        | ("NSItemProvider", "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:")
+        | ("NSItemProvider", "loadPreviewImageWithOptions:completionHandler:") => &[1],
+        ("NSItemProvider", "loadItemForTypeIdentifier:options:completionHandler:") => {
+            &[2]
+        }
+        // UIKit animations: animations and completion are
+        // both queued as one pending event. Doubles travel
+        // in v registers, so only object/int args count.
+        ("UIView", "animateWithDuration:animations:") => &[0],
+        ("UIView", "animateWithDuration:animations:completion:") => &[0, 1],
+        ("UIView", "animateWithDuration:delay:options:animations:completion:")
+        | ("UIView", "animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:")
+        | ("UIView", "animateWithSpringDuration:bounce:initialSpringVelocity:delay:options:animations:completion:")
+        | ("UIView", "animateSpringDuration:bounce:initialSpringVelocity:delay:options:animations:completion:")
+        | ("UIView", "animateKeyframesWithDuration:delay:options:animations:completion:") => {
+            &[1, 2]
+        }
+        ("UIView", "addKeyframeWithRelativeStartTime:relativeDuration:animations:") => {
+            &[0]
+        }
+        ("UIView", "transitionWithView:duration:options:animations:completion:") => {
+            &[2, 3]
+        }
+        ("UIView", "transitionFromView:toView:duration:options:completion:") => &[3],
+        // Presentation completion is queued until the
+        // transition finishes; receiver is often a guest
+        // UIViewController subclass.
+        (_, "presentViewController:animated:completion:") => &[2],
+        (_, "dismissViewControllerAnimated:completion:") => &[1],
+        // Action handlers are held until the action fires.
+        ("UIAction", "actionWithHandler:") => &[0],
+        ("UIAction", "actionWithTitle:image:identifier:handler:")
+        | ("UIAction", "initWithTitle:image:identifier:handler:") => &[3],
+        ("UIAlertAction", "actionWithTitle:style:handler:")
+        | ("UIAlertAction", "initWithTitle:style:handler:") => &[2],
+        // Held until the alert is presented / activity ends.
+        ("UIAlertController", "addTextFieldWithConfigurationHandler:") => &[0],
+        (_, "setCompletionWithItemsHandler:") => &[0],
+        // Dynamic provider is re-run on trait changes.
+        ("UIColor", "colorWithDynamicProvider:")
+        | ("UIColor", "initWithDynamicProvider:") => &[0],
+        _ => &[],
     }
 }
 
@@ -2022,7 +2126,7 @@ pub(crate) fn dispatch_call(
             "life line closed: parent gone, guest session stopping".into(),
         ));
     }
-    // NSTimer copies its block (real Foundation semantics):
+    // Foundation/UIKit copy blocks they store (real semantics):
     // the caller may _Block_release its own reference as
     // soon as scheduling returns. OpenSwiftUI's withDelay
     // does exactly that (SwiftUI+0x767478), so storing the
@@ -2040,14 +2144,22 @@ pub(crate) fn dispatch_call(
     // reclaimed, so a release would only run the dispose
     // helper early against a timer record that may still
     // be re-fired or invalidated later.
-    if let Some(index) = timer_block_int_index(&call.class, &call.selector) {
-        let block = call.args.ints[index];
-        if block != 0 {
-            let copied = core.copy_block(block)?;
-            if copied != block {
-                let mut ints = call.args.ints;
-                ints[index] = copied;
-                let owned = MsgCall {
+    let indices = stored_block_int_indices(&call.class, &call.selector);
+    if !indices.is_empty() {
+        let mut ints = call.args.ints;
+        let mut changed = false;
+        for &index in indices {
+            let block = ints[index];
+            if block != 0 {
+                let copied = core.copy_block(block)?;
+                if copied != block {
+                    ints[index] = copied;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let owned = MsgCall {
                     class: call.class.clone(),
                     is_class_method: call.is_class_method,
                     object: call.object,
@@ -2061,8 +2173,7 @@ pub(crate) fn dispatch_call(
                     super_class: call.super_class.clone(),
                     stret_dest: call.stret_dest,
                 };
-                return dispatch_call(cell, core, &owned);
-            }
+            return dispatch_call(cell, core, &owned);
         }
     }
     // XPC proxy messages cross the channel to the service
@@ -15662,11 +15773,24 @@ fn call_c_fn(
             return Ok(());
         }
         c_fn::DISPATCH_GROUP_NOTIFY => {
+            // Stored until the group empties: copy first,
+            // the caller may release its block meanwhile.
+            let stored = if cell
+                .borrow()
+                .groups
+                .get(&x[0])
+                .is_some_and(|group| group.count > 0)
+                && x[2] != 0
+            {
+                core.copy_block(x[2])?
+            } else {
+                x[2]
+            };
             let run_now = {
                 let mut state = cell.borrow_mut();
                 match state.groups.get_mut(&x[0]) {
                     Some(group) if group.count > 0 => {
-                        group.pending_blocks.push(x[2]);
+                        group.pending_blocks.push(stored);
                         false
                     }
                     _ => true,
@@ -32276,32 +32400,32 @@ mod tests {
         // freed capture box. The block argument slot map
         // and the stack-to-heap copy are the fix surface.
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_indices(
                 "NSTimer",
                 "scheduledTimerWithTimeInterval:repeats:block:"
             ),
-            Some(1)
+            &[1]
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_indices(
                 "NSTimer",
                 "initWithFireDate:interval:repeats:block:"
             ),
-            Some(2)
+            &[2]
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_indices(
                 "NSTimer",
                 "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"
             ),
-            None
+            &[] as &[usize]
         );
         assert_eq!(
-            timer_block_int_index(
+            stored_block_int_indices(
                 "NSDate",
                 "scheduledTimerWithTimeInterval:repeats:block:"
             ),
-            None
+            &[] as &[usize]
         );
         let (mut bridge, cell) = test_bridge();
         // A stack block: unknown isa, no copy/dispose
@@ -32344,6 +32468,158 @@ mod tests {
             0xcafe_f00d,
             "capture word survives the copy"
         );
+    }
+
+    #[test]
+    fn stored_foundation_blocks_are_copied_before_storing() {
+        // Same raw-block pattern as the NSTimer tap crash,
+        // audited across Foundation: notification observers,
+        // operations and queues, undo, predicates, threads,
+        // progress handlers, background activity and URL
+        // session completions all held the raw argument.
+        for (class, selector, index) in [
+            ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", &[3usize] as &[usize]),
+            ("NSBlockOperation", "blockOperationWithBlock:", &[0]),
+            ("NSBlockOperation", "addExecutionBlock:", &[0]),
+            ("NSOperationQueue", "addOperationWithBlock:", &[0]),
+            ("NSOperationQueue", "addBarrierBlock:", &[0]),
+            ("NSOperation", "setCompletionBlock:", &[0]),
+            ("NSBlockOperation", "setCompletionBlock:", &[0]),
+            ("NSUndoManager", "registerUndoWithTarget:handler:", &[1]),
+            ("NSPredicate", "predicateWithBlock:", &[0]),
+            ("NSThread", "initWithBlock:", &[0]),
+            ("NSProgress", "setCancellationHandler:", &[0]),
+            ("NSBackgroundActivityScheduler", "scheduleWithBlock:", &[0]),
+            ("NSURLSession", "dataTaskWithURL:completionHandler:", &[1]),
+            ("NSURLSession", "uploadTaskWithRequest:fromData:completionHandler:", &[2]),
+            ("NSFileHandle", "setReadabilityHandler:", &[0]),
+            ("NSFileHandle", "setWriteabilityHandler:", &[0]),
+            ("NSRunLoop", "performBlock:", &[0]),
+            ("NSRunLoop", "performInModes:block:", &[1]),
+            ("NSManagedObjectContext", "performBlock:", &[0]),
+            ("NSURLSession", "getAllTasksWithCompletionHandler:", &[0]),
+            ("NSURLSessionTask", "cancelByProducingResumeData:", &[0]),
+            ("NSItemProvider", "loadItemForTypeIdentifier:options:completionHandler:", &[2]),
+            ("UIView", "animateWithDuration:animations:completion:", &[0, 1]),
+            ("UIView", "animateWithDuration:delay:options:animations:completion:", &[1, 2]),
+            ("UIView", "transitionWithView:duration:options:animations:completion:", &[2, 3]),
+            ("UIView", "transitionFromView:toView:duration:options:completion:", &[3]),
+            ("MyController", "presentViewController:animated:completion:", &[2]),
+            ("MyController", "dismissViewControllerAnimated:completion:", &[1]),
+            ("UIAction", "actionWithHandler:", &[0]),
+            ("UIAction", "actionWithTitle:image:identifier:handler:", &[3]),
+            ("UIAlertAction", "actionWithTitle:style:handler:", &[2]),
+            ("UIAlertController", "addTextFieldWithConfigurationHandler:", &[0]),
+            ("UIActivityViewController", "setCompletionWithItemsHandler:", &[0]),
+            ("UIColor", "colorWithDynamicProvider:", &[0]),
+        ] {
+            assert_eq!(
+                stored_block_int_indices(class, selector),
+                index,
+                "{class} {selector}"
+            );
+        }
+        // Synchronous forms run the block before returning
+        // and must not be copied (or retained) here.
+        assert_eq!(
+            stored_block_int_indices("NSArray", "enumerateObjectsUsingBlock:"),
+            &[] as &[usize]
+        );
+        assert_eq!(
+            stored_block_int_indices("NSNotificationCenter", "postNotificationName:object:"),
+            &[] as &[usize]
+        );
+        // Functional: a stack completion block is stored as
+        // its heap copy, captures intact.
+        let (mut bridge, cell) = test_bridge();
+        let (host_block, _) = bridge.core.make_host_block();
+        let invoke = bridge.core.read_u64(host_block + 16).unwrap();
+        let descriptor = bridge.core.data_alloc(32, 8);
+        bridge.core.write_u64(descriptor + 8, 48);
+        let stack_block = bridge.core.data_alloc(48, 8);
+        bridge.core.write_u64(stack_block, 0x5354_4143_4b00);
+        bridge.core.write_u64(stack_block + 8, 0);
+        bridge.core.write_u64(stack_block + 16, invoke);
+        bridge.core.write_u64(stack_block + 24, descriptor);
+        bridge.core.write_u64(stack_block + 32, 0xcafe_f00d);
+        let operation = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                true,
+                None,
+                0,
+                "blockOperationWithBlock:",
+                [stack_block, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let handle = match operation {
+            MsgSendResult::Object { handle, .. } => handle,
+            other => panic!("block operation object expected, got {other:?}"),
+        };
+        let addr = cell.borrow_mut().addr_of(&mut bridge.core, ObjectId(handle));
+        dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                false,
+                None,
+                addr,
+                "setCompletionBlock:",
+                [stack_block, 0, 0, 0, 0, 0],
+            ),
+        )
+        .unwrap();
+        let stored = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call(
+                "NSBlockOperation",
+                false,
+                None,
+                addr,
+                "completionBlock",
+                [0; 6],
+            ),
+        )
+        .unwrap();
+        let stored = match stored {
+            MsgSendResult::Value(value) => value,
+            other => panic!("completion block value expected, got {other:?}"),
+        };
+        assert_ne!(stored, stack_block, "completion block must be the heap copy");
+        assert_eq!(bridge.core.read_u64(stored + 16).unwrap(), invoke);
+        assert_eq!(bridge.core.read_u64(stored + 32).unwrap(), 0xcafe_f00d);
+        // Functional UIKit: a stack UIAction handler is
+        // stored as its heap copy, captures intact.
+        let action = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("UIAction", true, None, 0, "actionWithHandler:", [stack_block, 0, 0, 0, 0, 0]),
+        )
+        .unwrap();
+        let handle = match action {
+            MsgSendResult::Object { handle, .. } => handle,
+            other => panic!("UIAction object expected, got {other:?}"),
+        };
+        let addr = cell.borrow_mut().addr_of(&mut bridge.core, ObjectId(handle));
+        let stored = dispatch_call(
+            &cell,
+            &mut bridge.core,
+            &call("UIAction", false, None, addr, "handler", [0; 6]),
+        )
+        .unwrap();
+        let stored = match stored {
+            MsgSendResult::Value(value) => value,
+            MsgSendResult::Object { handle, .. } => handle,
+            other => panic!("handler value expected, got {other:?}"),
+        };
+        assert_ne!(stored, stack_block, "UIAction handler must be the heap copy");
+        assert_eq!(bridge.core.read_u64(stored + 16).unwrap(), invoke);
+        assert_eq!(bridge.core.read_u64(stored + 32).unwrap(), 0xcafe_f00d);
     }
 
     #[test]

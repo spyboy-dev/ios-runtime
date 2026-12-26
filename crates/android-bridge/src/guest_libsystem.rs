@@ -24997,23 +24997,32 @@ fn call_libsys_fn_tail(
             ret(gate, addr);
         }
         f::DISPATCH_SOURCE_SET_EVENT_HANDLER => {
+            // Held until the source fires/cancels: copy
+            // first, the caller may release its block.
+            let handler = if x[1] != 0 { core.copy_block(x[1])? } else { 0 };
             let mut state = cell.borrow_mut();
             if let Some(source) = state.libsys.dispatch_sources.get_mut(&x[0]) {
-                source.event_handler = x[1];
+                source.event_handler = handler;
             }
             ret(gate, 0);
         }
         f::DISPATCH_SOURCE_SET_CANCEL_HANDLER => {
+            // Held until the source fires/cancels: copy
+            // first, the caller may release its block.
+            let handler = if x[1] != 0 { core.copy_block(x[1])? } else { 0 };
             let mut state = cell.borrow_mut();
             if let Some(source) = state.libsys.dispatch_sources.get_mut(&x[0]) {
-                source.cancel_handler = x[1];
+                source.cancel_handler = handler;
             }
             ret(gate, 0);
         }
         f::DISPATCH_SOURCE_SET_REGISTRATION_HANDLER => {
+            // Held until the source fires/cancels: copy
+            // first, the caller may release its block.
+            let handler = if x[1] != 0 { core.copy_block(x[1])? } else { 0 };
             let mut state = cell.borrow_mut();
             if let Some(source) = state.libsys.dispatch_sources.get_mut(&x[0]) {
-                source.registration_handler = x[1];
+                source.registration_handler = handler;
             }
             ret(gate, 0);
         }
@@ -33268,8 +33277,11 @@ fn call_libsys_fn_census(
             ret(gate, 0);
         }
         f::CF_RUNLOOP_PERFORM_BLOCK => {
+            // Queued for a later run-loop turn: copy first,
+            // the caller may release its block meanwhile.
+            let block = if x[2] != 0 { core.copy_block(x[2])? } else { 0 };
             let mut state = cell.borrow_mut();
-            state.libsys.cf_runloop_blocks.push(x[2]);
+            state.libsys.cf_runloop_blocks.push(block);
             state.libsys.cf_runloop_generation += 1;
             ret(gate, 0);
         }
