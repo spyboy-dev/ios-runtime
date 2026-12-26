@@ -19848,3 +19848,933 @@ static double gu_atan2(double y, double x) {
         (unsigned long)[_items count], _density];
 }
 @end
+
+@implementation UIDynamicItemGroup
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_groupReset {
+    _items = [NSMutableArray array];
+    _boundsX = 0;
+    _boundsY = 0;
+    _boundsWidth = 0;
+    _boundsHeight = 0;
+    _centerX = 0;
+    _centerY = 0;
+    _transformA = 1;
+    _transformB = 0;
+    _transformC = 0;
+    _transformD = 1;
+    _transformTx = 0;
+    _transformTy = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_groupReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil || [self gu_handleRefused:items]) return nil;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return nil;
+    }
+    self = [self init];
+    if (self) _items = [NSMutableArray arrayWithArray:items];
+    return self;
+}
+- (id)items { return [_items count] ? _items : nil; }
+- (CGRect)bounds {
+    return CGRectMake(_boundsX, _boundsY,
+        _boundsWidth, _boundsHeight);
+}
+- (void)setBounds:(CGRect)bounds {
+    if (![self gu_finite:bounds.origin.x] ||
+        ![self gu_finite:bounds.origin.y] ||
+        ![self gu_finite:bounds.size.width] ||
+        ![self gu_finite:bounds.size.height] ||
+        bounds.size.width < 0 ||
+        bounds.size.height < 0) return;
+    _boundsX = bounds.origin.x;
+    _boundsY = bounds.origin.y;
+    _boundsWidth = bounds.size.width;
+    _boundsHeight = bounds.size.height;
+}
+- (CGPoint)center {
+    return CGPointMake(_centerX, _centerY);
+}
+- (void)setCenter:(CGPoint)center {
+    if (![self gu_finite:center.x] ||
+        ![self gu_finite:center.y]) return;
+    _centerX = center.x;
+    _centerY = center.y;
+}
+- (CGAffineTransform)transform {
+    return CGAffineTransformMake(_transformA, _transformB,
+        _transformC, _transformD, _transformTx, _transformTy);
+}
+- (void)setTransform:(CGAffineTransform)transform {
+    if (![self gu_finite:transform.a] ||
+        ![self gu_finite:transform.b] ||
+        ![self gu_finite:transform.c] ||
+        ![self gu_finite:transform.d] ||
+        ![self gu_finite:transform.tx] ||
+        ![self gu_finite:transform.ty]) return;
+    _transformA = transform.a;
+    _transformB = transform.b;
+    _transformC = transform.c;
+    _transformD = transform.d;
+    _transformTx = transform.tx;
+    _transformTy = transform.ty;
+}
+- (NSInteger)collisionBoundsType { return 0; }
+- (id)collisionBoundingPath { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDynamicItemGroup: items=%lu center=(%f, %f)>",
+        (unsigned long)[_items count], _centerX, _centerY];
+}
+@end
+
+@implementation UIEditMenuConfiguration
+- (BOOL)gu_identifierRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_configReset {
+    _identifier = nil;
+    _sourcePointX = 0;
+    _sourcePointY = 0;
+    _preferredArrowDirection = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_configReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint {
+    if ([self gu_identifierRefused:identifier] ||
+        ![self gu_finite:sourcePoint.x] ||
+        ![self gu_finite:sourcePoint.y]) return nil;
+    self = [self init];
+    if (self) {
+        _identifier = identifier;
+        _sourcePointX = sourcePoint.x;
+        _sourcePointY = sourcePoint.y;
+    }
+    return self;
+}
++ (id)configurationWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint {
+    return [[UIEditMenuConfiguration alloc]
+        initWithIdentifier:identifier
+        sourcePoint:sourcePoint];
+}
+- (id)identifier { return _identifier; }
+- (CGPoint)sourcePoint {
+    return CGPointMake(_sourcePointX, _sourcePointY);
+}
+- (NSInteger)preferredArrowDirection {
+    return _preferredArrowDirection;
+}
+- (void)setPreferredArrowDirection:(NSInteger)direction {
+    if (direction < 0 || direction > 4) return;
+    _preferredArrowDirection = direction;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIEditMenuConfiguration: identifier=%@ sourcePoint=(%f, %f) arrow=%ld>",
+        _identifier, _sourcePointX, _sourcePointY,
+        (long)_preferredArrowDirection];
+}
+@end
+
+@implementation UIEventAttribution
+- (BOOL)gu_partRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_attributionReset {
+    _sourceIdentifier = nil;
+    _destinationURL = nil;
+    _sourceDescription = nil;
+    _purchaser = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_attributionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSourceIdentifier:(id)sourceIdentifier
+    destinationURL:(id)destinationURL
+    sourceDescription:(id)sourceDescription
+    purchaser:(id)purchaser {
+    if ([self gu_partRefused:sourceIdentifier] ||
+        [self gu_partRefused:destinationURL] ||
+        [self gu_partRefused:sourceDescription] ||
+        [self gu_partRefused:purchaser]) return nil;
+    self = [self init];
+    if (self) {
+        _sourceIdentifier = sourceIdentifier;
+        _destinationURL = destinationURL;
+        _sourceDescription = sourceDescription;
+        _purchaser = purchaser;
+    }
+    return self;
+}
+- (id)sourceIdentifier { return _sourceIdentifier; }
+- (id)destinationURL { return _destinationURL; }
+- (id)sourceDescription { return _sourceDescription; }
+- (id)purchaser { return _purchaser; }
+- (id)reportEndpoint { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIEventAttribution: sourceIdentifier=%@ purchaser=%@>",
+        _sourceIdentifier, _purchaser];
+}
+@end
+
+@implementation UIFieldBehavior
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (BOOL)gu_nonNegative:(double)value {
+    return [self gu_finite:value] && value >= 0;
+}
+- (void)gu_fieldReset {
+    _kind = 0;
+    _items = [NSMutableArray array];
+    _positionX = 0;
+    _positionY = 0;
+    _region = nil;
+    _strength = 1;
+    _falloff = 0;
+    _minimumRadius = 0;
+    _directionX = 0;
+    _directionY = 0;
+    _smoothness = 0;
+    _animationSpeed = 0;
+    _evaluationBlock = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_fieldReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)gu_fieldKind:(NSInteger)kind {
+    self = [self init];
+    if (self) _kind = kind;
+    return self;
+}
+- (id)dragField { return [self gu_fieldKind:1]; }
+- (id)electricField { return [self gu_fieldKind:2]; }
+- (id)magneticField { return [self gu_fieldKind:3]; }
+- (id)springField { return [self gu_fieldKind:7]; }
+- (id)vortexField { return [self gu_fieldKind:10]; }
+- (id)noiseFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    if (![self gu_nonNegative:smoothness] ||
+        ![self gu_nonNegative:speed]) return nil;
+    self = [self gu_fieldKind:4];
+    if (self) {
+        _smoothness = smoothness;
+        _animationSpeed = speed;
+    }
+    return self;
+}
+- (id)turbulenceFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    if (![self gu_nonNegative:smoothness] ||
+        ![self gu_nonNegative:speed]) return nil;
+    self = [self gu_fieldKind:8];
+    if (self) {
+        _smoothness = smoothness;
+        _animationSpeed = speed;
+    }
+    return self;
+}
+- (id)radialGravityFieldPosition:(CGPoint)position {
+    if (![self gu_finite:position.x] ||
+        ![self gu_finite:position.y]) return nil;
+    self = [self gu_fieldKind:5];
+    if (self) {
+        _positionX = position.x;
+        _positionY = position.y;
+    }
+    return self;
+}
+- (id)linearGravityFieldDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return nil;
+    self = [self gu_fieldKind:6];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+    }
+    return self;
+}
+- (id)velocityFieldDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return nil;
+    self = [self gu_fieldKind:9];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+    }
+    return self;
+}
+- (id)fieldEvaluationBlock:(id)block {
+    if (block == nil) return nil;
+    self = [self gu_fieldKind:11];
+    if (self) _evaluationBlock = block;
+    return self;
+}
++ (id)dragField {
+    return [[UIFieldBehavior alloc] dragField];
+}
++ (id)electricField {
+    return [[UIFieldBehavior alloc] electricField];
+}
++ (id)magneticField {
+    return [[UIFieldBehavior alloc] magneticField];
+}
++ (id)springField {
+    return [[UIFieldBehavior alloc] springField];
+}
++ (id)vortexField {
+    return [[UIFieldBehavior alloc] vortexField];
+}
++ (id)noiseFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    return [[UIFieldBehavior alloc]
+        noiseFieldSmoothness:smoothness
+        animationSpeed:speed];
+}
++ (id)turbulenceFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    return [[UIFieldBehavior alloc]
+        turbulenceFieldSmoothness:smoothness
+        animationSpeed:speed];
+}
++ (id)radialGravityFieldWithPosition:(CGPoint)position {
+    return [[UIFieldBehavior alloc]
+        radialGravityFieldPosition:position];
+}
++ (id)linearGravityFieldWithVector:(CGVector)direction {
+    return [[UIFieldBehavior alloc]
+        linearGravityFieldDirection:direction];
+}
++ (id)velocityFieldWithVector:(CGVector)direction {
+    return [[UIFieldBehavior alloc]
+        velocityFieldDirection:direction];
+}
++ (id)fieldWithEvaluationBlock:(id)block {
+    return [[UIFieldBehavior alloc]
+        fieldEvaluationBlock:block];
+}
+- (id)items { return [_items count] ? _items : nil; }
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item])
+        [_items addObject:item];
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (CGPoint)position {
+    return CGPointMake(_positionX, _positionY);
+}
+- (void)setPosition:(CGPoint)position {
+    if (![self gu_finite:position.x] ||
+        ![self gu_finite:position.y]) return;
+    _positionX = position.x;
+    _positionY = position.y;
+}
+- (CGVector)direction {
+    return CGVectorMake(_directionX, _directionY);
+}
+- (void)setDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return;
+    _directionX = direction.dx;
+    _directionY = direction.dy;
+}
+- (id)region { return _region; }
+- (void)setRegion:(id)region { _region = region; }
+- (double)strength { return _strength; }
+- (void)setStrength:(double)value {
+    if ([self gu_nonNegative:value]) _strength = value;
+}
+- (double)falloff { return _falloff; }
+- (void)setFalloff:(double)value {
+    if ([self gu_nonNegative:value]) _falloff = value;
+}
+- (double)minimumRadius { return _minimumRadius; }
+- (void)setMinimumRadius:(double)value {
+    if ([self gu_nonNegative:value]) _minimumRadius = value;
+}
+- (double)smoothness { return _smoothness; }
+- (void)setSmoothness:(double)value {
+    if ([self gu_nonNegative:value]) _smoothness = value;
+}
+- (double)animationSpeed { return _animationSpeed; }
+- (void)setAnimationSpeed:(double)value {
+    if ([self gu_nonNegative:value]) _animationSpeed = value;
+}
+- (id)fieldEvaluationBlock { return _evaluationBlock; }
+- (void)setFieldEvaluationBlock:(id)block {
+    _evaluationBlock = block;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFieldBehavior: kind=%ld items=%lu strength=%g>",
+        (long)_kind, (unsigned long)[_items count],
+        _strength];
+}
+@end
+
+@implementation UIFocusEffect
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_focusReset {
+    _kind = 0;
+    _path = nil;
+    _rectX = 0;
+    _rectY = 0;
+    _rectWidth = 0;
+    _rectHeight = 0;
+    _cornerRadius = 0;
+    _curve = 0;
+    _containerView = nil;
+    _referenceView = nil;
+    _position = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_focusReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)effect { return self; }
++ (id)effect {
+    return [[UIFocusEffect alloc] init];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusEffect: kind=%ld position=%ld cornerRadius=%g>",
+        (long)_kind, (long)_position, _cornerRadius];
+}
+@end
+
+@implementation UIFocusHaloEffect
+- (BOOL)gu_rectRefused:(CGRect)rect {
+    return ![self gu_finite:rect.origin.x] ||
+        ![self gu_finite:rect.origin.y] ||
+        ![self gu_finite:rect.size.width] ||
+        ![self gu_finite:rect.size.height] ||
+        rect.size.width < 0 || rect.size.height < 0;
+}
+- (void)gu_setRect:(CGRect)rect {
+    _rectX = rect.origin.x;
+    _rectY = rect.origin.y;
+    _rectWidth = rect.size.width;
+    _rectHeight = rect.size.height;
+}
+- (id)initWithPath:(id)path {
+    if (path == nil ||
+        [path isKindOfClass:[NSNumber class]] ||
+        [path isKindOfClass:[NSString class]]) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 1;
+        _path = path;
+    }
+    return self;
+}
+- (id)initWithRect:(CGRect)rect {
+    if ([self gu_rectRefused:rect]) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        [self gu_setRect:rect];
+    }
+    return self;
+}
+- (id)initWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve {
+    if ([self gu_rectRefused:rect] ||
+        ![self gu_finite:cornerRadius] ||
+        cornerRadius < 0 ||
+        curve < 0 || curve > 1) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        [self gu_setRect:rect];
+        _cornerRadius = cornerRadius;
+        _curve = curve;
+    }
+    return self;
+}
+- (id)initWithRawValue:(NSInteger)rawValue {
+    if (rawValue < 0 || rawValue > 2) return nil;
+    self = [self init];
+    if (self) _position = rawValue;
+    return self;
+}
++ (id)effectWithPath:(id)path {
+    return [[UIFocusHaloEffect alloc] initWithPath:path];
+}
++ (id)effectWithRect:(CGRect)rect {
+    return [[UIFocusHaloEffect alloc] initWithRect:rect];
+}
++ (id)effectWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve {
+    return [[UIFocusHaloEffect alloc]
+        initWithRoundedRect:rect
+        cornerRadius:cornerRadius
+        curve:curve];
+}
+- (id)path { return _path; }
+- (CGRect)rect {
+    return CGRectMake(_rectX, _rectY, _rectWidth, _rectHeight);
+}
+- (double)cornerRadius { return _cornerRadius; }
+- (NSInteger)curve { return _curve; }
+- (id)containerView { return _containerView; }
+- (void)setContainerView:(id)view {
+    if ([view isKindOfClass:[NSNumber class]] ||
+        [view isKindOfClass:[NSString class]]) return;
+    _containerView = view;
+}
+- (id)referenceView { return _referenceView; }
+- (void)setReferenceView:(id)view {
+    if ([view isKindOfClass:[NSNumber class]] ||
+        [view isKindOfClass:[NSString class]]) return;
+    _referenceView = view;
+}
+- (NSInteger)position { return _position; }
+- (void)setPosition:(NSInteger)position {
+    if (position < 0 || position > 2) return;
+    _position = position;
+}
+- (NSInteger)automatic { return 0; }
+- (NSInteger)outside { return 1; }
+- (NSInteger)inside { return 2; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusHaloEffect: kind=%ld position=%ld cornerRadius=%g>",
+        (long)_kind, (long)_position, _cornerRadius];
+}
+@end
+
+@implementation UIFocusMovementHint
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (BOOL)gu_vectorRefused:(CGVector)vector {
+    return ![self gu_finite:vector.dx] ||
+        ![self gu_finite:vector.dy];
+}
+- (BOOL)gu_transformRefused:(CATransform3D)t {
+    double values[16] = {
+        t.m11, t.m12, t.m13, t.m14,
+        t.m21, t.m22, t.m23, t.m24,
+        t.m31, t.m32, t.m33, t.m34,
+        t.m41, t.m42, t.m43, t.m44
+    };
+    for (int i = 0; i < 16; i++) {
+        if (![self gu_finite:values[i]]) return YES;
+    }
+    return NO;
+}
+- (void)gu_hintReset {
+    _directionX = 0;
+    _directionY = 0;
+    _translationX = 0;
+    _translationY = 0;
+    _rotationX = 0;
+    _rotationY = 0;
+    _interactionTransform = CATransform3DIdentity;
+    _perspectiveTransform = CATransform3DIdentity;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_hintReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithMovementDirection:(CGVector)direction
+    translation:(CGVector)translation
+    rotation:(CGVector)rotation
+    interactionTransform:(CATransform3D)interaction
+    perspectiveTransform:(CATransform3D)perspective {
+    if ([self gu_vectorRefused:direction] ||
+        [self gu_vectorRefused:translation] ||
+        [self gu_vectorRefused:rotation] ||
+        [self gu_transformRefused:interaction] ||
+        [self gu_transformRefused:perspective]) return nil;
+    self = [self init];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+        _translationX = translation.dx;
+        _translationY = translation.dy;
+        _rotationX = rotation.dx;
+        _rotationY = rotation.dy;
+        _interactionTransform = interaction;
+        _perspectiveTransform = perspective;
+    }
+    return self;
+}
+- (CGVector)movementDirection {
+    return CGVectorMake(_directionX, _directionY);
+}
+- (void)setMovementDirection:(CGVector)direction {
+    if ([self gu_vectorRefused:direction]) return;
+    _directionX = direction.dx;
+    _directionY = direction.dy;
+}
+- (CGVector)translation {
+    return CGVectorMake(_translationX, _translationY);
+}
+- (void)setTranslation:(CGVector)translation {
+    if ([self gu_vectorRefused:translation]) return;
+    _translationX = translation.dx;
+    _translationY = translation.dy;
+}
+- (CGVector)rotation {
+    return CGVectorMake(_rotationX, _rotationY);
+}
+- (void)setRotation:(CGVector)rotation {
+    if ([self gu_vectorRefused:rotation]) return;
+    _rotationX = rotation.dx;
+    _rotationY = rotation.dy;
+}
+- (CATransform3D)interactionTransform {
+    return _interactionTransform;
+}
+- (void)setInteractionTransform:(CATransform3D)transform {
+    if ([self gu_transformRefused:transform]) return;
+    _interactionTransform = transform;
+}
+- (CATransform3D)perspectiveTransform {
+    return _perspectiveTransform;
+}
+- (void)setPerspectiveTransform:(CATransform3D)transform {
+    if ([self gu_transformRefused:transform]) return;
+    _perspectiveTransform = transform;
+}
+- (id)copyWithZone:(void *)zone {
+    return [[UIFocusMovementHint alloc]
+        initWithMovementDirection:[self movementDirection]
+        translation:[self translation]
+        rotation:[self rotation]
+        interactionTransform:_interactionTransform
+        perspectiveTransform:_perspectiveTransform];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusMovementHint: direction=(%g, %g) translation=(%g, %g) rotation=(%g, %g)>",
+        _directionX, _directionY,
+        _translationX, _translationY,
+        _rotationX, _rotationY];
+}
+@end
+
+@implementation UIHinge
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _angle = 0;
+        _status = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAngle:(double)angle status:(NSInteger)status {
+    if (![self gu_finite:angle] || angle < 0 ||
+        status < 0 || status > 3) return nil;
+    self = [self init];
+    if (self) {
+        _angle = angle;
+        _status = status;
+    }
+    return self;
+}
+- (id)initWithRawValue:(NSInteger)rawValue {
+    if (rawValue < 0 || rawValue > 3) return nil;
+    self = [self init];
+    if (self) _status = rawValue;
+    return self;
+}
+- (double)angle { return _angle; }
+- (void)setAngle:(double)angle {
+    if (![self gu_finite:angle] || angle < 0) return;
+    _angle = angle;
+}
+- (NSInteger)status { return _status; }
+- (void)setStatus:(NSInteger)status {
+    if (status < 0 || status > 3) return;
+    _status = status;
+}
+- (NSInteger)unknown { return 0; }
+- (NSInteger)closed { return 1; }
+- (NSInteger)partiallyOpen { return 2; }
+- (NSInteger)fullyOpen { return 3; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHinge: angle=%g status=%ld>",
+        _angle, (long)_status];
+}
+@end
+
+@implementation UIHoverAutomaticEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverAutomaticEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverAutomaticEffect: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIHoverHighlightEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 1;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverHighlightEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverHighlightEffect: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIHoverLiftEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 2;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (BOOL)lift { return _kind == 2; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverLiftEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverLiftEffect: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIHoverStyle
++ (id)automaticStyle {
+    return [[UIHoverStyle alloc] init];
+}
++ (id)styleWithEffect:(id)effect shape:(id)shape {
+    return [[UIHoverStyle alloc] initWithEffect:effect shape:shape];
+}
++ (id)styleWithShape:(id)shape {
+    return [[UIHoverStyle alloc] initWithShape:shape];
+}
+- (id)init {
+    self = [super init];
+    if (self) { _effect = nil; _shape = nil; _enabled = YES; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithEffect:(id)effect shape:(id)shape {
+    self = [super init];
+    if (self) { _effect = effect; _shape = shape; _enabled = YES; }
+    return self;
+}
+- (id)initWithShape:(id)shape {
+    return [self initWithEffect:nil shape:shape];
+}
+- (id)effect { return _effect; }
+- (id)shape { return _shape; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)copyWithZone:(void *)zone {
+    UIHoverStyle *copy = [[UIHoverStyle alloc]
+        initWithEffect:_effect shape:_shape];
+    copy->_enabled = _enabled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverStyle: effect=%@ shape=%@ enabled=%d>",
+        _effect, _shape, (int)_enabled];
+}
+@end
+
+@implementation UIHoverEffectLayer
+- (id)init {
+    self = [super init];
+    if (self) { _containerView = nil; _hoverStyle = nil; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContainerView:(id)containerView style:(id)style {
+    self = [super init];
+    if (self) { _containerView = containerView; _hoverStyle = style; }
+    return self;
+}
+- (id)containerView { return _containerView; }
+- (id)hoverStyle { return _hoverStyle; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverEffectLayer alloc]
+        initWithContainerView:_containerView style:_hoverStyle];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverEffectLayer: containerView=%@ hoverStyle=%@>",
+        _containerView, _hoverStyle];
+}
+@end
+
+@implementation UIPencilHoverPose
+- (id)init {
+    self = [super init];
+    if (self) {
+        _location.x = 0; _location.y = 0;
+        _zOffset = 0; _altitudeAngle = 0;
+        _azimuthAngle = 0;
+        _azimuthUnitVector.x = 0; _azimuthUnitVector.y = 0;
+        _rollAngle = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGPoint)location { return _location; }
+- (double)zOffset { return _zOffset; }
+- (double)altitudeAngle { return _altitudeAngle; }
+- (double)azimuthAngle { return _azimuthAngle; }
+- (CGPoint)azimuthUnitVector { return _azimuthUnitVector; }
+- (double)rollAngle { return _rollAngle; }
+- (id)copyWithZone:(void *)zone {
+    UIPencilHoverPose *copy = [[UIPencilHoverPose alloc] init];
+    copy->_location = _location;
+    copy->_zOffset = _zOffset;
+    copy->_altitudeAngle = _altitudeAngle;
+    copy->_azimuthAngle = _azimuthAngle;
+    copy->_azimuthUnitVector = _azimuthUnitVector;
+    copy->_rollAngle = _rollAngle;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPencilHoverPose: zOffset=%f altitudeAngle=%f azimuthAngle=%f rollAngle=%f>",
+        _zOffset, _altitudeAngle, _azimuthAngle, _rollAngle];
+}
+@end
+
+@implementation UIFocusGuide
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enabled = YES;
+        _preferredFocusEnvironments = nil;
+        _preferredFocusedView = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)enabled { return _enabled; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)preferredFocusEnvironments { return _preferredFocusEnvironments; }
+- (void)setPreferredFocusEnvironments:(id)environments { _preferredFocusEnvironments = environments; }
+- (id)preferredFocusedView { return _preferredFocusedView; }
+- (void)setPreferredFocusedView:(id)view { _preferredFocusedView = view; }
+- (id)copyWithZone:(void *)zone {
+    UIFocusGuide *copy = [[UIFocusGuide alloc] init];
+    copy->_enabled = _enabled;
+    copy->_preferredFocusEnvironments = _preferredFocusEnvironments;
+    copy->_preferredFocusedView = _preferredFocusedView;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusGuide: enabled=%d preferredFocusedView=%@>",
+        (int)_enabled, _preferredFocusedView];
+}
+@end
+
+@implementation UIPointerHoverEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _preferredTintMode = 0;
+        _prefersShadow = NO;
+        _prefersScaledContent = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)preferredTintMode { return _preferredTintMode; }
+- (void)setPreferredTintMode:(NSInteger)mode { _preferredTintMode = mode; }
+- (BOOL)prefersShadow { return _prefersShadow; }
+- (void)setPrefersShadow:(BOOL)prefers { _prefersShadow = prefers; }
+- (BOOL)prefersScaledContent { return _prefersScaledContent; }
+- (void)setPrefersScaledContent:(BOOL)prefers { _prefersScaledContent = prefers; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerHoverEffect *copy = [[UIPointerHoverEffect alloc] init];
+    copy->_preferredTintMode = _preferredTintMode;
+    copy->_prefersShadow = _prefersShadow;
+    copy->_prefersScaledContent = _prefersScaledContent;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerHoverEffect: preferredTintMode=%ld prefersShadow=%d prefersScaledContent=%d>",
+        (long)_preferredTintMode, (int)_prefersShadow, (int)_prefersScaledContent];
+}
+@end

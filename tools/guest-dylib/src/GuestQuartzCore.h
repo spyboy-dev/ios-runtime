@@ -27,6 +27,8 @@ typedef double CFTimeInterval;
 
 // --- CATransform3D -------------------------------------------
 
+#ifndef GUEST_CATRANSFORM3D_DEFINED
+#define GUEST_CATRANSFORM3D_DEFINED
 typedef struct CATransform3D {
     CGFloat m11, m12, m13, m14;
     CGFloat m21, m22, m23, m24;
@@ -36,6 +38,7 @@ typedef struct CATransform3D {
 
 #define CATransform3DIdentity \
     (CATransform3D){1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+#endif
 
 CATransform3D CATransform3DMakeTranslation(CGFloat tx, CGFloat ty, CGFloat tz);
 CATransform3D CATransform3DMakeScale(CGFloat sx, CGFloat sy, CGFloat sz);

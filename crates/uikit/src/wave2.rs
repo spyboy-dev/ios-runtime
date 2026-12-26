@@ -311,6 +311,22 @@ pub struct Wave2State {
     pub drag_preview_targets: HashMap<u64, DragPreviewTargetState>,
     pub dynamic_animators: HashMap<u64, DynamicAnimatorState>,
     pub dynamic_item_behaviors: HashMap<u64, DynamicItemBehaviorState>,
+    pub dynamic_item_groups: HashMap<u64, DynamicItemGroupState>,
+    pub edit_menu_configurations: HashMap<u64, EditMenuConfigurationState>,
+    pub event_attributions: HashMap<u64, EventAttributionState>,
+    pub field_behaviors: HashMap<u64, FieldBehaviorState>,
+    pub focus_effects: HashMap<u64, FocusEffectState>,
+    pub focus_halo_effects: HashMap<u64, FocusEffectState>,
+    pub focus_movement_hints: HashMap<u64, FocusMovementHintState>,
+    pub hinges: HashMap<u64, HingeState>,
+    pub hover_automatic_effects: HashMap<u64, HoverEffectState>,
+    pub hover_highlight_effects: HashMap<u64, HoverEffectState>,
+    pub hover_lift_effects: HashMap<u64, HoverEffectState>,
+    pub hover_styles: HashMap<u64, HoverStyleState>,
+    pub hover_effect_layers: HashMap<u64, HoverEffectLayerState>,
+    pub pencil_hover_poses: HashMap<u64, PencilHoverPoseState>,
+    pub focus_guides: HashMap<u64, FocusGuideState>,
+    pub pointer_hover_effects: HashMap<u64, PointerHoverEffectState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3117,6 +3133,312 @@ impl Default for DynamicItemBehaviorState {
             angular_velocities: Vec::new(),
         }
     }
+}
+
+/// A UIDynamicItemGroup (gate
+/// widening 254). Items held as
+/// given; UIDynamicItem bounds,
+/// center and transform held
+/// real (zero/identity default),
+/// collision type rectangle and
+/// no bounding path invented.
+/// No physics is performed.
+#[derive(Debug, Clone)]
+pub struct DynamicItemGroupState {
+    pub items: Vec<u64>,
+    pub bounds: CGRect,
+    pub center: CGPoint,
+    pub transform: [f64; 6],
+}
+
+impl Default for DynamicItemGroupState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            bounds: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            center: CGPoint::new(0.0, 0.0),
+            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// A UIEditMenuConfiguration
+/// (gate widening 255).
+/// Identifier handle, source
+/// point and preferred arrow
+/// direction (0 automatic to
+/// 4 right) held as given.
+/// No menu is presented here.
+#[derive(Debug, Clone)]
+pub struct EditMenuConfigurationState {
+    pub identifier: u64,
+    pub identifier_text: String,
+    pub source_point: CGPoint,
+    pub preferred_arrow_direction: i64,
+}
+
+impl Default for EditMenuConfigurationState {
+    fn default() -> Self {
+        Self {
+            identifier: 0,
+            identifier_text: String::new(),
+            source_point: CGPoint::new(0.0, 0.0),
+            preferred_arrow_direction: 0,
+        }
+    }
+}
+
+
+/// A UIEventAttribution (gate
+/// widening 256). Source id,
+/// destination URL, source
+/// description and purchaser
+/// held as given (handle or
+/// text). Report endpoint is
+/// system-set, stays nil; no
+/// attribution is reported.
+#[derive(Debug, Clone, Default)]
+pub struct EventAttributionState {
+    pub source_identifier: u64,
+    pub source_identifier_text: String,
+    pub destination_url: u64,
+    pub destination_url_text: String,
+    pub source_description: u64,
+    pub source_description_text: String,
+    pub purchaser: u64,
+    pub purchaser_text: String,
+}
+
+/// A UIFieldBehavior (gate
+/// widening 257). Field kind,
+/// items, position, region,
+/// strength, falloff, minimum
+/// radius, direction,
+/// smoothness, animation speed
+/// and evaluation block held
+/// real. No field force is
+/// evaluated or faked.
+#[derive(Debug, Clone)]
+pub struct FieldBehaviorState {
+    pub kind: i64,
+    pub items: Vec<u64>,
+    pub position: CGPoint,
+    pub region: u64,
+    pub strength: f64,
+    pub falloff: f64,
+    pub minimum_radius: f64,
+    pub direction: CGPoint,
+    pub smoothness: f64,
+    pub animation_speed: f64,
+    pub evaluation_block: u64,
+}
+
+impl Default for FieldBehaviorState {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            items: Vec::new(),
+            position: CGPoint::new(0.0, 0.0),
+            region: 0,
+            strength: 1.0,
+            falloff: 0.0,
+            minimum_radius: 0.0,
+            direction: CGPoint::new(0.0, 0.0),
+            smoothness: 0.0,
+            animation_speed: 0.0,
+            evaluation_block: 0,
+        }
+    }
+}
+
+/// A UIFocusEffect /
+/// UIFocusHaloEffect (gate
+/// widening 258+259). Halo
+/// kind (0 plain, 1 path,
+/// 2 rect, 3 rounded rect),
+/// path, rect, corner radius,
+/// curve, container view,
+/// reference view and position
+/// (0 automatic, 1 outside,
+/// 2 inside) held real. No
+/// halo is drawn or faked.
+#[derive(Debug, Clone)]
+pub struct FocusEffectState {
+    pub kind: i64,
+    pub path: u64,
+    pub rect: CGRect,
+    pub corner_radius: f64,
+    pub curve: i64,
+    pub container_view: u64,
+    pub reference_view: u64,
+    pub position: i64,
+}
+
+impl Default for FocusEffectState {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            path: 0,
+            rect: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            corner_radius: 0.0,
+            curve: 0,
+            container_view: 0,
+            reference_view: 0,
+            position: 0,
+        }
+    }
+}
+
+/// A UIFocusMovementHint
+/// (gate widening 260).
+/// Movement direction,
+/// translation and rotation
+/// vectors plus interaction
+/// and perspective transforms
+/// held real (zero vectors,
+/// identity transforms by
+/// default). No focus move
+/// is performed or faked.
+#[derive(Debug, Clone)]
+pub struct FocusMovementHintState {
+    pub movement_direction: CGPoint,
+    pub translation: CGPoint,
+    pub rotation: CGPoint,
+    pub interaction_transform: [f64; 16],
+    pub perspective_transform: [f64; 16],
+}
+
+impl Default for FocusMovementHintState {
+    fn default() -> Self {
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        Self {
+            movement_direction: CGPoint { x: 0.0, y: 0.0 },
+            translation: CGPoint { x: 0.0, y: 0.0 },
+            rotation: CGPoint { x: 0.0, y: 0.0 },
+            interaction_transform: identity,
+            perspective_transform: identity,
+        }
+    }
+}
+
+/// A UIHinge (gate widening
+/// 261). Angle in radians
+/// and status (0 unknown,
+/// 1 closed, 2 partiallyOpen,
+/// 3 fullyOpen) held real.
+/// No hinge hardware is
+/// read or faked; plain
+/// init is angle 0, unknown.
+#[derive(Debug, Clone)]
+pub struct HingeState {
+    pub angle: f64,
+    pub status: i64,
+}
+
+impl Default for HingeState {
+    fn default() -> Self {
+        Self { angle: 0.0, status: 0 }
+    }
+}
+
+/// A UIHoverAutomaticEffect
+/// (gate widening 262) or
+/// UIHoverHighlightEffect
+/// (gate widening 263).
+/// Kind held real (0
+/// automatic, 1 highlight),
+/// fixed by the class. No
+/// hover is tracked, drawn
+/// or faked.
+#[derive(Debug, Clone)]
+pub struct HoverEffectState {
+    pub kind: i64,
+}
+
+impl Default for HoverEffectState {
+    fn default() -> Self {
+        Self { kind: 0 }
+    }
+}
+
+/// A UIHoverStyle (gate
+/// widening 265). Effect and
+/// shape handles held as
+/// given (0 = automatic
+/// effect / no shape),
+/// enabled held real. No
+/// hover is tracked or drawn.
+#[derive(Debug, Clone)]
+pub struct HoverStyleState {
+    pub effect: u64,
+    pub shape: u64,
+    pub enabled: bool,
+}
+
+impl Default for HoverStyleState {
+    fn default() -> Self {
+        Self { effect: 0, shape: 0, enabled: true }
+    }
+}
+
+/// A UIHoverEffectLayer
+/// (gate widening 266).
+/// Container view and hover
+/// style handles held as
+/// given (0 = none). No layer
+/// is drawn or composited.
+#[derive(Debug, Clone, Default)]
+pub struct HoverEffectLayerState {
+    pub container_view: u64,
+    pub hover_style: u64,
+}
+
+/// A UIPencilHoverPose
+/// (gate widening 267).
+/// Read-only pose values;
+/// plain init holds zeros.
+/// No pencil is tracked.
+#[derive(Debug, Clone, Default)]
+pub struct PencilHoverPoseState {
+    pub location_x: f64,
+    pub location_y: f64,
+    pub z_offset: f64,
+    pub altitude_angle: f64,
+    pub azimuth_angle: f64,
+    pub azimuth_x: f64,
+    pub azimuth_y: f64,
+    pub roll_angle: f64,
+}
+
+/// A UIFocusGuide
+/// (gate widening 268).
+/// Enabled flag and preferred
+/// focus handles held as
+/// given. No focus moves.
+#[derive(Debug, Clone)]
+pub struct FocusGuideState {
+    pub enabled: bool,
+    pub preferred_focus_environments: u64,
+    pub preferred_focused_view: u64,
+}
+
+impl Default for FocusGuideState {
+    fn default() -> Self {
+        Self { enabled: true, preferred_focus_environments: 0, preferred_focused_view: 0 }
+    }
+}
+
+/// A UIPointerHoverEffect
+/// (gate widening 269).
+/// Tint mode and shadow/scale
+/// preferences held as given.
+/// No pointer is rendered.
+#[derive(Debug, Clone, Default)]
+pub struct PointerHoverEffectState {
+    pub preferred_tint_mode: i64,
+    pub prefers_shadow: bool,
+    pub prefers_scaled_content: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8733,6 +9055,38 @@ impl UIKitRuntime {
             Some("UIDynamicAnimator")
         } else if w.dynamic_item_behaviors.contains_key(&handle) {
             Some("UIDynamicItemBehavior")
+        } else if w.dynamic_item_groups.contains_key(&handle) {
+            Some("UIDynamicItemGroup")
+        } else if w.edit_menu_configurations.contains_key(&handle) {
+            Some("UIEditMenuConfiguration")
+        } else if w.event_attributions.contains_key(&handle) {
+            Some("UIEventAttribution")
+        } else if w.field_behaviors.contains_key(&handle) {
+            Some("UIFieldBehavior")
+        } else if w.focus_halo_effects.contains_key(&handle) {
+            Some("UIFocusHaloEffect")
+        } else if w.focus_effects.contains_key(&handle) {
+            Some("UIFocusEffect")
+        } else if w.focus_movement_hints.contains_key(&handle) {
+            Some("UIFocusMovementHint")
+        } else if w.hinges.contains_key(&handle) {
+            Some("UIHinge")
+        } else if w.hover_automatic_effects.contains_key(&handle) {
+            Some("UIHoverAutomaticEffect")
+        } else if w.hover_highlight_effects.contains_key(&handle) {
+            Some("UIHoverHighlightEffect")
+        } else if w.hover_lift_effects.contains_key(&handle) {
+            Some("UIHoverLiftEffect")
+        } else if w.hover_styles.contains_key(&handle) {
+            Some("UIHoverStyle")
+        } else if w.hover_effect_layers.contains_key(&handle) {
+            Some("UIHoverEffectLayer")
+        } else if w.pencil_hover_poses.contains_key(&handle) {
+            Some("UIPencilHoverPose")
+        } else if w.focus_guides.contains_key(&handle) {
+            Some("UIFocusGuide")
+        } else if w.pointer_hover_effects.contains_key(&handle) {
+            Some("UIPointerHoverEffect")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
