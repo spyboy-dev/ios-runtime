@@ -10203,6 +10203,149 @@ fn field_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, a
     Some(Ok(result))
 }
 
+fn focus_effect_state(selector: &str, args: &[DispatchArg]) -> Result<FocusEffectState, UIKitError> {
+    // Kind: 1 path, 2 rect,
+    // 3 rounded rect.
+    let class = "UIFocusHaloEffect";
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: {class} {what}"
+    ));
+    let mut fresh = FocusEffectState::default();
+    let rect = |i: usize| match args.get(i) {
+        Some(DispatchArg::Rect(r))
+            if r.origin.x.is_finite() && r.origin.y.is_finite()
+                && r.size.width.is_finite() && r.size.height.is_finite()
+                && r.size.width >= 0.0 && r.size.height >= 0.0 => Some(*r),
+        _ => None,
+    };
+    match selector {
+        "initWithPath:" | "effectWithPath:" => {
+            fresh.kind = 1;
+            fresh.path = match args.first() {
+                Some(DispatchArg::Object(o)) if *o != 0 => *o,
+                Some(DispatchArg::Guest(g)) if *g != 0 => *g,
+                _ => return Err(err("path must not be nil")),
+            };
+        }
+        "initWithRect:" | "effectWithRect:" => {
+            fresh.kind = 2;
+            fresh.rect = rect(0).ok_or_else(|| err("rect must be finite with non-negative size"))?;
+        }
+        "initWithRoundedRect:cornerRadius:curve:"
+        | "effectWithRoundedRect:cornerRadius:curve:" => {
+            fresh.kind = 3;
+            fresh.rect = rect(0).ok_or_else(|| err("rect must be finite with non-negative size"))?;
+            fresh.corner_radius = match args.get(1) {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return Err(err("cornerRadius must be finite and non-negative")),
+            };
+            fresh.curve = match args.get(2) {
+                Some(DispatchArg::Int(v)) if (0..=1).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 => *v as i64,
+                _ => return Err(err("curve is out of range")),
+            };
+        }
+        _ => return Err(err("unknown halo form")),
+    }
+    Ok(fresh)
+}
+
+fn focus_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], halo: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 258+259.
+    // Halo kind, path, rect,
+    // corner radius, curve,
+    // container/reference views
+    // and position held real.
+    // Nil or wrong-typed or
+    // negative/non-finite parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No halo is drawn.
+    let class = if halo { "UIFocusHaloEffect" } else { "UIFocusEffect" };
+    let state = if halo {
+        rt.wave2.focus_halo_effects.get(&handle).cloned().unwrap_or_default()
+    } else {
+        rt.wave2.focus_effects.get(&handle).cloned().unwrap_or_default()
+    };
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    if halo && matches!(selector,
+        "initWithPath:" | "initWithRect:"
+        | "initWithRoundedRect:cornerRadius:curve:") {
+        let fresh = match focus_effect_state(selector, args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.focus_halo_effects.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            if halo {
+                rt.wave2.focus_halo_effects.insert(handle, FocusEffectState::default());
+            } else {
+                rt.wave2.focus_effects.insert(handle, FocusEffectState::default());
+            }
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(handle),
+        "path" if halo => DispatchValue::Object(state.path),
+        "rect" if halo => DispatchValue::Rect(state.rect),
+        "cornerRadius" if halo => DispatchValue::Double(state.corner_radius),
+        "curve" if halo => dv_int(state.curve),
+        "containerView" if halo => DispatchValue::Object(state.container_view),
+        "referenceView" if halo => DispatchValue::Object(state.reference_view),
+        "position" if halo => dv_int(state.position),
+        "automatic" if halo => dv_int(0),
+        "outside" if halo => dv_int(1),
+        "inside" if halo => dv_int(2),
+        "initWithRawValue:" if halo => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 => *v as i64,
+                _ => return invalid("position raw value is out of range"),
+            };
+            rt.wave2.focus_halo_effects.entry(handle).or_default().position = v;
+            DispatchValue::Object(handle)
+        }
+        "setContainerView:" | "setReferenceView:" if halo => {
+            let view = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("view must be an object or nil"),
+            };
+            let entry = rt.wave2.focus_halo_effects.entry(handle).or_default();
+            if selector == "setContainerView:" {
+                entry.container_view = view;
+            } else {
+                entry.reference_view = view;
+            }
+            DispatchValue::Void
+        }
+        "setPosition:" if halo => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 => *v as i64,
+                _ => return invalid("position is out of range"),
+            };
+            rt.wave2.focus_halo_effects.entry(handle).or_default().position = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{class}: kind={} position={} cornerRadius={}>",
+            state.kind, state.position, state.corner_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12058,6 +12201,17 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(FieldBehaviorState::default);
     }
+    if rt.class_inherits(class_name, "UIFocusHaloEffect") {
+        rt.wave2
+            .focus_halo_effects
+            .entry(handle)
+            .or_insert_with(FocusEffectState::default);
+    } else if rt.class_inherits(class_name, "UIFocusEffect") {
+        rt.wave2
+            .focus_effects
+            .entry(handle)
+            .or_insert_with(FocusEffectState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12191,6 +12345,19 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match field_behavior_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIFieldBehavior");
             rt.wave2.field_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIFocusEffect", "effect") => {
+            let handle = rt.alloc_aux("UIFocusEffect");
+            rt.wave2.focus_effects.insert(handle, FocusEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        ("UIFocusHaloEffect", "effectWithPath:")
+        | ("UIFocusHaloEffect", "effectWithRect:")
+        | ("UIFocusHaloEffect", "effectWithRoundedRect:cornerRadius:curve:") => {
+            let fresh = match focus_effect_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIFocusHaloEffect");
+            rt.wave2.focus_halo_effects.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIDragPreview", "previewForURL:")
@@ -13457,6 +13624,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.focus_halo_effects.contains_key(&object) {
+        if let Some(result) = focus_effect_dispatch(rt, object, selector, args, true) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.focus_effects.contains_key(&object) {
+        if let Some(result) = focus_effect_dispatch(rt, object, selector, args, false) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -13665,6 +13842,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.field_behaviors.contains_key(&object) {
         return field_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.focus_halo_effects.contains_key(&object) {
+        return focus_effect_dispatch(rt, object, selector, args, true);
+    }
+    if rt.wave2.focus_effects.contains_key(&object) {
+        return focus_effect_dispatch(rt, object, selector, args, false);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -15931,6 +16114,42 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setAnimationSpeed:", "v@:d"),
             ("fieldEvaluationBlock", "@@:"),
             ("setFieldEvaluationBlock:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("effect", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusHaloEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("effect", "@@:"),
+            ("initWithPath:", "@@:@"),
+            ("initWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("initWithRoundedRect:cornerRadius:curve:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dq"),
+            ("effectWithPath:", "@@:@"),
+            ("effectWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("effectWithRoundedRect:cornerRadius:curve:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dq"),
+            ("initWithRawValue:", "@@:q"),
+            ("path", "@@:"),
+            ("rect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("cornerRadius", "d@:"),
+            ("curve", "q@:"),
+            ("containerView", "@@:"),
+            ("setContainerView:", "v@:@"),
+            ("referenceView", "@@:"),
+            ("setReferenceView:", "v@:@"),
+            ("position", "q@:"),
+            ("setPosition:", "v@:q"),
+            ("automatic", "q@:"),
+            ("outside", "q@:"),
+            ("inside", "q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

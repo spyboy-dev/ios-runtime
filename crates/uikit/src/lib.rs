@@ -3819,6 +3819,8 @@ impl UIKitRuntime {
             ("UIEditMenuConfiguration", Some("NSObject")),
             ("UIEventAttribution", Some("NSObject")),
             ("UIFieldBehavior", Some("NSObject")),
+            ("UIFocusEffect", Some("NSObject")),
+            ("UIFocusHaloEffect", Some("UIFocusEffect")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16563,6 +16565,99 @@ mod tests {
         assert_eq!(send(&mut rt, att, "isEqual:", a, &[DispatchArg::Object(a)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, fld, "hash", f, &[]), DispatchValue::Int(f));
+    }
+
+    #[test]
+    fn focus_effect_and_halo_effect_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fx = "UIFocusEffect";
+        let halo = "UIFocusHaloEffect";
+        let rect = CGRect::new(10.0, 20.0, 100.0, 50.0);
+
+        let e = alloc(&mut rt, fx);
+        send(&mut rt, fx, "init", e, &[]);
+        assert_eq!(send(&mut rt, fx, "effect", e, &[]), DispatchValue::Object(e));
+        let made_e = match rt.dispatch_class(fx, "effect", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("effect: {other:?}"),
+        };
+        assert_ne!(made_e, e);
+
+        let h = alloc(&mut rt, halo);
+        send(&mut rt, halo, "initWithRoundedRect:cornerRadius:curve:", h,
+            &[DispatchArg::Rect(rect), DispatchArg::Number(12.0), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, halo, "rect", h, &[]), DispatchValue::Rect(rect));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, halo, "curve", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "automatic", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "outside", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "inside", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(0));
+        send(&mut rt, halo, "setContainerView:", h, &[DispatchArg::Object(9801)]);
+        send(&mut rt, halo, "setReferenceView:", h, &[DispatchArg::Object(9802)]);
+        send(&mut rt, halo, "setPosition:", h, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(9801));
+        assert_eq!(send(&mut rt, halo, "referenceView", h, &[]), DispatchValue::Object(9802));
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "effect", h, &[]), DispatchValue::Object(h));
+
+        let by_path = match rt.dispatch_class(halo, "effectWithPath:",
+            &[DispatchArg::Object(9803)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("effectWithPath: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, halo, "path", by_path, &[]), DispatchValue::Object(9803));
+        let by_rect = match rt.dispatch_class(halo, "effectWithRect:",
+            &[DispatchArg::Rect(rect)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("effectWithRect: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, halo, "rect", by_rect, &[]), DispatchValue::Rect(rect));
+
+        for (sel, args) in [
+            ("initWithPath:", vec![DispatchArg::Object(0)]),
+            ("initWithPath:", vec![DispatchArg::Text("x".into())]),
+            ("initWithRect:", vec![DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 10.0))]),
+            ("initWithRect:", vec![DispatchArg::Object(9801)]),
+            ("initWithRoundedRect:cornerRadius:curve:",
+                vec![DispatchArg::Rect(rect), DispatchArg::Number(-1.0), DispatchArg::Int(0)]),
+            ("initWithRoundedRect:cornerRadius:curve:",
+                vec![DispatchArg::Rect(rect), DispatchArg::Number(4.0), DispatchArg::Int(9)]),
+            ("initWithRawValue:", vec![DispatchArg::Int(9)]),
+            ("setPosition:", vec![DispatchArg::Int(-1)]),
+            ("setPosition:", vec![DispatchArg::Text("x".into())]),
+            ("setContainerView:", vec![DispatchArg::Text("x".into())]),
+            ("setReferenceView:", vec![DispatchArg::Number(1.0)]),
+        ] {
+            let err = rt.dispatch_value(halo, sel, h, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(halo, "effectWithPath:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(9801));
+
+        // Re-init clears, identity, halo selectors do not leak to base.
+        send(&mut rt, halo, "init", h, &[]);
+        assert_eq!(send(&mut rt, halo, "position", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, halo, "containerView", h, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, halo, "cornerRadius", h, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(fx, "position", e, &[]).is_err());
+        assert!(rt.dispatch_value(fx, "setPosition:", e, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(fx, "initWithRect:", e, &[DispatchArg::Rect(rect)]).is_err());
+        assert_eq!(send(&mut rt, fx, "isEqual:", e, &[DispatchArg::Object(e)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, halo, "hash", h, &[]), DispatchValue::Int(h));
     }
 
 }

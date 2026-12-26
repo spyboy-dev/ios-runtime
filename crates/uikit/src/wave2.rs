@@ -315,6 +315,8 @@ pub struct Wave2State {
     pub edit_menu_configurations: HashMap<u64, EditMenuConfigurationState>,
     pub event_attributions: HashMap<u64, EventAttributionState>,
     pub field_behaviors: HashMap<u64, FieldBehaviorState>,
+    pub focus_effects: HashMap<u64, FocusEffectState>,
+    pub focus_halo_effects: HashMap<u64, FocusEffectState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3235,6 +3237,44 @@ impl Default for FieldBehaviorState {
             smoothness: 0.0,
             animation_speed: 0.0,
             evaluation_block: 0,
+        }
+    }
+}
+
+/// A UIFocusEffect /
+/// UIFocusHaloEffect (gate
+/// widening 258+259). Halo
+/// kind (0 plain, 1 path,
+/// 2 rect, 3 rounded rect),
+/// path, rect, corner radius,
+/// curve, container view,
+/// reference view and position
+/// (0 automatic, 1 outside,
+/// 2 inside) held real. No
+/// halo is drawn or faked.
+#[derive(Debug, Clone)]
+pub struct FocusEffectState {
+    pub kind: i64,
+    pub path: u64,
+    pub rect: CGRect,
+    pub corner_radius: f64,
+    pub curve: i64,
+    pub container_view: u64,
+    pub reference_view: u64,
+    pub position: i64,
+}
+
+impl Default for FocusEffectState {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            path: 0,
+            rect: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            corner_radius: 0.0,
+            curve: 0,
+            container_view: 0,
+            reference_view: 0,
+            position: 0,
         }
     }
 }
@@ -8855,6 +8895,10 @@ impl UIKitRuntime {
             Some("UIEventAttribution")
         } else if w.field_behaviors.contains_key(&handle) {
             Some("UIFieldBehavior")
+        } else if w.focus_halo_effects.contains_key(&handle) {
+            Some("UIFocusHaloEffect")
+        } else if w.focus_effects.contains_key(&handle) {
+            Some("UIFocusEffect")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
