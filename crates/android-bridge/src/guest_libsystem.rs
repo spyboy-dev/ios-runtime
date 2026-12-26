@@ -62582,4 +62582,200 @@ mod tests {
                         [key(50), rootp, compar,
                          0, 0, 0, 0, 0, 0]), again);
     }
+
+    #[test]
+    fn getdate_getdate_err_guest_round_trip() {
+        // getdate/getdate_err were registry-only.
+        // DATEMSK templates live in the guest
+        // sandbox; partial templates fill from
+        // the current guest time.
+        use libsys_fn as f;
+        assert_eq!(libsys_fn_for_symbol("_getdate"),
+                   Some(f::GETDATE));
+        assert!((f::FIRST..=f::LAST).contains(&f::GETDATE));
+        assert_eq!(f::LAST, f::GETDATE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let call = |core: &mut BridgeCore, x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::GETDATE as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, f::GETDATE, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let err_slot = {
+            let mut state = cell.borrow_mut();
+            data_symbol(&mut core, &mut state, "_getdate_err")
+                .unwrap()
+        };
+        let read_err = |core: &BridgeCore| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, err_slot, 4)
+                    .try_into().unwrap(),
+            )
+        };
+        let read_tm_fields = |core: &BridgeCore, addr: u64| {
+            read_tm(core, addr)
+        };
+        // No DATEMSK: error 1, NULL input included
+        // (DATEMSK is checked first).
+        let input = write_cstr(&mut core, "2026-12-26");
+        assert_eq!(call(&mut core,
+                        [input, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_err(&core), 1);
+        assert_eq!(call(&mut core, [0; 9]), 0);
+        assert_eq!(read_err(&core), 1);
+        // Template file in the guest sandbox.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-getdate-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("datemsk"),
+            "%Y-%m-%d %H:%M:%S\n%A %B %d %Y\n%B\n%A\n%I %p\n",
+        )
+        .unwrap();
+        {
+            let mut state = cell.borrow_mut();
+            state.libsys.sandbox_dir = Some(root.clone());
+            state.libsys.env.insert(
+                "DATEMSK".to_string(),
+                "/datemsk".to_string(),
+            );
+        }
+        // Full template: every field from the
+        // input, wday/yday derived, UTC zone.
+        let input = write_cstr(&mut core, "2024-02-29 23:59:58");
+        let tm = call(&mut core,
+                      [input, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(tm, 0);
+        assert_eq!(read_err(&core), 0);
+        assert_eq!(read_tm_fields(&core, tm),
+                   [58, 59, 23, 29, 1, 124, 4, 59, 0]);
+        assert_eq!(core.read_u64(tm + 40).unwrap(), 0);
+        let zone = core.read_u64(tm + 48).unwrap();
+        assert_eq!(read_cstr_lossy(&core, zone), "UTC");
+        // Second template, same static tm slot,
+        // time of day kept from the current time.
+        let input = write_cstr(
+            &mut core,
+            "Saturday December 26 2026",
+        );
+        let tm2 = call(&mut core,
+                       [input, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(tm2, tm);
+        let fields = read_tm_fields(&core, tm2);
+        assert_eq!(&fields[3..], &[26, 11, 126, 6, 359, 0]);
+        // A matching template with a date that
+        // does not exist is error 8; no match and
+        // trailing junk are error 7.
+        for (text, want) in [
+            ("2026-02-31 01:02:03", 8),
+            ("hello world", 7),
+            ("2024-02-29 23:59:58 xyz", 7),
+        ] {
+            let input = write_cstr(&mut core, text);
+            assert_eq!(call(&mut core,
+                            [input, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       0, "{text}");
+            assert_eq!(read_err(&core), want, "{text}");
+        }
+        assert_eq!(call(&mut core, [0; 9]), 0);
+        assert_eq!(read_err(&core), 7);
+        // Partial templates against the current
+        // guest time: month-only lands on the
+        // first, weekday-only on that weekday
+        // (today for today's name), time-only
+        // two hours ahead stays today.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let current = tm_fields_from_epoch(now);
+        let months = [
+            "January", "February", "March", "April",
+            "May", "June", "July", "August",
+            "September", "October", "November",
+            "December",
+        ];
+        let input = write_cstr(
+            &mut core,
+            months[current[4] as usize],
+        );
+        let tm = call(&mut core,
+                      [input, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(tm, 0);
+        let fields = read_tm_fields(&core, tm);
+        assert_eq!((fields[3], fields[4], fields[5]),
+                   (1, current[4], current[5]));
+        let weekdays = [
+            "Sunday", "Monday", "Tuesday", "Wednesday",
+            "Thursday", "Friday", "Saturday",
+        ];
+        let input = write_cstr(
+            &mut core,
+            weekdays[current[6] as usize],
+        );
+        let tm = call(&mut core,
+                      [input, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(tm, 0);
+        let fields = read_tm_fields(&core, tm);
+        assert_eq!(&fields[3..6], &current[3..6]);
+        let ahead = (current[2] + 2) % 24;
+        let hour12 = match ahead % 12 {
+            0 => 12,
+            h => h,
+        };
+        let input = write_cstr(
+            &mut core,
+            &format!("{} {}",
+                     hour12,
+                     if ahead < 12 { "AM" } else { "PM" }),
+        );
+        let tm = call(&mut core,
+                      [input, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(tm, 0);
+        let fields = read_tm_fields(&core, tm);
+        assert_eq!(fields[2], ahead);
+        let want_days = days_from_civil(
+            current[5] as i64 + 1900,
+            current[4] as u32 + 1,
+            current[3] as u32,
+        ) + if ahead < current[2] { 1 } else { 0 };
+        assert_eq!(
+            days_from_civil(
+                fields[5] as i64 + 1900,
+                fields[4] as u32 + 1,
+                fields[3] as u32,
+            ),
+            want_days
+        );
+        // Missing template file is error 2, a
+        // directory is error 4, unsetting DATEMSK
+        // is error 1 again.
+        for (datemsk, want) in
+            [("/missing", 2), ("/", 4)]
+        {
+            cell.borrow_mut().libsys.env.insert(
+                "DATEMSK".to_string(),
+                datemsk.to_string(),
+            );
+            let input = write_cstr(&mut core, "2026-12-26");
+            assert_eq!(call(&mut core,
+                            [input, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       0, "{datemsk}");
+            assert_eq!(read_err(&core), want, "{datemsk}");
+        }
+        cell.borrow_mut().libsys.env.remove("DATEMSK");
+        let input = write_cstr(&mut core, "2026-12-26");
+        assert_eq!(call(&mut core,
+                        [input, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(read_err(&core), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
