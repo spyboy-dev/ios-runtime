@@ -4459,7 +4459,77 @@ pub mod libsys_fn {
     pub const AIO_CANCEL: u32 = 1921;
     pub const AIO_SUSPEND: u32 = 1922;
     pub const AIO_FSYNC: u32 = 1923;
-    pub const LAST: u32 = 1923;
+    // Legacy BSD miscellany past aio_fsync so no
+    // existing index moves: all six were registry
+    // symbols only, no alias or handler.
+    // addr2ascii/ascii2addr convert AF_INET (2)
+    // and AF_LINK (18) addresses only, per the
+    // BSD man page: addr2ascii(af, addrp, len,
+    // buf) answers buf (a fresh guest buffer
+    // when buf is NULL) or NULL with
+    // ENAMETOOLONG for a len wrong for the
+    // family and EPROTONOSUPPORT for any other
+    // family; AF_INET wants len 4 and prints
+    // dotted decimal, AF_LINK wants a
+    // sockaddr_dl (nlen/alen at bytes 5/6, name
+    // then link address in sdl_data at 8) and
+    // prints name:xx:xx:... in lower-case hex.
+    // ascii2addr(af, ascii, result) is the
+    // inverse: AF_INET accepts the inet_aton
+    // forms and answers 4, AF_LINK parses
+    // name:xx:... (name optional) into a
+    // 20-byte sockaddr_dl and answers 20;
+    // malformed text is -1/EINVAL, a NULL
+    // pointer -1/EFAULT, another family
+    // -1/EPROTONOSUPPORT.
+    // accessx_np(table, size, flags, uid)
+    // checks a descriptor table: 16-byte
+    // accessx_descriptor entries
+    // {ad_name_offset u32, ad_flags i32,
+    // ad_pad[2]} followed by the NUL-terminated
+    // path strings the offsets name (the first
+    // offset gives the entry count, at most
+    // ACCESSX_MAX_DESCRIPTORS 100, table at
+    // most ACCESSX_MAX_TABLESIZE 16 KiB).
+    // ad_flags requests X_OK/W_OK/R_OK (1/2/4)
+    // and/or the extended _*_OK bits (1<<9
+    // read through 1<<21 chown); flags[i]
+    // receives the granted subset for the
+    // given uid (501 mobile owns the guest
+    // files, 0 is granted all that exists,
+    // any other uid gets the other bits;
+    // system paths never grant write). The
+    // answer is 0 when every request is
+    // granted, else -1 with EACCES, or ENOENT
+    // when a named path does not exist; a
+    // malformed table is -1/EINVAL and a NULL
+    // table or flags -1/EFAULT.
+    // acct(path): process accounting is a
+    // superuser facility and the guest runs as
+    // uid 501, so enabling it is -1/EPERM for
+    // any readable path; acct(NULL) disables
+    // accounting that was never enabled and
+    // answers 0.
+    // bindresvport/bindresvport_sa(sd, sin)
+    // bind a reserved port: the guest is not
+    // root, so a NULL address, port 0, or a
+    // port under 1024 is -1/EACCES once the
+    // descriptor checks pass (EBADF unknown,
+    // ENOTSOCK non-socket, EFAULT unreadable
+    // address, EPFNOSUPPORT family mismatch;
+    // bindresvport is AF_INET only,
+    // bindresvport_sa also AF_INET6). A
+    // specified port of 1024 or more is not
+    // reserved, so it binds for real through
+    // the guest socket and the port field is
+    // left holding the bound port.
+    pub const ADDR2ASCII: u32 = 1924;
+    pub const ASCII2ADDR: u32 = 1925;
+    pub const ACCESSX_NP: u32 = 1926;
+    pub const ACCT: u32 = 1927;
+    pub const BINDRESVPORT: u32 = 1928;
+    pub const BINDRESVPORT_SA: u32 = 1929;
+    pub const LAST: u32 = 1929;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5624,6 +5694,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_aio_cancel" => f::AIO_CANCEL,
         "_aio_suspend" => f::AIO_SUSPEND,
         "_aio_fsync" => f::AIO_FSYNC,
+        "_addr2ascii" => f::ADDR2ASCII,
+        "_ascii2addr" => f::ASCII2ADDR,
+        "_accessx_np" => f::ACCESSX_NP,
+        "_acct" => f::ACCT,
+        "_bindresvport" => f::BINDRESVPORT,
+        "_bindresvport_sa" => f::BINDRESVPORT_SA,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -8558,6 +8634,7 @@ const ESRCH: i32 = 3;
 const ECHILD: i32 = 10;
 const ENOSPC: i32 = 28;
 const EILSEQ: i32 = 92;
+const EPFNOSUPPORT: i32 = 46;
 
 
 /// Strict dotted-decimal IPv4 for inet_pton: four
@@ -25289,6 +25366,403 @@ pub fn call_libsys_fn(
                         ret(gate, 0);
                     } else {
                         fail(core, &mut state, gate, EINVAL);
+                    }
+                }
+            }
+        }
+        f::ADDR2ASCII | f::ASCII2ADDR | f::ACCESSX_NP
+        | f::ACCT | f::BINDRESVPORT
+        | f::BINDRESVPORT_SA => {
+            // Legacy BSD miscellany; see ADDR2ASCII.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::ADDR2ASCII => {
+                    // addr2ascii(af, addrp, len, buf)
+                    let af = x[0] as i32;
+                    let len = x[2] as i32;
+                    let text: Result<String, i32> =
+                        if af != 2 && af != 18 {
+                            Err(crate::guest_sockets::
+                                EPROTONOSUPPORT)
+                        } else if x[1] == 0 {
+                            Err(EFAULT)
+                        } else if af == 2 {
+                            if len != 4 {
+                                Err(ENAMETOOLONG)
+                            } else {
+                                let raw = guest_bytes(
+                                    core, x[1], 4);
+                                if raw.len() != 4 {
+                                    Err(EFAULT)
+                                } else {
+                                    Ok(format_inet4(&raw))
+                                }
+                            }
+                        } else if len < 8 {
+                            Err(ENAMETOOLONG)
+                        } else {
+                            let raw = guest_bytes(
+                                core, x[1],
+                                (len as usize).min(64));
+                            if raw.len() < 8 {
+                                Err(EFAULT)
+                            } else {
+                                let nlen = raw[5] as usize;
+                                let alen = raw[6] as usize;
+                                if 8 + nlen + alen
+                                    > raw.len()
+                                {
+                                    Err(ENAMETOOLONG)
+                                } else {
+                                    let name = String::
+                                        from_utf8_lossy(
+                                            &raw[8..8 + nlen])
+                                        .into_owned();
+                                    let mut out = name;
+                                    for byte in &raw
+                                        [8 + nlen
+                                            ..8 + nlen + alen]
+                                    {
+                                        if !out.is_empty() {
+                                            out.push(':');
+                                        }
+                                        out.push_str(
+                                            &format!(
+                                                "{byte:02x}"));
+                                    }
+                                    Ok(out)
+                                }
+                            }
+                        };
+                    match text {
+                        Ok(text) => {
+                            let buf = if x[3] != 0 {
+                                x[3]
+                            } else {
+                                core.data_alloc(
+                                    text.len() + 1, 1)
+                            };
+                            let mut out = text.into_bytes();
+                            out.push(0);
+                            match core.write_bytes(buf, &out) {
+                                Ok(()) => ret(gate, buf),
+                                Err(_) => {
+                                    fail(core, &mut state,
+                                         gate, EFAULT);
+                                    gate.x[0] = 0;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            fail(core, &mut state, gate, e);
+                            gate.x[0] = 0;
+                        }
+                    }
+                }
+                f::ASCII2ADDR => {
+                    // ascii2addr(af, ascii, result)
+                    let af = x[0] as i32;
+                    if af != 2 && af != 18 {
+                        fail(core, &mut state, gate,
+                             crate::guest_sockets::
+                                 EPROTONOSUPPORT);
+                        return Ok(());
+                    }
+                    let text = match core.read_cstr(x[1]) {
+                        Ok(t) if x[1] != 0 && x[2] != 0 => t,
+                        _ => {
+                            fail(core, &mut state, gate,
+                                 EFAULT);
+                            return Ok(());
+                        }
+                    };
+                    let bytes: Option<Vec<u8>> = if af == 2 {
+                        parse_inet4_legacy(&text)
+                            .map(|b| b.to_vec())
+                    } else {
+                        // name:xx:xx:...; the name is
+                        // the first field when it is
+                        // not a hex byte.
+                        let mut fields =
+                            text.split(':').peekable();
+                        let mut name = "";
+                        if let Some(first) = fields.peek() {
+                            let is_byte = !first.is_empty()
+                                && first.len() <= 2
+                                && first.bytes().all(|b| {
+                                    b.is_ascii_hexdigit()
+                                });
+                            if !is_byte {
+                                name = fields.next().unwrap();
+                            }
+                        }
+                        let mut addr = Vec::new();
+                        let mut ok = name.len() <= 12;
+                        for field in fields {
+                            match u8::from_str_radix(
+                                field, 16)
+                            {
+                                Ok(byte)
+                                    if !field.is_empty()
+                                        && field.len() <= 2 =>
+                                {
+                                    addr.push(byte);
+                                }
+                                _ => ok = false,
+                            }
+                        }
+                        if ok
+                            && name.len() + addr.len() <= 12
+                            && !(name.is_empty()
+                                && addr.is_empty())
+                        {
+                            let mut out = vec![0u8; 20];
+                            out[0] = 20;
+                            out[1] = 18;
+                            out[5] = name.len() as u8;
+                            out[6] = addr.len() as u8;
+                            out[8..8 + name.len()]
+                                .copy_from_slice(
+                                    name.as_bytes());
+                            out[8 + name.len()
+                                ..8 + name.len() + addr.len()]
+                                .copy_from_slice(&addr);
+                            Some(out)
+                        } else {
+                            None
+                        }
+                    };
+                    match bytes {
+                        Some(b) => {
+                            let n = b.len() as i64;
+                            match core.write_bytes(x[2], &b) {
+                                Ok(()) => ret_i64(gate, n),
+                                Err(_) => fail(
+                                    core, &mut state, gate,
+                                    EFAULT),
+                            }
+                        }
+                        None => fail(core, &mut state, gate,
+                                     EINVAL),
+                    }
+                }
+                f::ACCESSX_NP => {
+                    // accessx_np(table, size, flags, uid)
+                    use std::os::unix::fs::PermissionsExt;
+                    let size = x[1] as usize;
+                    if x[0] == 0 || x[2] == 0 {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    if !(16..=16 * 1024).contains(&size) {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let table = guest_bytes(core, x[0], size);
+                    if table.len() != size {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let word = |at: usize| -> u32 {
+                        u32::from_le_bytes(
+                            table[at..at + 4]
+                                .try_into().unwrap())
+                    };
+                    let first = word(0) as usize;
+                    if first < 16 || first % 16 != 0
+                        || first > size || first / 16 > 100
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let count = first / 16;
+                    let uid = x[3] as u32;
+                    let mut granted = Vec::new();
+                    let mut answer: Result<(), i32> = Ok(());
+                    for i in 0..count {
+                        let offset = word(i * 16) as usize;
+                        let want = word(i * 16 + 4) as i32;
+                        let name = if offset >= size {
+                            None
+                        } else {
+                            let raw = &table[offset..];
+                            raw.iter()
+                                .position(|b| *b == 0)
+                                .map(|end| String::
+                                    from_utf8_lossy(
+                                        &raw[..end])
+                                    .into_owned())
+                        };
+                        let Some(name) = name else {
+                            granted.push(0);
+                            answer = Err(EINVAL);
+                            continue;
+                        };
+                        let resolved = state.libsys
+                            .resolve_path_checked(&name, true)
+                            .and_then(|(host, system)| {
+                                std::fs::metadata(&host)
+                                    .map(|meta| (meta, system))
+                                    .map_err(|e| errno_of(&e))
+                            });
+                        let (meta, system) = match resolved {
+                            Ok(v) => v,
+                            Err(e) => {
+                                granted.push(0);
+                                if answer.is_ok() {
+                                    answer = Err(e);
+                                }
+                                continue;
+                            }
+                        };
+                        let mode = meta.permissions().mode();
+                        let (r, w, exec) = if uid == 0 {
+                            (true, true, true)
+                        } else if uid == 501 {
+                            (mode & 0o400 != 0,
+                             mode & 0o200 != 0,
+                             mode & 0o100 != 0)
+                        } else {
+                            (mode & 0o004 != 0,
+                             mode & 0o002 != 0,
+                             mode & 0o001 != 0)
+                        };
+                        let w = w && !system;
+                        let owner = uid == 0 || uid == 501;
+                        // Granted subset of the request:
+                        // X/W/R low bits, then the
+                        // extended _*_OK bits.
+                        let mut give = 0i32;
+                        for (bit, ok) in [
+                            (1, exec), (2, w), (4, r),
+                            (1 << 9, r), (1 << 10, w),
+                            (1 << 11, exec),
+                            (1 << 12, w), (1 << 13, w),
+                            (1 << 14, w),
+                            (1 << 15, true),
+                            (1 << 16, owner && !system),
+                            (1 << 17, r),
+                            (1 << 18, owner && !system),
+                            (1 << 19, true),
+                            (1 << 20, owner && !system),
+                            (1 << 21, uid == 0),
+                        ] {
+                            if want & bit != 0 && ok {
+                                give |= bit;
+                            }
+                        }
+                        granted.push(give);
+                        if give != want && answer.is_ok() {
+                            answer = Err(EACCES);
+                        }
+                    }
+                    let mut out = Vec::new();
+                    for give in &granted {
+                        out.extend_from_slice(
+                            &give.to_le_bytes());
+                    }
+                    if core.write_bytes(x[2], &out).is_err() {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    match answer {
+                        Ok(()) => ret(gate, 0),
+                        Err(e) => {
+                            fail(core, &mut state, gate, e)
+                        }
+                    }
+                }
+                f::ACCT => {
+                    // acct(path): NULL disables (0);
+                    // enabling needs root (EPERM).
+                    if x[0] == 0 {
+                        ret(gate, 0);
+                    } else if core.read_cstr(x[0]).is_err() {
+                        fail(core, &mut state, gate, EFAULT);
+                    } else {
+                        fail(core, &mut state, gate, EPERM);
+                    }
+                }
+                _ => {
+                    // bindresvport[_sa](sd, sin)
+                    let sock = match sock_of(
+                        &state, x[0] as i32)
+                    {
+                        Ok(sock) => sock,
+                        Err(e) => {
+                            fail(core, &mut state, gate, e);
+                            return Ok(());
+                        }
+                    };
+                    if x[1] == 0 {
+                        fail(core, &mut state, gate, EACCES);
+                        return Ok(());
+                    }
+                    let raw = guest_bytes(core, x[1], 28);
+                    if raw.len() < 8 {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let family = raw[1] as i32;
+                    let sock_family = sock.borrow().family();
+                    let family_ok = if index
+                        == f::BINDRESVPORT
+                    {
+                        family == crate::guest_sockets::
+                            AF_INET
+                            && sock_family
+                                == crate::guest_sockets::
+                                    AF_INET
+                    } else {
+                        family == sock_family
+                            && (family
+                                == crate::guest_sockets::
+                                    AF_INET
+                                || family
+                                    == crate::guest_sockets::
+                                        AF_INET6)
+                    };
+                    if !family_ok {
+                        fail(core, &mut state, gate,
+                             EPFNOSUPPORT);
+                        return Ok(());
+                    }
+                    let port = u16::from_be_bytes(
+                        [raw[2], raw[3]]);
+                    if port < 1024 {
+                        // Reserved: root only, and the
+                        // guest runs as uid 501.
+                        fail(core, &mut state, gate, EACCES);
+                        return Ok(());
+                    }
+                    // A specified unreserved port
+                    // binds for real.
+                    let want = if family
+                        == crate::guest_sockets::AF_INET
+                    {
+                        16
+                    } else {
+                        28
+                    };
+                    if raw.len() < want {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    match crate::guest_sockets::
+                        parse_sockaddr(&raw[..want])
+                    {
+                        Ok(addr) => {
+                            match sock.borrow_mut()
+                                .bind(&addr, None)
+                            {
+                                Ok(()) => ret(gate, 0),
+                                Err(e) => fail(
+                                    core, &mut state, gate, e),
+                            }
+                        }
+                        Err(e) => {
+                            fail(core, &mut state, gate, e)
+                        }
                     }
                 }
             }
@@ -66603,7 +67077,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67078,7 +67552,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67253,6 +67727,263 @@ mod tests {
         assert_eq!(call(&mut core, f::AIO_RETURN,
                         [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
         assert_eq!(guest_bytes(&core, out, 5), b"hello");
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::UNLINK,
+                        [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
+    #[test]
+    fn addr_accessx_acct_bindresvport_guest_round_trip() {
+        // All six were registry-only. Address
+        // conversion round-trips, accessx checks
+        // a descriptor table, acct/bindresvport
+        // answer the non-root verdicts and bind
+        // a specified unreserved port for real.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_addr2ascii", f::ADDR2ASCII),
+            ("_ascii2addr", f::ASCII2ADDR),
+            ("_accessx_np", f::ACCESSX_NP),
+            ("_acct", f::ACCT),
+            ("_bindresvport", f::BINDRESVPORT),
+            ("_bindresvport_sa", f::BINDRESVPORT_SA),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::BINDRESVPORT_SA);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // addr2ascii/ascii2addr AF_INET round trip.
+        let inaddr = core.data_alloc(16, 8);
+        put_bytes(&mut core, inaddr, &[192, 168, 0, 1]);
+        let buf = core.data_alloc(64, 8);
+        assert_eq!(call(&mut core, f::ADDR2ASCII,
+                        [2, inaddr, 4, buf, 0, 0, 0, 0, 0]),
+                   buf as i64);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "192.168.0.1");
+        // NULL buf answers a fresh guest buffer.
+        let fresh = call(&mut core, f::ADDR2ASCII,
+                         [2, inaddr, 4, 0, 0, 0, 0, 0, 0]);
+        assert!(fresh > 0);
+        assert_eq!(core.read_cstr(fresh as u64).unwrap(),
+                   "192.168.0.1");
+        assert_eq!(call(&mut core, f::ADDR2ASCII,
+                        [2, inaddr, 3, buf, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&cell, &mut core), ENAMETOOLONG);
+        assert_eq!(call(&mut core, f::ADDR2ASCII,
+                        [30, inaddr, 16, buf, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(errno(&cell, &mut core),
+                   crate::guest_sockets::EPROTONOSUPPORT);
+        let text = core.data_alloc(64, 8);
+        put_bytes(&mut core, text, b"10.0.0.9\0");
+        let out = core.data_alloc(32, 8);
+        assert_eq!(call(&mut core, f::ASCII2ADDR,
+                        [2, text, out, 0, 0, 0, 0, 0, 0]), 4);
+        assert_eq!(guest_bytes(&core, out, 4),
+                   [10, 0, 0, 9]);
+        put_bytes(&mut core, text, b"999.1.1.1\0");
+        assert_eq!(call(&mut core, f::ASCII2ADDR,
+                        [2, text, out, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // AF_LINK round trip through sockaddr_dl.
+        put_bytes(&mut core, text,
+                  b"en0:aa:bb:cc:dd:ee:ff\0");
+        assert_eq!(call(&mut core, f::ASCII2ADDR,
+                        [18, text, out, 0, 0, 0, 0, 0, 0]),
+                   20);
+        let dl = guest_bytes(&core, out, 20);
+        assert_eq!(&dl[0..2], [20, 18]);
+        assert_eq!(&dl[5..7], [3, 6]);
+        assert_eq!(&dl[8..11], b"en0");
+        assert_eq!(&dl[11..17],
+                   [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+        assert_eq!(call(&mut core, f::ADDR2ASCII,
+                        [18, out, 20, buf, 0, 0, 0, 0, 0]),
+                   buf as i64);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "en0:aa:bb:cc:dd:ee:ff");
+        assert_eq!(call(&mut core, f::ASCII2ADDR,
+                        [1, text, out, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core),
+                   crate::guest_sockets::EPROTONOSUPPORT);
+        // Real sandbox file for accessx/acct.
+        let path_text = format!(
+            "/tmp/accessx-family-test-{}\0",
+            std::process::id());
+        let name = core.data_alloc(64, 8);
+        put_bytes(&mut core, name, path_text.as_bytes());
+        let fd = call(&mut core, f::OPEN,
+                      [name, 0x0602, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        // acct: NULL disables, a path needs root.
+        assert_eq!(call(&mut core, f::ACCT, [0; 9]), 0);
+        assert_eq!(call(&mut core, f::ACCT,
+                        [name, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EPERM);
+        // accessx table: two descriptors, then
+        // the path strings at their offsets.
+        let missing = format!(
+            "/tmp/accessx-missing-{}\0", std::process::id());
+        let table = core.data_alloc(256, 8);
+        let first_name = 32u32;
+        let second_name = first_name
+            + path_text.len() as u32;
+        let want: i32 = 4 | 2 | (1 << 9);
+        for (i, (offset, flags)) in [
+            (first_name, want), (second_name, 4),
+        ].iter().enumerate() {
+            core.write_bytes(table + (i * 16) as u64,
+                             &offset.to_le_bytes()).unwrap();
+            core.write_bytes(table + (i * 16 + 4) as u64,
+                             &flags.to_le_bytes()).unwrap();
+        }
+        put_bytes(&mut core, table + first_name as u64,
+                  path_text.as_bytes());
+        put_bytes(&mut core, table + second_name as u64,
+                  missing.as_bytes());
+        let size = second_name as u64 + missing.len() as u64;
+        let flags_out = core.data_alloc(16, 8);
+        assert_eq!(call(&mut core, f::ACCESSX_NP,
+                        [table, size, flags_out, 501,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let got = guest_bytes(&core, flags_out, 8);
+        assert_eq!(i32::from_le_bytes(
+            got[0..4].try_into().unwrap()), want);
+        assert_eq!(i32::from_le_bytes(
+            got[4..8].try_into().unwrap()), 0);
+        // One descriptor: owner granted, other
+        // uid denied on a 0600 file, root granted.
+        let one = core.data_alloc(256, 8);
+        core.write_bytes(one, &16u32.to_le_bytes())
+            .unwrap();
+        core.write_bytes(one + 4, &want.to_le_bytes())
+            .unwrap();
+        put_bytes(&mut core, one + 16, path_text.as_bytes());
+        let one_size = 16 + path_text.len() as u64;
+        for (uid, answer, err) in [
+            (501u64, 0i64, 0), (999, -1, EACCES),
+            (0, 0, 0),
+        ] {
+            assert_eq!(call(&mut core, f::ACCESSX_NP,
+                            [one, one_size, flags_out, uid,
+                             0, 0, 0, 0, 0]), answer);
+            if err != 0 {
+                assert_eq!(errno(&cell, &mut core), err);
+            }
+        }
+        assert_eq!(call(&mut core, f::ACCESSX_NP,
+                        [one, 8, flags_out, 501,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::ACCESSX_NP,
+                        [one, one_size, 0, 501,
+                         0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EFAULT);
+        // bindresvport: descriptor and family
+        // checks, reserved ports EACCES for the
+        // non-root guest, a specified unreserved
+        // port binds for real.
+        let port = 20000 + (std::process::id() % 20000) as u16;
+        let sin = core.data_alloc(32, 8);
+        let make_sin = |core: &mut BridgeCore,
+                        family: u8, port: u16| {
+            let mut raw = [0u8; 28];
+            raw[0] = if family == 30 { 28 } else { 16 };
+            raw[1] = family;
+            raw[2..4].copy_from_slice(&port.to_be_bytes());
+            if family == 30 {
+                raw[23] = 1;
+            } else {
+                raw[4..8].copy_from_slice(&[127, 0, 0, 1]);
+            }
+            put_bytes(core, sin, &raw);
+        };
+        make_sin(&mut core, 2, port);
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [9999, sin, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [fd as u64, sin, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core),
+                   crate::guest_sockets::ENOTSOCK);
+        // AF_INET SOCK_DGRAM socket.
+        let sock = call(&mut core, f::SOCKET,
+                        [2, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock > 2, "{sock}");
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [sock as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EACCES);
+        for reserved in [0u16, 80, 1023] {
+            make_sin(&mut core, 2, reserved);
+            assert_eq!(call(&mut core, f::BINDRESVPORT,
+                            [sock as u64, sin,
+                             0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&cell, &mut core), EACCES);
+        }
+        make_sin(&mut core, 30, port);
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [sock as u64, sin, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EPFNOSUPPORT);
+        make_sin(&mut core, 2, port);
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [sock as u64, sin, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        // Already bound now.
+        assert_eq!(call(&mut core, f::BINDRESVPORT,
+                        [sock as u64, sin, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [sock as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        // bindresvport_sa on AF_INET6.
+        let sock6 = call(&mut core, f::SOCKET,
+                         [30, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(sock6 > 2, "{sock6}");
+        make_sin(&mut core, 2, port + 1);
+        assert_eq!(call(&mut core, f::BINDRESVPORT_SA,
+                        [sock6 as u64, sin,
+                         0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EPFNOSUPPORT);
+        make_sin(&mut core, 30, 0);
+        assert_eq!(call(&mut core, f::BINDRESVPORT_SA,
+                        [sock6 as u64, sin,
+                         0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EACCES);
+        make_sin(&mut core, 30, port + 1);
+        assert_eq!(call(&mut core, f::BINDRESVPORT_SA,
+                        [sock6 as u64, sin,
+                         0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [sock6 as u64, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
         assert_eq!(call(&mut core, f::CLOSE,
                         [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
         assert_eq!(call(&mut core, f::UNLINK,
