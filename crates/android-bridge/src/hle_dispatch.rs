@@ -32478,7 +32478,7 @@ mod tests {
         // progress handlers, background activity and URL
         // session completions all held the raw argument.
         for (class, selector, index) in [
-            ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", &[3]),
+            ("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:", &[3usize] as &[usize]),
             ("NSBlockOperation", "blockOperationWithBlock:", &[0]),
             ("NSBlockOperation", "addExecutionBlock:", &[0]),
             ("NSOperationQueue", "addOperationWithBlock:", &[0]),
