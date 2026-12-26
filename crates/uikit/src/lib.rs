@@ -3805,6 +3805,8 @@ impl UIKitRuntime {
             ("UIContextMenuInteraction", Some("NSObject")),
             ("UIContextMenuSystem", Some("NSObject")),
             ("UIContextualAction", Some("NSObject")),
+            ("UIConversationContext", Some("NSObject")),
+            ("UICornerConfiguration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15762,6 +15764,104 @@ mod tests {
         assert_eq!(send(&mut rt, sys, "isEqual:", shared1, &[DispatchArg::Object(shared1)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, act, "hash", action, &[]), DispatchValue::Int(action));
+    }
+
+    #[test]
+    fn conversation_context_and_corner_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ctx = "UIConversationContext";
+        let corner = "UICornerConfiguration";
+
+        let c = alloc(&mut rt, ctx);
+        send(&mut rt, ctx, "init", c, &[]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ctx, "setEntries:", c, &[DispatchArg::Object(3001)]);
+        send(&mut rt, ctx, "setParticipantNameByIdentifier:", c, &[DispatchArg::Object(3002)]);
+        send(&mut rt, ctx, "setResponsePrimaryRecipientIdentifiers:", c, &[DispatchArg::Object(3003)]);
+        send(&mut rt, ctx, "setSelfIdentifiers:", c, &[DispatchArg::Object(3004)]);
+        send(&mut rt, ctx, "setThreadIdentifier:", c, &[DispatchArg::Text("thread-9".into())]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(3001));
+        assert_eq!(send(&mut rt, ctx, "participantNameByIdentifier", c, &[]), DispatchValue::Object(3002));
+        assert_eq!(send(&mut rt, ctx, "responsePrimaryRecipientIdentifiers", c, &[]), DispatchValue::Object(3003));
+        assert_eq!(send(&mut rt, ctx, "selfIdentifiers", c, &[]), DispatchValue::Object(3004));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Text("thread-9".into()));
+
+        let made = |rt: &mut UIKitRuntime, sel: &str, args: &[DispatchArg]| match rt.dispatch_class(corner, sel, args).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory {sel}: {other:?}"),
+        };
+        let capsule = made(&mut rt, "capsuleConfiguration", &[]);
+        assert_eq!(send(&mut rt, corner, "kind", capsule, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, corner, "maximumRadius", capsule, &[]), DispatchValue::Double(-1.0));
+        let capped = made(&mut rt, "capsuleConfigurationWithMaximumRadius:", &[DispatchArg::Number(18.0)]);
+        assert_eq!(send(&mut rt, corner, "maximumRadius", capped, &[]), DispatchValue::Double(18.0));
+        let per = made(&mut rt, "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:",
+            &[DispatchArg::Number(4.0), DispatchArg::Number(8.0), DispatchArg::Number(12.0), DispatchArg::Number(16.0)]);
+        assert_eq!(send(&mut rt, corner, "kind", per, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(4.0));
+        assert_eq!(send(&mut rt, corner, "topRightRadius", per, &[]), DispatchValue::Double(8.0));
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", per, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", per, &[]), DispatchValue::Double(16.0));
+        let uni = made(&mut rt, "configurationWithUniformTopRadius:uniformBottomRadius:",
+            &[DispatchArg::Number(6.0), DispatchArg::Number(10.0)]);
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", uni, &[]), DispatchValue::Double(6.0));
+        assert_eq!(send(&mut rt, corner, "topRightRadius", uni, &[]), DispatchValue::Double(6.0));
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", uni, &[]), DispatchValue::Double(10.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", uni, &[]), DispatchValue::Double(10.0));
+        let left = made(&mut rt, "configurationWithUniformLeftRadius:uniformRightRadius:",
+            &[DispatchArg::Number(3.0), DispatchArg::Number(7.0)]);
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", left, &[]), DispatchValue::Double(3.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", left, &[]), DispatchValue::Double(7.0));
+
+        for (sel, args) in [
+            ("setEntries:", vec![DispatchArg::Text("x".into())]),
+            ("setParticipantNameByIdentifier:", vec![DispatchArg::Int(3)]),
+            ("setResponsePrimaryRecipientIdentifiers:", vec![DispatchArg::Number(1.0)]),
+            ("setSelfIdentifiers:", vec![DispatchArg::Text("me".into())]),
+            ("setThreadIdentifier:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(ctx, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("capsuleConfigurationWithMaximumRadius:", vec![DispatchArg::Number(-1.0)]),
+            ("configurationWithRadius:", vec![DispatchArg::Number(f64::NAN)]),
+            ("configurationWithUniformRadius:", vec![DispatchArg::Text("big".into())]),
+            ("configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:",
+             vec![DispatchArg::Number(1.0), DispatchArg::Number(2.0), DispatchArg::Number(-3.0), DispatchArg::Number(4.0)]),
+        ] {
+            let err = rt.dispatch_class(corner, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(3001));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Text("thread-9".into()));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(4.0));
+        send(&mut rt, ctx, "setEntries:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ctx, "setThreadIdentifier:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ctx, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "selfIdentifiers", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, corner, "init", per, &[]);
+        assert_eq!(send(&mut rt, corner, "kind", per, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(ctx, "topLeftRadius", c, &[]).is_err());
+        assert!(rt.dispatch_value(ctx, "capsuleConfiguration", c, &[]).is_err());
+        assert!(rt.dispatch_value(corner, "setEntries:", per, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(corner, "threadIdentifier", per, &[]).is_err());
+        assert_eq!(send(&mut rt, ctx, "isEqual:", c, &[DispatchArg::Object(c)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, corner, "hash", per, &[]), DispatchValue::Int(per));
     }
 
 }

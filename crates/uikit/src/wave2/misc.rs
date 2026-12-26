@@ -8793,6 +8793,139 @@ fn contextual_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str
     Some(Ok(result))
 }
 
+fn conversation_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 244. Real
+    // entries, participant name,
+    // recipient and self identifier
+    // handles and thread identifier
+    // held as given, nil clears.
+    // Wrong-typed parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // conversation is read or faked.
+    let class = "UIConversationContext";
+    let state = rt.wave2.conversation_contexts.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.conversation_contexts.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(entries, "setEntries:", entries);
+    obj_prop!(participantNameByIdentifier, "setParticipantNameByIdentifier:", participant_names);
+    obj_prop!(responsePrimaryRecipientIdentifiers, "setResponsePrimaryRecipientIdentifiers:", response_recipients);
+    obj_prop!(selfIdentifiers, "setSelfIdentifiers:", self_identifiers);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.conversation_contexts.insert(handle, ConversationContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "threadIdentifier" => {
+            if state.thread_identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.thread_identifier.clone())
+            }
+        }
+        "setThreadIdentifier:" => {
+            let v = match widen_text_arg(args, class, "threadIdentifier") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.conversation_contexts.entry(handle).or_default().thread_identifier = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIConversationContext: thread={} entries={}>",
+            state.thread_identifier, state.entries
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn corner_radius_arg(args: &[DispatchArg], index: usize) -> Result<f64, UIKitError> {
+    let class = "UICornerConfiguration";
+    let v = match args.get(index) {
+        Some(DispatchArg::Number(v)) => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} radius must be a number"
+        ))),
+    };
+    if !v.is_finite() || v < 0.0 {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} radius must be finite and non-negative"
+        )));
+    }
+    Ok(v)
+}
+
+fn corner_configuration_state(selector: &str, args: &[DispatchArg]) -> Result<CornerConfigurationState, UIKitError> {
+    let r = |i: usize| corner_radius_arg(args, i);
+    let (kind, radii, maximum_radius) = match selector {
+        "capsuleConfiguration" => (0, [0.0; 4], -1.0),
+        "capsuleConfigurationWithMaximumRadius:" => (0, [0.0; 4], r(0)?),
+        "configurationWithRadius:" => { let v = r(0)?; (1, [v; 4], -1.0) }
+        "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:" =>
+            (2, [r(0)?, r(1)?, r(2)?, r(3)?], -1.0),
+        "configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:" =>
+            (3, [r(1)?, r(2)?, r(0)?, r(0)?], -1.0),
+        "configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:" =>
+            (4, [r(0)?, r(1)?, r(0)?, r(2)?], -1.0),
+        "configurationWithUniformLeftRadius:uniformRightRadius:" =>
+            (5, [r(0)?, r(1)?, r(0)?, r(1)?], -1.0),
+        "configurationWithUniformRadius:" => { let v = r(0)?; (6, [v; 4], -1.0) }
+        "configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:" =>
+            (7, [r(1)?, r(0)?, r(2)?, r(0)?], -1.0),
+        "configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:" =>
+            (8, [r(0)?, r(0)?, r(1)?, r(2)?], -1.0),
+        "configurationWithUniformTopRadius:uniformBottomRadius:" =>
+            (9, [r(0)?, r(0)?, r(1)?, r(1)?], -1.0),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UICornerConfiguration unknown factory".into())),
+    };
+    Ok(CornerConfigurationState { kind, radii, maximum_radius })
+}
+
+fn corner_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 245. Real kind,
+    // four corner radii and capsule
+    // maximum radius held as given.
+    // Negative or non-finite radii
+    // raise NSInvalidArgumentException
+    // and old values stay. No corner
+    // is rendered or faked here.
+    let state = rt.wave2.corner_configurations.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.corner_configurations.insert(handle, CornerConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "topLeftRadius" => DispatchValue::Double(state.radii[0]),
+        "topRightRadius" => DispatchValue::Double(state.radii[1]),
+        "bottomLeftRadius" => DispatchValue::Double(state.radii[2]),
+        "bottomRightRadius" => DispatchValue::Double(state.radii[3]),
+        "maximumRadius" => DispatchValue::Double(state.maximum_radius),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICornerConfiguration: kind={} radii={}/{}/{}/{} max={}>",
+            state.kind, state.radii[0], state.radii[1],
+            state.radii[2], state.radii[3], state.maximum_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10564,6 +10697,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ContextualActionState::default);
     }
+    if rt.class_inherits(class_name, "UIConversationContext") {
+        rt.wave2
+            .conversation_contexts
+            .entry(handle)
+            .or_insert_with(ConversationContextState::default);
+    }
+    if rt.class_inherits(class_name, "UICornerConfiguration") {
+        rt.wave2
+            .corner_configurations
+            .entry(handle)
+            .or_insert_with(CornerConfigurationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10649,6 +10794,22 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match contextual_action_parts(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIContextualAction");
             rt.wave2.contextual_actions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UICornerConfiguration", "capsuleConfiguration")
+        | ("UICornerConfiguration", "capsuleConfigurationWithMaximumRadius:")
+        | ("UICornerConfiguration", "configurationWithRadius:")
+        | ("UICornerConfiguration", "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformLeftRadius:uniformRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:")
+        | ("UICornerConfiguration", "configurationWithUniformTopRadius:uniformBottomRadius:") => {
+            let fresh = match corner_configuration_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UICornerConfiguration");
+            rt.wave2.corner_configurations.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
@@ -11837,6 +11998,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.conversation_contexts.contains_key(&object) {
+        if let Some(result) = conversation_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.corner_configurations.contains_key(&object) {
+        if let Some(result) = corner_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -12003,6 +12174,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.contextual_actions.contains_key(&object) {
         return contextual_action_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.conversation_contexts.contains_key(&object) {
+        return conversation_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.corner_configurations.contains_key(&object) {
+        return corner_configuration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -13950,6 +14127,47 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setImage:", "v@:@"),
             ("backgroundColor", "@@:"),
             ("setBackgroundColor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIConversationContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("entries", "@@:"),
+            ("setEntries:", "v@:@"),
+            ("participantNameByIdentifier", "@@:"),
+            ("setParticipantNameByIdentifier:", "v@:@"),
+            ("responsePrimaryRecipientIdentifiers", "@@:"),
+            ("setResponsePrimaryRecipientIdentifiers:", "v@:@"),
+            ("selfIdentifiers", "@@:"),
+            ("setSelfIdentifiers:", "v@:@"),
+            ("threadIdentifier", "@@:"),
+            ("setThreadIdentifier:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICornerConfiguration" => vec![
+            ("capsuleConfiguration", "@@:"),
+            ("capsuleConfigurationWithMaximumRadius:", "@@:d"),
+            ("configurationWithRadius:", "@@:d"),
+            ("configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:", "@@:dddd"),
+            ("configurationWithUniformBottomRadius:topLeftRadius:topRightRadius:", "@@:ddd"),
+            ("configurationWithUniformLeftRadius:topRightRadius:bottomRightRadius:", "@@:ddd"),
+            ("configurationWithUniformLeftRadius:uniformRightRadius:", "@@:dd"),
+            ("configurationWithUniformRadius:", "@@:d"),
+            ("configurationWithUniformRightRadius:topLeftRadius:bottomLeftRadius:", "@@:ddd"),
+            ("configurationWithUniformTopRadius:bottomLeftRadius:bottomRightRadius:", "@@:ddd"),
+            ("configurationWithUniformTopRadius:uniformBottomRadius:", "@@:dd"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("topLeftRadius", "d@:"),
+            ("topRightRadius", "d@:"),
+            ("bottomLeftRadius", "d@:"),
+            ("bottomRightRadius", "d@:"),
+            ("maximumRadius", "d@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

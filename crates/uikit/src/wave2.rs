@@ -301,6 +301,8 @@ pub struct Wave2State {
     pub context_menu_systems: HashMap<u64, ContextMenuSystemState>,
     pub context_menu_system_shared: u64,
     pub contextual_actions: HashMap<u64, ContextualActionState>,
+    pub conversation_contexts: HashMap<u64, ConversationContextState>,
+    pub corner_configurations: HashMap<u64, CornerConfigurationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2883,6 +2885,41 @@ pub struct ContextualActionState {
     pub handler: u64,
     pub image: u64,
     pub background_color: u64,
+}
+
+/// A UIConversationContext
+/// (gate widening 244). Real
+/// entries, participant names,
+/// recipient and self identifier
+/// handles and thread identifier
+/// held as given. No conversation
+/// is read, sent, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ConversationContextState {
+    pub entries: u64,
+    pub participant_names: u64,
+    pub response_recipients: u64,
+    pub self_identifiers: u64,
+    pub thread_identifier: String,
+}
+
+/// A UICornerConfiguration
+/// (gate widening 245). Real
+/// kind, four corner radii and
+/// capsule maximum radius held
+/// as given. No corner is
+/// rendered or faked here.
+#[derive(Debug, Clone)]
+pub struct CornerConfigurationState {
+    pub kind: i64,
+    pub radii: [f64; 4],
+    pub maximum_radius: f64,
+}
+
+impl Default for CornerConfigurationState {
+    fn default() -> Self {
+        Self { kind: 0, radii: [0.0; 4], maximum_radius: -1.0 }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8473,6 +8510,10 @@ impl UIKitRuntime {
             Some("UIContextMenuSystem")
         } else if w.contextual_actions.contains_key(&handle) {
             Some("UIContextualAction")
+        } else if w.conversation_contexts.contains_key(&handle) {
+            Some("UIConversationContext")
+        } else if w.corner_configurations.contains_key(&handle) {
+            Some("UICornerConfiguration")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
