@@ -3817,6 +3817,8 @@ impl UIKitRuntime {
             ("UIDynamicItemBehavior", Some("NSObject")),
             ("UIDynamicItemGroup", Some("NSObject")),
             ("UIEditMenuConfiguration", Some("NSObject")),
+            ("UIEventAttribution", Some("NSObject")),
+            ("UIFieldBehavior", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16431,6 +16433,136 @@ mod tests {
         assert_eq!(send(&mut rt, grp, "isEqual:", g, &[DispatchArg::Object(g)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, cfg, "hash", c, &[]), DispatchValue::Int(c));
+    }
+
+    #[test]
+    fn event_attribution_and_field_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let att = "UIEventAttribution";
+        let fld = "UIFieldBehavior";
+        let init_sel = "initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:";
+
+        let a = alloc(&mut rt, att);
+        send(&mut rt, att, init_sel, a, &[
+            DispatchArg::Text("src-1".into()),
+            DispatchArg::Object(9601),
+            DispatchArg::Text("Spring sale".into()),
+            DispatchArg::Object(9602),
+        ]);
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]),
+            DispatchValue::Text("src-1".into()));
+        assert_eq!(send(&mut rt, att, "destinationURL", a, &[]), DispatchValue::Object(9601));
+        assert_eq!(send(&mut rt, att, "sourceDescription", a, &[]),
+            DispatchValue::Text("Spring sale".into()));
+        assert_eq!(send(&mut rt, att, "purchaser", a, &[]), DispatchValue::Object(9602));
+        assert_eq!(send(&mut rt, att, "reportEndpoint", a, &[]), DispatchValue::Object(0));
+
+        let f = alloc(&mut rt, fld);
+        send(&mut rt, fld, "radialGravityFieldPosition:", f,
+            &[DispatchArg::Point(CGPoint::new(50.0, 60.0))]);
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, fld, "items", f, &[]), DispatchValue::Object(0));
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9701)]);
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9702)]);
+        send(&mut rt, fld, "addItem:", f, &[DispatchArg::Object(9701)]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]),
+            DispatchValue::Objects(vec![9701, 9702]));
+        send(&mut rt, fld, "removeItem:", f, &[DispatchArg::Object(9701)]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]),
+            DispatchValue::Objects(vec![9702]));
+        send(&mut rt, fld, "setStrength:", f, &[DispatchArg::Number(2.5)]);
+        send(&mut rt, fld, "setFalloff:", f, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, fld, "setMinimumRadius:", f, &[DispatchArg::Number(10.0)]);
+        send(&mut rt, fld, "setDirection:", f,
+            &[DispatchArg::Point(CGPoint::new(0.0, -1.0))]);
+        send(&mut rt, fld, "setRegion:", f, &[DispatchArg::Object(9703)]);
+        send(&mut rt, fld, "setSmoothness:", f, &[DispatchArg::Number(0.25)]);
+        send(&mut rt, fld, "setAnimationSpeed:", f, &[DispatchArg::Number(1.5)]);
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(2.5));
+        assert_eq!(send(&mut rt, fld, "falloff", f, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, fld, "minimumRadius", f, &[]), DispatchValue::Double(10.0));
+        assert_eq!(send(&mut rt, fld, "direction", f, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, -1.0)));
+        assert_eq!(send(&mut rt, fld, "region", f, &[]), DispatchValue::Object(9703));
+        assert_eq!(send(&mut rt, fld, "smoothness", f, &[]), DispatchValue::Double(0.25));
+        assert_eq!(send(&mut rt, fld, "animationSpeed", f, &[]), DispatchValue::Double(1.5));
+
+        let made = match rt.dispatch_class(fld, "noiseFieldWithSmoothness:animationSpeed:",
+            &[DispatchArg::Number(0.75), DispatchArg::Number(2.0)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, fld, "smoothness", made, &[]), DispatchValue::Double(0.75));
+        assert_eq!(send(&mut rt, fld, "animationSpeed", made, &[]), DispatchValue::Double(2.0));
+        let drag = match rt.dispatch_class(fld, "dragField", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("dragField: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, fld, "strength", drag, &[]), DispatchValue::Double(1.0));
+
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Object(9601),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text("s".into()), DispatchArg::Object(0),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text("s".into()), DispatchArg::Object(9601),
+                 DispatchArg::Number(1.0), DispatchArg::Text("y".into())],
+            vec![DispatchArg::Text(String::new()), DispatchArg::Object(9601),
+                 DispatchArg::Text("x".into()), DispatchArg::Text("y".into())],
+        ] {
+            let err = rt.dispatch_value(att, init_sel, a, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("removeItem:", vec![DispatchArg::Object(0)]),
+            ("setPosition:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setDirection:", vec![DispatchArg::Point(CGPoint::new(0.0, f32::INFINITY))]),
+            ("setStrength:", vec![DispatchArg::Number(-1.0)]),
+            ("setFalloff:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMinimumRadius:", vec![DispatchArg::Text("x".into())]),
+            ("setRegion:", vec![DispatchArg::Text("x".into())]),
+            ("noiseFieldSmoothness:animationSpeed:",
+                vec![DispatchArg::Number(-0.5), DispatchArg::Number(1.0)]),
+            ("fieldEvaluationBlock:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(fld, sel, f, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(fld, "radialGravityFieldWithPosition:",
+            &[DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]),
+            DispatchValue::Text("src-1".into()));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(2.5));
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(50.0, 60.0)));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, att, "init", a, &[]);
+        assert_eq!(send(&mut rt, att, "sourceIdentifier", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, att, "destinationURL", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, fld, "init", f, &[]);
+        assert_eq!(send(&mut rt, fld, "items", f, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fld, "strength", f, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, fld, "position", f, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert!(rt.dispatch_value(att, "items", a, &[]).is_err());
+        assert!(rt.dispatch_value(att, "setStrength:", a, &[DispatchArg::Number(1.0)]).is_err());
+        assert!(rt.dispatch_value(fld, "sourceIdentifier", f, &[]).is_err());
+        assert!(rt.dispatch_value(fld, "reportEndpoint", f, &[]).is_err());
+        assert_eq!(send(&mut rt, att, "isEqual:", a, &[DispatchArg::Object(a)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fld, "hash", f, &[]), DispatchValue::Int(f));
     }
 
 }

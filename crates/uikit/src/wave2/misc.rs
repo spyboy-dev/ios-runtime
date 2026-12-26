@@ -9933,6 +9933,276 @@ fn edit_menu_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector
     Some(Ok(result))
 }
 
+fn attribution_part(arg: Option<&DispatchArg>) -> Option<(u64, String)> {
+    match arg {
+        Some(DispatchArg::Object(o)) if *o != 0 => Some((*o, String::new())),
+        Some(DispatchArg::Guest(g)) if *g != 0 => Some((*g, String::new())),
+        Some(DispatchArg::Text(t)) if !t.is_empty() => Some((0, t.clone())),
+        _ => None,
+    }
+}
+
+fn attribution_value(handle: u64, text: &str) -> DispatchValue {
+    if text.is_empty() {
+        DispatchValue::Object(handle)
+    } else {
+        DispatchValue::Text(text.to_string())
+    }
+}
+
+fn event_attribution_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 256. Source
+    // identifier, destination
+    // URL, source description
+    // and purchaser held real.
+    // Nil or wrong-typed parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. Report endpoint is
+    // system-set and stays nil;
+    // nothing is reported.
+    let class = "UIEventAttribution";
+    let state = rt.wave2.event_attributions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.event_attributions.insert(handle, EventAttributionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:" => {
+            let parts = [
+                attribution_part(args.first()),
+                attribution_part(args.get(1)),
+                attribution_part(args.get(2)),
+                attribution_part(args.get(3)),
+            ];
+            if parts.iter().any(|p| p.is_none()) {
+                return invalid("sourceIdentifier, destinationURL, sourceDescription and purchaser must not be nil");
+            }
+            let [a, b, c, d] = parts.map(|p| p.unwrap());
+            rt.wave2.event_attributions.insert(handle, EventAttributionState {
+                source_identifier: a.0,
+                source_identifier_text: a.1,
+                destination_url: b.0,
+                destination_url_text: b.1,
+                source_description: c.0,
+                source_description_text: c.1,
+                purchaser: d.0,
+                purchaser_text: d.1,
+            });
+            DispatchValue::Object(handle)
+        }
+        "sourceIdentifier" => attribution_value(state.source_identifier, &state.source_identifier_text),
+        "destinationURL" => attribution_value(state.destination_url, &state.destination_url_text),
+        "sourceDescription" => attribution_value(state.source_description, &state.source_description_text),
+        "purchaser" => attribution_value(state.purchaser, &state.purchaser_text),
+        "reportEndpoint" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIEventAttribution: sourceIdentifier={} purchaser={}>",
+            state.source_identifier, state.purchaser
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn field_behavior_state(selector: &str, args: &[DispatchArg]) -> Result<FieldBehaviorState, UIKitError> {
+    // Kind: 1 drag, 2 electric,
+    // 3 magnetic, 4 noise,
+    // 5 radial gravity, 6 linear
+    // gravity, 7 spring,
+    // 8 turbulence, 9 velocity,
+    // 10 vortex, 11 custom block.
+    let class = "UIFieldBehavior";
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: {class} {what}"
+    ));
+    let mut fresh = FieldBehaviorState::default();
+    let num = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+        Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+        _ => None,
+    };
+    let point = |i: usize| match args.get(i) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+        _ => None,
+    };
+    match selector {
+        "dragField" => fresh.kind = 1,
+        "electricField" => fresh.kind = 2,
+        "magneticField" => fresh.kind = 3,
+        "springField" => fresh.kind = 7,
+        "vortexField" => fresh.kind = 10,
+        "noiseFieldSmoothness:animationSpeed:" | "noiseFieldWithSmoothness:animationSpeed:" => {
+            fresh.kind = 4;
+            fresh.smoothness = num(0).ok_or_else(|| err("smoothness must be finite and non-negative"))?;
+            fresh.animation_speed = num(1).ok_or_else(|| err("animationSpeed must be finite and non-negative"))?;
+        }
+        "turbulenceFieldSmoothness:animationSpeed:" | "turbulenceFieldWithSmoothness:animationSpeed:" => {
+            fresh.kind = 8;
+            fresh.smoothness = num(0).ok_or_else(|| err("smoothness must be finite and non-negative"))?;
+            fresh.animation_speed = num(1).ok_or_else(|| err("animationSpeed must be finite and non-negative"))?;
+        }
+        "radialGravityFieldPosition:" | "radialGravityFieldWithPosition:" => {
+            fresh.kind = 5;
+            fresh.position = point(0).ok_or_else(|| err("position must be a finite point"))?;
+        }
+        "linearGravityFieldDirection:" | "linearGravityFieldWithVector:" => {
+            fresh.kind = 6;
+            fresh.direction = point(0).ok_or_else(|| err("direction must be a finite vector"))?;
+        }
+        "velocityFieldDirection:" | "velocityFieldWithVector:" => {
+            fresh.kind = 9;
+            fresh.direction = point(0).ok_or_else(|| err("direction must be a finite vector"))?;
+        }
+        "fieldEvaluationBlock:" | "fieldWithEvaluationBlock:" => {
+            fresh.kind = 11;
+            fresh.evaluation_block = match args.first() {
+                Some(DispatchArg::Object(o)) if *o != 0 => *o,
+                Some(DispatchArg::Guest(g)) if *g != 0 => *g,
+                _ => return Err(err("evaluation block must not be nil")),
+            };
+        }
+        _ => return Err(err("unknown field form")),
+    }
+    Ok(fresh)
+}
+
+fn field_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 257. Field
+    // kind, items, position,
+    // region, strength, falloff,
+    // minimum radius, direction,
+    // smoothness, animation
+    // speed and block held real.
+    // Nil or wrong-typed or
+    // negative/non-finite parts
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No force evaluated.
+    let class = "UIFieldBehavior";
+    let state = rt.wave2.field_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let is_form = matches!(selector,
+        "dragField" | "electricField" | "magneticField" | "springField" | "vortexField"
+        | "noiseFieldSmoothness:animationSpeed:" | "turbulenceFieldSmoothness:animationSpeed:"
+        | "radialGravityFieldPosition:" | "linearGravityFieldDirection:"
+        | "velocityFieldDirection:" | "fieldEvaluationBlock:");
+    if is_form {
+        let fresh = match field_behavior_state(selector, args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.field_behaviors.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.field_behaviors.insert(handle, FieldBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.field_behaviors.entry(handle).or_default();
+            if !entry.items.contains(&item) {
+                entry.items.push(item);
+            }
+            DispatchValue::Void
+        }
+        "removeItem:" => {
+            let item = object_arg(args, 0);
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            rt.wave2.field_behaviors.entry(handle).or_default().items.retain(|i| *i != item);
+            DispatchValue::Void
+        }
+        "position" => DispatchValue::Point(state.position),
+        "setPosition:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("position must be a finite point"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().position = point;
+            DispatchValue::Void
+        }
+        "direction" => DispatchValue::Point(state.direction),
+        "setDirection:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("direction must be a finite vector"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().direction = point;
+            DispatchValue::Void
+        }
+        "region" => DispatchValue::Object(state.region),
+        "setRegion:" => {
+            let region = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("region must be an object or nil"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().region = region;
+            DispatchValue::Void
+        }
+        "strength" => DispatchValue::Double(state.strength),
+        "falloff" => DispatchValue::Double(state.falloff),
+        "minimumRadius" => DispatchValue::Double(state.minimum_radius),
+        "smoothness" => DispatchValue::Double(state.smoothness),
+        "animationSpeed" => DispatchValue::Double(state.animation_speed),
+        "setStrength:" | "setFalloff:" | "setMinimumRadius:" | "setSmoothness:" | "setAnimationSpeed:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return invalid("value must be finite and non-negative"),
+            };
+            let entry = rt.wave2.field_behaviors.entry(handle).or_default();
+            match selector {
+                "setStrength:" => entry.strength = v,
+                "setFalloff:" => entry.falloff = v,
+                "setMinimumRadius:" => entry.minimum_radius = v,
+                "setSmoothness:" => entry.smoothness = v,
+                _ => entry.animation_speed = v,
+            }
+            DispatchValue::Void
+        }
+        "fieldEvaluationBlock" => DispatchValue::Object(state.evaluation_block),
+        "setFieldEvaluationBlock:" => {
+            let block = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("evaluation block must be an object or nil"),
+            };
+            rt.wave2.field_behaviors.entry(handle).or_default().evaluation_block = block;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFieldBehavior: kind={} items={} strength={}>",
+            state.kind, state.items.len(), state.strength
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -11776,6 +12046,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(EditMenuConfigurationState::default);
     }
+    if rt.class_inherits(class_name, "UIEventAttribution") {
+        rt.wave2
+            .event_attributions
+            .entry(handle)
+            .or_insert_with(EventAttributionState::default);
+    }
+    if rt.class_inherits(class_name, "UIFieldBehavior") {
+        rt.wave2
+            .field_behaviors
+            .entry(handle)
+            .or_insert_with(FieldBehaviorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -11893,6 +12175,22 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match edit_menu_configuration_state(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UIEditMenuConfiguration");
             rt.wave2.edit_menu_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIFieldBehavior", "dragField")
+        | ("UIFieldBehavior", "electricField")
+        | ("UIFieldBehavior", "magneticField")
+        | ("UIFieldBehavior", "springField")
+        | ("UIFieldBehavior", "vortexField")
+        | ("UIFieldBehavior", "noiseFieldWithSmoothness:animationSpeed:")
+        | ("UIFieldBehavior", "turbulenceFieldWithSmoothness:animationSpeed:")
+        | ("UIFieldBehavior", "radialGravityFieldWithPosition:")
+        | ("UIFieldBehavior", "linearGravityFieldWithVector:")
+        | ("UIFieldBehavior", "velocityFieldWithVector:")
+        | ("UIFieldBehavior", "fieldWithEvaluationBlock:") => {
+            let fresh = match field_behavior_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIFieldBehavior");
+            rt.wave2.field_behaviors.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIDragPreview", "previewForURL:")
@@ -13149,6 +13447,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.event_attributions.contains_key(&object) {
+        if let Some(result) = event_attribution_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.field_behaviors.contains_key(&object) {
+        if let Some(result) = field_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -13351,6 +13659,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.edit_menu_configurations.contains_key(&object) {
         return edit_menu_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.event_attributions.contains_key(&object) {
+        return event_attribution_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.field_behaviors.contains_key(&object) {
+        return field_behavior_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -15559,6 +15873,64 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("sourcePoint", "{CGPoint=dd}@:"),
             ("preferredArrowDirection", "q@:"),
             ("setPreferredArrowDirection:", "v@:q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIEventAttribution" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSourceIdentifier:destinationURL:sourceDescription:purchaser:", "@@:@@@@"),
+            ("sourceIdentifier", "@@:"),
+            ("destinationURL", "@@:"),
+            ("sourceDescription", "@@:"),
+            ("purchaser", "@@:"),
+            ("reportEndpoint", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFieldBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("dragField", "@@:"),
+            ("electricField", "@@:"),
+            ("magneticField", "@@:"),
+            ("springField", "@@:"),
+            ("vortexField", "@@:"),
+            ("noiseFieldSmoothness:animationSpeed:", "@@:dd"),
+            ("noiseFieldWithSmoothness:animationSpeed:", "@@:dd"),
+            ("turbulenceFieldSmoothness:animationSpeed:", "@@:dd"),
+            ("turbulenceFieldWithSmoothness:animationSpeed:", "@@:dd"),
+            ("radialGravityFieldPosition:", "@@:{CGPoint=dd}"),
+            ("radialGravityFieldWithPosition:", "@@:{CGPoint=dd}"),
+            ("linearGravityFieldDirection:", "@@:{CGVector=dd}"),
+            ("linearGravityFieldWithVector:", "@@:{CGVector=dd}"),
+            ("velocityFieldDirection:", "@@:{CGVector=dd}"),
+            ("velocityFieldWithVector:", "@@:{CGVector=dd}"),
+            ("fieldEvaluationBlock:", "@@:@"),
+            ("fieldWithEvaluationBlock:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("position", "{CGPoint=dd}@:"),
+            ("setPosition:", "v@:{CGPoint=dd}"),
+            ("direction", "{CGVector=dd}@:"),
+            ("setDirection:", "v@:{CGVector=dd}"),
+            ("region", "@@:"),
+            ("setRegion:", "v@:@"),
+            ("strength", "d@:"),
+            ("setStrength:", "v@:d"),
+            ("falloff", "d@:"),
+            ("setFalloff:", "v@:d"),
+            ("minimumRadius", "d@:"),
+            ("setMinimumRadius:", "v@:d"),
+            ("smoothness", "d@:"),
+            ("setSmoothness:", "v@:d"),
+            ("animationSpeed", "d@:"),
+            ("setAnimationSpeed:", "v@:d"),
+            ("fieldEvaluationBlock", "@@:"),
+            ("setFieldEvaluationBlock:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

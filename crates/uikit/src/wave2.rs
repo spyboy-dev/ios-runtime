@@ -313,6 +313,8 @@ pub struct Wave2State {
     pub dynamic_item_behaviors: HashMap<u64, DynamicItemBehaviorState>,
     pub dynamic_item_groups: HashMap<u64, DynamicItemGroupState>,
     pub edit_menu_configurations: HashMap<u64, EditMenuConfigurationState>,
+    pub event_attributions: HashMap<u64, EventAttributionState>,
+    pub field_behaviors: HashMap<u64, FieldBehaviorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3170,6 +3172,69 @@ impl Default for EditMenuConfigurationState {
             identifier_text: String::new(),
             source_point: CGPoint::new(0.0, 0.0),
             preferred_arrow_direction: 0,
+        }
+    }
+}
+
+
+/// A UIEventAttribution (gate
+/// widening 256). Source id,
+/// destination URL, source
+/// description and purchaser
+/// held as given (handle or
+/// text). Report endpoint is
+/// system-set, stays nil; no
+/// attribution is reported.
+#[derive(Debug, Clone, Default)]
+pub struct EventAttributionState {
+    pub source_identifier: u64,
+    pub source_identifier_text: String,
+    pub destination_url: u64,
+    pub destination_url_text: String,
+    pub source_description: u64,
+    pub source_description_text: String,
+    pub purchaser: u64,
+    pub purchaser_text: String,
+}
+
+/// A UIFieldBehavior (gate
+/// widening 257). Field kind,
+/// items, position, region,
+/// strength, falloff, minimum
+/// radius, direction,
+/// smoothness, animation speed
+/// and evaluation block held
+/// real. No field force is
+/// evaluated or faked.
+#[derive(Debug, Clone)]
+pub struct FieldBehaviorState {
+    pub kind: i64,
+    pub items: Vec<u64>,
+    pub position: CGPoint,
+    pub region: u64,
+    pub strength: f64,
+    pub falloff: f64,
+    pub minimum_radius: f64,
+    pub direction: CGPoint,
+    pub smoothness: f64,
+    pub animation_speed: f64,
+    pub evaluation_block: u64,
+}
+
+impl Default for FieldBehaviorState {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            items: Vec::new(),
+            position: CGPoint::new(0.0, 0.0),
+            region: 0,
+            strength: 1.0,
+            falloff: 0.0,
+            minimum_radius: 0.0,
+            direction: CGPoint::new(0.0, 0.0),
+            smoothness: 0.0,
+            animation_speed: 0.0,
+            evaluation_block: 0,
         }
     }
 }
@@ -8786,6 +8851,10 @@ impl UIKitRuntime {
             Some("UIDynamicItemGroup")
         } else if w.edit_menu_configurations.contains_key(&handle) {
             Some("UIEditMenuConfiguration")
+        } else if w.event_attributions.contains_key(&handle) {
+            Some("UIEventAttribution")
+        } else if w.field_behaviors.contains_key(&handle) {
+            Some("UIFieldBehavior")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
