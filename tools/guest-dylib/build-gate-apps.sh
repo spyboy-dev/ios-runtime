@@ -620,3 +620,5 @@ build_one pressesevent GatePressesEventApp com.example.gate.pressesevent
 build_one previewaction GatePreviewActionApp com.example.gate.previewaction
 build_one previewactiongroup GatePreviewActionGroupApp com.example.gate.previewactiongroup
 build_one previewinteraction GatePreviewInteractionApp com.example.gate.previewinteraction
+build_one printpagerenderer GatePrintPageRendererApp com.example.gate.printpagerenderer
+build_one printpaper GatePrintPaperApp com.example.gate.printpaper

@@ -6320,6 +6320,65 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPrintPageRenderer : NSObject {
+@public
+    double _headerHeight;
+    double _footerHeight;
+    id _formatters;
+    id _formatterStartPages;
+    NSRange _preparedRange;
+    NSInteger _drawnPages;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (double)headerHeight;
+- (void)setHeaderHeight:(double)height;
+- (double)footerHeight;
+- (void)setFooterHeight:(double)height;
+- (CGRect)paperRect;
+- (CGRect)printableRect;
+- (NSInteger)numberOfPages;
+- (id)printFormatters;
+- (void)setPrintFormatters:(id)formatters;
+- (void)addPrintFormatter:(id)formatter startingAtPageAtIndex:(NSInteger)index;
+- (void)addPrintFormatter:(id)formatter startingAtPageAt:(NSInteger)index;
+- (id)printFormattersForPageAtIndex:(NSInteger)index;
+- (id)printFormattersForPageAt:(NSInteger)index;
+- (void)prepareForDrawingPages:(NSRange)range;
+- (void)drawPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawContentForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawContentForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawHeaderForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawHeaderForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawFooterForPageAtIndex:(NSInteger)index inRect:(CGRect)rect;
+- (void)drawFooterForPageAt:(NSInteger)index in:(CGRect)rect;
+- (void)drawPrintFormatter:(id)formatter forPageAtIndex:(NSInteger)index;
+- (void)drawPrintFormatter:(id)formatter forPageAt:(NSInteger)index;
+- (NSInteger)currentRenderingQualityForRequestedRenderingQuality:(NSInteger)quality;
+- (NSInteger)currentRenderingQualityForRequested:(NSInteger)quality;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrintPaper : NSObject {
+@public
+    CGSize _paperSize;
+    CGRect _printableRect;
+}
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFromArray:(id)papers;
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFrom:(id)papers;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGSize)paperSize;
+- (CGRect)printableRect;
+- (CGRect)printRect;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

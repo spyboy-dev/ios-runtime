@@ -21199,3 +21199,191 @@ static BOOL guestPopoverFinite(double v) {
         _view, _delegate, (int)_cancelled];
 }
 @end
+
+@implementation UIPrintPageRenderer
+- (id)init {
+    self = [super init];
+    if (self) {
+        _headerHeight = 0;
+        _footerHeight = 0;
+        _formatters = [[NSMutableArray alloc] init];
+        _formatterStartPages = [[NSMutableArray alloc] init];
+        _preparedRange = NSMakeRange(0, 0);
+        _drawnPages = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (double)headerHeight { return _headerHeight; }
+- (void)setHeaderHeight:(double)height {
+    if (!(height >= 0)) return;
+    _headerHeight = height;
+}
+- (double)footerHeight { return _footerHeight; }
+- (void)setFooterHeight:(double)height {
+    if (!(height >= 0)) return;
+    _footerHeight = height;
+}
+- (CGRect)paperRect { return CGRectMake(0, 0, 0, 0); }
+- (CGRect)printableRect { return CGRectMake(0, 0, 0, 0); }
+- (NSInteger)numberOfPages {
+    NSInteger pages = 0;
+    for (NSUInteger i = 0; i < [_formatterStartPages count]; i++) {
+        NSInteger start = [[_formatterStartPages objectAtIndex:i] integerValue];
+        if (start + 1 > pages) pages = start + 1;
+    }
+    return pages;
+}
+- (id)printFormatters { return _formatters; }
+- (void)setPrintFormatters:(id)formatters {
+    if (formatters) {
+        for (NSUInteger i = 0; i < [formatters count]; i++) {
+            if (![formatters objectAtIndex:i]) return;
+        }
+    }
+    _formatters = [[NSMutableArray alloc] init];
+    _formatterStartPages = [[NSMutableArray alloc] init];
+    if (formatters) {
+        for (NSUInteger i = 0; i < [formatters count]; i++) {
+            [_formatters addObject:[formatters objectAtIndex:i]];
+            [_formatterStartPages addObject:[NSNumber numberWithInteger:0]];
+        }
+    }
+}
+- (void)addPrintFormatter:(id)formatter startingAtPageAtIndex:(NSInteger)index {
+    if (!formatter || index < 0) return;
+    [_formatters addObject:formatter];
+    [_formatterStartPages addObject:[NSNumber numberWithInteger:index]];
+}
+- (void)addPrintFormatter:(id)formatter startingAtPageAt:(NSInteger)index {
+    [self addPrintFormatter:formatter startingAtPageAtIndex:index];
+}
+- (id)printFormattersForPageAtIndex:(NSInteger)index {
+    NSMutableArray *result = [[NSMutableArray alloc] init];
+    if (index < 0) return result;
+    for (NSUInteger i = 0; i < [_formatters count]; i++) {
+        if ([[_formatterStartPages objectAtIndex:i] integerValue] <= index) {
+            [result addObject:[_formatters objectAtIndex:i]];
+        }
+    }
+    return result;
+}
+- (id)printFormattersForPageAt:(NSInteger)index {
+    return [self printFormattersForPageAtIndex:index];
+}
+- (void)prepareForDrawingPages:(NSRange)range { _preparedRange = range; }
+- (void)drawPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    if (index < 0) return;
+    if (!(rect.size.width >= 0) || !(rect.size.height >= 0)) return;
+    _drawnPages++;
+}
+- (void)drawPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawContentForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawContentForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawHeaderForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawHeaderForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawFooterForPageAtIndex:(NSInteger)index inRect:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawFooterForPageAt:(NSInteger)index in:(CGRect)rect {
+    [self drawPageAtIndex:index inRect:rect];
+}
+- (void)drawPrintFormatter:(id)formatter forPageAtIndex:(NSInteger)index {
+    if (!formatter || index < 0) return;
+    _drawnPages++;
+}
+- (void)drawPrintFormatter:(id)formatter forPageAt:(NSInteger)index {
+    [self drawPrintFormatter:formatter forPageAtIndex:index];
+}
+- (NSInteger)currentRenderingQualityForRequestedRenderingQuality:(NSInteger)quality {
+    if (quality < 0) return 0;
+    return quality;
+}
+- (NSInteger)currentRenderingQualityForRequested:(NSInteger)quality {
+    return [self currentRenderingQualityForRequestedRenderingQuality:quality];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrintPageRenderer *copy = [[UIPrintPageRenderer alloc] init];
+    copy->_headerHeight = _headerHeight;
+    copy->_footerHeight = _footerHeight;
+    for (NSUInteger i = 0; i < [_formatters count]; i++) {
+        [copy->_formatters addObject:[_formatters objectAtIndex:i]];
+        [copy->_formatterStartPages addObject:[_formatterStartPages objectAtIndex:i]];
+    }
+    copy->_preparedRange = _preparedRange;
+    copy->_drawnPages = _drawnPages;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintPageRenderer: headerHeight=%f footerHeight=%f formatters=%lu drawn=%ld>",
+        _headerHeight, _footerHeight,
+        (unsigned long)[_formatters count], (long)_drawnPages];
+}
+@end
+
+@implementation UIPrintPaper
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFromArray:(id)papers {
+    if (!(pageSize.width >= 0) || !(pageSize.height >= 0)) return nil;
+    if (!papers || [papers count] == 0) return nil;
+    id bestFit = nil;
+    double bestFitArea = 0;
+    id largest = nil;
+    double largestArea = -1;
+    for (NSUInteger i = 0; i < [papers count]; i++) {
+        id paper = [papers objectAtIndex:i];
+        if (!paper) continue;
+        CGSize size = [paper paperSize];
+        double area = size.width * size.height;
+        if (area > largestArea) {
+            largestArea = area;
+            largest = paper;
+        }
+        if (size.width >= pageSize.width && size.height >= pageSize.height) {
+            if (!bestFit || area < bestFitArea) {
+                bestFit = paper;
+                bestFitArea = area;
+            }
+        }
+    }
+    return bestFit ? bestFit : largest;
+}
++ (id)bestPaperForPageSize:(CGSize)pageSize withPapersFrom:(id)papers {
+    return [UIPrintPaper bestPaperForPageSize:pageSize withPapersFromArray:papers];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _paperSize = CGSizeMake(0, 0);
+        _printableRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGSize)paperSize { return _paperSize; }
+- (CGRect)printableRect { return _printableRect; }
+- (CGRect)printRect { return _printableRect; }
+- (id)copyWithZone:(void *)zone {
+    UIPrintPaper *copy = [[UIPrintPaper alloc] init];
+    copy->_paperSize = _paperSize;
+    copy->_printableRect = _printableRect;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintPaper: paperSize=%fx%f>",
+        _paperSize.width, _paperSize.height];
+}
+@end
