@@ -27465,6 +27465,240 @@ pub fn call_libsys_fn(
                 }
             }
         }
+        f::CATOPEN | f::CATGETS | f::CATCLOSE
+        | f::OPENLOG | f::CLOSELOG
+        | f::SETLOGMASK => {
+            // Message catalogs and syslog
+            // control state; see CATOPEN.
+            let mut state = cell.borrow_mut();
+            match index {
+                f::CATOPEN => {
+                    if x[0] == 0
+                        || core.read_cstr(x[0]).is_err()
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let name = read_cstr_lossy(core, x[0]);
+                    if name.is_empty()
+                        || !matches!(x[1] as i32, 0 | 1)
+                    {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let candidates: Vec<String> =
+                        if name.contains('/') {
+                            vec![name.clone()]
+                        } else {
+                            vec![
+                                format!("/usr/share/locale/en_US/LC_MESSAGES/{name}.cat"),
+                                format!("/usr/share/locale/C/LC_MESSAGES/{name}.cat"),
+                            ]
+                        };
+                    // First candidate that exists
+                    // in the guest view wins; a
+                    // present but malformed file
+                    // is EINVAL, not a silent
+                    // fall-through to the next.
+                    let mut bytes: Option<Vec<u8>> = None;
+                    for cand in &candidates {
+                        if let Ok((host, _)) = state
+                            .libsys
+                            .resolve_path_checked(cand, true)
+                        {
+                            if host.is_file() {
+                                bytes = std::fs::read(&host).ok();
+                                break;
+                            }
+                        }
+                    }
+                    let Some(bytes) = bytes else {
+                        fail(core, &mut state, gate, ENOENT);
+                        return Ok(());
+                    };
+                    // BSD .cat: five big-endian
+                    // i32 header words (magic,
+                    // nsets, mem, msg_hdr_offset,
+                    // msg_txt_offset), set headers
+                    // {setno, nmsgs, index}, then
+                    // message headers {msgno,
+                    // offset} at msg_hdr_offset
+                    // and NUL-terminated strings
+                    // at msg_txt_offset + offset.
+                    let word = |off: usize| -> Option<i32> {
+                        bytes.get(off..off + 4).map(|b| {
+                            i32::from_be_bytes([
+                                b[0], b[1], b[2], b[3],
+                            ])
+                        })
+                    };
+                    let parsed = (|| -> Option<Vec<(i32, Vec<(i32, String)>)>> {
+                        if word(0)? as u32 != 0xff88_ff89 {
+                            return None;
+                        }
+                        let nsets = word(4)?;
+                        let hdr_off = word(12)? as usize;
+                        let txt_off = word(16)? as usize;
+                        if !(0..=4096).contains(&nsets)
+                            || hdr_off > bytes.len()
+                            || txt_off > bytes.len()
+                        {
+                            return None;
+                        }
+                        let mut sets = Vec::new();
+                        for i in 0..nsets as usize {
+                            let base = 20 + i * 12;
+                            let setno = word(base)?;
+                            let nmsgs = word(base + 4)?;
+                            let first = word(base + 8)?;
+                            if !(0..=1_000_000).contains(&nmsgs)
+                                || first < 0
+                            {
+                                return None;
+                            }
+                            let mut msgs = Vec::new();
+                            for j in 0..nmsgs as usize {
+                                let mbase = hdr_off
+                                    + (first as usize + j) * 8;
+                                let msgno = word(mbase)?;
+                                let moff = word(mbase + 4)?;
+                                if moff < 0 {
+                                    return None;
+                                }
+                                let start =
+                                    txt_off + moff as usize;
+                                let tail =
+                                    bytes.get(start..)?;
+                                let end = tail
+                                    .iter()
+                                    .position(|&b| b == 0)?;
+                                msgs.push((
+                                    msgno,
+                                    String::from_utf8_lossy(
+                                        &tail[..end],
+                                    )
+                                    .into_owned(),
+                                ));
+                            }
+                            sets.push((setno, msgs));
+                        }
+                        Some(sets)
+                    })();
+                    match parsed {
+                        Some(sets) => {
+                            let handle =
+                                core.data_alloc(16, 8);
+                            state.libsys.catalogs.insert(
+                                handle,
+                                CatalogObject {
+                                    sets,
+                                    buf_addr: 0,
+                                    buf_cap: 0,
+                                },
+                            );
+                            ret(gate, handle);
+                        }
+                        None => {
+                            fail(core, &mut state, gate, EINVAL)
+                        }
+                    }
+                }
+                f::CATGETS => {
+                    let set_no = x[1] as i32;
+                    let msg_no = x[2] as i32;
+                    let found = state
+                        .libsys
+                        .catalogs
+                        .get(&x[0])
+                        .and_then(|cat| {
+                            cat.sets
+                                .iter()
+                                .find(|(s, _)| *s == set_no)
+                                .and_then(|(_, msgs)| {
+                                    msgs.iter()
+                                        .find(|(m, _)| {
+                                            *m == msg_no
+                                        })
+                                        .map(|(_, t)| t.clone())
+                                })
+                        });
+                    match found {
+                        Some(text) => {
+                            let cat = state
+                                .libsys
+                                .catalogs
+                                .get_mut(&x[0])
+                                .unwrap();
+                            if cat.buf_cap < text.len() + 1 {
+                                cat.buf_addr = core
+                                    .data_alloc(text.len() + 1, 1);
+                                cat.buf_cap = text.len() + 1;
+                            }
+                            let buf = cat.buf_addr;
+                            write_cstr(
+                                core,
+                                buf,
+                                &text,
+                                text.len() + 1,
+                            );
+                            ret(gate, buf);
+                        }
+                        None => {
+                            if !state
+                                .libsys
+                                .catalogs
+                                .contains_key(&x[0])
+                            {
+                                state
+                                    .libsys
+                                    .set_errno(core, EBADF);
+                            }
+                            ret(gate, x[3]);
+                        }
+                    }
+                }
+                f::CATCLOSE => {
+                    if state
+                        .libsys
+                        .catalogs
+                        .remove(&x[0])
+                        .is_some()
+                    {
+                        ret(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EBADF);
+                    }
+                }
+                f::OPENLOG => {
+                    state.libsys.syslog_ident = if x[0] == 0 {
+                        None
+                    } else {
+                        Some(read_cstr_lossy(core, x[0]))
+                    };
+                    state.libsys.syslog_option = x[1] as i32;
+                    // LOG_FACMASK: facility bits
+                    // only, priority bits dropped.
+                    state.libsys.syslog_facility =
+                        (x[2] as i32) & 0x03f8;
+                    ret(gate, 0);
+                }
+                f::CLOSELOG => {
+                    state.libsys.syslog_ident = None;
+                    state.libsys.syslog_option = 0;
+                    state.libsys.syslog_facility = 8;
+                    ret(gate, 0);
+                }
+                _ => {
+                    // setlogmask: 0 only queries.
+                    let prev = state.libsys.syslog_mask;
+                    if x[0] as i32 != 0 {
+                        state.libsys.syslog_mask =
+                            (x[0] as i32) & 0xff;
+                    }
+                    ret(gate, prev as u64);
+                }
+            }
+        }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
             // see the CGETENT index note.
@@ -70212,7 +70446,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::FCHMODX_NP);
+        assert!(f::LAST >= f::FCHMODX_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -70411,6 +70645,184 @@ mod tests {
         assert_eq!(errno(&cell, &mut core), EINVAL);
         call(&mut core, f::FILESEC_FREE,
              [copy, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn catalog_syslog_guest_round_trip() {
+        // All six were registry-only, and
+        // syslog/vsyslog still are: catalogs
+        // parse a real BSD .cat file, syslog
+        // control state round-trips, and no
+        // delivery is faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_catopen", f::CATOPEN),
+            ("_catgets", f::CATGETS),
+            ("_catclose", f::CATCLOSE),
+            ("_openlog", f::OPENLOG),
+            ("_closelog", f::CLOSELOG),
+            ("_setlogmask", f::SETLOGMASK),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::SETLOGMASK);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-catalog-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // A BSD .cat: set 1 with messages
+        // 1 "hello" and 2 "world", set 2
+        // with message 1 "again". Header,
+        // set and message words big-endian.
+        let texts: [&[u8]; 3] =
+            [b"hello\0", b"world\0", b"again\0"];
+        let hdr_off = 20 + 2 * 12;
+        let txt_off = hdr_off + 3 * 8;
+        let mut cat = Vec::new();
+        let mut word = |cat: &mut Vec<u8>, v: i32| {
+            cat.extend_from_slice(&v.to_be_bytes());
+        };
+        word(&mut cat, 0xff88_ff89u32 as i32);
+        word(&mut cat, 2);
+        word(&mut cat, 0);
+        word(&mut cat, hdr_off);
+        word(&mut cat, txt_off);
+        word(&mut cat, 1); word(&mut cat, 2); word(&mut cat, 0);
+        word(&mut cat, 2); word(&mut cat, 1); word(&mut cat, 2);
+        let mut off = 0i32;
+        for (msgno, text) in
+            [(1, texts[0]), (2, texts[1]), (1, texts[2])]
+        {
+            word(&mut cat, msgno);
+            word(&mut cat, off);
+            off += text.len() as i32;
+        }
+        for text in texts {
+            cat.extend_from_slice(text);
+        }
+        std::fs::write(root.join("mycat.cat"), &cat).unwrap();
+        let locale = root
+            .join("usr/share/locale/en_US/LC_MESSAGES");
+        std::fs::create_dir_all(&locale).unwrap();
+        std::fs::write(locale.join("app.cat"), &cat).unwrap();
+        std::fs::write(root.join("bad.cat"), b"not a catalog")
+            .unwrap();
+        let default = cstr(&mut core, "fallback");
+        let read = |core: &BridgeCore, addr: u64| -> String {
+            read_cstr_lossy(core, addr)
+        };
+        // Pathname open, hits, misses answer
+        // the default pointer itself.
+        let path = cstr(&mut core, "/mycat.cat");
+        let catd = call(&mut core, f::CATOPEN,
+                        [path, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(catd, 0);
+        assert_ne!(catd, u64::MAX);
+        let got = call(&mut core, f::CATGETS,
+                       [catd, 1, 2, default, 0, 0, 0, 0, 0])
+            as u64;
+        assert_eq!(read(&core, got), "world");
+        let got = call(&mut core, f::CATGETS,
+                       [catd, 2, 1, default, 0, 0, 0, 0, 0])
+            as u64;
+        assert_eq!(read(&core, got), "again");
+        assert_eq!(call(&mut core, f::CATGETS,
+                        [catd, 1, 99, default, 0, 0, 0, 0, 0])
+                   as u64, default);
+        assert_eq!(call(&mut core, f::CATGETS,
+                        [catd, 9, 1, default, 0, 0, 0, 0, 0])
+                   as u64, default);
+        // Bare name finds the locale catalog.
+        let app = cstr(&mut core, "app");
+        let catd2 = call(&mut core, f::CATOPEN,
+                         [app, 1, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_ne!(catd2, 0);
+        assert_ne!(catd2, u64::MAX);
+        let got = call(&mut core, f::CATGETS,
+                       [catd2, 1, 1, default, 0, 0, 0, 0, 0])
+            as u64;
+        assert_eq!(read(&core, got), "hello");
+        assert_eq!(call(&mut core, f::CATCLOSE,
+                        [catd2, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Errors: missing ENOENT, malformed
+        // and NULL/bad-oflag EINVAL.
+        let nope = cstr(&mut core, "nope");
+        assert_eq!(call(&mut core, f::CATOPEN,
+                        [nope, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), ENOENT);
+        let bad = cstr(&mut core, "/bad.cat");
+        assert_eq!(call(&mut core, f::CATOPEN,
+                        [bad, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::CATOPEN, [0; 9]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::CATOPEN,
+                        [path, 7, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        // Close: 0 once, then EBADF, and a
+        // closed catd answers the default
+        // with EBADF.
+        assert_eq!(call(&mut core, f::CATCLOSE,
+                        [catd, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CATCLOSE,
+                        [catd, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        assert_eq!(call(&mut core, f::CATGETS,
+                        [catd, 1, 1, default, 0, 0, 0, 0, 0])
+                   as u64, default);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // Syslog control: mask defaults to
+        // 0xff, 0 only queries, set answers
+        // the previous mask; openlog/closelog
+        // are idempotent and leave the mask.
+        assert_eq!(call(&mut core, f::SETLOGMASK, [0; 9]),
+                   0xff);
+        assert_eq!(call(&mut core, f::SETLOGMASK,
+                        [0x0f, 0, 0, 0, 0, 0, 0, 0, 0]), 0xff);
+        assert_eq!(call(&mut core, f::SETLOGMASK, [0; 9]),
+                   0x0f);
+        let ident = cstr(&mut core, "myapp");
+        call(&mut core, f::OPENLOG,
+             [ident, 1, 16, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::OPENLOG, [0; 9]);
+        call(&mut core, f::CLOSELOG, [0; 9]);
+        call(&mut core, f::CLOSELOG, [0; 9]);
+        assert_eq!(call(&mut core, f::SETLOGMASK, [0; 9]),
+                   0x0f);
+        assert_eq!(call(&mut core, f::SETLOGMASK,
+                        [0xff, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0f);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
