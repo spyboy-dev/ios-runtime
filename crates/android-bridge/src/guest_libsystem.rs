@@ -5071,7 +5071,31 @@ pub mod libsys_fn {
     pub const ACL_FROM_TEXT: u32 = 2016;
     pub const ACL_SIZE: u32 = 2017;
     pub const ACL_TO_TEXT: u32 = 2018;
-    pub const LAST: u32 = 2018;
+    // ACL file/fd/link family past
+    // acl_to_text so no existing index
+    // moves: all nine were registry
+    // symbols only, no alias or handler
+    // (48 acl_* registry symbols, 36
+    // wired, these 9 the last unwired).
+    // Handler slice stores acl copies
+    // keyed by guest path / open fd in
+    // bridge memory only and hands back
+    // fresh copies on get; no host file
+    // ACL is read, written, or enforced,
+    // and no access decision consults
+    // the stored acl. acl_delete_def_
+    // file drops the stored default acl
+    // for a directory path.
+    pub const ACL_DELETE_DEF_FILE: u32 = 2019;
+    pub const ACL_GET_FD: u32 = 2020;
+    pub const ACL_GET_FD_NP: u32 = 2021;
+    pub const ACL_GET_FILE: u32 = 2022;
+    pub const ACL_GET_LINK_NP: u32 = 2023;
+    pub const ACL_SET_FD: u32 = 2024;
+    pub const ACL_SET_FD_NP: u32 = 2025;
+    pub const ACL_SET_FILE: u32 = 2026;
+    pub const ACL_SET_LINK_NP: u32 = 2027;
+    pub const LAST: u32 = 2027;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6334,6 +6358,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acl_from_text" => f::ACL_FROM_TEXT,
         "_acl_size" => f::ACL_SIZE,
         "_acl_to_text" => f::ACL_TO_TEXT,
+        "_acl_delete_def_file" =>
+            f::ACL_DELETE_DEF_FILE,
+        "_acl_get_fd" => f::ACL_GET_FD,
+        "_acl_get_fd_np" => f::ACL_GET_FD_NP,
+        "_acl_get_file" => f::ACL_GET_FILE,
+        "_acl_get_link_np" =>
+            f::ACL_GET_LINK_NP,
+        "_acl_set_fd" => f::ACL_SET_FD,
+        "_acl_set_fd_np" => f::ACL_SET_FD_NP,
+        "_acl_set_file" => f::ACL_SET_FILE,
+        "_acl_set_link_np" =>
+            f::ACL_SET_LINK_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
