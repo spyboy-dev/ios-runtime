@@ -6725,6 +6725,36 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIScreenshotService : NSObject {
+@public
+    id _delegate;
+    id _windowScene;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)windowScene;
+- (NSString *)description;
+@end
+
+@interface UIScribbleInteraction : NSObject {
+@public
+    id _delegate;
+    BOOL _handlingWriting;
+    BOOL _pencilInputExpected;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDelegate:(id)delegate;
+- (id)delegate;
+- (BOOL)isHandlingWriting;
+- (BOOL)handlingWriting;
+- (BOOL)isPencilInputExpected;
+- (BOOL)pencilInputExpected;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

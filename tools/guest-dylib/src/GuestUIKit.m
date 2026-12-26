@@ -22332,3 +22332,52 @@ static BOOL guestWidenFinite(double v) {
         (int)_closable, (int)_miniaturizable];
 }
 @end
+
+@implementation UIScreenshotService
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _windowScene = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)windowScene { return _windowScene; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScreenshotService: delegate=%@ windowScene=%@>",
+        _delegate, _windowScene];
+}
+@end
+
+@implementation UIScribbleInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _handlingWriting = NO;
+        _pencilInputExpected = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDelegate:(id)delegate {
+    self = [self init];
+    if (self) _delegate = delegate;
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (BOOL)isHandlingWriting { return _handlingWriting; }
+- (BOOL)handlingWriting { return _handlingWriting; }
+- (BOOL)isPencilInputExpected { return _pencilInputExpected; }
+- (BOOL)pencilInputExpected { return _pencilInputExpected; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScribbleInteraction: delegate=%@ handlingWriting=%d pencilInputExpected=%d>",
+        _delegate, (int)_handlingWriting,
+        (int)_pencilInputExpected];
+}
+@end
