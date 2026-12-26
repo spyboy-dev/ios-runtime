@@ -3848,6 +3848,8 @@ impl UIKitRuntime {
             ("UIPrinterPickerController", Some("NSObject")),
             ("UIRegion", Some("NSObject")),
             ("UIResolvedShape", Some("NSObject")),
+            ("UISceneAccessory", Some("NSObject")),
+            ("UISceneAccessoryRegistration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18081,6 +18083,136 @@ mod tests {
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, rs, "hash", shape, &[]),
             DispatchValue::Int(shape));
+    }
+
+
+    #[test]
+    fn scene_accessory_and_registration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let sa = "UISceneAccessory";
+        let sr = "UISceneAccessoryRegistration";
+
+        let empty = rt.alloc_aux(sa);
+        rt.setup_aux_state(empty, sa);
+        send(&mut rt, sa, "init", empty, &[]);
+        assert_eq!(send(&mut rt, sa, "kind", empty, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", empty, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "userInfo", empty, &[]),
+            DispatchValue::Object(0));
+
+        let camera = obj(rt.dispatch_class(sa,
+            "cameraCaptureSceneConfiguration:userInfo:",
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]).unwrap());
+        assert_eq!(send(&mut rt, sa, "kind", camera, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isCameraCapture", camera, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isExternalNonInteractive", camera, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, sa, "userInfo", camera, &[]),
+            DispatchValue::Object(222));
+
+        let external = obj(rt.dispatch_class(sa,
+            "externalNonInteractiveSceneConfiguration:",
+            &[DispatchArg::Object(333)]).unwrap());
+        assert_eq!(send(&mut rt, sa, "kind", external, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, sa, "isExternalNonInteractive", external, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "userInfo", external, &[]),
+            DispatchValue::Object(0));
+
+        send(&mut rt, sa, "setSceneConfiguration:", camera,
+            &[DispatchArg::Object(444)]);
+        send(&mut rt, sa, "setUserInfo:", camera, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, sa, "userInfo", camera, &[]),
+            DispatchValue::Object(0));
+
+        let err = rt.dispatch_class(sa, "cameraCaptureSceneConfiguration:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sa,
+            "externalNonInteractiveSceneConfiguration:userInfo:",
+            &[DispatchArg::Object(1), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sa, "setSceneConfiguration:", camera,
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(sa, "setUserInfo:", camera,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(444));
+        let acopy = obj(send(&mut rt, sa, "copy", camera, &[]));
+        assert_ne!(acopy, camera);
+        assert_eq!(send(&mut rt, sa, "kind", acopy, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", acopy, &[]),
+            DispatchValue::Object(444));
+
+        let reg = rt.alloc_aux(sr);
+        rt.setup_aux_state(reg, sr);
+        send(&mut rt, sr, "init", reg, &[]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        let err = rt.dispatch_value(sr, "setEnabled:", reg,
+            &[DispatchArg::Bool(true)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sr, "setAvailable:", reg, &[DispatchArg::Bool(true)]);
+        send(&mut rt, sr, "setEnabled:", reg, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(1));
+        // Losing availability clears enabled.
+        send(&mut rt, sr, "setAvailable:", reg, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sr, "setAvailable:", reg,
+            &[DispatchArg::Int(7)]).is_err());
+        assert!(rt.dispatch_value(sr, "initWithAvailable:enabled:", reg,
+            &[DispatchArg::Bool(false), DispatchArg::Bool(true)]).is_err());
+        send(&mut rt, sr, "initWithAvailable:enabled:", reg,
+            &[DispatchArg::Bool(true), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(1));
+        let rcopy = obj(send(&mut rt, sr, "copy", reg, &[]));
+        assert_ne!(rcopy, reg);
+        assert_eq!(send(&mut rt, sr, "isAvailable", rcopy, &[]),
+            DispatchValue::Int(1));
+        match send(&mut rt, sr, "description", reg, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneAccessoryRegistration")
+                && t.contains("enabled=true"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, sa, "initWithCoder:", camera, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sa, "kind", camera, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sr, "initWithCoder:", reg, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sa, "isAvailable", camera, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "sceneConfiguration", reg, &[]).is_err());
+        assert_eq!(send(&mut rt, sa, "isEqual:", camera,
+            &[DispatchArg::Object(camera)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", reg,
+            &[DispatchArg::Object(camera)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", reg, &[]),
+            DispatchValue::Int(reg));
     }
 
     #[test]

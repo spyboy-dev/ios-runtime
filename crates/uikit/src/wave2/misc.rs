@@ -12214,6 +12214,182 @@ fn resolved_shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, a
     Some(Ok(result))
 }
 
+
+fn scene_accessory_parts(args: &[DispatchArg], with_user_info: bool) -> Result<(u64, u64), UIKitError> {
+    let invalid = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: UISceneAccessory {what}"));
+    let config = match args.first() {
+        Some(DispatchArg::Object(o)) => *o,
+        Some(DispatchArg::Guest(g)) => *g,
+        _ => return Err(invalid("sceneConfiguration must be an object")),
+    };
+    if config == 0 {
+        return Err(invalid("sceneConfiguration must not be nil"));
+    }
+    let user_info = if with_user_info {
+        match args.get(1) {
+            Some(DispatchArg::Object(o)) => *o,
+            Some(DispatchArg::Guest(g)) => *g,
+            None => 0,
+            _ => return Err(invalid("userInfo must be an object or nil")),
+        }
+    } else { 0 };
+    Ok((config, user_info))
+}
+
+fn scene_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 288. Kind,
+    // scene configuration and
+    // userInfo held real. Nil
+    // configuration and wrong
+    // types raise, old values
+    // stay. No scene is created.
+    let state = rt.wave2.scene_accessories.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneAccessory {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_accessories.insert(handle, SceneAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCameraCaptureSceneConfiguration:"
+        | "initWithCameraCaptureSceneConfiguration:userInfo:"
+        | "initWithExternalNonInteractiveSceneConfiguration:"
+        | "initWithExternalNonInteractiveSceneConfiguration:userInfo:" => {
+            let with_info = selector.ends_with("userInfo:");
+            let (config, user_info) = match scene_accessory_parts(args, with_info) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = SceneAccessoryState::default();
+            fresh.kind = if selector.contains("CameraCapture") { 1 } else { 2 };
+            fresh.scene_configuration = config;
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "kind" | "accessoryKind" => DispatchValue::Int(state.kind as u64),
+        "isCameraCapture" => dv_int(i64::from(state.kind == 1)),
+        "isExternalNonInteractive" => dv_int(i64::from(state.kind == 2)),
+        "sceneConfiguration" => DispatchValue::Object(state.scene_configuration),
+        "setSceneConfiguration:" => {
+            let (config, _) = match scene_accessory_parts(args, false) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            fresh.scene_configuration = config;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "userInfo" => DispatchValue::Object(state.user_info),
+        "setUserInfo:" => {
+            let user_info = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                None => 0,
+                _ => return invalid("userInfo must be an object or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneAccessory");
+            rt.wave2.scene_accessories.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneAccessory: kind={} sceneConfiguration={} userInfo={}>",
+            state.kind, state.scene_configuration, state.user_info
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_accessory_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 289.
+    // Available/enabled held
+    // real; enabling while
+    // unavailable raises and old
+    // values stay, losing
+    // availability clears enabled.
+    let state = rt.wave2.scene_accessory_registrations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneAccessoryRegistration {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_accessory_registrations.insert(handle, SceneAccessoryRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAvailable:enabled:" => {
+            let (Some(available), Some(enabled)) = (bool_at(0), bool_at(1)) else {
+                return invalid("available and enabled must be BOOL");
+            };
+            if enabled && !available {
+                return invalid("cannot be enabled while unavailable");
+            }
+            rt.wave2.scene_accessory_registrations.insert(handle,
+                SceneAccessoryRegistrationState { available, enabled });
+            DispatchValue::Object(handle)
+        }
+        "isAvailable" | "available" => dv_int(i64::from(state.available)),
+        "setAvailable:" => {
+            let Some(available) = bool_at(0) else {
+                return invalid("available must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.available = available;
+            if !available { fresh.enabled = false; }
+            rt.wave2.scene_accessory_registrations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let Some(enabled) = bool_at(0) else {
+                return invalid("enabled must be BOOL");
+            };
+            if enabled && !state.available {
+                return invalid("cannot be enabled while unavailable");
+            }
+            let mut fresh = state.clone();
+            fresh.enabled = enabled;
+            rt.wave2.scene_accessory_registrations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneAccessoryRegistration");
+            rt.wave2.scene_accessory_registrations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneAccessoryRegistration: available={} enabled={}>",
+            state.available, state.enabled
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14248,6 +14424,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ResolvedShapeState::default);
     }
+    if rt.class_inherits(class_name, "UISceneAccessory") {
+        rt.wave2
+            .scene_accessories
+            .entry(handle)
+            .or_insert_with(SceneAccessoryState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneAccessoryRegistration") {
+        rt.wave2
+            .scene_accessory_registrations
+            .entry(handle)
+            .or_insert_with(SceneAccessoryRegistrationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -14414,6 +14602,23 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let mut fresh = RegionState::default();
             fresh.kind = 1;
             rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UISceneAccessory", "cameraCaptureSceneConfiguration:")
+        | ("UISceneAccessory", "cameraCaptureSceneConfiguration:userInfo:")
+        | ("UISceneAccessory", "externalNonInteractiveSceneConfiguration:")
+        | ("UISceneAccessory", "externalNonInteractiveSceneConfiguration:userInfo:") => {
+            let with_info = selector.ends_with("userInfo:");
+            let (config, user_info) = match scene_accessory_parts(args, with_info) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let handle = rt.alloc_aux("UISceneAccessory");
+            let mut fresh = SceneAccessoryState::default();
+            fresh.kind = if selector.starts_with("cameraCapture") { 1 } else { 2 };
+            fresh.scene_configuration = config;
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -15973,6 +16178,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scene_accessories.contains_key(&object) {
+        if let Some(result) = scene_accessory_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_accessory_registrations.contains_key(&object) {
+        if let Some(result) = scene_accessory_registration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -16271,6 +16486,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.resolved_shapes.contains_key(&object) {
         return resolved_shape_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_accessories.contains_key(&object) {
+        return scene_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_accessory_registrations.contains_key(&object) {
+        return scene_accessory_registration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -19051,6 +19272,47 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setBoundingRect:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
             ("shapeByApplyingInset:", "@@:d"),
             ("shapeByApplyingInsets:", "@@:{NSDirectionalEdgeInsets=dddd}"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneAccessory" => vec![
+            ("cameraCaptureSceneConfiguration:", "@@:@"),
+            ("cameraCaptureSceneConfiguration:userInfo:", "@@:@@"),
+            ("externalNonInteractiveSceneConfiguration:", "@@:@"),
+            ("externalNonInteractiveSceneConfiguration:userInfo:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCameraCaptureSceneConfiguration:", "@@:@"),
+            ("initWithCameraCaptureSceneConfiguration:userInfo:", "@@:@@"),
+            ("initWithExternalNonInteractiveSceneConfiguration:", "@@:@"),
+            ("initWithExternalNonInteractiveSceneConfiguration:userInfo:", "@@:@@"),
+            ("kind", "q@:"),
+            ("accessoryKind", "q@:"),
+            ("isCameraCapture", "B@:"),
+            ("isExternalNonInteractive", "B@:"),
+            ("sceneConfiguration", "@@:"),
+            ("setSceneConfiguration:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneAccessoryRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAvailable:enabled:", "@@:BB"),
+            ("isAvailable", "B@:"),
+            ("available", "B@:"),
+            ("setAvailable:", "v@:B"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

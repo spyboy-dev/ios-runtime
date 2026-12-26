@@ -345,6 +345,8 @@ pub struct Wave2State {
     pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
     pub regions: HashMap<u64, RegionState>,
     pub resolved_shapes: HashMap<u64, ResolvedShapeState>,
+    pub scene_accessories: HashMap<u64, SceneAccessoryState>,
+    pub scene_accessory_registrations: HashMap<u64, SceneAccessoryRegistrationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3757,6 +3759,33 @@ pub struct ResolvedShapeState {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// A UISceneAccessory (gate
+/// widening 288). Kind: 0 none,
+/// 1 camera capture, 2 external
+/// non-interactive. Scene
+/// configuration and userInfo
+/// handles held real; no scene
+/// is created or presented.
+#[derive(Debug, Clone, Default)]
+pub struct SceneAccessoryState {
+    pub kind: i64,
+    pub scene_configuration: u64,
+    pub user_info: u64,
+}
+
+/// A UISceneAccessoryRegistration
+/// (gate widening 289).
+/// Available/enabled held real;
+/// enabling while unavailable is
+/// refused, losing availability
+/// clears enabled. No accessory
+/// hardware is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneAccessoryRegistrationState {
+    pub available: bool,
+    pub enabled: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9435,6 +9464,10 @@ impl UIKitRuntime {
             Some("UIRegion")
         } else if w.resolved_shapes.contains_key(&handle) {
             Some("UIResolvedShape")
+        } else if w.scene_accessories.contains_key(&handle) {
+            Some("UISceneAccessory")
+        } else if w.scene_accessory_registrations.contains_key(&handle) {
+            Some("UISceneAccessoryRegistration")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
