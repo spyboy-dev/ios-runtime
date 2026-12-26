@@ -11917,6 +11917,303 @@ fn printer_picker_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+
+fn region_contains(rt: &UIKitRuntime, handle: u64, x: f64, y: f64, depth: u32) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Some(state) = rt.wave2.regions.get(&handle) else {
+        return false;
+    };
+    match state.kind {
+        1 => true,
+        2 => x * x + y * y <= state.radius * state.radius,
+        3 => x.abs() <= state.width / 2.0 && y.abs() <= state.height / 2.0,
+        4 => !region_contains(rt, state.left, x, y, depth + 1),
+        5 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                || region_contains(rt, state.right, x, y, depth + 1)
+        }
+        6 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                && region_contains(rt, state.right, x, y, depth + 1)
+        }
+        7 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                && !region_contains(rt, state.right, x, y, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+fn region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 286. Empty,
+    // infinite, circle and rect
+    // regions plus inverse,
+    // union, intersection and
+    // difference held real;
+    // containsPoint evaluates
+    // the geometry. Negative or
+    // non-finite radius/size,
+    // wrong types and nil or
+    // unknown other regions
+    // raise, old values stay.
+    let state = rt.wave2.regions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIRegion {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.regions.insert(handle, RegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRadius:" => {
+            let radius = match args.first() {
+                Some(DispatchArg::Number(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("radius must be a number"),
+            };
+            if !radius.is_finite() || radius < 0.0 {
+                return invalid("radius must not be negative or non-finite");
+            }
+            let mut fresh = RegionState::default();
+            fresh.kind = 2;
+            fresh.radius = radius;
+            rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithSize:" => {
+            let size = match args.first() {
+                Some(DispatchArg::Size(s)) => *s,
+                _ => return invalid("size must be a CGSize"),
+            };
+            if !size.width.is_finite() || !size.height.is_finite()
+                || size.width < 0.0 || size.height < 0.0
+            {
+                return invalid("size must not be negative or non-finite");
+            }
+            let mut fresh = RegionState::default();
+            fresh.kind = 3;
+            fresh.width = size.width as f64;
+            fresh.height = size.height as f64;
+            rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "inverseRegion" | "inverse" => {
+            let copy = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = 4;
+            fresh.left = handle;
+            rt.wave2.regions.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "regionByUnionWithRegion:" | "byUnionWith:"
+        | "regionByIntersectionWithRegion:" | "byIntersectionWith:"
+        | "regionByDifferenceFromRegion:" | "byDifferenceFrom:" => {
+            let other = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("other region must be a UIRegion"),
+            };
+            if other == 0 || !rt.wave2.regions.contains_key(&other) {
+                return invalid("other region must be a UIRegion");
+            }
+            let copy = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = match selector {
+                "regionByUnionWithRegion:" | "byUnionWith:" => 5,
+                "regionByIntersectionWithRegion:" | "byIntersectionWith:" => 6,
+                _ => 7,
+            };
+            fresh.left = handle;
+            fresh.right = other;
+            rt.wave2.regions.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "containsPoint:" | "contains:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) => *p,
+                _ => return invalid("point must be a CGPoint"),
+            };
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return invalid("point must not be non-finite");
+            }
+            dv_int(i64::from(region_contains(
+                rt, handle, point.x as f64, point.y as f64, 0,
+            )))
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIRegion");
+            rt.wave2.regions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIRegion: kind={} radius={} width={} height={}>",
+            state.kind, state.radius, state.width, state.height
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn resolved_shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 287. Shape
+    // and path handles and the
+    // bounding rect held real;
+    // applying an inset returns
+    // a new shape with the rect
+    // really inset. Negative or
+    // non-finite insets/rect
+    // sizes and wrong types
+    // raise, old values stay.
+    // No path is drawn here.
+    let state = rt.wave2.resolved_shapes.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIResolvedShape {what}"
+        ))))
+    };
+    let obj_at = |i: usize| -> Result<u64, UIKitError> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Ok(*o),
+            Some(DispatchArg::Guest(g)) => Ok(*g),
+            None => Ok(0),
+            _ => Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UIResolvedShape shape/path must be an object or nil".into(),
+            )),
+        }
+    };
+    let rect_at = |i: usize| -> Result<Option<CGRect>, UIKitError> {
+        match args.get(i) {
+            Some(DispatchArg::Rect(r)) => {
+                if !r.origin.x.is_finite() || !r.origin.y.is_finite()
+                    || !r.size.width.is_finite() || !r.size.height.is_finite()
+                    || r.size.width < 0.0 || r.size.height < 0.0
+                {
+                    Err(UIKitError::InvalidState(
+                        "NSInvalidArgumentException: UIResolvedShape boundingRect size must not be negative or non-finite".into(),
+                    ))
+                } else {
+                    Ok(Some(*r))
+                }
+            }
+            None => Ok(None),
+            _ => Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UIResolvedShape boundingRect must be a CGRect".into(),
+            )),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.resolved_shapes.insert(handle, ResolvedShapeState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithShape:path:boundingRect:" => {
+            let shape = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let path = match obj_at(1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let rect = match rect_at(2) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ResolvedShapeState::default();
+            fresh.shape = shape;
+            fresh.path = path;
+            if let Some(r) = rect {
+                fresh.x = r.origin.x as f64;
+                fresh.y = r.origin.y as f64;
+                fresh.width = r.size.width as f64;
+                fresh.height = r.size.height as f64;
+            }
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "shape" => DispatchValue::Object(state.shape),
+        "setShape:" => {
+            let v = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = state.clone();
+            fresh.shape = v;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "path" => DispatchValue::Object(state.path),
+        "setPath:" => {
+            let v = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = state.clone();
+            fresh.path = v;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "boundingRect" => DispatchValue::Rect(CGRect::new(
+            state.x as f32, state.y as f32,
+            state.width as f32, state.height as f32,
+        )),
+        "setBoundingRect:" => {
+            let rect = match rect_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let Some(r) = rect else {
+                return invalid("boundingRect must be a CGRect");
+            };
+            let mut fresh = state.clone();
+            fresh.x = r.origin.x as f64;
+            fresh.y = r.origin.y as f64;
+            fresh.width = r.size.width as f64;
+            fresh.height = r.size.height as f64;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "shapeByApplyingInset:" => {
+            let inset = match args.first() {
+                Some(DispatchArg::Number(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("inset must be a number"),
+            };
+            if !inset.is_finite() || inset < 0.0 {
+                return invalid("inset must not be negative or non-finite");
+            }
+            let copy = rt.alloc_aux("UIResolvedShape");
+            let mut fresh = state.clone();
+            fresh.x += inset;
+            fresh.y += inset;
+            fresh.width = (fresh.width - 2.0 * inset).max(0.0);
+            fresh.height = (fresh.height - 2.0 * inset).max(0.0);
+            rt.wave2.resolved_shapes.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "shapeByApplyingInsets:" => {
+            let (top, left, bottom, right) = match args.first() {
+                Some(DispatchArg::Insets(t, l, b, r)) => {
+                    (*t as f64, *l as f64, *b as f64, *r as f64)
+                }
+                _ => return invalid("insets must be edge insets"),
+            };
+            if ![top, left, bottom, right].iter().all(|v| v.is_finite() && *v >= 0.0) {
+                return invalid("insets must not be negative or non-finite");
+            }
+            let copy = rt.alloc_aux("UIResolvedShape");
+            let mut fresh = state.clone();
+            fresh.x += left;
+            fresh.y += top;
+            fresh.width = (fresh.width - left - right).max(0.0);
+            fresh.height = (fresh.height - top - bottom).max(0.0);
+            rt.wave2.resolved_shapes.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIResolvedShape");
+            rt.wave2.resolved_shapes.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIResolvedShape: shape={} path={} boundingRect={},{},{},{}>",
+            state.shape, state.path, state.x, state.y, state.width, state.height
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13939,6 +14236,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PrinterPickerControllerState::default);
     }
+    if rt.class_inherits(class_name, "UIRegion") {
+        rt.wave2
+            .regions
+            .entry(handle)
+            .or_insert_with(RegionState::default);
+    }
+    if rt.class_inherits(class_name, "UIResolvedShape") {
+        rt.wave2
+            .resolved_shapes
+            .entry(handle)
+            .or_insert_with(ResolvedShapeState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -14098,6 +14407,13 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let mut fresh = PrinterPickerControllerState::default();
             fresh.selected_printer = object_arg(args, 0);
             rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIRegion", "infiniteRegion") | ("UIRegion", "infinite") => {
+            let handle = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = 1;
+            rt.wave2.regions.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -15647,6 +15963,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.regions.contains_key(&object) {
+        if let Some(result) = region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.resolved_shapes.contains_key(&object) {
+        if let Some(result) = resolved_shape_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15939,6 +16265,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.printer_picker_controllers.contains_key(&object) {
         return printer_picker_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.regions.contains_key(&object) {
+        return region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.resolved_shapes.contains_key(&object) {
+        return resolved_shape_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -18678,6 +19010,47 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("presentFromBarButtonItem:animated:completionHandler:", "v@:@B@"),
             ("presentFromRect:inView:animated:completionHandler:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}@B@"),
             ("dismissAnimated:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIRegion" => vec![
+            ("infiniteRegion", "@@:"),
+            ("infinite", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRadius:", "@@:d"),
+            ("initWithSize:", "@@:{CGSize=dd}"),
+            ("inverseRegion", "@@:"),
+            ("inverse", "@@:"),
+            ("regionByUnionWithRegion:", "@@:@"),
+            ("byUnionWith:", "@@:@"),
+            ("regionByIntersectionWithRegion:", "@@:@"),
+            ("byIntersectionWith:", "@@:@"),
+            ("regionByDifferenceFromRegion:", "@@:@"),
+            ("byDifferenceFrom:", "@@:@"),
+            ("containsPoint:", "B@:{CGPoint=dd}"),
+            ("contains:", "B@:{CGPoint=dd}"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIResolvedShape" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithShape:path:boundingRect:", "@@:@@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("shape", "@@:"),
+            ("setShape:", "v@:@"),
+            ("path", "@@:"),
+            ("setPath:", "v@:@"),
+            ("boundingRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setBoundingRect:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("shapeByApplyingInset:", "@@:d"),
+            ("shapeByApplyingInsets:", "@@:{NSDirectionalEdgeInsets=dddd}"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

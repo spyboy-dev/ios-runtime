@@ -343,6 +343,8 @@ pub struct Wave2State {
     pub printers: HashMap<u64, PrinterState>,
     pub printer_destinations: HashMap<u64, PrinterDestinationState>,
     pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
+    pub regions: HashMap<u64, RegionState>,
+    pub resolved_shapes: HashMap<u64, ResolvedShapeState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3716,6 +3718,45 @@ pub struct PrinterPickerControllerState {
     pub last_presenter: u64,
     pub last_completion_handler: u64,
     pub last_animated: bool,
+}
+
+/// A UIRegion (gate widening
+/// 286). Kind: 0 empty, 1
+/// infinite, 2 circle (radius,
+/// centred on origin), 3 rect
+/// (width/height, centred on
+/// origin), 4 inverse of left,
+/// 5 union, 6 intersection,
+/// 7 difference (left minus
+/// right). containsPoint is
+/// evaluated for real.
+#[derive(Debug, Clone, Default)]
+pub struct RegionState {
+    pub kind: i64,
+    pub radius: f64,
+    pub width: f64,
+    pub height: f64,
+    pub left: u64,
+    pub right: u64,
+}
+
+/// A UIResolvedShape (gate
+/// widening 287). Shape and
+/// path handles and the
+/// bounding rect held real;
+/// applying an inset returns
+/// a new shape whose rect is
+/// really inset (clamped at
+/// zero size). No path is
+/// drawn or resolved here.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedShapeState {
+    pub shape: u64,
+    pub path: u64,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9390,6 +9431,10 @@ impl UIKitRuntime {
             Some("UIPrinterDestination")
         } else if w.printer_picker_controllers.contains_key(&handle) {
             Some("UIPrinterPickerController")
+        } else if w.regions.contains_key(&handle) {
+            Some("UIRegion")
+        } else if w.resolved_shapes.contains_key(&handle) {
+            Some("UIResolvedShape")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

@@ -3846,6 +3846,8 @@ impl UIKitRuntime {
             ("UIPrinter", Some("NSObject")),
             ("UIPrinterDestination", Some("NSObject")),
             ("UIPrinterPickerController", Some("NSObject")),
+            ("UIRegion", Some("NSObject")),
+            ("UIResolvedShape", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17917,6 +17919,168 @@ mod tests {
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pc, "hash", picker, &[]),
             DispatchValue::Int(picker));
+    }
+
+    #[test]
+    fn region_and_resolved_shape_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let rg = "UIRegion";
+        let rs = "UIResolvedShape";
+        let pt = |x: f32, y: f32| DispatchArg::Point(CGPoint::new(x, y));
+
+        let empty = rt.alloc_aux(rg);
+        rt.setup_aux_state(empty, rg);
+        send(&mut rt, rg, "init", empty, &[]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", empty, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let circle = rt.alloc_aux(rg);
+        rt.setup_aux_state(circle, rg);
+        send(&mut rt, rg, "initWithRadius:", circle,
+            &[DispatchArg::Number(10.0)]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(6.0, 8.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "contains:", circle, &[pt(11.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let rect = rt.alloc_aux(rg);
+        rt.setup_aux_state(rect, rg);
+        send(&mut rt, rg, "initWithSize:", rect,
+            &[DispatchArg::Size(CGSize::new(20.0, 10.0))]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rect, &[pt(10.0, 5.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rect, &[pt(0.0, 6.0)]),
+            DispatchValue::Int(0));
+
+        let infinite = obj(rt.dispatch_class(rg, "infiniteRegion", &[]).unwrap());
+        assert_eq!(send(&mut rt, rg, "containsPoint:", infinite, &[pt(9999.0, -9999.0)]),
+            DispatchValue::Int(1));
+        let inverse = obj(send(&mut rt, rg, "inverseRegion", circle, &[]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inverse, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inverse, &[pt(20.0, 0.0)]),
+            DispatchValue::Int(1));
+        let union = obj(send(&mut rt, rg, "regionByUnionWithRegion:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(9.0, 4.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(9.0, 9.0)]),
+            DispatchValue::Int(0));
+        let inter = obj(send(&mut rt, rg, "byIntersectionWith:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inter, &[pt(0.0, 4.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inter, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(0));
+        let diff = obj(send(&mut rt, rg, "regionByDifferenceFromRegion:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", diff, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", diff, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let err = rt.dispatch_value(rg, "initWithRadius:", circle,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(rg, "initWithSize:", rect,
+            &[DispatchArg::Size(CGSize::new(-1.0, 10.0))]).is_err());
+        assert!(rt.dispatch_value(rg, "regionByUnionWithRegion:", circle,
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(rg, "containsPoint:", circle,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused inits.
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        let rcopy = obj(send(&mut rt, rg, "copy", circle, &[]));
+        assert_ne!(rcopy, circle);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rcopy, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+
+        let shape = rt.alloc_aux(rs);
+        rt.setup_aux_state(shape, rs);
+        send(&mut rt, rs, "init", shape, &[]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, rs, "initWithShape:path:boundingRect:", shape,
+            &[DispatchArg::Object(111), DispatchArg::Object(222),
+              DispatchArg::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0))]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0)));
+        let inset = obj(send(&mut rt, rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(5.0)]));
+        assert_ne!(inset, shape);
+        assert_eq!(send(&mut rt, rs, "boundingRect", inset, &[]),
+            DispatchValue::Rect(CGRect::new(15.0, 25.0, 90.0, 70.0)));
+        assert_eq!(send(&mut rt, rs, "shape", inset, &[]),
+            DispatchValue::Object(111));
+        // Original unchanged.
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0)));
+        let insets = obj(send(&mut rt, rs, "shapeByApplyingInsets:", shape,
+            &[DispatchArg::Insets(1.0, 2.0, 3.0, 4.0)]));
+        assert_eq!(send(&mut rt, rs, "boundingRect", insets, &[]),
+            DispatchValue::Rect(CGRect::new(12.0, 21.0, 94.0, 76.0)));
+        let clamped = obj(send(&mut rt, rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(1000.0)]));
+        assert_eq!(send(&mut rt, rs, "boundingRect", clamped, &[]),
+            DispatchValue::Rect(CGRect::new(1010.0, 1020.0, 0.0, 0.0)));
+        send(&mut rt, rs, "setShape:", shape, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, rs, "setBoundingRect:", shape,
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0))]);
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)));
+        let err = rt.dispatch_value(rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(rs, "setBoundingRect:", shape,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 4.0))]).is_err());
+        assert!(rt.dispatch_value(rs, "setShape:", shape,
+            &[DispatchArg::Int(3)]).is_err());
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)));
+        let scopy = obj(send(&mut rt, rs, "copy", shape, &[]));
+        assert_ne!(scopy, shape);
+        assert_eq!(send(&mut rt, rs, "path", scopy, &[]),
+            DispatchValue::Object(222));
+        match send(&mut rt, rs, "description", shape, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIResolvedShape")
+                && t.contains("path=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, rg, "initWithCoder:", circle, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+        send(&mut rt, rs, "initWithCoder:", shape, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(rg, "boundingRect", circle, &[]).is_err());
+        assert!(rt.dispatch_value(rs, "containsPoint:", shape, &[pt(0.0, 0.0)]).is_err());
+        assert_eq!(send(&mut rt, rg, "isEqual:", circle, &[DispatchArg::Object(circle)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rs, "isEqual:", shape, &[DispatchArg::Object(circle)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rs, "hash", shape, &[]),
+            DispatchValue::Int(shape));
     }
 
     #[test]
