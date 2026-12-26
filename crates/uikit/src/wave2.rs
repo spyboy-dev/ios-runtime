@@ -303,6 +303,8 @@ pub struct Wave2State {
     pub contextual_actions: HashMap<u64, ContextualActionState>,
     pub conversation_contexts: HashMap<u64, ConversationContextState>,
     pub corner_configurations: HashMap<u64, CornerConfigurationState>,
+    pub corner_radii: HashMap<u64, CornerRadiusState>,
+    pub document_properties: HashMap<u64, DocumentPropertiesState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2920,6 +2922,41 @@ impl Default for CornerConfigurationState {
     fn default() -> Self {
         Self { kind: 0, radii: [0.0; 4], maximum_radius: -1.0 }
     }
+}
+
+/// A UICornerRadius
+/// (gate widening 246). Real
+/// kind, fixed radius and
+/// container-concentric minimum
+/// radius held as given. No
+/// corner is rendered or faked.
+#[derive(Debug, Clone)]
+pub struct CornerRadiusState {
+    pub kind: i64,
+    pub radius: f64,
+    pub minimum_radius: f64,
+}
+
+impl Default for CornerRadiusState {
+    fn default() -> Self {
+        Self { kind: 0, radius: 0.0, minimum_radius: -1.0 }
+    }
+}
+
+/// A UIDocumentProperties
+/// (gate widening 247). Real
+/// URL, metadata, icon flag and
+/// provider handles held as
+/// given. No document is opened,
+/// shared, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DocumentPropertiesState {
+    pub url: u64,
+    pub url_text: String,
+    pub metadata: u64,
+    pub wants_icon: bool,
+    pub activity_provider: u64,
+    pub drag_provider: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8514,6 +8551,10 @@ impl UIKitRuntime {
             Some("UIConversationContext")
         } else if w.corner_configurations.contains_key(&handle) {
             Some("UICornerConfiguration")
+        } else if w.corner_radii.contains_key(&handle) {
+            Some("UICornerRadius")
+        } else if w.document_properties.contains_key(&handle) {
+            Some("UIDocumentProperties")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

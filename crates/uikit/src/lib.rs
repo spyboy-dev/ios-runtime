@@ -3807,6 +3807,8 @@ impl UIKitRuntime {
             ("UIContextualAction", Some("NSObject")),
             ("UIConversationContext", Some("NSObject")),
             ("UICornerConfiguration", Some("NSObject")),
+            ("UICornerRadius", Some("NSObject")),
+            ("UIDocumentProperties", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15862,6 +15864,103 @@ mod tests {
         assert_eq!(send(&mut rt, ctx, "isEqual:", c, &[DispatchArg::Object(c)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, corner, "hash", per, &[]), DispatchValue::Int(per));
+    }
+
+    #[test]
+    fn corner_radius_and_document_properties_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let rad = "UICornerRadius";
+        let doc = "UIDocumentProperties";
+
+        let made = |rt: &mut UIKitRuntime, sel: &str, args: &[DispatchArg]| match rt.dispatch_class(rad, sel, args).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory {sel}: {other:?}"),
+        };
+        let fixed = made(&mut rt, "fixedRadius:", &[DispatchArg::Number(12.0)]);
+        assert_eq!(send(&mut rt, rad, "kind", fixed, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rad, "radius", fixed, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", fixed, &[]), DispatchValue::Double(-1.0));
+        assert_eq!(send(&mut rt, rad, "isContainerConcentric", fixed, &[]), DispatchValue::Int(0));
+        let conc = made(&mut rt, "containerConcentricRadius", &[]);
+        assert_eq!(send(&mut rt, rad, "kind", conc, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", conc, &[]), DispatchValue::Double(-1.0));
+        assert_eq!(send(&mut rt, rad, "isContainerConcentric", conc, &[]), DispatchValue::Int(1));
+        let capped = made(&mut rt, "containerConcentricRadiusWithMinimum:", &[DispatchArg::Number(4.0)]);
+        assert_eq!(send(&mut rt, rad, "kind", capped, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", capped, &[]), DispatchValue::Double(4.0));
+        let alias = made(&mut rt, "fixed:", &[DispatchArg::Number(3.0)]);
+        assert_eq!(send(&mut rt, rad, "radius", alias, &[]), DispatchValue::Double(3.0));
+
+        let d = alloc(&mut rt, doc);
+        send(&mut rt, doc, "initWithURL:", d, &[DispatchArg::Object(4001)]);
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(4001));
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(0));
+        send(&mut rt, doc, "setMetadata:", d, &[DispatchArg::Object(4002)]);
+        send(&mut rt, doc, "setWantsIconRepresentation:", d, &[DispatchArg::Int(1)]);
+        send(&mut rt, doc, "setActivityViewControllerProvider:", d, &[DispatchArg::Object(4003)]);
+        send(&mut rt, doc, "setDragItemsProvider:", d, &[DispatchArg::Object(4004)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(4002));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, doc, "activityViewControllerProvider", d, &[]), DispatchValue::Object(4003));
+        assert_eq!(send(&mut rt, doc, "dragItemsProvider", d, &[]), DispatchValue::Object(4004));
+        let d2 = alloc(&mut rt, doc);
+        send(&mut rt, doc, "initWithMetadata:", d2, &[DispatchArg::Object(4005)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d2, &[]), DispatchValue::Object(4005));
+        assert_eq!(send(&mut rt, doc, "url", d2, &[]), DispatchValue::Object(0));
+
+        for (sel, args) in [
+            ("fixedRadius:", vec![DispatchArg::Number(-1.0)]),
+            ("fixed:", vec![DispatchArg::Number(f64::NAN)]),
+            ("containerConcentricRadiusWithMinimum:", vec![DispatchArg::Text("big".into())]),
+            ("containerConcentricMinimum:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_class(rad, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("setMetadata:", vec![DispatchArg::Text("x".into())]),
+            ("setActivityViewControllerProvider:", vec![DispatchArg::Int(3)]),
+            ("setDragItemsProvider:", vec![DispatchArg::Number(1.0)]),
+            ("setWantsIconRepresentation:", vec![DispatchArg::Text("yes".into())]),
+            ("setWantsIconRepresentation:", vec![DispatchArg::Int(2)]),
+            ("initWithURL:", vec![DispatchArg::Int(3)]),
+            ("initWithMetadata:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(doc, sel, d, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, rad, "radius", fixed, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(4002));
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(4001));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(1));
+        send(&mut rt, doc, "setMetadata:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(0));
+        send(&mut rt, doc, "setActivityViewControllerProvider:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "activityViewControllerProvider", d, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, rad, "init", capped, &[]);
+        assert_eq!(send(&mut rt, rad, "kind", capped, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", capped, &[]), DispatchValue::Double(-1.0));
+        send(&mut rt, doc, "initWithCoder:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "dragItemsProvider", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(rad, "metadata", fixed, &[]).is_err());
+        assert!(rt.dispatch_value(rad, "setMetadata:", fixed, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(doc, "radius", d, &[]).is_err());
+        assert!(rt.dispatch_value(doc, "fixedRadius:", d, &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, rad, "isEqual:", fixed, &[DispatchArg::Object(fixed)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, doc, "hash", d, &[]), DispatchValue::Int(d));
     }
 
 }

@@ -8926,6 +8926,146 @@ fn corner_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
     Some(Ok(result))
 }
 
+
+fn corner_radius_state(selector: &str, args: &[DispatchArg]) -> Result<CornerRadiusState, UIKitError> {
+    // Reuse the corner radius
+    // validation: finite,
+    // non-negative, numeric.
+    let r = |i: usize| corner_radius_arg(args, i);
+    let (kind, radius, minimum_radius) = match selector {
+        "fixedRadius:" | "fixed:" => (0, r(0)?, -1.0),
+        "containerConcentricRadius" => (1, 0.0, -1.0),
+        "containerConcentricRadiusWithMinimum:" | "containerConcentricMinimum:" => (1, 0.0, r(0)?),
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UICornerRadius unknown factory".into())),
+    };
+    Ok(CornerRadiusState { kind, radius, minimum_radius })
+}
+
+fn corner_radius_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 246. Real kind,
+    // fixed radius and concentric
+    // minimum held as given.
+    // Negative or non-finite radii
+    // raise NSInvalidArgumentException
+    // and old values stay. No corner
+    // is rendered or faked here.
+    let state = rt.wave2.corner_radii.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.corner_radii.insert(handle, CornerRadiusState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "radius" => DispatchValue::Double(state.radius),
+        "minimumRadius" => DispatchValue::Double(state.minimum_radius),
+        "isContainerConcentric" => dv_int(i64::from(state.kind == 1)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UICornerRadius: kind={} radius={} minimum={}>",
+            state.kind, state.radius, state.minimum_radius
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn document_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 247. Real URL,
+    // metadata, icon flag and
+    // provider handles held as
+    // given, nil clears. Wrong-typed
+    // parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // document is opened or faked.
+    let class = "UIDocumentProperties";
+    let state = rt.wave2.document_properties.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.document_properties.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(metadata, "setMetadata:", metadata);
+    obj_prop!(activityViewControllerProvider, "setActivityViewControllerProvider:", activity_provider);
+    obj_prop!(dragItemsProvider, "setDragItemsProvider:", drag_provider);
+    let url_arg = |args: &[DispatchArg]| -> Result<(u64, String), UIKitError> {
+        match args.first() {
+            Some(DispatchArg::Object(o)) => Ok((*o, String::new())),
+            Some(DispatchArg::Guest(g)) => Ok((*g, String::new())),
+            Some(DispatchArg::Text(t)) => Ok((0, t.clone())),
+            None => Ok((0, String::new())),
+            _ => Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} url must be an object or nil"
+            ))),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.document_properties.insert(handle, DocumentPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithURL:" | "initWithUrl:" => {
+            let (url, url_text) = match url_arg(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = DocumentPropertiesState::default();
+            fresh.url = url;
+            fresh.url_text = url_text;
+            rt.wave2.document_properties.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithMetadata:" => {
+            let v = match widen_obj_arg(args, class, "metadata") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = DocumentPropertiesState::default();
+            fresh.metadata = v;
+            rt.wave2.document_properties.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "setUrl:" | "setURL:" => {
+            let (url, url_text) = match url_arg(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let entry = rt.wave2.document_properties.entry(handle).or_default();
+            entry.url = url;
+            entry.url_text = url_text;
+            DispatchValue::Void
+        }
+        "wantsIconRepresentation" => dv_int(i64::from(state.wants_icon)),
+        "setWantsIconRepresentation:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => *v == 1,
+                Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 => *v == 1.0,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} wantsIconRepresentation must be a boolean"
+                )))),
+            };
+            rt.wave2.document_properties.entry(handle).or_default().wants_icon = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDocumentProperties: url={} metadata={} icon={}>",
+            state.url, state.metadata, state.wants_icon
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10709,6 +10849,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(CornerConfigurationState::default);
     }
+    if rt.class_inherits(class_name, "UICornerRadius") {
+        rt.wave2
+            .corner_radii
+            .entry(handle)
+            .or_insert_with(CornerRadiusState::default);
+    }
+    if rt.class_inherits(class_name, "UIDocumentProperties") {
+        rt.wave2
+            .document_properties
+            .entry(handle)
+            .or_insert_with(DocumentPropertiesState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10810,6 +10962,16 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match corner_configuration_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UICornerConfiguration");
             rt.wave2.corner_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UICornerRadius", "fixedRadius:")
+        | ("UICornerRadius", "fixed:")
+        | ("UICornerRadius", "containerConcentricRadius")
+        | ("UICornerRadius", "containerConcentricRadiusWithMinimum:")
+        | ("UICornerRadius", "containerConcentricMinimum:") => {
+            let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UICornerRadius");
+            rt.wave2.corner_radii.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
@@ -12008,6 +12170,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.corner_radii.contains_key(&object) {
+        if let Some(result) = corner_radius_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.document_properties.contains_key(&object) {
+        if let Some(result) = document_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -12180,6 +12352,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.corner_configurations.contains_key(&object) {
         return corner_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.corner_radii.contains_key(&object) {
+        return corner_radius_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.document_properties.contains_key(&object) {
+        return document_properties_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -14168,6 +14346,44 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("bottomLeftRadius", "d@:"),
             ("bottomRightRadius", "d@:"),
             ("maximumRadius", "d@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UICornerRadius" => vec![
+            ("fixedRadius:", "@@:d"),
+            ("fixed:", "@@:d"),
+            ("containerConcentricRadius", "@@:"),
+            ("containerConcentricRadiusWithMinimum:", "@@:d"),
+            ("containerConcentricMinimum:", "@@:d"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("radius", "d@:"),
+            ("minimumRadius", "d@:"),
+            ("isContainerConcentric", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDocumentProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithURL:", "@@:@"),
+            ("initWithUrl:", "@@:@"),
+            ("initWithMetadata:", "@@:@"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("setUrl:", "v@:@"),
+            ("setURL:", "v@:@"),
+            ("metadata", "@@:"),
+            ("setMetadata:", "v@:@"),
+            ("wantsIconRepresentation", "B@:"),
+            ("setWantsIconRepresentation:", "v@:B"),
+            ("activityViewControllerProvider", "@@:"),
+            ("setActivityViewControllerProvider:", "v@:@"),
+            ("dragItemsProvider", "@@:"),
+            ("setDragItemsProvider:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
