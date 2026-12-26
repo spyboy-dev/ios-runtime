@@ -307,6 +307,8 @@ pub struct Wave2State {
     pub document_properties: HashMap<u64, DocumentPropertiesState>,
     pub document_view_controllers: HashMap<u64, DocumentViewControllerState>,
     pub drag_previews: HashMap<u64, DragPreviewState>,
+    pub drag_preview_parameters: HashMap<u64, DragPreviewParametersState>,
+    pub drag_preview_targets: HashMap<u64, DragPreviewTargetState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3000,6 +3002,50 @@ pub struct DragPreviewState {
     pub url_text: String,
     pub title: u64,
     pub title_text: String,
+}
+
+/// A UIDragPreviewParameters
+/// (gate widening 250). Inherited
+/// UIPreviewParameters surface
+/// held real (superclass flattened
+/// NSObject, unregistered):
+/// background color, visible and
+/// shadow path, text line rects
+/// handles as given. No preview
+/// is rendered or lifted here.
+#[derive(Debug, Clone, Default)]
+pub struct DragPreviewParametersState {
+    pub background_color: u64,
+    pub visible_path: u64,
+    pub shadow_path: u64,
+    pub text_line_rects: u64,
+    pub text_line_rects_list: Vec<u64>,
+}
+
+/// A UIDragPreviewTarget
+/// (gate widening 251). Inherited
+/// UIPreviewTarget surface held
+/// real (superclass flattened
+/// NSObject, unregistered):
+/// container handle, center and
+/// transform as given, identity
+/// transform by default. No
+/// preview is targeted or faked.
+#[derive(Debug, Clone)]
+pub struct DragPreviewTargetState {
+    pub container: u64,
+    pub center: CGPoint,
+    pub transform: [f64; 6],
+}
+
+impl Default for DragPreviewTargetState {
+    fn default() -> Self {
+        Self {
+            container: 0,
+            center: CGPoint::new(0.0, 0.0),
+            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8602,6 +8648,10 @@ impl UIKitRuntime {
             Some("UIDocumentViewController")
         } else if w.drag_previews.contains_key(&handle) {
             Some("UIDragPreview")
+        } else if w.drag_preview_parameters.contains_key(&handle) {
+            Some("UIDragPreviewParameters")
+        } else if w.drag_preview_targets.contains_key(&handle) {
+            Some("UIDragPreviewTarget")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

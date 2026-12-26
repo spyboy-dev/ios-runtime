@@ -3811,6 +3811,8 @@ impl UIKitRuntime {
             ("UIDocumentProperties", Some("NSObject")),
             ("UIDocumentViewController", Some("UIViewController")),
             ("UIDragPreview", Some("NSObject")),
+            ("UIDragPreviewParameters", Some("NSObject")),
+            ("UIDragPreviewTarget", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16086,6 +16088,103 @@ mod tests {
         assert_eq!(send(&mut rt, dvc, "isEqual:", c, &[DispatchArg::Object(c)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, drag, "hash", p, &[]), DispatchValue::Int(p));
+    }
+
+    #[test]
+    fn drag_preview_parameters_and_target_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let params = "UIDragPreviewParameters";
+        let target = "UIDragPreviewTarget";
+
+        let p = alloc(&mut rt, params);
+        send(&mut rt, params, "initWithTextLineRects:", p,
+            &[DispatchArg::Objects(vec![7001, 7002])]);
+        assert_eq!(send(&mut rt, params, "textLineRects", p, &[]),
+            DispatchValue::Objects(vec![7001, 7002]));
+        assert_eq!(send(&mut rt, params, "backgroundColor", p, &[]), DispatchValue::Object(0));
+        for (sel, handle) in [
+            ("setBackgroundColor:", 7003u64),
+            ("setVisiblePath:", 7004),
+            ("setShadowPath:", 7005),
+        ] {
+            send(&mut rt, params, sel, p, &[DispatchArg::Object(handle)]);
+        }
+        for (sel, handle) in [
+            ("backgroundColor", 7003u64),
+            ("visiblePath", 7004),
+            ("shadowPath", 7005),
+        ] {
+            assert_eq!(send(&mut rt, params, sel, p, &[]), DispatchValue::Object(handle));
+        }
+        let p2 = alloc(&mut rt, params);
+        send(&mut rt, params, "init", p2, &[]);
+        assert_eq!(send(&mut rt, params, "textLineRects", p2, &[]), DispatchValue::Object(0));
+
+        let tg = alloc(&mut rt, target);
+        send(&mut rt, target, "initWithContainer:center:", tg,
+            &[DispatchArg::Object(8001), DispatchArg::Point(CGPoint::new(12.5, 34.0))]);
+        assert_eq!(send(&mut rt, target, "container", tg, &[]), DispatchValue::Object(8001));
+        assert_eq!(send(&mut rt, target, "center", tg, &[]),
+            DispatchValue::Point(CGPoint::new(12.5, 34.0)));
+        assert_eq!(send(&mut rt, target, "transform", tg, &[]),
+            DispatchValue::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        let tg2 = alloc(&mut rt, target);
+        send(&mut rt, target, "initWithContainer:center:transform:", tg2,
+            &[DispatchArg::Object(8002), DispatchArg::Point(CGPoint::new(1.0, 2.0)),
+              DispatchArg::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0])]);
+        assert_eq!(send(&mut rt, target, "transform", tg2, &[]),
+            DispatchValue::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0]));
+
+        for (sel, args) in [
+            ("initWithTextLineRects:", vec![DispatchArg::Object(0)]),
+            ("initWithTextLineRects:", vec![DispatchArg::Int(3)]),
+            ("setBackgroundColor:", vec![DispatchArg::Text("x".into())]),
+            ("setVisiblePath:", vec![DispatchArg::Number(1.0)]),
+        ] {
+            let err = rt.dispatch_value(params, sel, p, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithContainer:center:", vec![DispatchArg::Object(0),
+                DispatchArg::Point(CGPoint::new(1.0, 1.0))]),
+            ("initWithContainer:center:", vec![DispatchArg::Object(8001),
+                DispatchArg::Int(3)]),
+            ("initWithContainer:center:", vec![DispatchArg::Object(8001),
+                DispatchArg::Point(CGPoint::new(f32::NAN, 1.0))]),
+            ("initWithContainer:center:transform:", vec![DispatchArg::Object(8001),
+                DispatchArg::Point(CGPoint::new(1.0, 1.0)),
+                DispatchArg::Transform([f64::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0])]),
+        ] {
+            let err = rt.dispatch_value(target, sel, tg, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, params, "backgroundColor", p, &[]), DispatchValue::Object(7003));
+        assert_eq!(send(&mut rt, target, "container", tg, &[]), DispatchValue::Object(8001));
+        send(&mut rt, params, "setBackgroundColor:", p, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, params, "backgroundColor", p, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, params, "init", p, &[]);
+        assert_eq!(send(&mut rt, params, "visiblePath", p, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, params, "textLineRects", p, &[]), DispatchValue::Object(0));
+        send(&mut rt, target, "init", tg, &[]);
+        assert_eq!(send(&mut rt, target, "container", tg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, target, "center", tg, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert!(rt.dispatch_value(params, "container", p, &[]).is_err());
+        assert!(rt.dispatch_value(params, "center", p, &[]).is_err());
+        assert!(rt.dispatch_value(target, "backgroundColor", tg, &[]).is_err());
+        assert!(rt.dispatch_value(target, "setVisiblePath:", tg, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, params, "isEqual:", p, &[DispatchArg::Object(p)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, target, "hash", tg, &[]), DispatchValue::Int(tg));
     }
 
 }
