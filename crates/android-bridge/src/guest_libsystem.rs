@@ -4579,9 +4579,10 @@ pub mod libsys_fn {
     // handle (EINVAL for NULL attrs/out or
     // an unknown version). Keys match by
     // the is_equal callback when present,
-    // else pointer identity; hash callbacks
-    // are recorded but lookup is a scan, so
-    // a mismatched hash cannot lose entries.
+    // else pointer identity; lookup is a
+    // scan, so the hash callback is not
+    // needed to find entries and a mismatched
+    // hash cannot lose them.
     // set_and_retain retains key and value
     // through their callbacks and releases
     // a replaced pair; get_and_retain
@@ -22528,6 +22529,125 @@ fn getopt_long_step(
     }
 }
 
+/// FNV-1a for cache_hash_byte_string and the
+/// cstring hash callback; see CACHE_CREATE.
+fn cache_hash_bytes(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 2166136261;
+    for byte in bytes {
+        hash ^= *byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    hash
+}
+
+/// Run one libcache callback with no state
+/// borrow held by the caller. The bridge's
+/// own callback stubs run natively; a foreign
+/// guest function runs through call_guest_fn.
+fn cache_cb_invoke(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    fn_addr: u64,
+    args: &[u64],
+) -> u64 {
+    use libsys_fn as f;
+    for index in [
+        f::CACHE_CB_HASH_CSTRING,
+        f::CACHE_CB_HASH_INTEGER,
+        f::CACHE_CB_EQUAL_CSTRING,
+        f::CACHE_CB_EQUAL_INTEGER,
+        f::CACHE_CB_RELEASE_FREE,
+        f::CACHE_CB_MAKE_PURGEABLE,
+        f::CACHE_CB_MAKE_NONPURGEABLE,
+    ] {
+        if fn_addr
+            == core.stub_addr(
+                objc_runtime::direct::kind::C_FN,
+                index as u64,
+            )
+        {
+            return cache_cb_native(cell, core, index, args);
+        }
+    }
+    core.call_guest_fn(fn_addr, args, &[])
+        .unwrap_or(0)
+}
+
+/// Native semantics of the seven libcache
+/// callback structs; see CACHE_CREATE.
+fn cache_cb_native(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    index: u32,
+    args: &[u64],
+) -> u64 {
+    use libsys_fn as f;
+    let arg = |i: usize| args.get(i).copied().unwrap_or(0);
+    match index {
+        f::CACHE_CB_HASH_CSTRING => {
+            let bytes = if arg(0) == 0 {
+                Vec::new()
+            } else {
+                read_cstr_bytes(core, arg(0), 1 << 20)
+            };
+            cache_hash_bytes(&bytes) as u64
+        }
+        f::CACHE_CB_HASH_INTEGER => {
+            // Splitmix64 finalizer over the key
+            // word so sequential integers spread.
+            let mut z = arg(0).wrapping_add(0x9E3779B97F4A7C15);
+            z = (z ^ (z >> 30))
+                .wrapping_mul(0xBF58476D1CE4E5B9);
+            z = (z ^ (z >> 27))
+                .wrapping_mul(0x94D049BB133111EB);
+            (z ^ (z >> 31)) as u32 as u64
+        }
+        f::CACHE_CB_EQUAL_CSTRING => {
+            if arg(0) == arg(1) {
+                return 1;
+            }
+            if arg(0) == 0 || arg(1) == 0 {
+                return 0;
+            }
+            let a = read_cstr_bytes(core, arg(0), 1 << 20);
+            let b = read_cstr_bytes(core, arg(1), 1 << 20);
+            (a == b) as u64
+        }
+        f::CACHE_CB_EQUAL_INTEGER => (arg(0) == arg(1)) as u64,
+        f::CACHE_CB_RELEASE_FREE => {
+            if arg(0) != 0 {
+                cell.borrow_mut()
+                    .libsys
+                    .heap_free_block(arg(0));
+            }
+            0
+        }
+        // Values are never purged here:
+        // make_purgeable false, make_nonpurgeable
+        // VM_PURGEABLE_NONVOLATILE (0).
+        _ => 0,
+    }
+}
+
+/// Fire queued retain/release callbacks
+/// (function, object, user_data); 0 is none.
+fn cache_fire(
+    cell: &HleCell,
+    core: &mut BridgeCore,
+    calls: &[(u64, u64, u64)],
+) {
+    for &(fn_addr, object, user_data) in calls {
+        if fn_addr != 0 {
+            cache_cb_invoke(
+                cell,
+                core,
+                fn_addr,
+                &[object, user_data],
+            );
+        }
+    }
+}
+
 pub fn call_libsys_fn(
     cell: &HleCell,
     core: &mut BridgeCore,
@@ -26110,6 +26230,339 @@ pub fn call_libsys_fn(
                         ));
                     }
                     ret_i64(gate, 0);
+                }
+            }
+        }
+        f::CACHE_CREATE | f::CACHE_DESTROY
+        | f::CACHE_GET_AND_RETAIN
+        | f::CACHE_SET_AND_RETAIN | f::CACHE_REMOVE
+        | f::CACHE_REMOVE_ALL | f::CACHE_RELEASE_VALUE
+        | f::CACHE_HASH_BYTE_STRING
+        | f::CACHE_CB_HASH_CSTRING
+        | f::CACHE_CB_HASH_INTEGER
+        | f::CACHE_CB_EQUAL_CSTRING
+        | f::CACHE_CB_EQUAL_INTEGER
+        | f::CACHE_CB_RELEASE_FREE
+        | f::CACHE_CB_MAKE_PURGEABLE
+        | f::CACHE_CB_MAKE_NONPURGEABLE => {
+            // libcache; see CACHE_CREATE.
+            match index {
+                f::CACHE_HASH_BYTE_STRING => {
+                    let len = (x[1] as usize).min(1 << 24);
+                    let bytes = guest_bytes(core, x[0], len);
+                    ret(gate, cache_hash_bytes(&bytes) as u64);
+                }
+                f::CACHE_CB_HASH_CSTRING
+                | f::CACHE_CB_HASH_INTEGER
+                | f::CACHE_CB_EQUAL_CSTRING
+                | f::CACHE_CB_EQUAL_INTEGER
+                | f::CACHE_CB_RELEASE_FREE
+                | f::CACHE_CB_MAKE_PURGEABLE
+                | f::CACHE_CB_MAKE_NONPURGEABLE => {
+                    let value = cache_cb_native(
+                        cell, core, index, &x[..3],
+                    );
+                    ret(gate, value);
+                }
+                f::CACHE_CREATE => {
+                    // cache_create(name, attrs, &out)
+                    if x[1] == 0 || x[2] == 0 {
+                        ret(gate, EINVAL as u64);
+                        return Ok(());
+                    }
+                    let version = guest_bytes(core, x[1], 4);
+                    let version = if version.len() == 4 {
+                        u32::from_le_bytes([
+                            version[0], version[1],
+                            version[2], version[3],
+                        ])
+                    } else {
+                        0
+                    };
+                    if version != 1 && version != 2 {
+                        ret(gate, EINVAL as u64);
+                        return Ok(());
+                    }
+                    // Resolve each callback struct's
+                    // function word; a struct pointer
+                    // that does not read is EINVAL.
+                    let resolve = |core: &BridgeCore,
+                                   off: u64|
+                     -> Option<u64> {
+                        let cb =
+                            core.read_u64(x[1] + off).ok()?;
+                        if cb == 0 {
+                            Some(0)
+                        } else {
+                            core.read_u64(cb + 8).ok()
+                        }
+                    };
+                    let fields = (
+                        resolve(core, 16),
+                        resolve(core, 24),
+                        resolve(core, 32),
+                        resolve(core, 40),
+                        resolve(core, 48),
+                    );
+                    let (Some(key_equal), Some(key_retain),
+                         Some(key_release),
+                         Some(value_retain),
+                         Some(value_release)) = fields
+                    else {
+                        ret(gate, EINVAL as u64);
+                        return Ok(());
+                    };
+                    // Version 2 adds the purgeable
+                    // pair (read, never fired) and
+                    // user_data at offset 72.
+                    let user_data = if version == 2 {
+                        core.read_u64(x[1] + 72).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let handle = core.data_alloc(16, 8);
+                    let mut state = cell.borrow_mut();
+                    state.libsys.caches.insert(
+                        handle,
+                        CacheObject {
+                            key_equal,
+                            key_retain,
+                            key_release,
+                            value_retain,
+                            value_release,
+                            user_data,
+                            entries: Vec::new(),
+                        },
+                    );
+                    drop(state);
+                    core.write_u64(x[2], handle);
+                    ret(gate, 0);
+                }
+                _ => {
+                    // Snapshot under borrow, run
+                    // equality with no borrow held,
+                    // mutate under borrow, then fire
+                    // retain/release callbacks.
+                    let snap = {
+                        let state = cell.borrow();
+                        state.libsys.caches.get(&x[0]).map(
+                            |cache| {
+                                (
+                                    cache.key_equal,
+                                    cache.key_retain,
+                                    cache.key_release,
+                                    cache.value_retain,
+                                    cache.value_release,
+                                    cache.user_data,
+                                    cache.entries.clone(),
+                                )
+                            },
+                        )
+                    };
+                    let Some((
+                        key_equal,
+                        key_retain,
+                        key_release,
+                        value_retain,
+                        value_release,
+                        user_data,
+                        entries,
+                    )) = snap
+                    else {
+                        // release_value on an unknown
+                        // cache is a no-op; the rest
+                        // answer EINVAL.
+                        ret(
+                            gate,
+                            if index == f::CACHE_RELEASE_VALUE
+                            {
+                                0
+                            } else {
+                                EINVAL as u64
+                            },
+                        );
+                        return Ok(());
+                    };
+                    if index == f::CACHE_RELEASE_VALUE {
+                        cache_fire(
+                            cell,
+                            core,
+                            &[(value_release, x[1], user_data)],
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    if index == f::CACHE_GET_AND_RETAIN
+                        && x[2] == 0
+                    {
+                        ret(gate, EINVAL as u64);
+                        return Ok(());
+                    }
+                    let mut pos = None;
+                    if index != f::CACHE_DESTROY
+                        && index != f::CACHE_REMOVE_ALL
+                    {
+                        for (i, entry) in
+                            entries.iter().enumerate()
+                        {
+                            let equal = if key_equal == 0 {
+                                entry.0 == x[1]
+                            } else {
+                                cache_cb_invoke(
+                                    cell,
+                                    core,
+                                    key_equal,
+                                    &[x[1], entry.0, user_data],
+                                ) != 0
+                            };
+                            if equal {
+                                pos = Some(i);
+                                break;
+                            }
+                        }
+                    }
+                    let mut calls: Vec<(u64, u64, u64)> =
+                        Vec::new();
+                    let mut result = 0u64;
+                    let mut out_value = None;
+                    {
+                        let mut state = cell.borrow_mut();
+                        match index {
+                            f::CACHE_DESTROY => {
+                                if let Some(cache) = state
+                                    .libsys
+                                    .caches
+                                    .remove(&x[0])
+                                {
+                                    for entry in cache.entries
+                                    {
+                                        calls.push((
+                                            key_release,
+                                            entry.0,
+                                            user_data,
+                                        ));
+                                        calls.push((
+                                            value_release,
+                                            entry.1,
+                                            user_data,
+                                        ));
+                                    }
+                                }
+                            }
+                            f::CACHE_REMOVE_ALL => {
+                                if let Some(cache) = state
+                                    .libsys
+                                    .caches
+                                    .get_mut(&x[0])
+                                {
+                                    for entry in
+                                        cache.entries.drain(..)
+                                    {
+                                        calls.push((
+                                            key_release,
+                                            entry.0,
+                                            user_data,
+                                        ));
+                                        calls.push((
+                                            value_release,
+                                            entry.1,
+                                            user_data,
+                                        ));
+                                    }
+                                }
+                            }
+                            f::CACHE_GET_AND_RETAIN => {
+                                match pos {
+                                    Some(i) => {
+                                        out_value =
+                                            Some(entries[i].1);
+                                        calls.push((
+                                            value_retain,
+                                            entries[i].1,
+                                            user_data,
+                                        ));
+                                    }
+                                    None => {
+                                        out_value = Some(0);
+                                        result = ENOENT as u64;
+                                    }
+                                }
+                            }
+                            f::CACHE_SET_AND_RETAIN => {
+                                if let Some(cache) = state
+                                    .libsys
+                                    .caches
+                                    .get_mut(&x[0])
+                                {
+                                    if let Some(i) = pos {
+                                        let old =
+                                            cache.entries[i];
+                                        calls.push((
+                                            key_release,
+                                            old.0,
+                                            user_data,
+                                        ));
+                                        calls.push((
+                                            value_release,
+                                            old.1,
+                                            user_data,
+                                        ));
+                                        cache.entries[i] =
+                                            (x[1], x[2], x[3]);
+                                    } else {
+                                        cache.entries.push((
+                                            x[1], x[2], x[3],
+                                        ));
+                                    }
+                                    calls.push((
+                                        key_retain,
+                                        x[1],
+                                        user_data,
+                                    ));
+                                    calls.push((
+                                        value_retain,
+                                        x[2],
+                                        user_data,
+                                    ));
+                                }
+                            }
+                            _ => {
+                                // cache_remove
+                                match pos {
+                                    Some(i) => {
+                                        if let Some(cache) =
+                                            state
+                                                .libsys
+                                                .caches
+                                                .get_mut(&x[0])
+                                        {
+                                            let old = cache
+                                                .entries
+                                                .remove(i);
+                                            calls.push((
+                                                key_release,
+                                                old.0,
+                                                user_data,
+                                            ));
+                                            calls.push((
+                                                value_release,
+                                                old.1,
+                                                user_data,
+                                            ));
+                                        }
+                                    }
+                                    None => {
+                                        result = ENOENT as u64;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(value) = out_value {
+                        core.write_u64(x[2], value);
+                    }
+                    cache_fire(cell, core, &calls);
+                    ret(gate, result);
                 }
             }
         }
@@ -64729,7 +65182,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::SIGIGNORE);
+        assert!(f::LAST >= f::SIGIGNORE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65271,7 +65724,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65416,7 +65869,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65520,7 +65973,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -65742,7 +66195,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let decpt = core.data_alloc(4, 4);
@@ -65893,7 +66346,7 @@ mod tests {
                        Some(index), "{symbol}");
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32,
@@ -66104,7 +66557,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_getdate"),
                    Some(f::GETDATE));
         assert!((f::FIRST..=f::LAST).contains(&f::GETDATE));
-        assert_eq!(f::LAST, f::GETDATE);
+        assert!(f::LAST >= f::GETDATE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, x: [u64; 9]| -> u64 {
@@ -66300,7 +66753,7 @@ mod tests {
                    Some(f::GLOB_B));
         assert!((f::FIRST..=f::LAST).contains(&f::FPARSELN));
         assert!((f::FIRST..=f::LAST).contains(&f::GLOB_B));
-        assert_eq!(f::LAST, f::GLOB_B);
+        assert!(f::LAST >= f::GLOB_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -66915,7 +67368,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ENDTTYENT);
+        assert!(f::LAST >= f::ENDTTYENT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67423,7 +67876,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ASL_FREE);
+        assert!(f::LAST >= f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67727,7 +68180,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::AIO_FSYNC);
+        assert!(f::LAST >= f::AIO_FSYNC);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -67898,7 +68351,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ASL_FREE);
+        assert!(f::LAST >= f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -68099,7 +68552,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ASL_FREE);
+        assert!(f::LAST >= f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -68358,7 +68811,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ASL_FREE);
+        assert!(f::LAST >= f::ASL_FREE);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -68472,6 +68925,222 @@ mod tests {
              [query, 0, 0, 0, 0, 0, 0, 0, 0]);
         call(&mut core, f::ASL_FREE,
              [list, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn cache_guest_round_trip() {
+        // All fifteen were registry-only. The
+        // eight functions map by symbol; the
+        // seven callback structs are stable
+        // data symbols {version 1, stub}. A
+        // cstring-keyed cache sets/gets by
+        // content through a different key
+        // address, replaces, removes once,
+        // and answers ENOENT on misses; an
+        // integer-keyed cache with
+        // cache_release_cb_free frees values
+        // on remove and release_value.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_cache_create", f::CACHE_CREATE),
+            ("_cache_destroy", f::CACHE_DESTROY),
+            ("_cache_get_and_retain", f::CACHE_GET_AND_RETAIN),
+            ("_cache_set_and_retain", f::CACHE_SET_AND_RETAIN),
+            ("_cache_remove", f::CACHE_REMOVE),
+            ("_cache_remove_all", f::CACHE_REMOVE_ALL),
+            ("_cache_release_value", f::CACHE_RELEASE_VALUE),
+            ("_cache_hash_byte_string", f::CACHE_HASH_BYTE_STRING),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::CACHE_CB_MAKE_NONPURGEABLE);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        // Callback struct data symbols: stable,
+        // version 1, function word present.
+        let cb = |core: &mut BridgeCore,
+                  cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                  name: &str|
+         -> u64 {
+            let mut state = cell.borrow_mut();
+            data_symbol(core, &mut state, name).unwrap()
+        };
+        let hash_cb = cb(&mut core, &cell,
+                         "_cache_key_hash_cb_cstring");
+        assert_eq!(hash_cb,
+                   cb(&mut core, &cell,
+                      "_cache_key_hash_cb_cstring"));
+        assert_eq!(core.read_u64(hash_cb).unwrap(), 1);
+        assert!(core.read_u64(hash_cb + 8).unwrap() > 0);
+        let equal_cb = cb(&mut core, &cell,
+                          "_cache_key_is_equal_cb_cstring");
+        let int_equal_cb = cb(&mut core, &cell,
+                              "_cache_key_is_equal_cb_integer");
+        let free_cb = cb(&mut core, &cell,
+                         "_cache_release_cb_free");
+        for name in [
+            "_cache_key_hash_cb_integer",
+            "_cache_value_make_purgeable_cb",
+            "_cache_value_make_nonpurgeable_cb",
+        ] {
+            assert!(cb(&mut core, &cell, name) > 0);
+        }
+        // Hash: deterministic, input-sensitive,
+        // and the cstring callback agrees.
+        let hello = cstr(&mut core, "hello");
+        let h1 = call(&mut core, f::CACHE_HASH_BYTE_STRING,
+                      [hello, 5, 0, 0, 0, 0, 0, 0, 0]);
+        let h2 = call(&mut core, f::CACHE_HASH_BYTE_STRING,
+                      [hello, 5, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(h1, h2);
+        assert_ne!(h1, call(&mut core,
+                             f::CACHE_HASH_BYTE_STRING,
+                             [hello, 4, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!(h1, call(&mut core,
+                             f::CACHE_CB_HASH_CSTRING,
+                             [hello, 0, 0, 0, 0, 0, 0, 0, 0]));
+        // Purgeable callbacks: never purged.
+        assert_eq!(call(&mut core,
+                         f::CACHE_CB_MAKE_PURGEABLE,
+                         [hello, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core,
+                         f::CACHE_CB_MAKE_NONPURGEABLE,
+                         [hello, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Bad creates: NULL attrs, NULL out,
+        // unknown version.
+        let out = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::CACHE_CREATE,
+                        [0, 0, out, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        let attrs = core.data_alloc(80, 8);
+        put_bytes(&mut core, attrs, &2u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::CACHE_CREATE,
+                        [0, attrs, 0, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        put_bytes(&mut core, attrs, &99u32.to_le_bytes());
+        assert_eq!(call(&mut core, f::CACHE_CREATE,
+                        [0, attrs, out, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        // Cstring-keyed cache, attrs v2.
+        put_bytes(&mut core, attrs, &2u32.to_le_bytes());
+        core.write_u64(attrs + 8, hash_cb);
+        core.write_u64(attrs + 16, equal_cb);
+        assert_eq!(call(&mut core, f::CACHE_CREATE,
+                        [0, attrs, out, 0, 0, 0, 0, 0, 0]), 0);
+        let cache = core.read_u64(out).unwrap();
+        assert!(cache > 0);
+        let key1 = cstr(&mut core, "k1");
+        let val1 = cstr(&mut core, "v1");
+        assert_eq!(call(&mut core, f::CACHE_SET_AND_RETAIN,
+                        [cache, key1, val1, 3, 0, 0, 0, 0, 0]),
+                   0);
+        // Lookup by content via a fresh key.
+        let key1b = cstr(&mut core, "k1");
+        assert_ne!(key1, key1b);
+        let vout = core.data_alloc(8, 8);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, key1b, vout, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(core.read_u64(vout).unwrap(), val1);
+        call(&mut core, f::CACHE_RELEASE_VALUE,
+             [cache, val1, 0, 0, 0, 0, 0, 0, 0]);
+        // Miss: ENOENT and NULL out.
+        let nope = cstr(&mut core, "nope");
+        core.write_u64(vout, 0xdead);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, nope, vout, 0, 0, 0, 0, 0, 0]),
+                   ENOENT as i64);
+        assert_eq!(core.read_u64(vout).unwrap(), 0);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, key1, 0, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        // Replace, then remove once.
+        let val2 = cstr(&mut core, "v2");
+        assert_eq!(call(&mut core, f::CACHE_SET_AND_RETAIN,
+                        [cache, key1b, val2, 3, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, key1, vout, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(core.read_u64(vout).unwrap(), val2);
+        assert_eq!(call(&mut core, f::CACHE_REMOVE,
+                        [cache, key1, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CACHE_REMOVE,
+                        [cache, key1, 0, 0, 0, 0, 0, 0, 0]),
+                   ENOENT as i64);
+        // remove_all then destroy; handle dies.
+        assert_eq!(call(&mut core, f::CACHE_SET_AND_RETAIN,
+                        [cache, key1, val1, 3, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::CACHE_REMOVE_ALL,
+                        [cache, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, key1, vout, 0, 0, 0, 0, 0, 0]),
+                   ENOENT as i64);
+        assert_eq!(call(&mut core, f::CACHE_DESTROY,
+                        [cache, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CACHE_DESTROY,
+                        [cache, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache, key1, vout, 0, 0, 0, 0, 0, 0]),
+                   EINVAL as i64);
+        // Integer keys + release_cb_free values:
+        // remove and release_value really free.
+        let attrs2 = core.data_alloc(80, 8);
+        put_bytes(&mut core, attrs2, &2u32.to_le_bytes());
+        core.write_u64(attrs2 + 16, int_equal_cb);
+        core.write_u64(attrs2 + 48, free_cb);
+        assert_eq!(call(&mut core, f::CACHE_CREATE,
+                        [0, attrs2, out, 0, 0, 0, 0, 0, 0]), 0);
+        let cache2 = core.read_u64(out).unwrap();
+        let block = call(&mut core, f::MALLOC,
+                         [64, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert!(block > 0);
+        assert_eq!(call(&mut core, f::CACHE_SET_AND_RETAIN,
+                        [cache2, 42, block, 64, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::CACHE_GET_AND_RETAIN,
+                        [cache2, 42, vout, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(core.read_u64(vout).unwrap(), block);
+        assert_eq!(call(&mut core, f::CACHE_REMOVE,
+                        [cache2, 42, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::MALLOC_SIZE,
+                        [block, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let block2 = call(&mut core, f::MALLOC,
+                          [32, 0, 0, 0, 0, 0, 0, 0, 0]) as u64;
+        assert_eq!(call(&mut core, f::CACHE_SET_AND_RETAIN,
+                        [cache2, 7, block2, 32, 0, 0, 0, 0, 0]),
+                   0);
+        call(&mut core, f::CACHE_RELEASE_VALUE,
+             [cache2, block2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(call(&mut core, f::MALLOC_SIZE,
+                        [block2, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::CACHE_DESTROY,
+                        [cache2, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
     }
 
 }
