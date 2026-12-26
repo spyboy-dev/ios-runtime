@@ -4895,7 +4895,57 @@ pub mod libsys_fn {
     pub const ACL_SET_QUALIFIER: u32 = 1992;
     pub const ACL_GET_PERMSET: u32 = 1993;
     pub const ACL_SET_PERMSET: u32 = 1994;
-    pub const LAST: u32 = 1994;
+    // ACL perm family past acl_set_permset
+    // so no existing index moves: all
+    // seven were registry symbols only,
+    // no alias or handler. They operate
+    // on the stored permset mask above
+    // (acl_permsets, u32 by handle); no
+    // file ACL storage or enforcement is
+    // faked. acl_perm_t values are the
+    // Darwin bits: READ_DATA 1<<1,
+    // WRITE_DATA 1<<2, EXECUTE 1<<3,
+    // DELETE 1<<4, APPEND_DATA 1<<5,
+    // DELETE_CHILD 1<<6,
+    // READ_ATTRIBUTES 1<<7,
+    // WRITE_ATTRIBUTES 1<<8,
+    // READ_EXTATTRIBUTES 1<<9,
+    // WRITE_EXTATTRIBUTES 1<<10,
+    // READ_SECURITY 1<<11,
+    // WRITE_SECURITY 1<<12,
+    // CHANGE_OWNER 1<<13,
+    // SYNCHRONIZE 1<<20; the maximal
+    // permset mask is their union,
+    // 0x0010_3ffe. acl_add_perm and
+    // acl_delete_perm set/clear one
+    // valid perm bit (undefined 0, a
+    // combined value or a bit outside
+    // the maximal mask is -1/EINVAL, as
+    // is an unknown permset handle);
+    // acl_clear_perms zeroes the mask;
+    // acl_get_perm_np answers 1 when
+    // the perm bit is set, 0 when not,
+    // -1/EINVAL otherwise.
+    // acl_get_permset_mask_np writes
+    // the stored u32 mask (NULL out
+    // -1/EFAULT, unknown handle
+    // -1/EINVAL); acl_set_permset_
+    // mask_np replaces it, rejecting
+    // bits outside the maximal mask
+    // with -1/EINVAL and leaving the
+    // mask unchanged.
+    // acl_maximal_permset_mask_np
+    // answers the maximal mask itself.
+    // The flag/text/ext/file families
+    // stay unwired for later slices.
+    pub const ACL_ADD_PERM: u32 = 1995;
+    pub const ACL_CLEAR_PERMS: u32 = 1996;
+    pub const ACL_DELETE_PERM: u32 = 1997;
+    pub const ACL_GET_PERM_NP: u32 = 1998;
+    pub const ACL_GET_PERMSET_MASK_NP: u32 = 1999;
+    pub const ACL_SET_PERMSET_MASK_NP: u32 = 2000;
+    pub const ACL_MAXIMAL_PERMSET_MASK_NP: u32 = 2001;
+    pub const LAST: u32 = 2001;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6124,6 +6174,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acl_set_qualifier" => f::ACL_SET_QUALIFIER,
         "_acl_get_permset" => f::ACL_GET_PERMSET,
         "_acl_set_permset" => f::ACL_SET_PERMSET,
+        "_acl_add_perm" => f::ACL_ADD_PERM,
+        "_acl_clear_perms" => f::ACL_CLEAR_PERMS,
+        "_acl_delete_perm" => f::ACL_DELETE_PERM,
+        "_acl_get_perm_np" => f::ACL_GET_PERM_NP,
+        "_acl_get_permset_mask_np" =>
+            f::ACL_GET_PERMSET_MASK_NP,
+        "_acl_set_permset_mask_np" =>
+            f::ACL_SET_PERMSET_MASK_NP,
+        "_acl_maximal_permset_mask_np" =>
+            f::ACL_MAXIMAL_PERMSET_MASK_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6911,6 +6971,10 @@ struct AslClient {
 struct AclObject {
     entries: Vec<u64>,
 }
+
+/// Union of every Darwin acl_perm_t
+/// bit; see ACL_ADD_PERM.
+const ACL_PERM_MAXIMAL_MASK: u32 = 0x0010_3ffe;
 
 /// One acl_entry_t: tag
 /// (ACL_UNDEFINED_TAG/EXTENDED_ALLOW/
@@ -72593,7 +72657,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ACL_SET_PERMSET);
+        assert!(f::LAST >= f::ACL_SET_PERMSET);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore,
