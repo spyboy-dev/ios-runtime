@@ -9270,6 +9270,497 @@ fn drag_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, arg
     Some(Ok(result))
 }
 
+fn drag_preview_parameters_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 250. Inherited
+    // UIPreviewParameters values
+    // held real, nil clears.
+    // Wrong-typed parts and nil
+    // text line rects raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // preview renders or lifts.
+    let class = "UIDragPreviewParameters";
+    let state = rt.wave2.drag_preview_parameters.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.drag_preview_parameters.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(backgroundColor, "setBackgroundColor:", background_color);
+    obj_prop!(visiblePath, "setVisiblePath:", visible_path);
+    obj_prop!(shadowPath, "setShadowPath:", shadow_path);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.drag_preview_parameters.insert(handle, DragPreviewParametersState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTextLineRects:" => {
+            let mut fresh = DragPreviewParametersState::default();
+            match args.first() {
+                Some(DispatchArg::Objects(list)) => fresh.text_line_rects_list = list.clone(),
+                Some(DispatchArg::Object(o)) if *o != 0 => fresh.text_line_rects = *o,
+                Some(DispatchArg::Guest(g)) if *g != 0 => fresh.text_line_rects = *g,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} textLineRects must not be nil"
+                )))),
+            }
+            rt.wave2.drag_preview_parameters.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "textLineRects" => {
+            if !state.text_line_rects_list.is_empty() {
+                DispatchValue::Objects(state.text_line_rects_list.clone())
+            } else {
+                DispatchValue::Object(state.text_line_rects)
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDragPreviewParameters: backgroundColor={} visiblePath={} shadowPath={}>",
+            state.background_color, state.visible_path, state.shadow_path
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn drag_preview_target_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 251. Inherited
+    // UIPreviewTarget container,
+    // center and transform held
+    // real, identity by default.
+    // A nil container and wrong-
+    // typed or non-finite parts
+    // raise NSInvalidArgument-
+    // Exception, old values stay.
+    // No preview is targeted here.
+    let class = "UIDragPreviewTarget";
+    let state = rt.wave2.drag_preview_targets.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.drag_preview_targets.insert(handle, DragPreviewTargetState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContainer:center:" | "initWithContainer:center:transform:" => {
+            let container = match widen_obj_arg(args, class, "container") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if container == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} container must not be nil"
+                ))));
+            }
+            let center = match args.get(1) {
+                Some(DispatchArg::Point(pt)) if pt.x.is_finite() && pt.y.is_finite() => *pt,
+                _ => return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} center must be a finite point"
+                )))),
+            };
+            let mut fresh = DragPreviewTargetState::default();
+            fresh.container = container;
+            fresh.center = center;
+            if selector == "initWithContainer:center:transform:" {
+                match args.get(2) {
+                    Some(DispatchArg::Transform(tr)) if tr.iter().all(|v| v.is_finite()) => {
+                        fresh.transform = *tr;
+                    }
+                    _ => return Some(Err(UIKitError::InvalidState(format!(
+                        "NSInvalidArgumentException: {class} transform must be finite"
+                    )))),
+                }
+            }
+            rt.wave2.drag_preview_targets.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "container" => DispatchValue::Object(state.container),
+        "center" => DispatchValue::Point(state.center),
+        "transform" => DispatchValue::Transform(state.transform),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDragPreviewTarget: container={} center=({}, {})>",
+            state.container, state.center.x, state.center.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn widen_obj_at(args: &[DispatchArg], i: usize, class: &str, what: &str) -> Result<u64, UIKitError> {
+    match args.get(i) {
+        Some(DispatchArg::Object(o)) => Ok(*o),
+        Some(DispatchArg::Guest(g)) => Ok(*g),
+        None => Ok(0),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be an object or nil"
+        ))),
+    }
+}
+
+fn widen_num_at(args: &[DispatchArg], i: usize, class: &str, what: &str) -> Result<f64, UIKitError> {
+    let v = match args.get(i) {
+        Some(DispatchArg::Number(v)) => *v,
+        Some(DispatchArg::Int(v)) => *v as f64,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} {what} must be a number"
+            )))
+        }
+    };
+    if !v.is_finite() {
+        return Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be finite"
+        )));
+    }
+    Ok(v)
+}
+
+fn widen_bool_at(args: &[DispatchArg], i: usize, class: &str, what: &str) -> Result<bool, UIKitError> {
+    match args.get(i) {
+        Some(DispatchArg::Bool(b)) => Ok(*b),
+        Some(DispatchArg::Int(0)) => Ok(false),
+        Some(DispatchArg::Int(1)) => Ok(true),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be a boolean"
+        ))),
+    }
+}
+
+fn dynamic_animator_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 252. Reference
+    // view / layout, delegate and
+    // behaviors held real. Nil
+    // reference view, layout,
+    // behavior or item and wrong-
+    // typed parts raise
+    // NSInvalidArgumentException,
+    // old values stay; nil delegate
+    // clears. No physics runs: not
+    // running, elapsed zero, no
+    // layout attributes invented.
+    let class = "UIDynamicAnimator";
+    let state = rt.wave2.dynamic_animators.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            for b in &state.behaviors {
+                if let Some(item) = rt.wave2.dynamic_item_behaviors.get_mut(b) {
+                    if item.dynamic_animator == handle {
+                        item.dynamic_animator = 0;
+                    }
+                }
+            }
+            rt.wave2.dynamic_animators.insert(handle, DynamicAnimatorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithReferenceView:" | "initWithCollectionViewLayout:" => {
+            let what = if selector == "initWithReferenceView:" { "referenceView" } else { "collectionViewLayout" };
+            let v = match widen_obj_at(args, 0, class, what) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid(&format!("{what} must not be nil"));
+            }
+            let mut fresh = DynamicAnimatorState::default();
+            if selector == "initWithReferenceView:" {
+                fresh.reference_view = v;
+            } else {
+                fresh.collection_layout = v;
+            }
+            rt.wave2.dynamic_animators.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "referenceView" => DispatchValue::Object(state.reference_view),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let v = match widen_obj_at(args, 0, class, "delegate") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.dynamic_animators.entry(handle).or_default().delegate = v;
+            DispatchValue::Void
+        }
+        "behaviors" => {
+            if state.behaviors.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.behaviors.clone()) }
+        }
+        "addBehavior:" => {
+            let v = match widen_obj_at(args, 0, class, "behavior") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("behavior must not be nil");
+            }
+            let entry = rt.wave2.dynamic_animators.entry(handle).or_default();
+            if !entry.behaviors.contains(&v) {
+                entry.behaviors.push(v);
+            }
+            if let Some(item) = rt.wave2.dynamic_item_behaviors.get_mut(&v) {
+                item.dynamic_animator = handle;
+            }
+            DispatchValue::Void
+        }
+        "removeBehavior:" => {
+            let v = match widen_obj_at(args, 0, class, "behavior") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("behavior must not be nil");
+            }
+            rt.wave2.dynamic_animators.entry(handle).or_default().behaviors.retain(|b| *b != v);
+            if let Some(item) = rt.wave2.dynamic_item_behaviors.get_mut(&v) {
+                if item.dynamic_animator == handle {
+                    item.dynamic_animator = 0;
+                }
+            }
+            DispatchValue::Void
+        }
+        "removeAllBehaviors" => {
+            for b in &state.behaviors {
+                if let Some(item) = rt.wave2.dynamic_item_behaviors.get_mut(b) {
+                    if item.dynamic_animator == handle {
+                        item.dynamic_animator = 0;
+                    }
+                }
+            }
+            rt.wave2.dynamic_animators.entry(handle).or_default().behaviors.clear();
+            DispatchValue::Void
+        }
+        "isRunning" | "running" => dv_int(0),
+        "elapsedTime" => DispatchValue::Double(0.0),
+        "updateItemUsingCurrentState:" => {
+            let v = match widen_obj_at(args, 0, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("item must not be nil");
+            }
+            DispatchValue::Void
+        }
+        "itemsInRect:" | "itemsIn:" => {
+            match args.first() {
+                Some(DispatchArg::Rect(r))
+                    if r.origin.x.is_finite() && r.origin.y.is_finite()
+                        && r.size.width.is_finite() && r.size.height.is_finite() => {}
+                _ => return invalid("rect must be finite"),
+            }
+            DispatchValue::Objects(Vec::new())
+        }
+        "layoutAttributesForCellAtIndexPath:" | "layoutAttributesForCellAt:" => {
+            let v = match widen_obj_at(args, 0, class, "indexPath") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("indexPath must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "layoutAttributesForSupplementaryViewOfKind:atIndexPath:"
+        | "layoutAttributesForSupplementaryViewOfKind:at:"
+        | "layoutAttributesForDecorationViewOfKind:atIndexPath:"
+        | "layoutAttributesForDecorationViewOfKind:at:" => {
+            let kind_ok = matches!(args.first(), Some(DispatchArg::Text(t)) if !t.is_empty())
+                || matches!(args.first(), Some(DispatchArg::Object(o)) if *o != 0)
+                || matches!(args.first(), Some(DispatchArg::Guest(g)) if *g != 0);
+            let v = match widen_obj_at(args, 1, class, "indexPath") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if !kind_ok || v == 0 {
+                return invalid("kind and indexPath must not be nil");
+            }
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDynamicAnimator: referenceView={} behaviors={} running=0>",
+            state.reference_view, state.behaviors.len()
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn dynamic_item_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 253. Inherited
+    // UIDynamicBehavior child
+    // behaviors, animator and
+    // action plus items, physical
+    // properties and accumulated
+    // velocities held real. Nil
+    // items/item/child, wrong-typed
+    // parts and out-of-range values
+    // raise NSInvalidArgument-
+    // Exception, old values stay;
+    // nil action/animator clears.
+    // No physics is performed.
+    let class = "UIDynamicItemBehavior";
+    let state = rt.wave2.dynamic_item_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    macro_rules! num_prop {
+        ($get:expr, $set:expr, $field:ident, $check:expr) => {
+            match selector {
+                $get => return Some(Ok(DispatchValue::Double(state.$field))),
+                $set => {
+                    let v = match widen_num_at(args, 0, class, $get) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    let ok: fn(f64) -> bool = $check;
+                    if !ok(v) {
+                        return invalid(&format!("{} is out of range", $get));
+                    }
+                    rt.wave2.dynamic_item_behaviors.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    num_prop!("density", "setDensity:", density, |v| v > 0.0);
+    num_prop!("elasticity", "setElasticity:", elasticity, |v| (0.0..=1.0).contains(&v));
+    num_prop!("friction", "setFriction:", friction, |v| (0.0..=1.0).contains(&v));
+    num_prop!("resistance", "setResistance:", resistance, |v| v >= 0.0);
+    num_prop!("angularResistance", "setAngularResistance:", angular_resistance, |v| v >= 0.0);
+    num_prop!("charge", "setCharge:", charge, |_| true);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.dynamic_item_behaviors.insert(handle, DynamicItemBehaviorState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = DynamicItemBehaviorState::default();
+            fresh.items = items;
+            rt.wave2.dynamic_item_behaviors.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "addItem:" | "removeItem:" => {
+            let v = match widen_obj_at(args, 0, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.dynamic_item_behaviors.entry(handle).or_default();
+            if selector == "addItem:" {
+                if !entry.items.contains(&v) {
+                    entry.items.push(v);
+                }
+            } else {
+                entry.items.retain(|i| *i != v);
+            }
+            DispatchValue::Void
+        }
+        "childBehaviors" => {
+            if state.child_behaviors.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.child_behaviors.clone()) }
+        }
+        "addChildBehavior:" | "removeChildBehavior:" => {
+            let v = match widen_obj_at(args, 0, class, "childBehavior") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return invalid("childBehavior must not be nil");
+            }
+            let entry = rt.wave2.dynamic_item_behaviors.entry(handle).or_default();
+            if selector == "addChildBehavior:" {
+                if !entry.child_behaviors.contains(&v) {
+                    entry.child_behaviors.push(v);
+                }
+            } else {
+                entry.child_behaviors.retain(|i| *i != v);
+            }
+            DispatchValue::Void
+        }
+        "dynamicAnimator" => DispatchValue::Object(state.dynamic_animator),
+        "willMoveToAnimator:" | "willMoveTo:" => {
+            let v = match widen_obj_at(args, 0, class, "animator") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.dynamic_item_behaviors.entry(handle).or_default().dynamic_animator = v;
+            DispatchValue::Void
+        }
+        "action" => DispatchValue::Object(state.action),
+        "setAction:" => {
+            let v = match widen_obj_at(args, 0, class, "action") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.dynamic_item_behaviors.entry(handle).or_default().action = v;
+            DispatchValue::Void
+        }
+        "allowsRotation" => dv_int(i64::from(state.allows_rotation)),
+        "setAllowsRotation:" => {
+            let v = match widen_bool_at(args, 0, class, "allowsRotation") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.dynamic_item_behaviors.entry(handle).or_default().allows_rotation = v;
+            DispatchValue::Void
+        }
+        "anchored" | "isAnchored" => dv_int(i64::from(state.anchored)),
+        "setAnchored:" => {
+            let v = match widen_bool_at(args, 0, class, "anchored") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.dynamic_item_behaviors.entry(handle).or_default().anchored = v;
+            DispatchValue::Void
+        }
+        "addLinearVelocity:forItem:" | "addLinearVelocity:for:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("linearVelocity must be a finite point"),
+            };
+            let item = match widen_obj_at(args, 1, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.dynamic_item_behaviors.entry(handle).or_default();
+            if let Some(slot) = entry.linear_velocities.iter_mut().find(|(i, _, _)| *i == item) {
+                slot.1 += point.x as f64;
+                slot.2 += point.y as f64;
+            } else {
+                entry.linear_velocities.push((item, point.x as f64, point.y as f64));
+            }
+            DispatchValue::Void
+        }
+        "linearVelocityForItem:" | "linearVelocityFor:" => {
+            let item = match widen_obj_at(args, 0, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let (x, y) = state.linear_velocities.iter()
+                .find(|(i, _, _)| *i == item)
+                .map(|(_, x, y)| (*x, *y))
+                .unwrap_or((0.0, 0.0));
+            DispatchValue::Point(coregraphics::CGPoint::new(x as f32, y as f32))
+        }
+        "addAngularVelocity:forItem:" | "addAngularVelocity:for:" => {
+            let v = match widen_num_at(args, 0, class, "angularVelocity") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let item = match widen_obj_at(args, 1, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            let entry = rt.wave2.dynamic_item_behaviors.entry(handle).or_default();
+            if let Some(slot) = entry.angular_velocities.iter_mut().find(|(i, _)| *i == item) {
+                slot.1 += v;
+            } else {
+                entry.angular_velocities.push((item, v));
+            }
+            DispatchValue::Void
+        }
+        "angularVelocityForItem:" | "angularVelocityFor:" => {
+            let item = match widen_obj_at(args, 0, class, "item") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if item == 0 {
+                return invalid("item must not be nil");
+            }
+            DispatchValue::Double(state.angular_velocities.iter()
+                .find(|(i, _)| *i == item)
+                .map(|(_, v)| *v)
+                .unwrap_or(0.0))
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDynamicItemBehavior: items={} density={} elasticity={}>",
+            state.items.len(), state.density, state.elasticity
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -11077,6 +11568,30 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DragPreviewState::default);
     }
+    if rt.class_inherits(class_name, "UIDragPreviewParameters") {
+        rt.wave2
+            .drag_preview_parameters
+            .entry(handle)
+            .or_insert_with(DragPreviewParametersState::default);
+    }
+    if rt.class_inherits(class_name, "UIDragPreviewTarget") {
+        rt.wave2
+            .drag_preview_targets
+            .entry(handle)
+            .or_insert_with(DragPreviewTargetState::default);
+    }
+    if rt.class_inherits(class_name, "UIDynamicAnimator") {
+        rt.wave2
+            .dynamic_animators
+            .entry(handle)
+            .or_insert_with(DynamicAnimatorState::default);
+    }
+    if rt.class_inherits(class_name, "UIDynamicItemBehavior") {
+        rt.wave2
+            .dynamic_item_behaviors
+            .entry(handle)
+            .or_insert_with(DynamicItemBehaviorState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -12414,6 +12929,26 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.drag_preview_parameters.contains_key(&object) {
+        if let Some(result) = drag_preview_parameters_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.drag_preview_targets.contains_key(&object) {
+        if let Some(result) = drag_preview_target_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.dynamic_animators.contains_key(&object) {
+        if let Some(result) = dynamic_animator_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.dynamic_item_behaviors.contains_key(&object) {
+        if let Some(result) = dynamic_item_behavior_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -12598,6 +13133,18 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.drag_previews.contains_key(&object) {
         return drag_preview_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.drag_preview_parameters.contains_key(&object) {
+        return drag_preview_parameters_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.drag_preview_targets.contains_key(&object) {
+        return drag_preview_target_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.dynamic_animators.contains_key(&object) {
+        return dynamic_animator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.dynamic_item_behaviors.contains_key(&object) {
+        return dynamic_item_behavior_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -14677,6 +15224,105 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("url", "@@:"),
             ("URL", "@@:"),
             ("title", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDragPreviewParameters" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTextLineRects:", "@@:@"),
+            ("textLineRects", "@@:"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("visiblePath", "@@:"),
+            ("setVisiblePath:", "v@:@"),
+            ("shadowPath", "@@:"),
+            ("setShadowPath:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDragPreviewTarget" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContainer:center:", "@@:@{CGPoint=dd}"),
+            ("initWithContainer:center:transform:", "@@:@{CGPoint=dd}{CGAffineTransform=dddddd}"),
+            ("container", "@@:"),
+            ("center", "{CGPoint=dd}@:"),
+            ("transform", "{CGAffineTransform=dddddd}@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDynamicAnimator" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithReferenceView:", "@@:@"),
+            ("initWithCollectionViewLayout:", "@@:@"),
+            ("referenceView", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("behaviors", "@@:"),
+            ("addBehavior:", "v@:@"),
+            ("removeBehavior:", "v@:@"),
+            ("removeAllBehaviors", "v@:"),
+            ("isRunning", "B@:"),
+            ("running", "B@:"),
+            ("elapsedTime", "d@:"),
+            ("updateItemUsingCurrentState:", "v@:@"),
+            ("itemsInRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("itemsIn:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("layoutAttributesForCellAtIndexPath:", "@@:@"),
+            ("layoutAttributesForCellAt:", "@@:@"),
+            ("layoutAttributesForSupplementaryViewOfKind:atIndexPath:", "@@:@@"),
+            ("layoutAttributesForSupplementaryViewOfKind:at:", "@@:@@"),
+            ("layoutAttributesForDecorationViewOfKind:atIndexPath:", "@@:@@"),
+            ("layoutAttributesForDecorationViewOfKind:at:", "@@:@@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDynamicItemBehavior" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("addItem:", "v@:@"),
+            ("removeItem:", "v@:@"),
+            ("childBehaviors", "@@:"),
+            ("addChildBehavior:", "v@:@"),
+            ("removeChildBehavior:", "v@:@"),
+            ("dynamicAnimator", "@@:"),
+            ("willMoveToAnimator:", "v@:@"),
+            ("willMoveTo:", "v@:@"),
+            ("action", "@@:"),
+            ("setAction:", "v@:@"),
+            ("allowsRotation", "B@:"),
+            ("setAllowsRotation:", "v@:B"),
+            ("anchored", "B@:"),
+            ("isAnchored", "B@:"),
+            ("setAnchored:", "v@:B"),
+            ("density", "d@:"),
+            ("setDensity:", "v@:d"),
+            ("elasticity", "d@:"),
+            ("setElasticity:", "v@:d"),
+            ("friction", "d@:"),
+            ("setFriction:", "v@:d"),
+            ("resistance", "d@:"),
+            ("setResistance:", "v@:d"),
+            ("angularResistance", "d@:"),
+            ("setAngularResistance:", "v@:d"),
+            ("charge", "d@:"),
+            ("setCharge:", "v@:d"),
+            ("addLinearVelocity:forItem:", "v@:{CGVector=dd}@"),
+            ("addLinearVelocity:for:", "v@:{CGVector=dd}@"),
+            ("linearVelocityForItem:", "{CGVector=dd}@:@"),
+            ("linearVelocityFor:", "{CGVector=dd}@:@"),
+            ("addAngularVelocity:forItem:", "v@:d@"),
+            ("addAngularVelocity:for:", "v@:d@"),
+            ("angularVelocityForItem:", "d@:@"),
+            ("angularVelocityFor:", "d@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

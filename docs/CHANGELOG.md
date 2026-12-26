@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.259.0 (2026-12-26)
+
+Fold of the widen and kernel streams since v0.258.0: app-gate widening 250-253 (UIDragPreviewParameters, UIDragPreviewTarget, UIDynamicAnimator, UIDynamicItemBehavior, guest UIKit rebuilt, gate fixture IPAs and probe rows) and libsystem kernel indices through LAST 1889 (cgetent family, user_from_uid/group_from_gid, cgetmatch/cgetustr/cgetset/cgetfirst/cgetnext last). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.258.0 (2026-12-26)
 
 Fold of the widen and kernel streams since v0.247.0: app-gate widening 196-249 (real held-value UIKit/Foundation classes through UIDocumentViewController and UIDragPreview, guest UIKit rebuilt, gate fixture IPAs and probe rows) and libsystem kernel indices through LAST 1877 (fparseln/glob_b last). Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.

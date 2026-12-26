@@ -3380,11 +3380,15 @@ fn call_guest_imp(
     // friends). HFA geometry returns in v registers and
     // NSRange in x0/x1; for those the forwarded x8 is
     // caller scratch and must not be read or written.
+    // CGAffineTransform is six doubles, past the four-member
+    // HFA limit, so it returns indirectly through x8 like
+    // CMTime; excluding it handed the guest IMP x8 = 0 and
+    // its first store faulted (gate-dragpreviewtarget).
     let return_enc = parse_method_types(types).0;
     let indirect = return_enc.starts_with('{')
         && !matches!(
             struct_name(&return_enc).as_deref(),
-            Some("CGRect" | "CGPoint" | "CGVector" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "CGAffineTransform" | "NSRange" | "_NSRange")
+            Some("CGRect" | "CGPoint" | "CGVector" | "CGSize" | "UIEdgeInsets" | "NSDirectionalEdgeInsets" | "NSRange" | "_NSRange")
         )
         && type_size(&return_enc) > 16;
     let stret_dest = if indirect { call.stret_dest } else { 0 };
