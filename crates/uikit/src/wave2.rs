@@ -329,6 +329,8 @@ pub struct Wave2State {
     pub pointer_hover_effects: HashMap<u64, PointerHoverEffectState>,
     pub pointer_highlight_effects: HashMap<u64, PointerHighlightEffectState>,
     pub pointer_lift_effects: HashMap<u64, PointerLiftEffectState>,
+    pub pointer_shapes: HashMap<u64, PointerShapeState>,
+    pub pointer_styles: HashMap<u64, PointerStyleState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3461,6 +3463,41 @@ pub struct PointerHighlightEffectState {
 #[derive(Debug, Clone, Default)]
 pub struct PointerLiftEffectState {
     pub preview: u64,
+}
+
+/// A UIPointerShape
+/// (gate widening 272).
+/// Kind 0 empty, 1 rounded
+/// rect, 2 path, 3 beam.
+/// Values held as given.
+/// No pointer is rendered.
+#[derive(Debug, Clone, Default)]
+pub struct PointerShapeState {
+    pub kind: i64,
+    pub rect_x: f64,
+    pub rect_y: f64,
+    pub rect_width: f64,
+    pub rect_height: f64,
+    pub corner_radius: f64,
+    pub path: u64,
+    pub beam_length: f64,
+    pub axis: i64,
+}
+
+/// A UIPointerStyle
+/// (gate widening 273).
+/// Effect/shape/accessory
+/// handles and flags held
+/// as given. No pointer
+/// is rendered or hidden.
+#[derive(Debug, Clone, Default)]
+pub struct PointerStyleState {
+    pub effect: u64,
+    pub shape: u64,
+    pub constrained_axes: i64,
+    pub hidden: bool,
+    pub system: bool,
+    pub accessories: Vec<u64>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9113,6 +9150,10 @@ impl UIKitRuntime {
             Some("UIPointerHighlightEffect")
         } else if w.pointer_lift_effects.contains_key(&handle) {
             Some("UIPointerLiftEffect")
+        } else if w.pointer_shapes.contains_key(&handle) {
+            Some("UIPointerShape")
+        } else if w.pointer_styles.contains_key(&handle) {
+            Some("UIPointerStyle")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

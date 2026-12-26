@@ -20846,3 +20846,144 @@ static double gu_atan2(double y, double x) {
         _preview];
 }
 @end
+
+@implementation UIPointerShape
+- (id)init {
+    self = [super init];
+    if (self) {
+        _shapeKind = 0;
+        _rectX = 0; _rectY = 0; _rectWidth = 0; _rectHeight = 0;
+        _cornerRadius = 0;
+        _path = nil;
+        _beamLength = 0;
+        _axis = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)shapeWithRoundedRect:(CGRect)rect {
+    return [UIPointerShape shapeWithRoundedRect:rect cornerRadius:10];
+}
++ (id)shapeWithRoundedRect:(CGRect)rect cornerRadius:(double)cornerRadius {
+    UIPointerShape *shape = [[UIPointerShape alloc] init];
+    shape->_shapeKind = 1;
+    shape->_rectX = rect.origin.x;
+    shape->_rectY = rect.origin.y;
+    shape->_rectWidth = rect.size.width;
+    shape->_rectHeight = rect.size.height;
+    shape->_cornerRadius = cornerRadius;
+    return shape;
+}
++ (id)shapeWithPath:(id)path {
+    UIPointerShape *shape = [[UIPointerShape alloc] init];
+    shape->_shapeKind = 2;
+    shape->_path = path;
+    return shape;
+}
++ (id)beamWithPreferredLength:(double)length axis:(NSInteger)axis {
+    UIPointerShape *shape = [[UIPointerShape alloc] init];
+    shape->_shapeKind = 3;
+    shape->_beamLength = length;
+    shape->_axis = axis;
+    return shape;
+}
+- (NSInteger)shapeKind { return _shapeKind; }
+- (double)rectX { return _rectX; }
+- (double)rectY { return _rectY; }
+- (double)rectWidth { return _rectWidth; }
+- (double)rectHeight { return _rectHeight; }
+- (double)cornerRadius { return _cornerRadius; }
+- (id)path { return _path; }
+- (double)beamLength { return _beamLength; }
+- (NSInteger)axis { return _axis; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerShape *copy = [[UIPointerShape alloc] init];
+    copy->_shapeKind = _shapeKind;
+    copy->_rectX = _rectX; copy->_rectY = _rectY;
+    copy->_rectWidth = _rectWidth; copy->_rectHeight = _rectHeight;
+    copy->_cornerRadius = _cornerRadius;
+    copy->_path = _path;
+    copy->_beamLength = _beamLength;
+    copy->_axis = _axis;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerShape: kind=%ld cornerRadius=%g path=%@ beamLength=%g axis=%ld>",
+        (long)_shapeKind, _cornerRadius, _path, _beamLength, (long)_axis];
+}
+@end
+
+@implementation UIPointerStyle
+- (id)init {
+    self = [super init];
+    if (self) {
+        _effect = nil;
+        _shape = nil;
+        _constrainedAxes = 0;
+        _hidden = NO;
+        _system = NO;
+        _accessories = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithEffect:(id)effect shape:(id)shape {
+    self = [self init];
+    if (self) {
+        _effect = effect;
+        _shape = shape;
+    }
+    return self;
+}
+- (id)initWithShape:(id)shape constrainedAxes:(NSInteger)axes {
+    self = [self init];
+    if (self) {
+        _shape = shape;
+        _constrainedAxes = axes;
+    }
+    return self;
+}
++ (id)systemPointerStyle {
+    UIPointerStyle *style = [[UIPointerStyle alloc] init];
+    style->_system = YES;
+    return style;
+}
++ (id)hiddenPointerStyle {
+    UIPointerStyle *style = [[UIPointerStyle alloc] init];
+    style->_hidden = YES;
+    return style;
+}
++ (id)styleWithEffect:(id)effect shape:(id)shape {
+    return [[UIPointerStyle alloc] initWithEffect:effect shape:shape];
+}
++ (id)styleWithShape:(id)shape constrainedAxes:(NSInteger)axes {
+    return [[UIPointerStyle alloc] initWithShape:shape constrainedAxes:axes];
+}
+- (id)effect { return _effect; }
+- (id)shape { return _shape; }
+- (NSInteger)constrainedAxes { return _constrainedAxes; }
+- (BOOL)hidden { return _hidden; }
+- (BOOL)isHidden { return _hidden; }
+- (BOOL)system { return _system; }
+- (BOOL)isSystem { return _system; }
+- (id)accessories { return _accessories; }
+- (void)setAccessories:(id)accessories { _accessories = accessories; }
+- (id)copyWithZone:(void *)zone {
+    UIPointerStyle *copy = [[UIPointerStyle alloc] init];
+    copy->_effect = _effect;
+    copy->_shape = _shape;
+    copy->_constrainedAxes = _constrainedAxes;
+    copy->_hidden = _hidden;
+    copy->_system = _system;
+    copy->_accessories = _accessories;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPointerStyle: effect=%@ shape=%@ constrainedAxes=%ld hidden=%d system=%d accessories=%@>",
+        _effect, _shape, (long)_constrainedAxes, (int)_hidden, (int)_system, _accessories];
+}
+@end
