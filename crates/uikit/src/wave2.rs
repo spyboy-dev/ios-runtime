@@ -331,6 +331,8 @@ pub struct Wave2State {
     pub pointer_lift_effects: HashMap<u64, PointerLiftEffectState>,
     pub pointer_shapes: HashMap<u64, PointerShapeState>,
     pub pointer_styles: HashMap<u64, PointerStyleState>,
+    pub popover_background_views: HashMap<u64, PopoverBackgroundViewState>,
+    pub popover_controllers: HashMap<u64, PopoverControllerState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3498,6 +3500,64 @@ pub struct PointerStyleState {
     pub hidden: bool,
     pub system: bool,
     pub accessories: Vec<u64>,
+}
+
+/// A UIPopoverBackgroundView
+/// (gate widening 274).
+/// Arrow direction is a
+/// UIPopoverArrowDirection
+/// mask (up 1, down 2, left
+/// 4, right 8, any 15,
+/// unknown -1), offset and
+/// frame held as given.
+/// Nothing is drawn.
+#[derive(Debug, Clone)]
+pub struct PopoverBackgroundViewState {
+    pub arrow_direction: i64,
+    pub arrow_offset: f64,
+    pub wants_default_content_appearance: bool,
+    pub frame_x: f64,
+    pub frame_y: f64,
+    pub frame_width: f64,
+    pub frame_height: f64,
+}
+impl Default for PopoverBackgroundViewState {
+    fn default() -> Self {
+        Self { arrow_direction: -1, arrow_offset: 0.0,
+            wants_default_content_appearance: true,
+            frame_x: 0.0, frame_y: 0.0, frame_width: 0.0, frame_height: 0.0 }
+    }
+}
+
+/// A UIPopoverController
+/// (gate widening 275).
+/// Content, delegate, color,
+/// background class, views,
+/// size and margins held as
+/// given. Never presented:
+/// visible stays false and
+/// arrow direction unknown.
+#[derive(Debug, Clone)]
+pub struct PopoverControllerState {
+    pub content_view_controller: u64,
+    pub content_view: u64,
+    pub delegate: u64,
+    pub background_color: u64,
+    pub background_view_class: u64,
+    pub passthrough_views: Vec<u64>,
+    pub content_width: f32,
+    pub content_height: f32,
+    pub layout_margins: (f32, f32, f32, f32),
+    pub arrow_direction: i64,
+}
+impl Default for PopoverControllerState {
+    fn default() -> Self {
+        Self { content_view_controller: 0, content_view: 0, delegate: 0,
+            background_color: 0, background_view_class: 0,
+            passthrough_views: Vec::new(), content_width: 0.0,
+            content_height: 0.0, layout_margins: (0.0, 0.0, 0.0, 0.0),
+            arrow_direction: -1 }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9148,6 +9208,10 @@ impl UIKitRuntime {
             Some("UIPointerShape")
         } else if w.pointer_styles.contains_key(&handle) {
             Some("UIPointerStyle")
+        } else if w.popover_background_views.contains_key(&handle) {
+            Some("UIPopoverBackgroundView")
+        } else if w.popover_controllers.contains_key(&handle) {
+            Some("UIPopoverController")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
