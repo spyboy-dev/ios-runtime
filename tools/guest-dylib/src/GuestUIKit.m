@@ -21104,3 +21104,98 @@ static BOOL guestPopoverFinite(double v) {
 }
 @end
 
+@implementation UIPreviewActionGroup
++ (id)actionGroupWithTitle:(id)title style:(NSInteger)style actions:(id)actions {
+    return [[UIPreviewActionGroup alloc] initWithTitle:title style:style actions:actions];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _style = 0;
+        _actions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title style:(NSInteger)style actions:(id)actions {
+    if (!title || [title length] == 0) return nil;
+    if (style < 0 || style > 2) return nil;
+    if (!actions || [actions count] == 0) return nil;
+    for (NSUInteger i = 0; i < [actions count]; i++) {
+        if (![actions objectAtIndex:i]) return nil;
+    }
+    self = [self init];
+    if (self) {
+        _title = title;
+        _style = style;
+        _actions = actions;
+    }
+    return self;
+}
+- (id)title { return _title; }
+- (NSInteger)style { return _style; }
+- (id)actions { return _actions; }
+- (id)copyWithZone:(void *)zone {
+    UIPreviewActionGroup *copy = [[UIPreviewActionGroup alloc] init];
+    copy->_title = _title;
+    copy->_style = _style;
+    copy->_actions = _actions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewActionGroup: title=%@ style=%ld actions=%@>",
+        _title, (long)_style, _actions];
+}
+@end
+
+@implementation UIPreviewInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _view = nil;
+        _delegate = nil;
+        _cancelled = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    if (!view) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+    }
+    return self;
+}
+- (id)view { return _view; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (void)cancelInteraction { _cancelled = YES; }
+- (void)cancel { [self cancelInteraction]; }
+- (CGPoint)locationInCoordinateSpace:(id)space {
+    CGPoint point;
+    point.x = 0;
+    point.y = 0;
+    if (!space) return point;
+    return point;
+}
+- (CGPoint)locationIn:(id)space {
+    return [self locationInCoordinateSpace:space];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPreviewInteraction *copy = [[UIPreviewInteraction alloc] init];
+    copy->_view = _view;
+    copy->_delegate = _delegate;
+    copy->_cancelled = _cancelled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewInteraction: view=%@ delegate=%@ cancelled=%d>",
+        _view, _delegate, (int)_cancelled];
+}
+@end

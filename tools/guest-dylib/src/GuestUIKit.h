@@ -6281,6 +6281,45 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPreviewActionGroup : NSObject {
+@public
+    id _title;
+    NSInteger _style;
+    id _actions;
+}
++ (id)actionGroupWithTitle:(id)title style:(NSInteger)style actions:(id)actions;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title style:(NSInteger)style actions:(id)actions;
+- (id)title;
+- (NSInteger)style;
+- (id)actions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewInteraction : NSObject {
+@public
+    id _view;
+    id _delegate;
+    BOOL _cancelled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)view;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)cancelInteraction;
+- (void)cancel;
+- (CGPoint)locationInCoordinateSpace:(id)space;
+- (CGPoint)locationIn:(id)space;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

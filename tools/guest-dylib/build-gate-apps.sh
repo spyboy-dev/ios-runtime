@@ -618,3 +618,5 @@ build_one popoverbackgroundview GatePopoverBackgroundViewApp com.example.gate.po
 build_one popovercontroller GatePopoverControllerApp com.example.gate.popovercontroller
 build_one pressesevent GatePressesEventApp com.example.gate.pressesevent
 build_one previewaction GatePreviewActionApp com.example.gate.previewaction
+build_one previewactiongroup GatePreviewActionGroupApp com.example.gate.previewactiongroup
+build_one previewinteraction GatePreviewInteractionApp com.example.gate.previewinteraction
