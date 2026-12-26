@@ -10530,7 +10530,7 @@ fn hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, arg
         _ => rt.wave2.hover_automatic_effects.get(&handle).cloned(),
     }
     .unwrap_or(HoverEffectState { kind });
-    let mut insert = |rt: &mut UIKitRuntime, h: u64, s: HoverEffectState| match kind {
+    let insert = |rt: &mut UIKitRuntime, h: u64, s: HoverEffectState| match kind {
         1 => { rt.wave2.hover_highlight_effects.insert(h, s); }
         2 => { rt.wave2.hover_lift_effects.insert(h, s); }
         _ => { rt.wave2.hover_automatic_effects.insert(h, s); }
