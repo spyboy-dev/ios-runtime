@@ -3815,6 +3815,8 @@ impl UIKitRuntime {
             ("UIDragPreviewTarget", Some("NSObject")),
             ("UIDynamicAnimator", Some("NSObject")),
             ("UIDynamicItemBehavior", Some("NSObject")),
+            ("UIDynamicItemGroup", Some("NSObject")),
+            ("UIEditMenuConfiguration", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16319,6 +16321,116 @@ mod tests {
         assert_eq!(send(&mut rt, anim, "isEqual:", a, &[DispatchArg::Object(a)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, beh, "hash", b, &[]), DispatchValue::Int(b));
+    }
+
+    #[test]
+    fn dynamic_item_group_and_edit_menu_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let grp = "UIDynamicItemGroup";
+        let cfg = "UIEditMenuConfiguration";
+
+        let g = alloc(&mut rt, grp);
+        send(&mut rt, grp, "initWithItems:", g, &[DispatchArg::Objects(vec![9401, 9402])]);
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Objects(vec![9401, 9402]));
+        assert_eq!(send(&mut rt, grp, "bounds", g, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(send(&mut rt, grp, "collisionBoundsType", g, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, grp, "collisionBoundingPath", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, grp, "setBounds:", g, &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0))]);
+        send(&mut rt, grp, "setCenter:", g, &[DispatchArg::Point(CGPoint::new(16.0, 22.0))]);
+        send(&mut rt, grp, "setTransform:", g, &[DispatchArg::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0])]);
+        assert_eq!(send(&mut rt, grp, "bounds", g, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(16.0, 22.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([2.0, 0.0, 0.0, 2.0, 5.0, 6.0]));
+
+        let c = alloc(&mut rt, cfg);
+        send(&mut rt, cfg, "initWithIdentifier:sourcePoint:", c,
+            &[DispatchArg::Object(9501), DispatchArg::Point(CGPoint::new(100.0, 200.0))]);
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(9501));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(100.0, 200.0)));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(0));
+        send(&mut rt, cfg, "setPreferredArrowDirection:", c, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(2));
+
+        let made = match rt.dispatch_class(cfg, "configurationWithIdentifier:sourcePoint:",
+            &[DispatchArg::Text("menu-1".into()), DispatchArg::Point(CGPoint::new(10.0, 20.0))]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, cfg, "identifier", made, &[]),
+            DispatchValue::Text("menu-1".into()));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", made, &[]),
+            DispatchValue::Point(CGPoint::new(10.0, 20.0)));
+
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![9401, 0])]),
+            ("initWithItems:", vec![DispatchArg::Text("x".into())]),
+            ("setBounds:", vec![DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 1.0))]),
+            ("setCenter:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setTransform:", vec![DispatchArg::Transform([f64::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0])]),
+        ] {
+            let err = rt.dispatch_value(grp, sel, g, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Object(0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]),
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Object(9501), DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]),
+            ("initWithIdentifier:sourcePoint:",
+                vec![DispatchArg::Number(1.0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Int(5)]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Int(-1)]),
+            ("setPreferredArrowDirection:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(cfg, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(cfg, "configurationWithIdentifier:sourcePoint:",
+            &[DispatchArg::Object(0), DispatchArg::Point(CGPoint::new(1.0, 1.0))]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Objects(vec![9401, 9402]));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(16.0, 22.0)));
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(9501));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(2));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, grp, "init", g, &[]);
+        assert_eq!(send(&mut rt, grp, "items", g, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, grp, "center", g, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, grp, "transform", g, &[]),
+            DispatchValue::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
+        send(&mut rt, cfg, "init", c, &[]);
+        assert_eq!(send(&mut rt, cfg, "identifier", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cfg, "sourcePoint", c, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, cfg, "preferredArrowDirection", c, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(grp, "identifier", g, &[]).is_err());
+        assert!(rt.dispatch_value(grp, "setPreferredArrowDirection:", g, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(cfg, "items", c, &[]).is_err());
+        assert!(rt.dispatch_value(cfg, "setCenter:", c,
+            &[DispatchArg::Point(CGPoint::new(1.0, 1.0))]).is_err());
+        assert_eq!(send(&mut rt, grp, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cfg, "hash", c, &[]), DispatchValue::Int(c));
     }
 
 }

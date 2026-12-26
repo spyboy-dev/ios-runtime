@@ -9761,6 +9761,178 @@ fn dynamic_item_behavior_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+
+fn dynamic_item_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 254. Items and
+    // UIDynamicItem bounds, center
+    // and transform held real. Nil
+    // items, nil item inside, and
+    // wrong-typed or non-finite
+    // parts raise NSInvalidArgument-
+    // Exception, old values stay.
+    // No physics is performed.
+    let class = "UIDynamicItemGroup";
+    let state = rt.wave2.dynamic_item_groups.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.dynamic_item_groups.insert(handle, DynamicItemGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithItems:" => {
+            let items = match args.first() {
+                Some(DispatchArg::Objects(v)) => v.clone(),
+                _ => return invalid("items must not be nil"),
+            };
+            if items.contains(&0) {
+                return invalid("items must not contain nil");
+            }
+            let mut fresh = DynamicItemGroupState::default();
+            fresh.items = items;
+            rt.wave2.dynamic_item_groups.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "items" => {
+            if state.items.is_empty() { DispatchValue::Object(0) } else { DispatchValue::Objects(state.items.clone()) }
+        }
+        "bounds" => DispatchValue::Rect(state.bounds),
+        "setBounds:" => {
+            let rect = match args.first() {
+                Some(DispatchArg::Rect(r))
+                    if r.origin.x.is_finite() && r.origin.y.is_finite()
+                        && r.size.width.is_finite() && r.size.height.is_finite()
+                        && r.size.width >= 0.0 && r.size.height >= 0.0 => *r,
+                _ => return invalid("bounds must be a finite rect"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().bounds = rect;
+            DispatchValue::Void
+        }
+        "center" => DispatchValue::Point(state.center),
+        "setCenter:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("center must be a finite point"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().center = point;
+            DispatchValue::Void
+        }
+        "transform" => DispatchValue::Transform(state.transform),
+        "setTransform:" => {
+            let t = match args.first() {
+                Some(DispatchArg::Transform(t)) if t.iter().all(|v| v.is_finite()) => *t,
+                _ => return invalid("transform must be finite"),
+            };
+            rt.wave2.dynamic_item_groups.entry(handle).or_default().transform = t;
+            DispatchValue::Void
+        }
+        "collisionBoundsType" => dv_int(0),
+        "collisionBoundingPath" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDynamicItemGroup: items={} center=({}, {})>",
+            state.items.len(), state.center.x, state.center.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn edit_menu_configuration_state(args: &[DispatchArg]) -> Result<EditMenuConfigurationState, UIKitError> {
+    let class = "UIEditMenuConfiguration";
+    let (identifier, identifier_text) = match args.first() {
+        Some(DispatchArg::Object(o)) if *o != 0 => (*o, String::new()),
+        Some(DispatchArg::Guest(g)) if *g != 0 => (*g, String::new()),
+        Some(DispatchArg::Text(t)) if !t.is_empty() => (0, t.clone()),
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} identifier must not be nil"
+            )))
+        }
+    };
+    let source_point = match args.get(1) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+        _ => {
+            return Err(UIKitError::InvalidState(format!(
+                "NSInvalidArgumentException: {class} sourcePoint must be a finite point"
+            )))
+        }
+    };
+    Ok(EditMenuConfigurationState {
+        identifier,
+        identifier_text,
+        source_point,
+        preferred_arrow_direction: 0,
+    })
+}
+
+fn edit_menu_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 255. Identifier,
+    // source point and preferred
+    // arrow direction held real.
+    // Nil identifier, wrong-typed
+    // or non-finite point and
+    // out-of-range direction raise
+    // NSInvalidArgumentException,
+    // old values stay. No menu is
+    // presented or faked here.
+    let class = "UIEditMenuConfiguration";
+    let state = rt.wave2.edit_menu_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.edit_menu_configurations.insert(handle, EditMenuConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithIdentifier:sourcePoint:" => {
+            let fresh = match edit_menu_configuration_state(args) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            rt.wave2.edit_menu_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "identifier" => {
+            if !state.identifier_text.is_empty() {
+                DispatchValue::Text(state.identifier_text.clone())
+            } else {
+                DispatchValue::Object(state.identifier)
+            }
+        }
+        "sourcePoint" => DispatchValue::Point(state.source_point),
+        "preferredArrowDirection" => dv_int(state.preferred_arrow_direction),
+        "setPreferredArrowDirection:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Int(v)) => *v,
+                Some(DispatchArg::Number(v)) if v.fract() == 0.0 => *v as i64,
+                _ => return invalid("preferredArrowDirection must be an integer"),
+            };
+            if !(0..=4).contains(&v) {
+                return invalid("preferredArrowDirection is out of range");
+            }
+            rt.wave2.edit_menu_configurations.entry(handle).or_default().preferred_arrow_direction = v;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIEditMenuConfiguration: identifier={} sourcePoint=({}, {}) arrow={}>",
+            state.identifier, state.source_point.x, state.source_point.y,
+            state.preferred_arrow_direction
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -11592,6 +11764,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DynamicItemBehaviorState::default);
     }
+    if rt.class_inherits(class_name, "UIDynamicItemGroup") {
+        rt.wave2
+            .dynamic_item_groups
+            .entry(handle)
+            .or_insert_with(DynamicItemGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UIEditMenuConfiguration") {
+        rt.wave2
+            .edit_menu_configurations
+            .entry(handle)
+            .or_insert_with(EditMenuConfigurationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -11703,6 +11887,12 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UICornerRadius");
             rt.wave2.corner_radii.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIEditMenuConfiguration", "configurationWithIdentifier:sourcePoint:") => {
+            let fresh = match edit_menu_configuration_state(args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIEditMenuConfiguration");
+            rt.wave2.edit_menu_configurations.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIDragPreview", "previewForURL:")
@@ -12949,6 +13139,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.dynamic_item_groups.contains_key(&object) {
+        if let Some(result) = dynamic_item_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.edit_menu_configurations.contains_key(&object) {
+        if let Some(result) = edit_menu_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -13145,6 +13345,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.dynamic_item_behaviors.contains_key(&object) {
         return dynamic_item_behavior_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.dynamic_item_groups.contains_key(&object) {
+        return dynamic_item_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.edit_menu_configurations.contains_key(&object) {
+        return edit_menu_configuration_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -15323,6 +15529,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("addAngularVelocity:for:", "v@:d@"),
             ("angularVelocityForItem:", "d@:@"),
             ("angularVelocityFor:", "d@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDynamicItemGroup" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithItems:", "@@:@"),
+            ("items", "@@:"),
+            ("bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setBounds:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("center", "{CGPoint=dd}@:"),
+            ("setCenter:", "v@:{CGPoint=dd}"),
+            ("transform", "{CGAffineTransform=dddddd}@:"),
+            ("setTransform:", "v@:{CGAffineTransform=dddddd}"),
+            ("collisionBoundsType", "q@:"),
+            ("collisionBoundingPath", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIEditMenuConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithIdentifier:sourcePoint:", "@@:@@"),
+            ("configurationWithIdentifier:sourcePoint:", "@@:@@"),
+            ("identifier", "@@:"),
+            ("sourcePoint", "{CGPoint=dd}@:"),
+            ("preferredArrowDirection", "q@:"),
+            ("setPreferredArrowDirection:", "v@:q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

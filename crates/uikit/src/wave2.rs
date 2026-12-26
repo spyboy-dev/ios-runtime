@@ -311,6 +311,8 @@ pub struct Wave2State {
     pub drag_preview_targets: HashMap<u64, DragPreviewTargetState>,
     pub dynamic_animators: HashMap<u64, DynamicAnimatorState>,
     pub dynamic_item_behaviors: HashMap<u64, DynamicItemBehaviorState>,
+    pub dynamic_item_groups: HashMap<u64, DynamicItemGroupState>,
+    pub edit_menu_configurations: HashMap<u64, EditMenuConfigurationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3115,6 +3117,59 @@ impl Default for DynamicItemBehaviorState {
             charge: 0.0,
             linear_velocities: Vec::new(),
             angular_velocities: Vec::new(),
+        }
+    }
+}
+
+/// A UIDynamicItemGroup (gate
+/// widening 254). Items held as
+/// given; UIDynamicItem bounds,
+/// center and transform held
+/// real (zero/identity default),
+/// collision type rectangle and
+/// no bounding path invented.
+/// No physics is performed.
+#[derive(Debug, Clone)]
+pub struct DynamicItemGroupState {
+    pub items: Vec<u64>,
+    pub bounds: CGRect,
+    pub center: CGPoint,
+    pub transform: [f64; 6],
+}
+
+impl Default for DynamicItemGroupState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            bounds: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            center: CGPoint::new(0.0, 0.0),
+            transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// A UIEditMenuConfiguration
+/// (gate widening 255).
+/// Identifier handle, source
+/// point and preferred arrow
+/// direction (0 automatic to
+/// 4 right) held as given.
+/// No menu is presented here.
+#[derive(Debug, Clone)]
+pub struct EditMenuConfigurationState {
+    pub identifier: u64,
+    pub identifier_text: String,
+    pub source_point: CGPoint,
+    pub preferred_arrow_direction: i64,
+}
+
+impl Default for EditMenuConfigurationState {
+    fn default() -> Self {
+        Self {
+            identifier: 0,
+            identifier_text: String::new(),
+            source_point: CGPoint::new(0.0, 0.0),
+            preferred_arrow_direction: 0,
         }
     }
 }
@@ -8727,6 +8782,10 @@ impl UIKitRuntime {
             Some("UIDynamicAnimator")
         } else if w.dynamic_item_behaviors.contains_key(&handle) {
             Some("UIDynamicItemBehavior")
+        } else if w.dynamic_item_groups.contains_key(&handle) {
+            Some("UIDynamicItemGroup")
+        } else if w.edit_menu_configurations.contains_key(&handle) {
+            Some("UIEditMenuConfiguration")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
