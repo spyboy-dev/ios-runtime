@@ -19742,3 +19742,153 @@ static double gu_atan2(double y, double x) {
         (unsigned long)[_items count], _density];
 }
 @end
+
+@implementation UIDynamicItemGroup
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_groupReset {
+    _items = [NSMutableArray array];
+    _boundsX = 0;
+    _boundsY = 0;
+    _boundsWidth = 0;
+    _boundsHeight = 0;
+    _centerX = 0;
+    _centerY = 0;
+    _transformA = 1;
+    _transformB = 0;
+    _transformC = 0;
+    _transformD = 1;
+    _transformTx = 0;
+    _transformTy = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_groupReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil || [self gu_handleRefused:items]) return nil;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return nil;
+    }
+    self = [self init];
+    if (self) _items = [NSMutableArray arrayWithArray:items];
+    return self;
+}
+- (id)items { return [_items count] ? _items : nil; }
+- (CGRect)bounds {
+    return CGRectMake(_boundsX, _boundsY,
+        _boundsWidth, _boundsHeight);
+}
+- (void)setBounds:(CGRect)bounds {
+    if (![self gu_finite:bounds.origin.x] ||
+        ![self gu_finite:bounds.origin.y] ||
+        ![self gu_finite:bounds.size.width] ||
+        ![self gu_finite:bounds.size.height] ||
+        bounds.size.width < 0 ||
+        bounds.size.height < 0) return;
+    _boundsX = bounds.origin.x;
+    _boundsY = bounds.origin.y;
+    _boundsWidth = bounds.size.width;
+    _boundsHeight = bounds.size.height;
+}
+- (CGPoint)center {
+    return CGPointMake(_centerX, _centerY);
+}
+- (void)setCenter:(CGPoint)center {
+    if (![self gu_finite:center.x] ||
+        ![self gu_finite:center.y]) return;
+    _centerX = center.x;
+    _centerY = center.y;
+}
+- (CGAffineTransform)transform {
+    return CGAffineTransformMake(_transformA, _transformB,
+        _transformC, _transformD, _transformTx, _transformTy);
+}
+- (void)setTransform:(CGAffineTransform)transform {
+    if (![self gu_finite:transform.a] ||
+        ![self gu_finite:transform.b] ||
+        ![self gu_finite:transform.c] ||
+        ![self gu_finite:transform.d] ||
+        ![self gu_finite:transform.tx] ||
+        ![self gu_finite:transform.ty]) return;
+    _transformA = transform.a;
+    _transformB = transform.b;
+    _transformC = transform.c;
+    _transformD = transform.d;
+    _transformTx = transform.tx;
+    _transformTy = transform.ty;
+}
+- (NSInteger)collisionBoundsType { return 0; }
+- (id)collisionBoundingPath { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDynamicItemGroup: items=%lu center=(%f, %f)>",
+        (unsigned long)[_items count], _centerX, _centerY];
+}
+@end
+
+@implementation UIEditMenuConfiguration
+- (BOOL)gu_identifierRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_configReset {
+    _identifier = nil;
+    _sourcePointX = 0;
+    _sourcePointY = 0;
+    _preferredArrowDirection = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_configReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint {
+    if ([self gu_identifierRefused:identifier] ||
+        ![self gu_finite:sourcePoint.x] ||
+        ![self gu_finite:sourcePoint.y]) return nil;
+    self = [self init];
+    if (self) {
+        _identifier = identifier;
+        _sourcePointX = sourcePoint.x;
+        _sourcePointY = sourcePoint.y;
+    }
+    return self;
+}
++ (id)configurationWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint {
+    return [[UIEditMenuConfiguration alloc]
+        initWithIdentifier:identifier
+        sourcePoint:sourcePoint];
+}
+- (id)identifier { return _identifier; }
+- (CGPoint)sourcePoint {
+    return CGPointMake(_sourcePointX, _sourcePointY);
+}
+- (NSInteger)preferredArrowDirection {
+    return _preferredArrowDirection;
+}
+- (void)setPreferredArrowDirection:(NSInteger)direction {
+    if (direction < 0 || direction > 4) return;
+    _preferredArrowDirection = direction;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIEditMenuConfiguration: identifier=%@ sourcePoint=(%f, %f) arrow=%ld>",
+        _identifier, _sourcePointX, _sourcePointY,
+        (long)_preferredArrowDirection];
+}
+@end

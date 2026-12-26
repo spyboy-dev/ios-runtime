@@ -594,3 +594,5 @@ build_one dragpreviewparameters GateDragPreviewParametersApp com.example.gate.dr
 build_one dragpreviewtarget GateDragPreviewTargetApp com.example.gate.dragpreviewtarget
 build_one dynamicanimator GateDynamicAnimatorApp com.example.gate.dynamicanimator
 build_one dynamicitembehavior GateDynamicItemBehaviorApp com.example.gate.dynamicitembehavior
+build_one dynamicitemgroup GateDynamicItemGroupApp com.example.gate.dynamicitemgroup
+build_one editmenuconfiguration GateEditMenuConfigurationApp com.example.gate.editmenuconfiguration

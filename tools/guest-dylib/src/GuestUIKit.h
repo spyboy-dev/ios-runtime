@@ -5911,4 +5911,55 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIDynamicItemGroup : NSObject {
+@public
+    id _items;
+    double _boundsX;
+    double _boundsY;
+    double _boundsWidth;
+    double _boundsHeight;
+    double _centerX;
+    double _centerY;
+    double _transformA;
+    double _transformB;
+    double _transformC;
+    double _transformD;
+    double _transformTx;
+    double _transformTy;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (CGRect)bounds;
+- (void)setBounds:(CGRect)bounds;
+- (CGPoint)center;
+- (void)setCenter:(CGPoint)center;
+- (CGAffineTransform)transform;
+- (void)setTransform:(CGAffineTransform)transform;
+- (NSInteger)collisionBoundsType;
+- (id)collisionBoundingPath;
+- (NSString *)description;
+@end
+
+@interface UIEditMenuConfiguration : NSObject {
+@public
+    id _identifier;
+    double _sourcePointX;
+    double _sourcePointY;
+    NSInteger _preferredArrowDirection;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint;
++ (id)configurationWithIdentifier:(id)identifier
+    sourcePoint:(CGPoint)sourcePoint;
+- (id)identifier;
+- (CGPoint)sourcePoint;
+- (NSInteger)preferredArrowDirection;
+- (void)setPreferredArrowDirection:(NSInteger)direction;
+- (NSString *)description;
+@end
+
 #endif
