@@ -4248,7 +4248,71 @@ pub mod libsys_fn {
     pub const GETTTYNAM: u32 = 1892;
     pub const SETTYENT: u32 = 1893;
     pub const ENDTTYENT: u32 = 1894;
-    pub const LAST: u32 = 1894;
+    // utmpx user accounting family past endttyent
+    // so no existing index moves: all eight were
+    // registry symbols only, no alias or handler
+    // (setlogin was already wired with getlogin).
+    // The guest database is the modelled file at
+    // utmpxname's path, default /var/run/utmpx in
+    // the guest filesystem view; no login sessions
+    // are invented, so a missing file reads as an
+    // empty database and getutxent answers NULL.
+    // Records on disk are Darwin's 628-byte slot
+    // (user 256, id 4, line 32, pid i32, type i16,
+    // 2 pad, tv i32 sec/i32 usec, host 256, 64
+    // reserved), slot 0 the SIGNATURE record
+    // "utmpx-1.00" when this bridge writes the
+    // file; a guest-supplied file without one is
+    // still read record by record, and signature
+    // and EMPTY slots are skipped by the readers.
+    // In memory the arm64 struct utmpx is 640
+    // bytes: user at 0, id 256, line 260, pid 292,
+    // type 296, ut_tv at 304 (i64 sec, i32 usec),
+    // host 320, reserved 576..640, returned in
+    // one static buffer overwritten by the next
+    // call like libSystem. setutxent (re)opens a
+    // snapshot and rewinds, endutxent closes, and
+    // the readers auto-open when closed and search
+    // forward from the cursor, leaving it just
+    // past a match; no match is NULL/ENOENT and a
+    // NULL argument is NULL/EFAULT. getutxid
+    // matches ut_type for RUN_LVL/BOOT_TIME/
+    // OLD_TIME/NEW_TIME and the process types
+    // (INIT/LOGIN/USER/DEAD) by ut_id, getutxline
+    // matches LOGIN/USER_PROCESS by ut_line.
+    // pututxline replaces the entry getutxid
+    // would find, else appends, writes the whole
+    // guest file back (creating its directories
+    // in the sandbox; a system-image path is
+    // EROFS), leaves the cursor past the written
+    // entry, and answers a copy of it; mask bits
+    // above the type are stripped, never stored,
+    // an empty ut_id is filled from the last four
+    // characters of ut_line, a zero ut_tv from the
+    // clock, and a zero ut_pid from the guest pid
+    // getpid reports. SIGNATURE and out-of-range
+    // types are NULL/EINVAL. utmpxname saves a
+    // new database path and closes any open
+    // iteration, answering 1, or 0/EINVAL when
+    // the name is empty or does not end in 'x'
+    // (0/EFAULT for NULL, 0/ENAMETOOLONG past
+    // 1023 bytes); it does not open the file.
+    // logwtmp(line, name, host) appends one
+    // record to the modelled guest log
+    // /var/log/wtmpx (USER_PROCESS, or
+    // DEAD_PROCESS when name is empty; NULL
+    // strings read as empty), stamped now with
+    // the guest pid; it answers nothing, and a
+    // failed append only sets errno.
+    pub const GETUTXENT: u32 = 1895;
+    pub const SETUTXENT: u32 = 1896;
+    pub const ENDUTXENT: u32 = 1897;
+    pub const GETUTXID: u32 = 1898;
+    pub const GETUTXLINE: u32 = 1899;
+    pub const PUTUTXLINE: u32 = 1900;
+    pub const UTMPXNAME: u32 = 1901;
+    pub const LOGWTMP: u32 = 1902;
+    pub const LAST: u32 = 1902;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5384,6 +5448,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_getttynam" => f::GETTTYNAM,
         "_setttyent" => f::SETTYENT,
         "_endttyent" => f::ENDTTYENT,
+        "_getutxent" => f::GETUTXENT,
+        "_setutxent" => f::SETUTXENT,
+        "_endutxent" => f::ENDUTXENT,
+        "_getutxid" => f::GETUTXID,
+        "_getutxline" => f::GETUTXLINE,
+        "_pututxline" => f::PUTUTXLINE,
+        "_utmpxname" => f::UTMPXNAME,
+        "_logwtmp" => f::LOGWTMP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6452,6 +6524,15 @@ pub struct LibSysState {
     ttyent_entries: Option<Vec<TtyEnt>>,
     ttyent_cursor: usize,
     ttyent_addr: u64,
+    /// utmpx database path saved by utmpxname
+    /// (None is the default /var/run/utmpx),
+    /// snapshot and iteration cursor (None when
+    /// closed), plus the static utmpx result
+    /// buffer, 0 until first use. See GETUTXENT.
+    utmpx_path: Option<String>,
+    utmpx_entries: Option<Vec<UtmpxEnt>>,
+    utmpx_cursor: usize,
+    utmpx_addr: u64,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6852,6 +6933,10 @@ impl LibSysState {
             ttyent_entries: None,
             ttyent_cursor: 0,
             ttyent_addr: 0,
+            utmpx_path: None,
+            utmpx_entries: None,
+            utmpx_cursor: 0,
+            utmpx_addr: 0,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -11129,6 +11214,232 @@ fn ttyent_defaults() -> Vec<TtyEnt> {
         window: None,
         comment: None,
     }]
+}
+
+
+/// One utmpx record; see GETUTXENT for the
+/// on-disk and in-memory layouts. String fields
+/// keep their full fixed width, NUL padding and
+/// all, so a guest-supplied record round-trips.
+#[derive(Clone)]
+struct UtmpxEnt {
+    user: [u8; 256],
+    id: [u8; 4],
+    line: [u8; 32],
+    pid: i32,
+    ty: i16,
+    tv_sec: i64,
+    tv_usec: i32,
+    host: [u8; 256],
+}
+
+impl UtmpxEnt {
+    fn blank() -> Self {
+        UtmpxEnt {
+            user: [0; 256],
+            id: [0; 4],
+            line: [0; 32],
+            pid: 0,
+            ty: 0,
+            tv_sec: 0,
+            tv_usec: 0,
+            host: [0; 256],
+        }
+    }
+}
+
+/// A utmpx string field up to its first NUL.
+fn utmpx_field(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+/// Copy `text` into a fixed utmpx field,
+/// truncating at the field width.
+fn utmpx_set_field(field: &mut [u8], text: &[u8]) {
+    field.fill(0);
+    let n = text.len().min(field.len());
+    field[..n].copy_from_slice(&text[..n]);
+}
+
+/// Parse guest utmpx file bytes: 628-byte Darwin
+/// slots, a trailing partial slot ignored, the
+/// slot-0 SIGNATURE record dropped. See
+/// GETUTXENT.
+fn utmpx_parse(bytes: &[u8]) -> Vec<UtmpxEnt> {
+    let mut entries = Vec::new();
+    for (slot, rec) in bytes.chunks_exact(628).enumerate() {
+        let mut ent = UtmpxEnt::blank();
+        ent.user.copy_from_slice(&rec[0..256]);
+        ent.id.copy_from_slice(&rec[256..260]);
+        ent.line.copy_from_slice(&rec[260..292]);
+        ent.pid =
+            i32::from_le_bytes(rec[292..296].try_into().unwrap());
+        ent.ty =
+            i16::from_le_bytes(rec[296..298].try_into().unwrap());
+        ent.tv_sec = i64::from(i32::from_le_bytes(
+            rec[300..304].try_into().unwrap(),
+        ));
+        ent.tv_usec =
+            i32::from_le_bytes(rec[304..308].try_into().unwrap());
+        ent.host.copy_from_slice(&rec[308..564]);
+        if slot == 0
+            && ent.ty == 10
+            && utmpx_field(&ent.user).starts_with(b"utmpx-")
+        {
+            continue;
+        }
+        entries.push(ent);
+    }
+    entries
+}
+
+/// Serialize one record as a 628-byte Darwin
+/// slot; ut_tv seconds narrow to the on-disk
+/// i32 like the real file format.
+fn utmpx_serialize(ent: &UtmpxEnt) -> [u8; 628] {
+    let mut rec = [0u8; 628];
+    rec[0..256].copy_from_slice(&ent.user);
+    rec[256..260].copy_from_slice(&ent.id);
+    rec[260..292].copy_from_slice(&ent.line);
+    rec[292..296].copy_from_slice(&ent.pid.to_le_bytes());
+    rec[296..298].copy_from_slice(&ent.ty.to_le_bytes());
+    rec[300..304]
+        .copy_from_slice(&(ent.tv_sec as i32).to_le_bytes());
+    rec[304..308].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    rec[308..564].copy_from_slice(&ent.host);
+    rec
+}
+
+/// The SIGNATURE slot this bridge writes first
+/// when it creates a utmpx file.
+fn utmpx_signature() -> UtmpxEnt {
+    let mut ent = UtmpxEnt::blank();
+    utmpx_set_field(&mut ent.user, b"utmpx-1.00");
+    ent.ty = 10;
+    ent
+}
+
+/// Read the modelled utmpx database: a missing
+/// guest file is an empty database, never
+/// invented sessions. See GETUTXENT.
+fn utmpx_load(
+    libsys: &mut LibSysState,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    let path = libsys
+        .utmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/run/utmpx".to_string());
+    match libsys.resolve_path_checked(&path, true) {
+        Ok((host, _)) => match std::fs::read(&host) {
+            Ok(bytes) => Ok(utmpx_parse(&bytes)),
+            Err(e) => Err(errno_of(&e)),
+        },
+        Err(ENOENT) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Write the modelled utmpx database back to its
+/// guest file, signature slot first, creating
+/// sandbox directories as needed; a path under
+/// the system image is EROFS.
+fn utmpx_store(
+    libsys: &mut LibSysState,
+    entries: &[UtmpxEnt],
+) -> Result<(), i32> {
+    let path = libsys
+        .utmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/run/utmpx".to_string());
+    let (host, under_system) = libsys.resolve_path(&path);
+    if under_system {
+        return Err(EROFS);
+    }
+    if let Some(parent) = host.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| errno_of(&e))?;
+    }
+    let mut bytes = Vec::with_capacity(628 * (entries.len() + 1));
+    bytes.extend_from_slice(&utmpx_serialize(&utmpx_signature()));
+    for ent in entries {
+        bytes.extend_from_slice(&utmpx_serialize(ent));
+    }
+    std::fs::write(&host, bytes).map_err(|e| errno_of(&e))
+}
+
+/// Read a guest struct utmpx (640-byte arm64
+/// layout, see GETUTXENT); None when the whole
+/// struct is not readable guest memory.
+fn utmpx_read_guest(
+    core: &BridgeCore,
+    addr: u64,
+) -> Option<UtmpxEnt> {
+    let raw = guest_bytes(core, addr, 640);
+    if raw.len() < 640 {
+        return None;
+    }
+    let mut ent = UtmpxEnt::blank();
+    ent.user.copy_from_slice(&raw[0..256]);
+    ent.id.copy_from_slice(&raw[256..260]);
+    ent.line.copy_from_slice(&raw[260..292]);
+    ent.pid =
+        i32::from_le_bytes(raw[292..296].try_into().unwrap());
+    ent.ty =
+        i16::from_le_bytes(raw[296..298].try_into().unwrap());
+    ent.tv_sec =
+        i64::from_le_bytes(raw[304..312].try_into().unwrap());
+    ent.tv_usec =
+        i32::from_le_bytes(raw[312..316].try_into().unwrap());
+    ent.host.copy_from_slice(&raw[320..576]);
+    Some(ent)
+}
+
+/// Write `ent` into the static guest utmpx
+/// buffer, zeroing padding and reserved bytes.
+fn utmpx_write_guest(
+    core: &mut BridgeCore,
+    buf: u64,
+    ent: &UtmpxEnt,
+) {
+    let mut raw = [0u8; 640];
+    raw[0..256].copy_from_slice(&ent.user);
+    raw[256..260].copy_from_slice(&ent.id);
+    raw[260..292].copy_from_slice(&ent.line);
+    raw[292..296].copy_from_slice(&ent.pid.to_le_bytes());
+    raw[296..298].copy_from_slice(&ent.ty.to_le_bytes());
+    raw[304..312].copy_from_slice(&ent.tv_sec.to_le_bytes());
+    raw[312..316].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    raw[320..576].copy_from_slice(&ent.host);
+    put_bytes(core, buf, &raw);
+}
+
+/// The base ut_type with mask bits stripped, or
+/// None for SIGNATURE / out-of-range values a
+/// caller may not write. See GETUTXENT.
+fn utmpx_base_type(raw: i16) -> Option<i16> {
+    let base = raw & 0x00ff;
+    if (0..=11).contains(&base) && base != 10 {
+        Some(base)
+    } else {
+        None
+    }
+}
+
+/// getutxid's match rule: ut_type for the
+/// time/run-level types, ut_id across the
+/// process types. See GETUTXENT.
+fn utmpx_id_match(want: &UtmpxEnt, ent: &UtmpxEnt) -> bool {
+    let want_ty = want.ty & 0x00ff;
+    if (5..=8).contains(&want_ty) {
+        (5..=8).contains(&ent.ty)
+            && utmpx_field(&ent.id) == utmpx_field(&want.id)
+    } else {
+        ent.ty == want_ty
+    }
 }
 
 /// Parse /etc/ttys text: blank and '#'-led lines
@@ -23809,6 +24120,312 @@ pub fn call_libsys_fn(
             );
             core.write_u64(buf + 32, window);
             core.write_u64(buf + 40, comment);
+            ret(gate, buf);
+        }
+        f::GETUTXENT | f::SETUTXENT | f::ENDUTXENT
+        | f::GETUTXID | f::GETUTXLINE | f::PUTUTXLINE
+        | f::UTMPXNAME | f::LOGWTMP => {
+            // utmpx user accounting family; see
+            // GETUTXENT.
+            let mut state = cell.borrow_mut();
+            if index == f::ENDUTXENT {
+                state.libsys.utmpx_entries = None;
+                state.libsys.utmpx_cursor = 0;
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::UTMPXNAME {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                let name = read_cstr_lossy(core, x[0]);
+                if name.len() > 1023 {
+                    state
+                        .libsys
+                        .set_errno(core, ENAMETOOLONG);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                if name.is_empty() || !name.ends_with('x') {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.utmpx_path = Some(name);
+                state.libsys.utmpx_entries = None;
+                state.libsys.utmpx_cursor = 0;
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            if index == f::LOGWTMP {
+                // Append one record to the modelled
+                // guest log; NULL strings are empty.
+                let line = read_cstr_lossy(core, x[0]);
+                let name = read_cstr_lossy(core, x[1]);
+                let host = read_cstr_lossy(core, x[2]);
+                let mut ent = UtmpxEnt::blank();
+                utmpx_set_field(
+                    &mut ent.line,
+                    line.as_bytes(),
+                );
+                utmpx_set_field(
+                    &mut ent.user,
+                    name.as_bytes(),
+                );
+                utmpx_set_field(
+                    &mut ent.host,
+                    host.as_bytes(),
+                );
+                let line_field =
+                    utmpx_field(&ent.line).to_vec();
+                let id_from =
+                    line_field.len().saturating_sub(4);
+                utmpx_set_field(
+                    &mut ent.id,
+                    &line_field[id_from..],
+                );
+                ent.ty = if name.is_empty() { 8 } else { 7 };
+                ent.pid = std::process::id() as i32;
+                let now = std::time::SystemTime::now()
+                    .duration_since(
+                        std::time::UNIX_EPOCH,
+                    )
+                    .unwrap_or_default();
+                ent.tv_sec = now.as_secs() as i64;
+                ent.tv_usec = now.subsec_micros() as i32;
+                let (host_path, under_system) = state
+                    .libsys
+                    .resolve_path("/var/log/wtmpx");
+                let appended = if under_system {
+                    Err(EROFS)
+                } else {
+                    use std::io::Write as _;
+                    let fresh = std::fs::metadata(&host_path)
+                        .map(|m| m.len() == 0)
+                        .unwrap_or(true);
+                    let dir_ok = host_path
+                        .parent()
+                        .map(|parent| {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|e| errno_of(&e))
+                        })
+                        .unwrap_or(Ok(()));
+                    dir_ok.and_then(|()| {
+                        let mut file =
+                            std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&host_path)
+                                .map_err(|e| errno_of(&e))?;
+                        if fresh {
+                            file.write_all(&utmpx_serialize(
+                                &utmpx_signature(),
+                            ))
+                            .map_err(|e| errno_of(&e))?;
+                        }
+                        file.write_all(&utmpx_serialize(&ent))
+                            .map_err(|e| errno_of(&e))
+                    })
+                };
+                if let Err(e) = appended {
+                    state.libsys.set_errno(core, e);
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::PUTUTXLINE {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let Some(mut ent) =
+                    utmpx_read_guest(core, x[0])
+                else {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let Some(base) = utmpx_base_type(ent.ty)
+                else {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                ent.ty = base;
+                if utmpx_field(&ent.id).is_empty()
+                    && !utmpx_field(&ent.line).is_empty()
+                {
+                    let line_field =
+                        utmpx_field(&ent.line).to_vec();
+                    let id_from =
+                        line_field.len().saturating_sub(4);
+                    utmpx_set_field(
+                        &mut ent.id,
+                        &line_field[id_from..],
+                    );
+                }
+                if ent.tv_sec == 0 && ent.tv_usec == 0 {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(
+                            std::time::UNIX_EPOCH,
+                        )
+                        .unwrap_or_default();
+                    ent.tv_sec = now.as_secs() as i64;
+                    ent.tv_usec =
+                        now.subsec_micros() as i32;
+                }
+                if ent.pid == 0 {
+                    ent.pid = std::process::id() as i32;
+                }
+                let mut entries =
+                    match utmpx_load(&mut state.libsys) {
+                        Ok(entries) => entries,
+                        Err(e) => {
+                            state.libsys.set_errno(core, e);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                let pos = if base == 0 {
+                    entries.iter().position(|e| {
+                        utmpx_field(&e.id)
+                            == utmpx_field(&ent.id)
+                    })
+                } else {
+                    entries
+                        .iter()
+                        .position(|e| utmpx_id_match(&ent, e))
+                };
+                let at = match pos {
+                    Some(at) => {
+                        entries[at] = ent.clone();
+                        at
+                    }
+                    None => {
+                        entries.push(ent.clone());
+                        entries.len() - 1
+                    }
+                };
+                if let Err(e) =
+                    utmpx_store(&mut state.libsys, &entries)
+                {
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.utmpx_entries = Some(entries);
+                state.libsys.utmpx_cursor = at + 1;
+                if state.libsys.utmpx_addr == 0 {
+                    state.libsys.utmpx_addr =
+                        core.data_alloc(640, 8);
+                }
+                let buf = state.libsys.utmpx_addr;
+                utmpx_write_guest(core, buf, &ent);
+                ret(gate, buf);
+                return Ok(());
+            }
+            // Readers and setutxent. A NULL or
+            // unreadable search struct is EFAULT
+            // before the database is touched.
+            let want = if index == f::GETUTXID
+                || index == f::GETUTXLINE
+            {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                match utmpx_read_guest(core, x[0]) {
+                    Some(want) => Some(want),
+                    None => {
+                        state
+                            .libsys
+                            .set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            } else {
+                None
+            };
+            if index == f::SETUTXENT
+                || state.libsys.utmpx_entries.is_none()
+            {
+                match utmpx_load(&mut state.libsys) {
+                    Ok(entries) => {
+                        state.libsys.utmpx_entries =
+                            Some(entries);
+                        state.libsys.utmpx_cursor = 0;
+                    }
+                    Err(e) => {
+                        state.libsys.utmpx_entries = None;
+                        state.libsys.utmpx_cursor = 0;
+                        state.libsys.set_errno(core, e);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETUTXENT {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .utmpx_entries
+                .clone()
+                .unwrap_or_default();
+            let mut pos = state.libsys.utmpx_cursor;
+            let mut found: Option<UtmpxEnt> = None;
+            while pos < entries.len() {
+                let ent = &entries[pos];
+                pos += 1;
+                if ent.ty == 0 {
+                    continue;
+                }
+                let hit = match index {
+                    f::GETUTXID => want
+                        .as_ref()
+                        .map(|want| {
+                            utmpx_id_match(want, ent)
+                        })
+                        .unwrap_or(false),
+                    f::GETUTXLINE => {
+                        (ent.ty == 6 || ent.ty == 7)
+                            && want
+                                .as_ref()
+                                .map(|want| {
+                                    utmpx_field(&ent.line)
+                                        == utmpx_field(
+                                            &want.line,
+                                        )
+                                })
+                                .unwrap_or(false)
+                    }
+                    _ => true,
+                };
+                if hit {
+                    found = Some(ent.clone());
+                    break;
+                }
+            }
+            state.libsys.utmpx_cursor = pos;
+            let Some(ent) = found else {
+                if index != f::GETUTXENT {
+                    state.libsys.set_errno(core, ENOENT);
+                }
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.utmpx_addr == 0 {
+                state.libsys.utmpx_addr =
+                    core.data_alloc(640, 8);
+            }
+            let buf = state.libsys.utmpx_addr;
+            utmpx_write_guest(core, buf, &ent);
             ret(gate, buf);
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
