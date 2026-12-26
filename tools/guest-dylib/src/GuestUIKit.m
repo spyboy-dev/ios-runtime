@@ -21387,3 +21387,113 @@ static BOOL guestPopoverFinite(double v) {
         _paperSize.width, _paperSize.height];
 }
 @end
+
+@implementation UIPrintServiceExtension
+- (id)init {
+    self = [super init];
+    if (self) {
+        _queries = 0;
+        _lastPrintInfo = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)printerDestinationsForPrintInfo:(id)printInfo {
+    if (!printInfo) return nil;
+    _queries++;
+    _lastPrintInfo = printInfo;
+    return @[];
+}
+- (id)printerDestinationsFor:(id)printInfo {
+    return [self printerDestinationsForPrintInfo:printInfo];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrintServiceExtension *copy =
+        [[UIPrintServiceExtension alloc] init];
+    copy->_queries = _queries;
+    copy->_lastPrintInfo = _lastPrintInfo;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrintServiceExtension: queries=%ld destinations=0>",
+        (long)_queries];
+}
+@end
+
+@implementation UIPrinter
++ (id)printerWithURL:(id)url {
+    if (!url) return nil;
+    return [[UIPrinter alloc] initWithURL:url];
+}
++ (id)printerWithUrl:(id)url {
+    return [UIPrinter printerWithURL:url];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _contacts = 0;
+        _lastContactHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if (!url) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (NSString *)displayName {
+    if (!_url) return @"";
+    NSString *text = nil;
+    if ([_url respondsToSelector:@selector(absoluteString)]) {
+        text = [_url absoluteString];
+    } else if ([_url isKindOfClass:[NSString class]]) {
+        text = _url;
+    }
+    if (!text || [text length] == 0) return @"";
+    NSRange scheme = [text rangeOfString:@"://"];
+    NSString *rest = scheme.location == NSNotFound
+        ? text
+        : [text substringFromIndex:scheme.location + 3];
+    NSUInteger end = [rest length];
+    for (NSUInteger i = 0; i < [rest length]; i++) {
+        unichar c = [rest characterAtIndex:i];
+        if (c == '/' || c == ':' || c == '?' || c == '#') {
+            end = i;
+            break;
+        }
+    }
+    return [rest substringToIndex:end];
+}
+- (NSString *)displayLocation { return @""; }
+- (NSString *)makeAndModel { return @""; }
+- (BOOL)supportsColor { return NO; }
+- (BOOL)supportsDuplex { return NO; }
+- (NSUInteger)supportedJobTypes { return 0; }
+- (void)contactPrinter:(id)handler {
+    _contacts++;
+    _lastContactHandler = handler;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinter *copy = [[UIPrinter alloc] init];
+    copy->_url = _url;
+    copy->_contacts = _contacts;
+    copy->_lastContactHandler = _lastContactHandler;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinter: url=%@ contacts=%ld>",
+        [self displayName], (long)_contacts];
+}
+@end

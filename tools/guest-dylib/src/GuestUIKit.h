@@ -6379,6 +6379,46 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPrintServiceExtension : NSObject {
+@public
+    NSInteger _queries;
+    id _lastPrintInfo;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)printerDestinationsForPrintInfo:(id)printInfo;
+- (id)printerDestinationsFor:(id)printInfo;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrinter : NSObject {
+@public
+    id _url;
+    NSInteger _contacts;
+    id _lastContactHandler;
+}
++ (id)printerWithURL:(id)url;
++ (id)printerWithUrl:(id)url;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)url;
+- (id)URL;
+- (NSString *)displayName;
+- (NSString *)displayLocation;
+- (NSString *)makeAndModel;
+- (BOOL)supportsColor;
+- (BOOL)supportsDuplex;
+- (NSUInteger)supportedJobTypes;
+- (void)contactPrinter:(id)handler;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -622,3 +622,5 @@ build_one previewactiongroup GatePreviewActionGroupApp com.example.gate.previewa
 build_one previewinteraction GatePreviewInteractionApp com.example.gate.previewinteraction
 build_one printpagerenderer GatePrintPageRendererApp com.example.gate.printpagerenderer
 build_one printpaper GatePrintPaperApp com.example.gate.printpaper
+build_one printserviceextension GatePrintServiceExtensionApp com.example.gate.printserviceextension
+build_one printer GatePrinterApp com.example.gate.printer
