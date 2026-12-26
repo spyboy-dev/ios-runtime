@@ -19424,3 +19424,427 @@ static double gu_atan2(double y, double x) {
         @"<UIDragPreview: view=%@ url=%@>", _view, _url];
 }
 @end
+
+@implementation UIDragPreviewParameters
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_paramsReset {
+    _backgroundColor = nil;
+    _visiblePath = nil;
+    _shadowPath = nil;
+    _textLineRects = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_paramsReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextLineRects:(id)rects {
+    if (rects == nil ||
+        [self gu_handleRefused:rects]) return nil;
+    self = [self init];
+    if (self) _textLineRects = rects;
+    return self;
+}
+- (id)textLineRects { return _textLineRects; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    if ([self gu_handleRefused:color]) return;
+    _backgroundColor = color;
+}
+- (id)visiblePath { return _visiblePath; }
+- (void)setVisiblePath:(id)path {
+    if ([self gu_handleRefused:path]) return;
+    _visiblePath = path;
+}
+- (id)shadowPath { return _shadowPath; }
+- (void)setShadowPath:(id)path {
+    if ([self gu_handleRefused:path]) return;
+    _shadowPath = path;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreviewParameters: backgroundColor=%@>",
+        _backgroundColor];
+}
+@end
+
+@implementation UIDragPreviewTarget
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_targetReset {
+    _container = nil;
+    _centerX = 0;
+    _centerY = 0;
+    _transformA = 1;
+    _transformB = 0;
+    _transformC = 0;
+    _transformD = 1;
+    _transformTx = 0;
+    _transformTy = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_targetReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContainer:(id)container center:(CGPoint)center {
+    return [self initWithContainer:container center:center
+        transform:CGAffineTransformIdentity];
+}
+- (id)initWithContainer:(id)container center:(CGPoint)center
+    transform:(CGAffineTransform)transform {
+    if (container == nil ||
+        [self gu_handleRefused:container] ||
+        ![self gu_finite:center.x] ||
+        ![self gu_finite:center.y] ||
+        ![self gu_finite:transform.a] ||
+        ![self gu_finite:transform.b] ||
+        ![self gu_finite:transform.c] ||
+        ![self gu_finite:transform.d] ||
+        ![self gu_finite:transform.tx] ||
+        ![self gu_finite:transform.ty]) return nil;
+    self = [self init];
+    if (self) {
+        _container = container;
+        _centerX = center.x;
+        _centerY = center.y;
+        _transformA = transform.a;
+        _transformB = transform.b;
+        _transformC = transform.c;
+        _transformD = transform.d;
+        _transformTx = transform.tx;
+        _transformTy = transform.ty;
+    }
+    return self;
+}
+- (id)container { return _container; }
+- (CGPoint)center {
+    CGPoint point;
+    point.x = _centerX;
+    point.y = _centerY;
+    return point;
+}
+- (CGAffineTransform)transform {
+    return CGAffineTransformMake(_transformA, _transformB,
+        _transformC, _transformD, _transformTx, _transformTy);
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreviewTarget: container=%@ center=(%f, %f)>",
+        _container, _centerX, _centerY];
+}
+@end
+
+@implementation UIDynamicAnimator
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_animatorReset {
+    _referenceView = nil;
+    _collectionLayout = nil;
+    _delegate = nil;
+    _behaviors = [NSMutableArray array];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_animatorReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithReferenceView:(id)view {
+    if (view == nil || [self gu_handleRefused:view]) return nil;
+    self = [self init];
+    if (self) _referenceView = view;
+    return self;
+}
+- (id)initWithCollectionViewLayout:(id)layout {
+    if (layout == nil || [self gu_handleRefused:layout]) return nil;
+    self = [self init];
+    if (self) _collectionLayout = layout;
+    return self;
+}
+- (id)referenceView { return _referenceView; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_handleRefused:delegate]) return;
+    _delegate = delegate;
+}
+- (id)behaviors {
+    return [_behaviors count] ? _behaviors : nil;
+}
+- (void)addBehavior:(id)behavior {
+    if (behavior == nil || [self gu_handleRefused:behavior]) return;
+    if (![_behaviors containsObject:behavior]) {
+        [_behaviors addObject:behavior];
+    }
+    if ([behavior isKindOfClass:[UIDynamicItemBehavior class]]) {
+        ((UIDynamicItemBehavior *)behavior)->_dynamicAnimator = self;
+    }
+}
+- (void)removeBehavior:(id)behavior {
+    if (behavior == nil || [self gu_handleRefused:behavior]) return;
+    [_behaviors removeObject:behavior];
+    if ([behavior isKindOfClass:[UIDynamicItemBehavior class]] &&
+        ((UIDynamicItemBehavior *)behavior)->_dynamicAnimator == self) {
+        ((UIDynamicItemBehavior *)behavior)->_dynamicAnimator = nil;
+    }
+}
+- (void)removeAllBehaviors {
+    for (NSUInteger i = 0; i < [_behaviors count]; i++) {
+        id behavior = [_behaviors objectAtIndex:i];
+        if ([behavior isKindOfClass:[UIDynamicItemBehavior class]] &&
+            ((UIDynamicItemBehavior *)behavior)->_dynamicAnimator == self) {
+            ((UIDynamicItemBehavior *)behavior)->_dynamicAnimator = nil;
+        }
+    }
+    [_behaviors removeAllObjects];
+}
+- (BOOL)isRunning { return NO; }
+- (BOOL)running { return NO; }
+- (double)elapsedTime { return 0; }
+- (void)updateItemUsingCurrentState:(id)item {
+    if (item == nil || [self gu_handleRefused:item]) return;
+}
+- (id)itemsInRect:(CGRect)rect {
+    if (![self gu_finite:rect.origin.x] ||
+        ![self gu_finite:rect.origin.y] ||
+        ![self gu_finite:rect.size.width] ||
+        ![self gu_finite:rect.size.height]) return nil;
+    return [NSArray array];
+}
+- (id)itemsIn:(CGRect)rect { return [self itemsInRect:rect]; }
+- (id)layoutAttributesForCellAtIndexPath:(id)indexPath {
+    if (indexPath == nil || [self gu_handleRefused:indexPath]) return nil;
+    return nil;
+}
+- (id)layoutAttributesForCellAt:(id)indexPath {
+    return [self layoutAttributesForCellAtIndexPath:indexPath];
+}
+- (id)layoutAttributesForSupplementaryViewOfKind:(id)kind
+    atIndexPath:(id)indexPath {
+    if (kind == nil || indexPath == nil) return nil;
+    return nil;
+}
+- (id)layoutAttributesForSupplementaryViewOfKind:(id)kind
+    at:(id)indexPath {
+    return [self layoutAttributesForSupplementaryViewOfKind:kind
+        atIndexPath:indexPath];
+}
+- (id)layoutAttributesForDecorationViewOfKind:(id)kind
+    atIndexPath:(id)indexPath {
+    if (kind == nil || indexPath == nil) return nil;
+    return nil;
+}
+- (id)layoutAttributesForDecorationViewOfKind:(id)kind
+    at:(id)indexPath {
+    return [self layoutAttributesForDecorationViewOfKind:kind
+        atIndexPath:indexPath];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDynamicAnimator: referenceView=%@ behaviors=%lu>",
+        _referenceView, (unsigned long)[_behaviors count]];
+}
+@end
+
+@implementation UIDynamicItemBehavior
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_itemReset {
+    _items = [NSMutableArray array];
+    _childBehaviors = [NSMutableArray array];
+    _dynamicAnimator = nil;
+    _action = nil;
+    _allowsRotation = YES;
+    _anchored = NO;
+    _density = 1;
+    _elasticity = 0;
+    _friction = 0;
+    _resistance = 0;
+    _angularResistance = 0;
+    _charge = 0;
+    _velocityItems = [NSMutableArray array];
+    _linearX = [NSMutableArray array];
+    _linearY = [NSMutableArray array];
+    _angularItems = [NSMutableArray array];
+    _angularValues = [NSMutableArray array];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_itemReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil || [self gu_handleRefused:items]) return nil;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return nil;
+    }
+    self = [self init];
+    if (self) _items = [NSMutableArray arrayWithArray:items];
+    return self;
+}
+- (id)items { return [_items count] ? _items : nil; }
+- (void)addItem:(id)item {
+    if (item == nil || [self gu_handleRefused:item]) return;
+    if (![_items containsObject:item]) [_items addObject:item];
+}
+- (void)removeItem:(id)item {
+    if (item == nil || [self gu_handleRefused:item]) return;
+    [_items removeObject:item];
+}
+- (id)childBehaviors {
+    return [_childBehaviors count] ? _childBehaviors : nil;
+}
+- (void)addChildBehavior:(id)behavior {
+    if (behavior == nil || [self gu_handleRefused:behavior]) return;
+    if (![_childBehaviors containsObject:behavior]) {
+        [_childBehaviors addObject:behavior];
+    }
+}
+- (void)removeChildBehavior:(id)behavior {
+    if (behavior == nil || [self gu_handleRefused:behavior]) return;
+    [_childBehaviors removeObject:behavior];
+}
+- (id)dynamicAnimator { return _dynamicAnimator; }
+- (void)willMoveToAnimator:(id)animator {
+    if ([self gu_handleRefused:animator]) return;
+    _dynamicAnimator = animator;
+}
+- (void)willMoveTo:(id)animator { [self willMoveToAnimator:animator]; }
+- (id)action { return _action; }
+- (void)setAction:(id)action {
+    if ([self gu_handleRefused:action]) return;
+    _action = action;
+}
+- (BOOL)allowsRotation { return _allowsRotation; }
+- (void)setAllowsRotation:(BOOL)allows { _allowsRotation = allows; }
+- (BOOL)anchored { return _anchored; }
+- (BOOL)isAnchored { return _anchored; }
+- (void)setAnchored:(BOOL)anchored { _anchored = anchored; }
+- (double)density { return _density; }
+- (void)setDensity:(double)value {
+    if (![self gu_finite:value] || value <= 0) return;
+    _density = value;
+}
+- (double)elasticity { return _elasticity; }
+- (void)setElasticity:(double)value {
+    if (![self gu_finite:value] || value < 0 || value > 1) return;
+    _elasticity = value;
+}
+- (double)friction { return _friction; }
+- (void)setFriction:(double)value {
+    if (![self gu_finite:value] || value < 0 || value > 1) return;
+    _friction = value;
+}
+- (double)resistance { return _resistance; }
+- (void)setResistance:(double)value {
+    if (![self gu_finite:value] || value < 0) return;
+    _resistance = value;
+}
+- (double)angularResistance { return _angularResistance; }
+- (void)setAngularResistance:(double)value {
+    if (![self gu_finite:value] || value < 0) return;
+    _angularResistance = value;
+}
+- (double)charge { return _charge; }
+- (void)setCharge:(double)value {
+    if (![self gu_finite:value]) return;
+    _charge = value;
+}
+- (void)addLinearVelocity:(CGVector)velocity forItem:(id)item {
+    if (item == nil || [self gu_handleRefused:item] ||
+        ![self gu_finite:velocity.dx] ||
+        ![self gu_finite:velocity.dy]) return;
+    for (NSUInteger i = 0; i < [_velocityItems count]; i++) {
+        if ([_velocityItems objectAtIndex:i] == item) {
+            double x = [[_linearX objectAtIndex:i] doubleValue] + velocity.dx;
+            double y = [[_linearY objectAtIndex:i] doubleValue] + velocity.dy;
+            [_linearX replaceObjectAtIndex:i
+                withObject:[NSNumber numberWithDouble:x]];
+            [_linearY replaceObjectAtIndex:i
+                withObject:[NSNumber numberWithDouble:y]];
+            return;
+        }
+    }
+    [_velocityItems addObject:item];
+    [_linearX addObject:[NSNumber numberWithDouble:velocity.dx]];
+    [_linearY addObject:[NSNumber numberWithDouble:velocity.dy]];
+}
+- (void)addLinearVelocity:(CGVector)velocity for:(id)item {
+    [self addLinearVelocity:velocity forItem:item];
+}
+- (CGVector)linearVelocityForItem:(id)item {
+    if (item != nil) {
+        for (NSUInteger i = 0; i < [_velocityItems count]; i++) {
+            if ([_velocityItems objectAtIndex:i] == item) {
+                return CGVectorMake(
+                    [[_linearX objectAtIndex:i] doubleValue],
+                    [[_linearY objectAtIndex:i] doubleValue]);
+            }
+        }
+    }
+    return CGVectorMake(0, 0);
+}
+- (CGVector)linearVelocityFor:(id)item {
+    return [self linearVelocityForItem:item];
+}
+- (void)addAngularVelocity:(double)velocity forItem:(id)item {
+    if (item == nil || [self gu_handleRefused:item] ||
+        ![self gu_finite:velocity]) return;
+    for (NSUInteger i = 0; i < [_angularItems count]; i++) {
+        if ([_angularItems objectAtIndex:i] == item) {
+            double v = [[_angularValues objectAtIndex:i] doubleValue] + velocity;
+            [_angularValues replaceObjectAtIndex:i
+                withObject:[NSNumber numberWithDouble:v]];
+            return;
+        }
+    }
+    [_angularItems addObject:item];
+    [_angularValues addObject:[NSNumber numberWithDouble:velocity]];
+}
+- (void)addAngularVelocity:(double)velocity for:(id)item {
+    [self addAngularVelocity:velocity forItem:item];
+}
+- (double)angularVelocityForItem:(id)item {
+    if (item != nil) {
+        for (NSUInteger i = 0; i < [_angularItems count]; i++) {
+            if ([_angularItems objectAtIndex:i] == item) {
+                return [[_angularValues objectAtIndex:i] doubleValue];
+            }
+        }
+    }
+    return 0;
+}
+- (double)angularVelocityFor:(id)item {
+    return [self angularVelocityForItem:item];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDynamicItemBehavior: items=%lu density=%g>",
+        (unsigned long)[_items count], _density];
+}
+@end
