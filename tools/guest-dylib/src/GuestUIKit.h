@@ -4252,4 +4252,1558 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+// Gate widening 196+197: data
+// asset and menu item. Real
+// values held in the guest
+// objects; no asset catalog is
+// loaded and no menu is shown
+// or faked. Invalid arguments
+// raise NSInvalidArgumentException
+// on the host; in the guest the
+// init returns nil or the setter
+// is refused and the old values
+// stay.
+@interface NSDataAsset : NSObject {
+@public
+    NSString *_name;
+    NSData *_data;
+    NSString *_typeIdentifier;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name;
+- (id)initWithName:(NSString *)name
+            bundle:(id)bundle;
+// Internal construction path a
+// real asset catalog would use;
+// public properties below stay
+// read-only.
+- (id)initWithName:(NSString *)name
+              data:(NSData *)data
+    typeIdentifier:(NSString *)typeIdentifier;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (NSData *)data;
+- (NSString *)typeIdentifier;
+- (NSString *)description;
+@end
+
+@interface UIMenuItem : NSObject {
+@public
+    NSString *_title;
+    SEL _action;
+}
+- (id)init;
+- (id)initWithTitle:(NSString *)title
+             action:(SEL)action;
+- (id)initWithCoder:(id)coder;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (SEL)action;
+- (void)setAction:(SEL)action;
+- (NSString *)description;
+@end
+
+// Gate widening 198+199: custom
+// rotor and bar button group.
+// Real values held in the guest
+// objects; no accessibility
+// search is run and no toolbar
+// is shown or faked. Invalid
+// arguments raise
+// NSInvalidArgumentException
+// on the host; in the guest the
+// init returns nil or the setter
+// is refused and old values stay.
+@interface UIAccessibilityCustomRotor : NSObject {
+@public
+    NSString *_name;
+    NSAttributedString *_attributedName;
+    NSInteger _systemRotorType;
+    id _itemSearchBlock;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name
+   itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithAttributedName:(NSAttributedString *)name
+             itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithSystemType:(NSInteger)systemType
+         itemSearchBlock:(id)itemSearchBlock;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (void)setName:(NSString *)name;
+- (NSAttributedString *)attributedName;
+- (void)setAttributedName:(NSAttributedString *)name;
+- (NSInteger)systemRotorType;
+- (id)itemSearchBlock;
+- (void)setItemSearchBlock:(id)block;
+- (NSString *)description;
+@end
+
+@interface UIBarButtonItemGroup : NSObject {
+@public
+    NSArray *_barButtonItems;
+    UIBarButtonItem *_representativeItem;
+    BOOL _hidden;
+    BOOL _alwaysAvailable;
+    id _menuRepresentation;
+}
+- (id)init;
+- (id)initWithBarButtonItems:(NSArray *)items
+          representativeItem:(UIBarButtonItem *)item;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)barButtonItems;
+- (void)setBarButtonItems:(NSArray *)items;
+- (UIBarButtonItem *)representativeItem;
+- (BOOL)isHidden;
+- (void)setHidden:(BOOL)hidden;
+- (BOOL)alwaysAvailable;
+- (void)setAlwaysAvailable:(BOOL)always;
+- (id)menuRepresentation;
+- (void)setMenuRepresentation:(id)menu;
+- (BOOL)isDisplayingRepresentativeItem;
+- (NSString *)description;
+@end
+
+// Gate widening 200+201: rotor
+// item result and search
+// predicate. Real values held
+// in the guest objects; no
+// accessibility search is run
+// or faked. Bad search
+// direction raises
+// NSInvalidArgumentException
+// on the host; in the guest the
+// setter is refused and the old
+// value stays.
+@interface UIAccessibilityCustomRotorItemResult : NSObject {
+@public
+    id _targetElement;
+    id _targetRange;
+}
+- (id)init;
+- (id)initWithTargetElement:(id)targetElement
+                targetRange:(id)targetRange;
+- (id)initWithCoder:(id)coder;
+- (id)targetElement;
+- (void)setTargetElement:(id)element;
+- (id)targetRange;
+- (void)setTargetRange:(id)range;
+- (NSString *)description;
+@end
+
+@interface UIAccessibilityCustomRotorSearchPredicate : NSObject {
+@public
+    UIAccessibilityCustomRotorItemResult *_currentItem;
+    NSInteger _searchDirection;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (UIAccessibilityCustomRotorItemResult *)currentItem;
+- (void)setCurrentItem:(UIAccessibilityCustomRotorItemResult *)item;
+- (NSInteger)searchDirection;
+- (void)setSearchDirection:(NSInteger)direction;
+- (NSString *)description;
+@end
+
+// Gate widening 202+203:
+// location descriptor and bar
+// minimization. Real values
+// held in the guest objects;
+// no accessibility location
+// is announced and no bar is
+// minimized or faked. Nil name
+// and unknown behavior raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init returns nil or the
+// setter is refused and the
+// old value stays.
+@interface UIAccessibilityLocationDescriptor : NSObject {
+@public
+    NSString *_name;
+    NSAttributedString *_attributedName;
+    CGPoint _point;
+    UIView *_view;
+}
+- (id)init;
+- (id)initWithName:(NSString *)name
+             point:(CGPoint)point
+            inView:(UIView *)view;
+- (id)initWithAttributedName:(NSAttributedString *)name
+                       point:(CGPoint)point
+                      inView:(UIView *)view;
+- (id)initWithName:(NSString *)name
+              view:(UIView *)view;
+- (id)initWithCoder:(id)coder;
+- (NSString *)name;
+- (NSAttributedString *)attributedName;
+- (CGPoint)point;
+- (UIView *)view;
+- (NSString *)description;
+@end
+
+@interface UIBarMinimization : NSObject {
+@public
+    NSInteger _minimizationBehavior;
+    NSInteger _restorationBehavior;
+    NSInteger _safeAreaAdjustment;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)minimizationBehavior;
+- (void)setMinimizationBehavior:(NSInteger)behavior;
+- (NSInteger)restorationBehavior;
+- (void)setRestorationBehavior:(NSInteger)behavior;
+- (NSInteger)safeAreaAdjustment;
+- (void)setSafeAreaAdjustment:(NSInteger)adjustment;
+- (NSString *)description;
+@end
+
+// Gate widening 204+205:
+// activity items configuration
+// and bar button item badge.
+// Real values held in the
+// guest objects; no share
+// sheet is shown and no badge
+// is drawn or faked. Nil array,
+// unknown interaction, negative
+// count and nil string raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init or factory returns
+// nil or the setter is refused
+// and the old value stays.
+@interface UIActivityItemsConfiguration : NSObject {
+@public
+    NSArray *_itemProviders;
+    NSArray *_objects;
+    id _localObject;
+    NSInteger _supportedInteractions;
+}
+- (id)init;
+- (id)initWithItemProviders:(NSArray *)itemProviders;
+- (id)initWithObjects:(NSArray *)objects;
+- (id)initWithCoder:(id)coder;
++ (id)activityItemsConfigurationWithItemProviders:(NSArray *)itemProviders;
++ (id)activityItemsConfigurationWithObjects:(NSArray *)objects;
+- (NSArray *)itemProviders;
+- (NSArray *)objects;
+- (id)localObject;
+- (void)setLocalObject:(id)localObject;
+- (NSInteger)supportedInteractions;
+- (void)setSupportedInteractions:(NSInteger)interactions;
+- (NSString *)description;
+@end
+
+@interface UIBarButtonItemBadge : NSObject {
+@public
+    NSString *_stringValue;
+    BOOL _isIndicator;
+    UIColor *_backgroundColor;
+    UIColor *_foregroundColor;
+    UIFont *_font;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)badgeWithCount:(NSInteger)count;
++ (id)badgeWithString:(NSString *)string;
++ (id)indicatorBadge;
+- (NSString *)stringValue;
+- (UIColor *)backgroundColor;
+- (void)setBackgroundColor:(UIColor *)color;
+- (UIColor *)foregroundColor;
+- (void)setForegroundColor:(UIColor *)color;
+- (UIFont *)font;
+- (void)setFont:(UIFont *)font;
+- (NSString *)description;
+@end
+
+// Gate widening 206+207:
+// band selection interaction
+// and arrangement view state.
+// Real values held in the
+// guest objects; no band
+// selection is run and no
+// view is arranged or faked.
+// Nil selection handler and
+// unknown split axis raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the init returns nil or
+// the setter is refused and
+// the old value stays.
+@interface UIBandSelectionInteraction : NSObject {
+@public
+    BOOL _enabled;
+    NSInteger _state;
+    CGRect _selectionRect;
+    NSInteger _initialModifierFlags;
+    id _selectionHandler;
+    id _shouldBeginHandler;
+}
+- (id)init;
+- (id)initWithSelectionHandler:(id)handler;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (NSInteger)state;
+- (CGRect)selectionRect;
+- (NSInteger)initialModifierFlags;
+- (id)selectionHandler;
+- (id)shouldBeginHandler;
+- (void)setShouldBeginHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UIArrangementViewState : NSObject {
+@public
+    BOOL _hidden;
+    NSInteger _splitAxis;
+    NSInteger _zIndex;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)hidden;
+- (BOOL)isHidden;
+- (void)setHidden:(BOOL)hidden;
+- (NSInteger)splitAxis;
+- (void)setSplitAxis:(NSInteger)axis;
+- (NSInteger)zIndex;
+- (void)setZIndex:(NSInteger)zIndex;
+- (NSString *)description;
+@end
+
+// Gate widening 208+209:
+// calendar selection and
+// calendar view decoration.
+// Real values held in the
+// guest objects; no calendar
+// view is refreshed and no
+// decoration is drawn or
+// faked. Nil color, image or
+// provider and unknown size
+// raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// the factory or init
+// returns nil and the old
+// values stay.
+@interface UICalendarSelection : NSObject {
+@public
+    NSInteger _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)updateSelectableDates;
+- (NSString *)description;
+@end
+
+@interface UICalendarViewDecoration : NSObject {
+@public
+    NSInteger _kind;
+    id _color;
+    id _image;
+    NSInteger _size;
+    id _customViewProvider;
+}
++ (id)decorationWithColor:(id)color size:(NSInteger)size;
++ (id)decorationWithImage:(id)image;
++ (id)decorationWithImage:(id)image
+                    color:(id)color
+                     size:(NSInteger)size;
++ (id)decorationWithCustomViewProvider:(id)provider;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithImage:(id)image
+              color:(id)color
+               size:(NSInteger)size;
+- (id)initWithCustomViewProvider:(id)provider;
+- (NSString *)description;
+@end
+
+// Gate widening 210+211:
+// canvas feedback generator
+// and cell accessory. Real
+// values held in the guest
+// objects; no haptic is
+// played and no accessory is
+// drawn or faked. A
+// non-finite point, unknown
+// displayed state and
+// invalid reserved width
+// raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICanvasFeedbackGenerator : NSObject {
+@public
+    NSInteger _prepareCount;
+    NSInteger _alignmentCount;
+    double _alignmentX;
+    double _alignmentY;
+    NSInteger _pathCount;
+    double _pathX;
+    double _pathY;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)prepare;
+- (void)alignmentOccurredAt:(CGPoint)point;
+- (void)pathCompletedAt:(CGPoint)point;
+- (NSString *)description;
+@end
+
+@interface UICellAccessory : NSObject {
+@public
+    NSInteger _displayedState;
+    BOOL _hidden;
+    double _reservedLayoutWidth;
+    id _tintColor;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)displayedState;
+- (void)setDisplayedState:(NSInteger)state;
+- (BOOL)isHidden;
+- (BOOL)hidden;
+- (void)setHidden:(BOOL)hidden;
+- (double)reservedLayoutWidth;
+- (void)setReservedLayoutWidth:(double)width;
+- (id)tintColor;
+- (void)setTintColor:(id)color;
+- (NSString *)description;
+@end
+
+// Gate widening 212+213:
+// list configuration and
+// orthogonal scrolling
+// properties. Real values
+// held in the guest
+// objects; no list is laid
+// out and no section is
+// scrolled or faked. An
+// unknown appearance, mode,
+// bounce or rate and an
+// invalid padding raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICollectionLayoutListConfiguration : NSObject {
+@public
+    NSInteger _appearance;
+    BOOL _showsSeparators;
+    id _backgroundColor;
+    id _separatorConfiguration;
+    NSInteger _headerMode;
+    NSInteger _footerMode;
+    double _headerTopPadding;
+    id _leadingSwipeProvider;
+    id _trailingSwipeProvider;
+    id _itemSeparatorHandler;
+}
+- (id)init;
+- (id)initWithAppearance:(NSInteger)appearance;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)appearance;
+- (BOOL)showsSeparators;
+- (void)setShowsSeparators:(BOOL)shows;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)separatorConfiguration;
+- (void)setSeparatorConfiguration:(id)config;
+- (NSInteger)headerMode;
+- (void)setHeaderMode:(NSInteger)mode;
+- (NSInteger)footerMode;
+- (void)setFooterMode:(NSInteger)mode;
+- (double)headerTopPadding;
+- (void)setHeaderTopPadding:(double)padding;
+- (id)leadingSwipeActionsConfigurationProvider;
+- (void)setLeadingSwipeActionsConfigurationProvider:(id)provider;
+- (id)trailingSwipeActionsConfigurationProvider;
+- (void)setTrailingSwipeActionsConfigurationProvider:(id)provider;
+- (id)itemSeparatorHandler;
+- (void)setItemSeparatorHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionLayoutSectionOrthogonalScrollingProperties : NSObject {
+@public
+    NSInteger _bounce;
+    NSInteger _decelerationRate;
+}
+- (id)init;
+- (id)initWithBounce:(NSInteger)bounce
+    decelerationRate:(NSInteger)rate;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)bounce;
+- (void)setBounce:(NSInteger)bounce;
+- (NSInteger)decelerationRate;
+- (void)setDecelerationRate:(NSInteger)rate;
+- (NSString *)description;
+@end
+
+// Gate widening 214+215:
+// cell registration and
+// compositional layout
+// configuration. Real
+// values held in the guest
+// objects; no cell is
+// registered or dequeued
+// and no layout is
+// computed or faked. A nil
+// class, nib or handler
+// and an unknown direction
+// or reference and an
+// invalid spacing raise
+// NSInvalidArgumentException
+// on the host; in the guest
+// they are refused and the
+// old values stay.
+@interface UICollectionViewCellRegistration : NSObject {
+@public
+    Class _cellClass;
+    id _cellNib;
+    id _configurationHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)registrationWithCellClass:(Class)cellClass
+    configurationHandler:(id)handler;
++ (id)registrationWithCellNib:(id)cellNib
+    configurationHandler:(id)handler;
+- (Class)cellClass;
+- (id)cellNib;
+- (id)configurationHandler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewCompositionalLayoutConfiguration : NSObject {
+@public
+    NSInteger _scrollDirection;
+    double _interSectionSpacing;
+    NSInteger _contentInsetsReference;
+    id _boundarySupplementaryItems;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)scrollDirection;
+- (void)setScrollDirection:(NSInteger)direction;
+- (double)interSectionSpacing;
+- (void)setInterSectionSpacing:(double)spacing;
+- (NSInteger)contentInsetsReference;
+- (void)setContentInsetsReference:(NSInteger)reference;
+- (id)boundarySupplementaryItems;
+- (void)setBoundarySupplementaryItems:(id)items;
+- (NSString *)description;
+@end
+
+
+// Gate widening 216+217:
+// diffable data source and
+// its reference form. Real
+// collection view, provider,
+// handler and applied
+// snapshot handles held;
+// no cell provided, no diff
+// computed, no reload or
+// completion faked, so
+// identifier lookups find
+// nothing. Nil collection
+// view, cell provider,
+// snapshot or section
+// raises on the host; in
+// the guest refused / nil
+// and old values stay.
+@interface UICollectionViewDiffableDataSource : NSObject {
+@public
+    id _collectionView;
+    id _cellProvider;
+    id _supplementaryViewProvider;
+    id _reorderingHandlers;
+    id _sectionSnapshotHandlers;
+    id _snapshot;
+    id _sectionSnapshot;
+    id _sectionSnapshotSection;
+    BOOL _animatingDifferences;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider;
+- (id)collectionView;
+- (id)cellProvider;
+- (id)supplementaryViewProvider;
+- (void)setSupplementaryViewProvider:(id)provider;
+- (id)reorderingHandlers;
+- (void)setReorderingHandlers:(id)handlers;
+- (id)sectionSnapshotHandlers;
+- (void)setSectionSnapshotHandlers:(id)handlers;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshotUsingReloadData:(id)snapshot;
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion;
+- (id)snapshot;
+- (id)snapshotForSection:(id)section;
+- (NSInteger)indexForSectionIdentifier:(id)identifier;
+- (id)indexPathForItemIdentifier:(id)identifier;
+- (id)itemIdentifierForIndexPath:(id)indexPath;
+- (id)sectionIdentifierForIndex:(NSInteger)index;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDiffableDataSourceReference : NSObject {
+@public
+    id _collectionView;
+    id _cellProvider;
+    id _supplementaryViewProvider;
+    id _reorderingHandlers;
+    id _sectionSnapshotHandlers;
+    id _snapshot;
+    id _sectionSnapshot;
+    id _sectionSnapshotSection;
+    BOOL _animatingDifferences;
+}
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider;
+- (id)collectionView;
+- (id)cellProvider;
+- (id)supplementaryViewProvider;
+- (id)reorderingHandlers;
+- (id)sectionSnapshotHandlers;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating;
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion;
+- (void)applySnapshotUsingReloadData:(id)snapshot;
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion;
+- (id)snapshot;
+- (id)snapshotForSection:(id)section;
+- (NSInteger)indexForSectionIdentifier:(id)identifier;
+- (id)indexPathForItemIdentifier:(id)identifier;
+- (id)itemIdentifierFor:(id)indexPath;
+- (id)sectionIdentifierFor:(NSInteger)index;
+- (NSString *)description;
+@end
+
+// Gate widening 218+219:
+// diffable handlers.
+// Handler block handles
+// held as given, settable
+// back to nil; no handler
+// invoked, no reorder,
+// expand or collapse faked.
+@interface UICollectionViewDiffableDataSourceReorderingHandlers : NSObject {
+@public
+    id _canReorderItemHandler;
+    id _willReorderHandler;
+    id _didReorderHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)canReorderItemHandler;
+- (void)setCanReorderItemHandler:(id)handler;
+- (id)willReorderHandler;
+- (void)setWillReorderHandler:(id)handler;
+- (id)didReorderHandler;
+- (void)setDidReorderHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDiffableDataSourceSectionSnapshotHandlers : NSObject {
+@public
+    id _shouldExpandItemHandler;
+    id _shouldCollapseItemHandler;
+    id _snapshotForExpandingParentItemHandler;
+    id _willExpandItemHandler;
+    id _willCollapseItemHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)shouldExpandItemHandler;
+- (void)setShouldExpandItemHandler:(id)handler;
+- (id)shouldCollapseItemHandler;
+- (void)setShouldCollapseItemHandler:(id)handler;
+- (id)snapshotForExpandingParentItemHandler;
+- (void)setSnapshotForExpandingParentItemHandler:(id)handler;
+- (id)willExpandItemHandler;
+- (void)setWillExpandItemHandler:(id)handler;
+- (id)willCollapseItemHandler;
+- (void)setWillCollapseItemHandler:(id)handler;
+- (NSString *)description;
+@end
+
+// Gate widening 220+221:
+// placeholder and
+// supplementary registration.
+// Handles held as given,
+// nil parts refused; no
+// placeholder inserted, no
+// view registered, no
+// handler invoked or faked.
+@interface UICollectionViewPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    id _reuseIdentifier;
+    id _cellUpdateHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewSupplementaryRegistration : NSObject {
+@public
+    Class _supplementaryClass;
+    id _supplementaryNib;
+    id _elementKind;
+    id _configurationHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)registrationWithSupplementaryClass:(Class)supplementaryClass
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler;
++ (id)registrationWithSupplementaryNib:(id)supplementaryNib
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler;
+- (Class)supplementaryClass;
+- (id)supplementaryNib;
+- (NSString *)elementKind;
+- (id)configurationHandler;
+- (NSString *)description;
+@end
+
+// Gate widening 222+223:
+// update item and drop
+// placeholder. Handles held
+// as given, invalid parts
+// refused; no layout update
+// or drop committed, no
+// provider invoked or faked.
+@interface UICollectionViewUpdateItem : NSObject {
+@public
+    NSInteger _updateAction;
+    id _indexPathBeforeUpdate;
+    id _indexPathAfterUpdate;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAction:(NSInteger)action
+    forIndexPathBeforeUpdate:(id)before
+    forIndexPathAfterUpdate:(id)after;
+- (NSInteger)updateAction;
+- (id)indexPathBeforeUpdate;
+- (id)indexPathAfterUpdate;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewDropPlaceholder
+    : UICollectionViewPlaceholder {
+@public
+    id _previewParametersProvider;
+}
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    previewParametersProvider:(id)provider;
+- (id)previewParametersProvider;
+- (void)setPreviewParametersProvider:(id)provider;
+- (NSString *)description;
+@end
+
+// Gate widening 224+225:
+// drop proposal and flow
+// layout invalidation context.
+// Values held as given,
+// invalid parts refused; no
+// drop or layout invalidation
+// performed or faked.
+@interface UICollectionViewDropProposal : NSObject {
+@public
+    NSInteger _operation;
+    NSInteger _intent;
+    BOOL _precise;
+    BOOL _prefersFullSizePreview;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithOperation:(NSInteger)operation;
+- (id)initWithDropOperation:(NSInteger)operation;
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent;
+- (NSInteger)operation;
+- (NSInteger)intent;
+- (BOOL)isPrecise;
+- (BOOL)precise;
+- (void)setPrecise:(BOOL)precise;
+- (BOOL)prefersFullSizePreview;
+- (void)setPrefersFullSizePreview:(BOOL)prefers;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewFlowLayoutInvalidationContext
+    : NSObject {
+@public
+    BOOL _invalidateFlowLayoutAttributes;
+    BOOL _invalidateFlowLayoutDelegateMetrics;
+    BOOL _invalidateEverything;
+    BOOL _invalidateDataSourceCounts;
+    CGPoint _contentOffsetAdjustment;
+    CGSize _contentSizeAdjustment;
+    id _invalidatedItemIndexPaths;
+    id _invalidatedSupplementaryIndexPaths;
+    id _invalidatedDecorationIndexPaths;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)invalidateFlowLayoutAttributes;
+- (void)setInvalidateFlowLayoutAttributes:(BOOL)value;
+- (BOOL)invalidateFlowLayoutDelegateMetrics;
+- (void)setInvalidateFlowLayoutDelegateMetrics:(BOOL)value;
+- (BOOL)invalidateEverything;
+- (void)setInvalidateEverything:(BOOL)value;
+- (BOOL)invalidateDataSourceCounts;
+- (void)setInvalidateDataSourceCounts:(BOOL)value;
+- (CGPoint)contentOffsetAdjustment;
+- (void)setContentOffsetAdjustment:(CGPoint)value;
+- (CGSize)contentSizeAdjustment;
+- (void)setContentSizeAdjustment:(CGSize)value;
+- (void)invalidateItemsAtIndexPaths:(id)indexPaths;
+- (void)invalidateSupplementaryElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths;
+- (void)invalidateDecorationElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths;
+- (id)invalidatedItemIndexPaths;
+- (id)invalidatedSupplementaryIndexPaths;
+- (id)invalidatedDecorationIndexPaths;
+- (NSString *)description;
+@end
+
+// Gate widening 226+227:
+// focus update context and
+// list cell. Values held as
+// given, invalid parts refused;
+// no focus update or list
+// layout performed or faked.
+@interface UICollectionViewFocusUpdateContext : NSObject {
+@public
+    id _previouslyFocusedIndexPath;
+    id _nextFocusedIndexPath;
+    id _previouslyFocusedView;
+    id _nextFocusedView;
+    NSInteger _focusHeading;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)previouslyFocusedIndexPath;
+- (void)setPreviouslyFocusedIndexPath:(id)indexPath;
+- (id)nextFocusedIndexPath;
+- (void)setNextFocusedIndexPath:(id)indexPath;
+- (id)previouslyFocusedView;
+- (void)setPreviouslyFocusedView:(id)view;
+- (id)nextFocusedView;
+- (void)setNextFocusedView:(id)view;
+- (NSInteger)focusHeading;
+- (void)setFocusHeading:(NSInteger)heading;
+- (NSString *)description;
+@end
+
+@interface UICollectionViewListCell
+    : UICollectionViewCell {
+@public
+    id _accessories;
+    id _defaultContentConfiguration;
+    id _separatorLayoutGuide;
+    NSInteger _indentationLevel;
+    CGFloat _indentationWidth;
+    BOOL _indentsAccessories;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (id)accessories;
+- (void)setAccessories:(id)accessories;
+- (id)defaultContentConfiguration;
+- (void)setDefaultContentConfiguration:(id)configuration;
+- (id)separatorLayoutGuide;
+- (void)setSeparatorLayoutGuide:(id)guide;
+- (NSInteger)indentationLevel;
+- (void)setIndentationLevel:(NSInteger)level;
+- (CGFloat)indentationWidth;
+- (void)setIndentationWidth:(CGFloat)width;
+- (BOOL)indentsAccessories;
+- (void)setIndentsAccessories:(BOOL)indents;
+- (NSString *)description;
+@end
+
+// Gate widening 228+229:
+// transition layout and
+// collision behavior. Values
+// held as given, invalid parts
+// refused; no layout transition
+// or collision physics performed
+// or faked.
+@interface UICollectionViewTransitionLayout
+    : UICollectionViewLayout {
+@public
+    id _currentLayout;
+    id _nextLayout;
+    CGFloat _transitionProgress;
+    id _animatedValues;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCurrentLayout:(id)currentLayout
+                 nextLayout:(id)nextLayout;
+- (id)currentLayout;
+- (id)nextLayout;
+- (CGFloat)transitionProgress;
+- (void)setTransitionProgress:(CGFloat)progress;
+- (void)updateValue:(CGFloat)value
+    forAnimatedKey:(id)key;
+- (CGFloat)valueForAnimatedKey:(id)key;
+- (NSString *)description;
+@end
+
+@interface UICollisionBehavior : NSObject {
+@public
+    id _items;
+    id _boundaryIdentifiers;
+    id _boundaryPaths;
+    NSInteger _collisionMode;
+    id _collisionDelegate;
+    BOOL _translatesReferenceBoundsIntoBoundary;
+    CGFloat _referenceBoundsInsetTop;
+    CGFloat _referenceBoundsInsetLeft;
+    CGFloat _referenceBoundsInsetBottom;
+    CGFloat _referenceBoundsInsetRight;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (NSInteger)collisionMode;
+- (void)setCollisionMode:(NSInteger)mode;
+- (id)collisionDelegate;
+- (void)setCollisionDelegate:(id)delegate;
+- (BOOL)translatesReferenceBoundsIntoBoundary;
+- (void)setTranslatesReferenceBoundsIntoBoundary:
+    (BOOL)translates;
+- (void)setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+    (UIEdgeInsets)insets;
+- (void)setTranslatesReferenceBoundsIntoBoundaryWith:
+    (UIEdgeInsets)insets;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                          forPath:(id)path;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                        fromPoint:(CGPoint)fromPoint
+                          toPoint:(CGPoint)toPoint;
+- (void)addBoundaryWithIdentifier:(id)identifier
+                             from:(CGPoint)fromPoint
+                               to:(CGPoint)toPoint;
+- (id)boundaryIdentifiers;
+- (id)boundaryWithIdentifier:(id)identifier;
+- (void)removeBoundaryWithIdentifier:(id)identifier;
+- (void)removeAllBoundaries;
+- (NSString *)description;
+@end
+
+// Gate widening 230+231: color
+// effect and color picker.
+// Values held as given, invalid
+// parts refused; no color effect
+// or picking UI performed or
+// faked, delegate never called.
+@interface UIColorEffect : UIVisualEffect {
+@public
+    id _color;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithColor:(id)color;
++ (id)effectWithColor:(id)color;
+- (NSString *)description;
+@end
+
+@interface UIColorPickerViewController
+    : UIViewController {
+@public
+    id _delegate;
+    id _selectedColor;
+    BOOL _supportsAlpha;
+    BOOL _supportsEyedropper;
+    CGFloat _maximumLinearExposure;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)selectedColor;
+- (void)setSelectedColor:(id)color;
+- (BOOL)supportsAlpha;
+- (void)setSupportsAlpha:(BOOL)supports;
+- (BOOL)supportsEyedropper;
+- (void)setSupportsEyedropper:(BOOL)supports;
+- (CGFloat)maximumLinearExposure;
+- (void)setMaximumLinearExposure:(CGFloat)exposure;
+- (NSString *)description;
+@end
+
+
+// Gate widening 232+233: gravity
+// and push behaviors. Values held
+// as given, invalid parts refused;
+// no dynamics physics performed
+// or faked.
+@interface UIGravityBehavior : NSObject {
+@public
+    id _items;
+    CGVector _gravityDirection;
+    CGFloat _angle;
+    CGFloat _magnitude;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (CGVector)gravityDirection;
+- (void)setGravityDirection:(CGVector)direction;
+- (CGFloat)angle;
+- (void)setAngle:(CGFloat)angle;
+- (CGFloat)magnitude;
+- (void)setMagnitude:(CGFloat)magnitude;
+- (NSString *)description;
+@end
+
+@interface UIPushBehavior : NSObject {
+@public
+    id _items;
+    NSInteger _mode;
+    CGVector _pushDirection;
+    CGFloat _angle;
+    CGFloat _magnitude;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItems:(id)items mode:(NSInteger)mode;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (NSInteger)mode;
+- (CGVector)pushDirection;
+- (void)setPushDirection:(CGVector)direction;
+- (CGFloat)angle;
+- (void)setAngle:(CGFloat)angle;
+- (CGFloat)magnitude;
+- (void)setMagnitude:(CGFloat)magnitude;
+- (BOOL)isActive;
+- (BOOL)active;
+- (void)setActive:(BOOL)active;
+- (NSString *)description;
+@end
+
+// Gate widening 234+235: color
+// well and command alternate.
+// Values held as given, invalid
+// parts refused; no picking UI
+// or command performed or faked.
+@interface UIColorWell : UIControl {
+@public
+    id _title;
+    id _selectedColor;
+    BOOL _supportsAlpha;
+    BOOL _supportsEyedropper;
+    CGFloat _maximumLinearExposure;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFrame:(CGRect)frame;
+- (id)title;
+- (void)setTitle:(id)title;
+- (id)selectedColor;
+- (void)setSelectedColor:(id)color;
+- (BOOL)supportsAlpha;
+- (void)setSupportsAlpha:(BOOL)supports;
+- (BOOL)supportsEyedropper;
+- (CGFloat)maximumLinearExposure;
+- (NSString *)description;
+@end
+
+@interface UICommandAlternate : NSObject {
+@public
+    id _title;
+    SEL _action;
+    NSUInteger _modifierFlags;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title
+             action:(SEL)action
+      modifierFlags:(NSUInteger)modifierFlags;
++ (id)alternateWithTitle:(id)title
+                  action:(SEL)action
+           modifierFlags:(NSUInteger)modifierFlags;
+- (id)title;
+- (SEL)action;
+- (NSUInteger)modifierFlags;
+- (NSString *)description;
+@end
+
+// Gate widening 236+237: content
+// unavailable button properties
+// and configuration. Values held
+// as given, invalid parts refused;
+// no unavailable view or button
+// shown or performed or faked.
+@interface UIContentUnavailableButtonProperties : NSObject {
+@public
+    BOOL _enabled;
+    id _menu;
+    id _primaryAction;
+    id _role;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)menu;
+- (void)setMenu:(id)menu;
+- (id)primaryAction;
+- (void)setPrimaryAction:(id)action;
+- (id)role;
+- (void)setRole:(id)role;
+- (NSString *)description;
+@end
+
+@interface UIContentUnavailableConfiguration : NSObject {
+@public
+    id _kind;
+    id _image;
+    id _imageProperties;
+    id _text;
+    id _attributedText;
+    id _textProperties;
+    id _secondaryText;
+    id _secondaryAttributedText;
+    id _secondaryTextProperties;
+    id _button;
+    id _buttonProperties;
+    id _secondaryButton;
+    id _secondaryButtonProperties;
+    id _background;
+    NSInteger _alignment;
+    NSUInteger _axes;
+    NSDirectionalEdgeInsets _margins;
+    CGFloat _imageToTextPadding;
+    CGFloat _textToSecondaryTextPadding;
+    CGFloat _textToButtonPadding;
+    CGFloat _buttonToSecondaryButtonPadding;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)emptyConfiguration;
++ (id)loadingConfiguration;
++ (id)searchConfiguration;
+- (id)image;
+- (void)setImage:(id)image;
+- (id)imageProperties;
+- (void)setImageProperties:(id)properties;
+- (id)text;
+- (void)setText:(id)text;
+- (id)attributedText;
+- (void)setAttributedText:(id)text;
+- (id)textProperties;
+- (void)setTextProperties:(id)properties;
+- (id)secondaryText;
+- (void)setSecondaryText:(id)text;
+- (id)secondaryAttributedText;
+- (void)setSecondaryAttributedText:(id)text;
+- (id)secondaryTextProperties;
+- (void)setSecondaryTextProperties:(id)properties;
+- (id)button;
+- (void)setButton:(id)button;
+- (id)buttonProperties;
+- (void)setButtonProperties:(id)properties;
+- (id)secondaryButton;
+- (void)setSecondaryButton:(id)button;
+- (id)secondaryButtonProperties;
+- (void)setSecondaryButtonProperties:(id)properties;
+- (id)background;
+- (void)setBackground:(id)background;
+- (NSInteger)alignment;
+- (void)setAlignment:(NSInteger)alignment;
+- (NSUInteger)axesPreservingSuperviewLayoutMargins;
+- (void)setAxesPreservingSuperviewLayoutMargins:(NSUInteger)axes;
+- (NSDirectionalEdgeInsets)directionalLayoutMargins;
+- (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins;
+- (CGFloat)imageToTextPadding;
+- (void)setImageToTextPadding:(CGFloat)padding;
+- (CGFloat)textToSecondaryTextPadding;
+- (void)setTextToSecondaryTextPadding:(CGFloat)padding;
+- (CGFloat)textToButtonPadding;
+- (void)setTextToButtonPadding:(CGFloat)padding;
+- (CGFloat)buttonToSecondaryButtonPadding;
+- (void)setButtonToSecondaryButtonPadding:(CGFloat)padding;
+- (NSString *)description;
+@end
+
+// Gate widening 238+239: content
+// unavailable configuration state
+// and image properties. Values
+// held as given, invalid parts
+// refused; no unavailable view,
+// search, or image shown or faked.
+@interface UIContentUnavailableConfigurationState : NSObject {
+@public
+    id _traitCollection;
+    id _searchText;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTraitCollection:(id)collection;
+- (id)traitCollection;
+- (void)setTraitCollection:(id)collection;
+- (id)searchText;
+- (void)setSearchText:(id)text;
+- (NSString *)description;
+@end
+
+@interface UIContentUnavailableImageProperties : NSObject {
+@public
+    id _tintColor;
+    id _preferredSymbolConfiguration;
+    CGSize _maximumSize;
+    CGFloat _cornerRadius;
+    BOOL _accessibilityIgnoresInvertColors;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)tintColor;
+- (void)setTintColor:(id)color;
+- (id)preferredSymbolConfiguration;
+- (void)setPreferredSymbolConfiguration:(id)config;
+- (CGSize)maximumSize;
+- (void)setMaximumSize:(CGSize)size;
+- (CGFloat)cornerRadius;
+- (void)setCornerRadius:(CGFloat)radius;
+- (BOOL)accessibilityIgnoresInvertColors;
+- (void)setAccessibilityIgnoresInvertColors:(BOOL)flag;
+- (NSString *)description;
+@end
+
+// Gate widening 240+241: content
+// unavailable text properties and
+// context menu interaction. Values
+// held as given, invalid parts
+// refused; no text layout or
+// context menu shown or faked.
+@interface UIContentUnavailableTextProperties : NSObject {
+@public
+    id _font;
+    id _color;
+    NSInteger _lineBreakMode;
+    NSInteger _numberOfLines;
+    BOOL _adjustsFontSizeToFitWidth;
+    CGFloat _minimumScaleFactor;
+    BOOL _allowsDefaultTighteningForTruncation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)font;
+- (void)setFont:(id)font;
+- (id)color;
+- (void)setColor:(id)color;
+- (NSInteger)lineBreakMode;
+- (void)setLineBreakMode:(NSInteger)mode;
+- (NSInteger)numberOfLines;
+- (void)setNumberOfLines:(NSInteger)lines;
+- (BOOL)adjustsFontSizeToFitWidth;
+- (void)setAdjustsFontSizeToFitWidth:(BOOL)flag;
+- (CGFloat)minimumScaleFactor;
+- (void)setMinimumScaleFactor:(CGFloat)factor;
+- (BOOL)allowsDefaultTighteningForTruncation;
+- (void)setAllowsDefaultTighteningForTruncation:(BOOL)flag;
+- (NSString *)description;
+@end
+
+@interface UIContextMenuInteraction : NSObject {
+@public
+    id _delegate;
+    NSInteger _menuAppearance;
+    NSUInteger _dismissCount;
+    id _updateBlock;
+    NSUInteger _updateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDelegate:(id)delegate;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (NSInteger)menuAppearance;
+- (void)setMenuAppearance:(NSInteger)appearance;
+- (NSInteger)appearance;
+- (void)setAppearance:(NSInteger)appearance;
+- (void)dismissMenu;
+- (void)updateVisibleMenuWithBlock:(id)block;
+- (void)updateVisibleMenu:(id)block;
+- (CGPoint)locationInView:(id)view;
+- (CGPoint)locationIn:(id)view;
+- (NSString *)description;
+@end
+
+@interface UIContextMenuSystem : NSObject {
+@public
+    NSUInteger _rebuildCount;
+}
++ (id)shared;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (void)setNeedsRebuild;
+- (NSString *)description;
+@end
+
+@interface UIContextualAction : NSObject {
+@public
+    NSInteger _style;
+    id _title;
+    id _handler;
+    id _image;
+    id _backgroundColor;
+}
++ (id)contextualActionWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler;
+- (NSInteger)style;
+- (id)title;
+- (void)setTitle:(id)title;
+- (id)handler;
+- (id)image;
+- (void)setImage:(id)image;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (NSString *)description;
+@end
+
+@interface UIConversationContext : NSObject {
+@public
+    id _entries;
+    id _participantNames;
+    id _responseRecipients;
+    id _selfIdentifiers;
+    id _threadIdentifier;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)entries;
+- (void)setEntries:(id)entries;
+- (id)participantNameByIdentifier;
+- (void)setParticipantNameByIdentifier:(id)names;
+- (id)responsePrimaryRecipientIdentifiers;
+- (void)setResponsePrimaryRecipientIdentifiers:(id)ids;
+- (id)selfIdentifiers;
+- (void)setSelfIdentifiers:(id)ids;
+- (id)threadIdentifier;
+- (void)setThreadIdentifier:(id)threadId;
+- (NSString *)description;
+@end
+
+@interface UICornerConfiguration : NSObject {
+@public
+    NSInteger _kind;
+    double _topLeftRadius;
+    double _topRightRadius;
+    double _bottomLeftRadius;
+    double _bottomRightRadius;
+    double _maximumRadius;
+}
++ (id)capsuleConfiguration;
++ (id)capsuleConfigurationWithMaximumRadius:(double)radius;
++ (id)configurationWithRadius:(double)radius;
++ (id)configurationWithTopLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformBottomRadius:(double)bottom
+    topLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight;
++ (id)configurationWithUniformLeftRadius:(double)left
+    topRightRadius:(double)topRight
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformLeftRadius:(double)left
+    uniformRightRadius:(double)right;
++ (id)configurationWithUniformRadius:(double)radius;
++ (id)configurationWithUniformRightRadius:(double)right
+    topLeftRadius:(double)topLeft
+    bottomLeftRadius:(double)bottomLeft;
++ (id)configurationWithUniformTopRadius:(double)top
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight;
++ (id)configurationWithUniformTopRadius:(double)top
+    uniformBottomRadius:(double)bottom;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (double)topLeftRadius;
+- (double)topRightRadius;
+- (double)bottomLeftRadius;
+- (double)bottomRightRadius;
+- (double)maximumRadius;
+- (NSString *)description;
+@end
+
+@interface UICornerRadius : NSObject {
+@public
+    NSInteger _kind;
+    double _radius;
+    double _minimumRadius;
+}
++ (id)fixedRadius:(double)radius;
++ (id)fixed:(double)radius;
++ (id)containerConcentricRadius;
++ (id)containerConcentricRadiusWithMinimum:(double)minimum;
++ (id)containerConcentricMinimum:(double)minimum;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (double)radius;
+- (double)minimumRadius;
+- (BOOL)isContainerConcentric;
+- (NSString *)description;
+@end
+
+@interface UIDocumentProperties : NSObject {
+@public
+    id _url;
+    id _metadata;
+    BOOL _wantsIconRepresentation;
+    id _activityViewControllerProvider;
+    id _dragItemsProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)initWithMetadata:(id)metadata;
+- (id)url;
+- (id)URL;
+- (void)setUrl:(id)url;
+- (void)setURL:(id)url;
+- (id)metadata;
+- (void)setMetadata:(id)metadata;
+- (BOOL)wantsIconRepresentation;
+- (void)setWantsIconRepresentation:(BOOL)wants;
+- (id)activityViewControllerProvider;
+- (void)setActivityViewControllerProvider:(id)provider;
+- (id)dragItemsProvider;
+- (void)setDragItemsProvider:(id)provider;
+- (NSString *)description;
+@end
+
+@interface UIDocumentViewController : UIViewController {
+@public
+    id _document;
+    id _launchOptions;
+    id _primaryAction;
+    id _secondaryAction;
+    id _backgroundAccessoryView;
+    id _foregroundAccessoryView;
+    id _browserViewController;
+    id _documentTargetView;
+    id _undoRedoItemGroup;
+    id _openHandler;
+    id _lastIntent;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDocument:(id)document;
+- (id)document;
+- (void)setDocument:(id)document;
+- (id)launchOptions;
+- (void)setLaunchOptions:(id)options;
+- (id)primaryAction;
+- (void)setPrimaryAction:(id)action;
+- (id)secondaryAction;
+- (void)setSecondaryAction:(id)action;
+- (id)backgroundAccessoryView;
+- (void)setBackgroundAccessoryView:(id)view;
+- (id)foregroundAccessoryView;
+- (void)setForegroundAccessoryView:(id)view;
+- (id)browserViewController;
+- (void)setBrowserViewController:(id)controller;
+- (id)documentTargetView;
+- (void)setDocumentTargetView:(id)view;
+- (id)undoRedoItemGroup;
+- (void)setUndoRedoItemGroup:(id)group;
+- (id)createDocumentActionWithIntent:(id)intent;
+- (void)openDocumentCompletionHandler:(id)handler;
+- (void)documentDidOpen;
+- (void)navigationItemDidUpdate;
+- (NSString *)description;
+@end
+
+@interface UIDragPreview : NSObject {
+@public
+    id _view;
+    id _parameters;
+    id _url;
+    id _title;
+}
++ (id)previewForURL:(id)url;
++ (id)previewForUrl:(id)url;
++ (id)previewForURL:(id)url title:(id)title;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view parameters:(id)parameters;
+- (id)initWithForURL:(id)url;
+- (id)initWithFor:(id)url;
+- (id)initWithForURL:(id)url title:(id)title;
+- (id)initWithFor:(id)url title:(id)title;
+- (id)view;
+- (id)parameters;
+- (id)url;
+- (id)URL;
+- (id)title;
+- (NSString *)description;
+@end
+
 #endif

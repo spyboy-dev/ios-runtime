@@ -15590,3 +15590,3827 @@ static void gu_cubic_points(NSInteger curve, CGPoint *p1,
 }
 
 @end
+
+// --- Data asset and menu item (gate widening 196+197) ---
+// Real values held; no asset
+// catalog is loaded and no menu
+// is shown or faked. Invalid
+// arguments return nil or are
+// refused and the old values
+// stay.
+
+@implementation NSDataAsset
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = @"";
+        _data = nil;
+        _typeIdentifier = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name {
+    return [self initWithName:name bundle:nil];
+}
+
+- (id)initWithName:(NSString *)name
+            bundle:(id)bundle {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _data = nil;
+        _typeIdentifier = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+              data:(NSData *)data
+    typeIdentifier:(NSString *)typeIdentifier {
+    if (!name || !data) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _data = data;
+        _typeIdentifier = typeIdentifier;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (NSData *)data {
+    return _data;
+}
+
+- (NSString *)typeIdentifier {
+    return _typeIdentifier;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<NSDataAsset: name=%@ dataLength=%lu>",
+        _name, (unsigned long)[_data length]];
+}
+
+@end
+
+@implementation UIMenuItem
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = @"";
+        _action = (SEL)0;
+    }
+    return self;
+}
+
+- (id)initWithTitle:(NSString *)title
+             action:(SEL)action {
+    if (!title) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _title = title;
+        _action = action;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)title {
+    return _title;
+}
+
+- (void)setTitle:(NSString *)title {
+    if (!title) {
+        return;
+    }
+    _title = title;
+}
+
+- (SEL)action {
+    return _action;
+}
+
+- (void)setAction:(SEL)action {
+    _action = action;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIMenuItem: title=%@>", _title];
+}
+
+@end
+
+// Gate widening 198+199: custom
+// rotor and bar button group.
+// Real values held; no search
+// run, no toolbar shown.
+// Invalid arguments return nil
+// or are refused, old stays.
+
+@implementation UIAccessibilityCustomRotor
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _systemRotorType = 0;
+        _itemSearchBlock = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+   itemSearchBlock:(id)itemSearchBlock {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _systemRotorType = 0;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithAttributedName:(NSAttributedString *)name
+             itemSearchBlock:(id)itemSearchBlock {
+    if (!name) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _attributedName = name;
+        _name = [name respondsToSelector:@selector(string)]
+            ? [(id)name string] : (NSString *)name;
+        _systemRotorType = 0;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithSystemType:(NSInteger)systemType
+         itemSearchBlock:(id)itemSearchBlock {
+    if (systemType < 0) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _systemRotorType = systemType;
+        _itemSearchBlock = itemSearchBlock;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (void)setName:(NSString *)name {
+    if (!name) {
+        return;
+    }
+    _name = name;
+}
+
+- (NSAttributedString *)attributedName {
+    return _attributedName;
+}
+
+- (void)setAttributedName:(NSAttributedString *)name {
+    if (!name) {
+        return;
+    }
+    _attributedName = name;
+    _name = [name respondsToSelector:@selector(string)]
+        ? [(id)name string] : (NSString *)name;
+}
+
+- (NSInteger)systemRotorType {
+    return _systemRotorType;
+}
+
+- (id)itemSearchBlock {
+    return _itemSearchBlock;
+}
+
+- (void)setItemSearchBlock:(id)block {
+    _itemSearchBlock = block;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotor: name=%@ systemRotorType=%ld>",
+        _name, (long)_systemRotorType];
+}
+
+@end
+
+@implementation UIBarButtonItemGroup
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _barButtonItems = [NSArray array];
+        _representativeItem = nil;
+        _hidden = NO;
+        _alwaysAvailable = NO;
+        _menuRepresentation = nil;
+    }
+    return self;
+}
+
+- (id)initWithBarButtonItems:(NSArray *)items
+          representativeItem:(UIBarButtonItem *)item {
+    if (!items) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _barButtonItems = items;
+        _representativeItem = item;
+        _hidden = NO;
+        _alwaysAvailable = NO;
+        _menuRepresentation = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSArray *)barButtonItems {
+    return _barButtonItems;
+}
+
+- (void)setBarButtonItems:(NSArray *)items {
+    if (!items) {
+        return;
+    }
+    _barButtonItems = items;
+}
+
+- (UIBarButtonItem *)representativeItem {
+    return _representativeItem;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (BOOL)alwaysAvailable {
+    return _alwaysAvailable;
+}
+
+- (void)setAlwaysAvailable:(BOOL)always {
+    _alwaysAvailable = always;
+}
+
+- (id)menuRepresentation {
+    return _menuRepresentation;
+}
+
+- (void)setMenuRepresentation:(id)menu {
+    _menuRepresentation = menu;
+}
+
+- (BOOL)isDisplayingRepresentativeItem {
+    return NO;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarButtonItemGroup: items=%lu hidden=%d>",
+        (unsigned long)[_barButtonItems count], (int)_hidden];
+}
+
+@end
+
+// Gate widening 200+201: rotor
+// item result and search
+// predicate. Real values held;
+// no search run or faked. Bad
+// direction refused, old stays.
+
+@implementation UIAccessibilityCustomRotorItemResult
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _targetElement = nil;
+        _targetRange = nil;
+    }
+    return self;
+}
+
+- (id)initWithTargetElement:(id)targetElement
+                targetRange:(id)targetRange {
+    self = [super init];
+    if (self) {
+        _targetElement = targetElement;
+        _targetRange = targetRange;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)targetElement {
+    return _targetElement;
+}
+
+- (void)setTargetElement:(id)element {
+    _targetElement = element;
+}
+
+- (id)targetRange {
+    return _targetRange;
+}
+
+- (void)setTargetRange:(id)range {
+    _targetRange = range;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotorItemResult: targetElement=%@>",
+        _targetElement];
+}
+
+@end
+
+@implementation UIAccessibilityCustomRotorSearchPredicate
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _currentItem = nil;
+        _searchDirection = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (UIAccessibilityCustomRotorItemResult *)currentItem {
+    return _currentItem;
+}
+
+- (void)setCurrentItem:(UIAccessibilityCustomRotorItemResult *)item {
+    _currentItem = item;
+}
+
+- (NSInteger)searchDirection {
+    return _searchDirection;
+}
+
+- (void)setSearchDirection:(NSInteger)direction {
+    if (direction != 1 && direction != 2) {
+        return;
+    }
+    _searchDirection = direction;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityCustomRotorSearchPredicate: searchDirection=%ld>",
+        (long)_searchDirection];
+}
+
+@end
+
+// Gate widening 202+203:
+// location descriptor and bar
+// minimization. Real values
+// held; nothing announced,
+// minimized or faked. Nil name
+// init returns nil, unknown
+// behavior refused, old stays.
+
+@implementation UIAccessibilityLocationDescriptor
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _name = nil;
+        _attributedName = nil;
+        _point = CGPointMake(0, 0);
+        _view = nil;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+             point:(CGPoint)point
+            inView:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _point = point;
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithAttributedName:(NSAttributedString *)name
+                       point:(CGPoint)point
+                      inView:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _attributedName = name;
+        _name = [name respondsToSelector:@selector(string)]
+            ? [(id)name string] : (NSString *)name;
+        _point = point;
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithName:(NSString *)name
+              view:(UIView *)view {
+    if (name == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _name = name;
+        _attributedName = nil;
+        _point = CGPointMake(0, 0);
+        _view = view;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSString *)name {
+    return _name;
+}
+
+- (NSAttributedString *)attributedName {
+    return _attributedName;
+}
+
+- (CGPoint)point {
+    return _point;
+}
+
+- (UIView *)view {
+    return _view;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIAccessibilityLocationDescriptor: name=%@>",
+        _name];
+}
+
+@end
+
+@implementation UIBarMinimization
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimizationBehavior = 0;
+        _restorationBehavior = 0;
+        _safeAreaAdjustment = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)minimizationBehavior {
+    return _minimizationBehavior;
+}
+
+- (void)setMinimizationBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 3) {
+        return;
+    }
+    _minimizationBehavior = behavior;
+}
+
+- (NSInteger)restorationBehavior {
+    return _restorationBehavior;
+}
+
+- (void)setRestorationBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 1) {
+        return;
+    }
+    _restorationBehavior = behavior;
+}
+
+- (NSInteger)safeAreaAdjustment {
+    return _safeAreaAdjustment;
+}
+
+- (void)setSafeAreaAdjustment:(NSInteger)adjustment {
+    if (adjustment < 0 || adjustment > 2) {
+        return;
+    }
+    _safeAreaAdjustment = adjustment;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarMinimization: minimizationBehavior=%ld>",
+        (long)_minimizationBehavior];
+}
+
+@end
+
+// Gate widening 204+205:
+// activity items configuration
+// and bar button item badge.
+// Real values held; nothing
+// shown, drawn or faked. Nil
+// array, negative count and
+// nil string return nil,
+// unknown interaction refused,
+// old value stays.
+
+@implementation UIActivityItemsConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _itemProviders = [NSArray array];
+        _objects = [NSArray array];
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithItemProviders:(NSArray *)itemProviders {
+    if (itemProviders == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _itemProviders = itemProviders;
+        _objects = [NSArray array];
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithObjects:(NSArray *)objects {
+    if (objects == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _itemProviders = [NSArray array];
+        _objects = objects;
+        _localObject = nil;
+        _supportedInteractions = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)activityItemsConfigurationWithItemProviders:(NSArray *)itemProviders {
+    return [[self alloc] initWithItemProviders:itemProviders];
+}
+
++ (id)activityItemsConfigurationWithObjects:(NSArray *)objects {
+    return [[self alloc] initWithObjects:objects];
+}
+
+- (NSArray *)itemProviders {
+    return _itemProviders;
+}
+
+- (NSArray *)objects {
+    return _objects;
+}
+
+- (id)localObject {
+    return _localObject;
+}
+
+- (void)setLocalObject:(id)localObject {
+    _localObject = localObject;
+}
+
+- (NSInteger)supportedInteractions {
+    return _supportedInteractions;
+}
+
+- (void)setSupportedInteractions:(NSInteger)interactions {
+    if (interactions < 0 || interactions > 3) {
+        return;
+    }
+    _supportedInteractions = interactions;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIActivityItemsConfiguration: itemProviders=%lu objects=%lu>",
+        (unsigned long)[_itemProviders count],
+        (unsigned long)[_objects count]];
+}
+
+@end
+
+@implementation UIBarButtonItemBadge
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _stringValue = nil;
+        _isIndicator = NO;
+        _backgroundColor = nil;
+        _foregroundColor = nil;
+        _font = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)badgeWithCount:(NSInteger)count {
+    if (count < 0) {
+        return nil;
+    }
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_stringValue =
+        [NSString stringWithFormat:@"%ld", (long)count];
+    return badge;
+}
+
++ (id)badgeWithString:(NSString *)string {
+    if (string == nil) {
+        return nil;
+    }
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_stringValue = string;
+    return badge;
+}
+
++ (id)indicatorBadge {
+    UIBarButtonItemBadge *badge = [[self alloc] init];
+    badge->_isIndicator = YES;
+    return badge;
+}
+
+- (NSString *)stringValue {
+    return _stringValue;
+}
+
+- (UIColor *)backgroundColor {
+    return _backgroundColor;
+}
+
+- (void)setBackgroundColor:(UIColor *)color {
+    _backgroundColor = color;
+}
+
+- (UIColor *)foregroundColor {
+    return _foregroundColor;
+}
+
+- (void)setForegroundColor:(UIColor *)color {
+    _foregroundColor = color;
+}
+
+- (UIFont *)font {
+    return _font;
+}
+
+- (void)setFont:(UIFont *)font {
+    _font = font;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBarButtonItemBadge: stringValue=%@ indicator=%d>",
+        _stringValue, (int)_isIndicator];
+}
+
+@end
+
+// Gate widening 206+207:
+// band selection interaction
+// and arrangement view state.
+// Real values held; nothing
+// run, arranged or faked.
+// Nil selection handler
+// returns nil, unknown split
+// axis refused, old value
+// stays.
+
+@implementation UIBandSelectionInteraction
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _enabled = YES;
+        _state = 0;
+        _selectionRect = CGRectMake(0, 0, 0, 0);
+        _initialModifierFlags = 0;
+        _selectionHandler = nil;
+        _shouldBeginHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithSelectionHandler:(id)handler {
+    if (handler == nil) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _selectionHandler = handler;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (BOOL)isEnabled {
+    return _enabled;
+}
+
+- (BOOL)enabled {
+    return _enabled;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+    _enabled = enabled;
+}
+
+- (NSInteger)state {
+    return _state;
+}
+
+- (CGRect)selectionRect {
+    return _selectionRect;
+}
+
+- (NSInteger)initialModifierFlags {
+    return _initialModifierFlags;
+}
+
+- (id)selectionHandler {
+    return _selectionHandler;
+}
+
+- (id)shouldBeginHandler {
+    return _shouldBeginHandler;
+}
+
+- (void)setShouldBeginHandler:(id)handler {
+    _shouldBeginHandler = handler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIBandSelectionInteraction: enabled=%d state=%ld>",
+        (int)_enabled, (long)_state];
+}
+
+@end
+
+@implementation UIArrangementViewState
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _hidden = NO;
+        _splitAxis = 0;
+        _zIndex = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (BOOL)hidden {
+    return _hidden;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (NSInteger)splitAxis {
+    return _splitAxis;
+}
+
+- (void)setSplitAxis:(NSInteger)axis {
+    if (axis < 0 || axis > 1) {
+        return;
+    }
+    _splitAxis = axis;
+}
+
+- (NSInteger)zIndex {
+    return _zIndex;
+}
+
+- (void)setZIndex:(NSInteger)zIndex {
+    _zIndex = zIndex;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIArrangementViewState: hidden=%d splitAxis=%ld zIndex=%ld>",
+        (int)_hidden, (long)_splitAxis, (long)_zIndex];
+}
+
+@end
+
+// Gate widening 208+209:
+// calendar selection and
+// calendar view decoration.
+// Real values held; nothing
+// refreshed, drawn or faked.
+// Nil color, image or
+// provider and unknown size
+// return nil, old values
+// stay.
+
+@implementation UICalendarSelection
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _updateCount = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (void)updateSelectableDates {
+    _updateCount += 1;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICalendarSelection: updateCount=%ld>",
+        (long)_updateCount];
+}
+
+@end
+
+@implementation UICalendarViewDecoration
+
++ (id)decorationWithColor:(id)color size:(NSInteger)size {
+    if (color == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 1;
+    decoration->_color = color;
+    decoration->_size = size;
+    return decoration;
+}
+
++ (id)decorationWithImage:(id)image {
+    return [UICalendarViewDecoration
+        decorationWithImage:image color:nil size:1];
+}
+
++ (id)decorationWithImage:(id)image
+                    color:(id)color
+                     size:(NSInteger)size {
+    if (image == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 2;
+    decoration->_color = color;
+    decoration->_image = image;
+    decoration->_size = size;
+    return decoration;
+}
+
++ (id)decorationWithCustomViewProvider:(id)provider {
+    if (provider == nil) {
+        return nil;
+    }
+    UICalendarViewDecoration *decoration =
+        [[UICalendarViewDecoration alloc] init];
+    decoration->_kind = 3;
+    decoration->_customViewProvider = provider;
+    return decoration;
+}
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _color = nil;
+        _image = nil;
+        _size = 0;
+        _customViewProvider = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)initWithImage:(id)image
+              color:(id)color
+               size:(NSInteger)size {
+    if (image == nil || size < 0 || size > 2) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        _color = color;
+        _image = image;
+        _size = size;
+    }
+    return self;
+}
+
+- (id)initWithCustomViewProvider:(id)provider {
+    if (provider == nil) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        _customViewProvider = provider;
+    }
+    return self;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICalendarViewDecoration: kind=%ld size=%ld>",
+        (long)_kind, (long)_size];
+}
+
+@end
+
+// Gate widening 210+211:
+// canvas feedback generator
+// and cell accessory. Real
+// values held; nothing
+// played, drawn or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICanvasFeedbackGenerator
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _prepareCount = 0;
+        _alignmentCount = 0;
+        _alignmentX = 0;
+        _alignmentY = 0;
+        _pathCount = 0;
+        _pathX = 0;
+        _pathY = 0;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (void)prepare {
+    _prepareCount += 1;
+}
+
+- (void)alignmentOccurredAt:(CGPoint)point {
+    if ((point.x - point.x) != 0 ||
+        (point.y - point.y) != 0) {
+        return;
+    }
+    _alignmentCount += 1;
+    _alignmentX = point.x;
+    _alignmentY = point.y;
+}
+
+- (void)pathCompletedAt:(CGPoint)point {
+    if ((point.x - point.x) != 0 ||
+        (point.y - point.y) != 0) {
+        return;
+    }
+    _pathCount += 1;
+    _pathX = point.x;
+    _pathY = point.y;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICanvasFeedbackGenerator: prepareCount=%ld alignmentCount=%ld pathCount=%ld>",
+        (long)_prepareCount,
+        (long)_alignmentCount,
+        (long)_pathCount];
+}
+
+@end
+
+@implementation UICellAccessory
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _displayedState = 0;
+        _hidden = NO;
+        _reservedLayoutWidth = -1;
+        _tintColor = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)displayedState {
+    return _displayedState;
+}
+
+- (void)setDisplayedState:(NSInteger)state {
+    if (state < 0 || state > 2) {
+        return;
+    }
+    _displayedState = state;
+}
+
+- (BOOL)isHidden {
+    return _hidden;
+}
+
+- (BOOL)hidden {
+    return _hidden;
+}
+
+- (void)setHidden:(BOOL)hidden {
+    _hidden = hidden;
+}
+
+- (double)reservedLayoutWidth {
+    return _reservedLayoutWidth;
+}
+
+- (void)setReservedLayoutWidth:(double)width {
+    if ((width - width) != 0 ||
+        (width < 0 && width != -1)) {
+        return;
+    }
+    _reservedLayoutWidth = width;
+}
+
+- (id)tintColor {
+    return _tintColor;
+}
+
+- (void)setTintColor:(id)color {
+    _tintColor = color;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICellAccessory: displayedState=%ld hidden=%ld reservedLayoutWidth=%f>",
+        (long)_displayedState,
+        (long)_hidden,
+        _reservedLayoutWidth];
+}
+
+@end
+
+// Gate widening 212+213:
+// list configuration and
+// orthogonal scrolling
+// properties. Real values
+// held; nothing laid out,
+// scrolled or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICollectionLayoutListConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _appearance = 0;
+        _showsSeparators = YES;
+        _backgroundColor = nil;
+        _separatorConfiguration = nil;
+        _headerMode = 0;
+        _footerMode = 0;
+        _headerTopPadding = 0;
+        _leadingSwipeProvider = nil;
+        _trailingSwipeProvider = nil;
+        _itemSeparatorHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithAppearance:(NSInteger)appearance {
+    if (appearance < 0 || appearance > 4) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _appearance = appearance;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)appearance {
+    return _appearance;
+}
+
+- (BOOL)showsSeparators {
+    return _showsSeparators;
+}
+
+- (void)setShowsSeparators:(BOOL)shows {
+    _showsSeparators = shows;
+}
+
+- (id)backgroundColor {
+    return _backgroundColor;
+}
+
+- (void)setBackgroundColor:(id)color {
+    _backgroundColor = color;
+}
+
+- (id)separatorConfiguration {
+    return _separatorConfiguration;
+}
+
+- (void)setSeparatorConfiguration:(id)config {
+    _separatorConfiguration = config;
+}
+
+- (NSInteger)headerMode {
+    return _headerMode;
+}
+
+- (void)setHeaderMode:(NSInteger)mode {
+    if (mode < 0 || mode > 2) {
+        return;
+    }
+    _headerMode = mode;
+}
+
+- (NSInteger)footerMode {
+    return _footerMode;
+}
+
+- (void)setFooterMode:(NSInteger)mode {
+    if (mode < 0 || mode > 2) {
+        return;
+    }
+    _footerMode = mode;
+}
+
+- (double)headerTopPadding {
+    return _headerTopPadding;
+}
+
+- (void)setHeaderTopPadding:(double)padding {
+    if ((padding - padding) != 0 || padding < 0) {
+        return;
+    }
+    _headerTopPadding = padding;
+}
+
+- (id)leadingSwipeActionsConfigurationProvider {
+    return _leadingSwipeProvider;
+}
+
+- (void)setLeadingSwipeActionsConfigurationProvider:(id)provider {
+    _leadingSwipeProvider = provider;
+}
+
+- (id)trailingSwipeActionsConfigurationProvider {
+    return _trailingSwipeProvider;
+}
+
+- (void)setTrailingSwipeActionsConfigurationProvider:(id)provider {
+    _trailingSwipeProvider = provider;
+}
+
+- (id)itemSeparatorHandler {
+    return _itemSeparatorHandler;
+}
+
+- (void)setItemSeparatorHandler:(id)handler {
+    _itemSeparatorHandler = handler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionLayoutListConfiguration: appearance=%ld showsSeparators=%ld headerMode=%ld footerMode=%ld headerTopPadding=%f>",
+        (long)_appearance,
+        (long)_showsSeparators,
+        (long)_headerMode,
+        (long)_footerMode,
+        _headerTopPadding];
+}
+
+@end
+
+@implementation UICollectionLayoutSectionOrthogonalScrollingProperties
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _bounce = 0;
+        _decelerationRate = 0;
+    }
+    return self;
+}
+
+- (id)initWithBounce:(NSInteger)bounce
+    decelerationRate:(NSInteger)rate {
+    if (bounce < 0 || bounce > 2 ||
+        rate < 0 || rate > 2) {
+        return nil;
+    }
+    self = [self init];
+    if (self) {
+        _bounce = bounce;
+        _decelerationRate = rate;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)bounce {
+    return _bounce;
+}
+
+- (void)setBounce:(NSInteger)bounce {
+    if (bounce < 0 || bounce > 2) {
+        return;
+    }
+    _bounce = bounce;
+}
+
+- (NSInteger)decelerationRate {
+    return _decelerationRate;
+}
+
+- (void)setDecelerationRate:(NSInteger)rate {
+    if (rate < 0 || rate > 2) {
+        return;
+    }
+    _decelerationRate = rate;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionLayoutSectionOrthogonalScrollingProperties: bounce=%ld decelerationRate=%ld>",
+        (long)_bounce,
+        (long)_decelerationRate];
+}
+
+@end
+
+// Gate widening 214+215:
+// cell registration and
+// compositional layout
+// configuration. Real
+// values held; nothing
+// registered, dequeued,
+// laid out or faked.
+// Invalid values refused,
+// old values stay.
+
+@implementation UICollectionViewCellRegistration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _cellClass = nil;
+        _cellNib = nil;
+        _configurationHandler = nil;
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
++ (id)registrationWithCellClass:(Class)cellClass
+    configurationHandler:(id)handler {
+    if (cellClass == nil || handler == nil) {
+        return nil;
+    }
+    UICollectionViewCellRegistration *reg =
+        [[UICollectionViewCellRegistration alloc] init];
+    reg->_cellClass = cellClass;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+
++ (id)registrationWithCellNib:(id)cellNib
+    configurationHandler:(id)handler {
+    if (cellNib == nil || handler == nil) {
+        return nil;
+    }
+    UICollectionViewCellRegistration *reg =
+        [[UICollectionViewCellRegistration alloc] init];
+    reg->_cellNib = cellNib;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+
+- (Class)cellClass {
+    return _cellClass;
+}
+
+- (id)cellNib {
+    return _cellNib;
+}
+
+- (id)configurationHandler {
+    return _configurationHandler;
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewCellRegistration: cellClass=%@ cellNib=%@>",
+        _cellClass, _cellNib];
+}
+
+@end
+
+@implementation UICollectionViewCompositionalLayoutConfiguration
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _scrollDirection = 0;
+        _interSectionSpacing = 0;
+        _contentInsetsReference = 0;
+        _boundarySupplementaryItems = [NSArray array];
+    }
+    return self;
+}
+
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (NSInteger)scrollDirection {
+    return _scrollDirection;
+}
+
+- (void)setScrollDirection:(NSInteger)direction {
+    if (direction < 0 || direction > 1) {
+        return;
+    }
+    _scrollDirection = direction;
+}
+
+- (double)interSectionSpacing {
+    return _interSectionSpacing;
+}
+
+- (void)setInterSectionSpacing:(double)spacing {
+    if ((spacing - spacing) != 0 || spacing < 0) {
+        return;
+    }
+    _interSectionSpacing = spacing;
+}
+
+- (NSInteger)contentInsetsReference {
+    return _contentInsetsReference;
+}
+
+- (void)setContentInsetsReference:(NSInteger)reference {
+    if (reference < 0 || reference > 4) {
+        return;
+    }
+    _contentInsetsReference = reference;
+}
+
+- (id)boundarySupplementaryItems {
+    return _boundarySupplementaryItems;
+}
+
+- (void)setBoundarySupplementaryItems:(id)items {
+    _boundarySupplementaryItems = items ? items : [NSArray array];
+}
+
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewCompositionalLayoutConfiguration: scrollDirection=%ld interSectionSpacing=%f contentInsetsReference=%ld>",
+        (long)_scrollDirection,
+        _interSectionSpacing,
+        (long)_contentInsetsReference];
+}
+
+@end
+
+// Gate widening 216+217:
+// diffable data sources.
+// Real handles held;
+// nothing provided,
+// diffed, reloaded or
+// faked. Invalid refused,
+// old values stay.
+
+@implementation UICollectionViewDiffableDataSource
+
+- (id)init {
+    self = [super init];
+    if (self) {
+        _collectionView = nil;
+        _cellProvider = nil;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    return [self init];
+}
+
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider {
+    if (collectionView == nil || cellProvider == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _collectionView = collectionView;
+        _cellProvider = cellProvider;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)collectionView { return _collectionView; }
+- (id)cellProvider { return _cellProvider; }
+- (id)supplementaryViewProvider {
+    return _supplementaryViewProvider;
+}
+- (id)reorderingHandlers { return _reorderingHandlers; }
+- (id)sectionSnapshotHandlers {
+    return _sectionSnapshotHandlers;
+}
+
+- (void)setSupplementaryViewProvider:(id)provider {
+    _supplementaryViewProvider = provider;
+}
+- (void)setReorderingHandlers:(id)handlers {
+    _reorderingHandlers = handlers;
+}
+- (void)setSectionSnapshotHandlers:(id)handlers {
+    _sectionSnapshotHandlers = handlers;
+}
+
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot
+        animatingDifferences:animating];
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil || section == nil) { return; }
+    _sectionSnapshot = snapshot;
+    _sectionSnapshotSection = section;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot toSection:section
+        animatingDifferences:animating];
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = NO;
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion {
+    [self applySnapshotUsingReloadData:snapshot];
+}
+- (id)snapshot { return _snapshot; }
+- (id)snapshotForSection:(id)section {
+    if (section == nil) { return nil; }
+    return section == _sectionSnapshotSection
+        ? _sectionSnapshot : nil;
+}
+- (NSInteger)indexForSectionIdentifier:(id)identifier {
+    return 9223372036854775807LL;
+}
+- (id)indexPathForItemIdentifier:(id)identifier {
+    return nil;
+}
+- (id)itemIdentifierForIndexPath:(id)indexPath {
+    return nil;
+}
+- (id)sectionIdentifierForIndex:(NSInteger)index {
+    return nil;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSource: collectionView=%@ snapshot=%@>",
+        _collectionView, _snapshot];
+}
+@end
+
+@implementation UICollectionViewDiffableDataSourceReference
+
+- (id)initWithCollectionView:(id)collectionView
+    cellProvider:(id)cellProvider {
+    if (collectionView == nil || cellProvider == nil) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _collectionView = collectionView;
+        _cellProvider = cellProvider;
+        _supplementaryViewProvider = nil;
+        _reorderingHandlers = nil;
+        _sectionSnapshotHandlers = nil;
+        _snapshot = nil;
+        _sectionSnapshot = nil;
+        _sectionSnapshotSection = nil;
+        _animatingDifferences = NO;
+    }
+    return self;
+}
+- (id)collectionView { return _collectionView; }
+- (id)cellProvider { return _cellProvider; }
+- (id)supplementaryViewProvider {
+    return _supplementaryViewProvider;
+}
+- (id)reorderingHandlers { return _reorderingHandlers; }
+- (id)sectionSnapshotHandlers {
+    return _sectionSnapshotHandlers;
+}
+
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot
+        animatingDifferences:animating];
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating {
+    if (snapshot == nil || section == nil) { return; }
+    _sectionSnapshot = snapshot;
+    _sectionSnapshotSection = section;
+    _animatingDifferences = animating;
+}
+- (void)applySnapshot:(id)snapshot
+    toSection:(id)section
+    animatingDifferences:(BOOL)animating
+    completion:(id)completion {
+    [self applySnapshot:snapshot toSection:section
+        animatingDifferences:animating];
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot {
+    if (snapshot == nil) { return; }
+    _snapshot = snapshot;
+    _animatingDifferences = NO;
+}
+- (void)applySnapshotUsingReloadData:(id)snapshot
+    completion:(id)completion {
+    [self applySnapshotUsingReloadData:snapshot];
+}
+- (id)snapshot { return _snapshot; }
+- (id)snapshotForSection:(id)section {
+    if (section == nil) { return nil; }
+    return section == _sectionSnapshotSection
+        ? _sectionSnapshot : nil;
+}
+- (NSInteger)indexForSectionIdentifier:(id)identifier {
+    return 9223372036854775807LL;
+}
+- (id)indexPathForItemIdentifier:(id)identifier {
+    return nil;
+}
+- (id)itemIdentifierFor:(id)indexPath {
+    return nil;
+}
+- (id)sectionIdentifierFor:(NSInteger)index {
+    return nil;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceReference: collectionView=%@ snapshot=%@>",
+        _collectionView, _snapshot];
+}
+@end
+
+// Gate widening 218+219:
+// diffable handlers.
+// Handles held as given,
+// nil allowed; nothing
+// invoked or faked.
+
+@implementation UICollectionViewDiffableDataSourceReorderingHandlers
+- (id)init {
+    self = [super init];
+    if (self) {
+        _canReorderItemHandler = nil;
+        _willReorderHandler = nil;
+        _didReorderHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)canReorderItemHandler { return _canReorderItemHandler; }
+- (void)setCanReorderItemHandler:(id)handler {
+    _canReorderItemHandler = handler;
+}
+- (id)willReorderHandler { return _willReorderHandler; }
+- (void)setWillReorderHandler:(id)handler {
+    _willReorderHandler = handler;
+}
+- (id)didReorderHandler { return _didReorderHandler; }
+- (void)setDidReorderHandler:(id)handler {
+    _didReorderHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceReorderingHandlers: can=%@ will=%@ did=%@>",
+        _canReorderItemHandler, _willReorderHandler,
+        _didReorderHandler];
+}
+@end
+
+@implementation UICollectionViewDiffableDataSourceSectionSnapshotHandlers
+- (id)init {
+    self = [super init];
+    if (self) {
+        _shouldExpandItemHandler = nil;
+        _shouldCollapseItemHandler = nil;
+        _snapshotForExpandingParentItemHandler = nil;
+        _willExpandItemHandler = nil;
+        _willCollapseItemHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)shouldExpandItemHandler {
+    return _shouldExpandItemHandler;
+}
+- (void)setShouldExpandItemHandler:(id)handler {
+    _shouldExpandItemHandler = handler;
+}
+- (id)shouldCollapseItemHandler {
+    return _shouldCollapseItemHandler;
+}
+- (void)setShouldCollapseItemHandler:(id)handler {
+    _shouldCollapseItemHandler = handler;
+}
+- (id)snapshotForExpandingParentItemHandler {
+    return _snapshotForExpandingParentItemHandler;
+}
+- (void)setSnapshotForExpandingParentItemHandler:(id)handler {
+    _snapshotForExpandingParentItemHandler = handler;
+}
+- (id)willExpandItemHandler { return _willExpandItemHandler; }
+- (void)setWillExpandItemHandler:(id)handler {
+    _willExpandItemHandler = handler;
+}
+- (id)willCollapseItemHandler {
+    return _willCollapseItemHandler;
+}
+- (void)setWillCollapseItemHandler:(id)handler {
+    _willCollapseItemHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDiffableDataSourceSectionSnapshotHandlers: expand=%@ collapse=%@>",
+        _shouldExpandItemHandler, _shouldCollapseItemHandler];
+}
+@end
+
+// Gate widening 220+221:
+// placeholder and
+// supplementary registration.
+// Handles held as given,
+// nil parts refused (host
+// raises); nothing invoked
+// or faked.
+
+@implementation UICollectionViewPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier {
+    if (indexPath == nil || reuseIdentifier == nil ||
+        [reuseIdentifier length] == 0) {
+        return nil;
+    }
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@>",
+        _insertionIndexPath, _reuseIdentifier];
+}
+@end
+
+@implementation UICollectionViewSupplementaryRegistration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _supplementaryClass = nil;
+        _supplementaryNib = nil;
+        _elementKind = nil;
+        _configurationHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)registrationWithSupplementaryClass:(Class)supplementaryClass
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler {
+    if (supplementaryClass == nil || elementKind == nil ||
+        [elementKind length] == 0 || handler == nil) {
+        return nil;
+    }
+    UICollectionViewSupplementaryRegistration *reg =
+        [[UICollectionViewSupplementaryRegistration alloc] init];
+    reg->_supplementaryClass = supplementaryClass;
+    reg->_elementKind = elementKind;
+    reg->_configurationHandler = handler;
+    return reg;
+}
++ (id)registrationWithSupplementaryNib:(id)supplementaryNib
+    elementKind:(NSString *)elementKind
+    configurationHandler:(id)handler {
+    if (supplementaryNib == nil || elementKind == nil ||
+        [elementKind length] == 0 || handler == nil) {
+        return nil;
+    }
+    UICollectionViewSupplementaryRegistration *reg =
+        [[UICollectionViewSupplementaryRegistration alloc] init];
+    reg->_supplementaryNib = supplementaryNib;
+    reg->_elementKind = elementKind;
+    reg->_configurationHandler = handler;
+    return reg;
+}
+- (Class)supplementaryClass { return _supplementaryClass; }
+- (id)supplementaryNib { return _supplementaryNib; }
+- (NSString *)elementKind { return _elementKind; }
+- (id)configurationHandler { return _configurationHandler; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewSupplementaryRegistration: supplementaryClass=%@ supplementaryNib=%@ elementKind=%@>",
+        _supplementaryClass, _supplementaryNib, _elementKind];
+}
+@end
+
+// Gate widening 222+223:
+// update item and drop
+// placeholder. Handles held
+// as given, invalid parts
+// refused (host raises);
+// nothing invoked or faked.
+
+@implementation UICollectionViewUpdateItem
+- (id)init {
+    self = [super init];
+    if (self) {
+        _updateAction = 4;
+        _indexPathBeforeUpdate = nil;
+        _indexPathAfterUpdate = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAction:(NSInteger)action
+    forIndexPathBeforeUpdate:(id)before
+    forIndexPathAfterUpdate:(id)after {
+    BOOL shapeOk = NO;
+    if (action == 0) shapeOk = after != nil;
+    else if (action == 1 || action == 2) shapeOk = before != nil;
+    else if (action == 3) shapeOk = before != nil && after != nil;
+    else if (action == 4) shapeOk = YES;
+    if (!shapeOk) return nil;
+    self = [super init];
+    if (self) {
+        _updateAction = action;
+        _indexPathBeforeUpdate = before;
+        _indexPathAfterUpdate = after;
+    }
+    return self;
+}
+- (NSInteger)updateAction { return _updateAction; }
+- (id)indexPathBeforeUpdate { return _indexPathBeforeUpdate; }
+- (id)indexPathAfterUpdate { return _indexPathAfterUpdate; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewUpdateItem: updateAction=%ld indexPathBeforeUpdate=%@ indexPathAfterUpdate=%@>",
+        (long)_updateAction, _indexPathBeforeUpdate,
+        _indexPathAfterUpdate];
+}
+@end
+
+@implementation UICollectionViewDropPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) _previewParametersProvider = nil;
+    return self;
+}
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    previewParametersProvider:(id)provider {
+    self = [super initWithInsertionIndexPath:indexPath
+        reuseIdentifier:reuseIdentifier];
+    if (self) _previewParametersProvider = provider;
+    return self;
+}
+- (id)previewParametersProvider {
+    return _previewParametersProvider;
+}
+- (void)setPreviewParametersProvider:(id)provider {
+    _previewParametersProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDropPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@>",
+        _insertionIndexPath, _reuseIdentifier];
+}
+@end
+
+// Gate widening 224+225:
+// drop proposal and flow
+// layout invalidation context.
+// Values held as given,
+// invalid parts refused (host
+// raises); nothing performed
+// or faked.
+
+@implementation UICollectionViewDropProposal
+- (id)init {
+    self = [super init];
+    if (self) {
+        _operation = 0;
+        _intent = 0;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    if (operation < 0 || operation > 3 ||
+        intent < 0 || intent > 3) return nil;
+    self = [super init];
+    if (self) {
+        _operation = operation;
+        _intent = intent;
+        _precise = NO;
+        _prefersFullSizePreview = NO;
+    }
+    return self;
+}
+- (id)initWithDropOperation:(NSInteger)operation
+    intent:(NSInteger)intent {
+    return [self initWithOperation:operation intent:intent];
+}
+- (id)initWithOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (id)initWithDropOperation:(NSInteger)operation {
+    return [self initWithOperation:operation intent:0];
+}
+- (NSInteger)operation { return _operation; }
+- (NSInteger)intent { return _intent; }
+- (BOOL)isPrecise { return _precise; }
+- (BOOL)precise { return _precise; }
+- (void)setPrecise:(BOOL)precise { _precise = precise; }
+- (BOOL)prefersFullSizePreview {
+    return _prefersFullSizePreview;
+}
+- (void)setPrefersFullSizePreview:(BOOL)prefers {
+    _prefersFullSizePreview = prefers;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewDropProposal: operation=%ld intent=%ld precise=%d prefersFullSizePreview=%d>",
+        (long)_operation, (long)_intent,
+        (int)_precise, (int)_prefersFullSizePreview];
+}
+@end
+
+@implementation UICollectionViewFlowLayoutInvalidationContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _invalidateFlowLayoutAttributes = NO;
+        _invalidateFlowLayoutDelegateMetrics = NO;
+        _invalidateEverything = NO;
+        _invalidateDataSourceCounts = NO;
+        _contentOffsetAdjustment = CGPointMake(0, 0);
+        _contentSizeAdjustment = CGSizeMake(0, 0);
+        _invalidatedItemIndexPaths = nil;
+        _invalidatedSupplementaryIndexPaths = nil;
+        _invalidatedDecorationIndexPaths = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)invalidateFlowLayoutAttributes {
+    return _invalidateFlowLayoutAttributes;
+}
+- (void)setInvalidateFlowLayoutAttributes:(BOOL)value {
+    _invalidateFlowLayoutAttributes = value;
+}
+- (BOOL)invalidateFlowLayoutDelegateMetrics {
+    return _invalidateFlowLayoutDelegateMetrics;
+}
+- (void)setInvalidateFlowLayoutDelegateMetrics:(BOOL)value {
+    _invalidateFlowLayoutDelegateMetrics = value;
+}
+- (BOOL)invalidateEverything { return _invalidateEverything; }
+- (void)setInvalidateEverything:(BOOL)value {
+    _invalidateEverything = value;
+}
+- (BOOL)invalidateDataSourceCounts {
+    return _invalidateDataSourceCounts;
+}
+- (void)setInvalidateDataSourceCounts:(BOOL)value {
+    _invalidateDataSourceCounts = value;
+}
+- (CGPoint)contentOffsetAdjustment {
+    return _contentOffsetAdjustment;
+}
+- (void)setContentOffsetAdjustment:(CGPoint)value {
+    if (!(value.x > -1e308 && value.x < 1e308) ||
+        !(value.y > -1e308 && value.y < 1e308)) return;
+    _contentOffsetAdjustment = value;
+}
+- (CGSize)contentSizeAdjustment {
+    return _contentSizeAdjustment;
+}
+- (void)setContentSizeAdjustment:(CGSize)value {
+    if (!(value.width > -1e308 && value.width < 1e308) ||
+        !(value.height > -1e308 && value.height < 1e308)) return;
+    _contentSizeAdjustment = value;
+}
+- (void)invalidateItemsAtIndexPaths:(id)indexPaths {
+    if (indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedItemIndexPaths == nil) {
+        _invalidatedItemIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedItemIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (void)invalidateSupplementaryElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths {
+    if (kind == nil || [kind length] == 0 ||
+        indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedSupplementaryIndexPaths == nil) {
+        _invalidatedSupplementaryIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedSupplementaryIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (void)invalidateDecorationElementsOfKind:(NSString *)kind
+    atIndexPaths:(id)indexPaths {
+    if (kind == nil || [kind length] == 0 ||
+        indexPaths == nil || [indexPaths count] == 0) return;
+    if (_invalidatedDecorationIndexPaths == nil) {
+        _invalidatedDecorationIndexPaths =
+            [NSMutableArray arrayWithArray:indexPaths];
+    } else {
+        [_invalidatedDecorationIndexPaths
+            addObjectsFromArray:indexPaths];
+    }
+}
+- (id)invalidatedItemIndexPaths {
+    return _invalidatedItemIndexPaths;
+}
+- (id)invalidatedSupplementaryIndexPaths {
+    return _invalidatedSupplementaryIndexPaths;
+}
+- (id)invalidatedDecorationIndexPaths {
+    return _invalidatedDecorationIndexPaths;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewFlowLayoutInvalidationContext: invalidateFlowLayoutAttributes=%d invalidateFlowLayoutDelegateMetrics=%d invalidateEverything=%d>",
+        (int)_invalidateFlowLayoutAttributes,
+        (int)_invalidateFlowLayoutDelegateMetrics,
+        (int)_invalidateEverything];
+}
+@end
+
+// Gate widening 226+227:
+// focus update context and
+// list cell. Values held as
+// given, invalid parts refused
+// (host raises); nothing
+// performed or faked.
+
+@implementation UICollectionViewFocusUpdateContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _previouslyFocusedIndexPath = nil;
+        _nextFocusedIndexPath = nil;
+        _previouslyFocusedView = nil;
+        _nextFocusedView = nil;
+        _focusHeading = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)previouslyFocusedIndexPath {
+    return _previouslyFocusedIndexPath;
+}
+- (void)setPreviouslyFocusedIndexPath:(id)indexPath {
+    _previouslyFocusedIndexPath = indexPath;
+}
+- (id)nextFocusedIndexPath {
+    return _nextFocusedIndexPath;
+}
+- (void)setNextFocusedIndexPath:(id)indexPath {
+    _nextFocusedIndexPath = indexPath;
+}
+- (id)previouslyFocusedView {
+    return _previouslyFocusedView;
+}
+- (void)setPreviouslyFocusedView:(id)view {
+    _previouslyFocusedView = view;
+}
+- (id)nextFocusedView { return _nextFocusedView; }
+- (void)setNextFocusedView:(id)view {
+    _nextFocusedView = view;
+}
+- (NSInteger)focusHeading { return _focusHeading; }
+- (void)setFocusHeading:(NSInteger)heading {
+    if (heading < 0 || heading > 6) return;
+    _focusHeading = heading;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewFocusUpdateContext: focusHeading=%ld>",
+        (long)_focusHeading];
+}
+@end
+
+@implementation UICollectionViewListCell
+- (void)gu_listReset {
+    _accessories = nil;
+    _defaultContentConfiguration = nil;
+    _separatorLayoutGuide = nil;
+    _indentationLevel = 0;
+    _indentationWidth = 0;
+    _indentsAccessories = NO;
+}
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_listReset];
+    return self;
+}
+- (id)init {
+    return [self initWithFrame:CGRectMake(0, 0, 320, 44)];
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)accessories { return _accessories; }
+- (void)setAccessories:(id)accessories {
+    if (accessories == nil) return;
+    _accessories = accessories;
+}
+- (id)defaultContentConfiguration {
+    return _defaultContentConfiguration;
+}
+- (void)setDefaultContentConfiguration:(id)configuration {
+    _defaultContentConfiguration = configuration;
+}
+- (id)separatorLayoutGuide {
+    return _separatorLayoutGuide;
+}
+- (void)setSeparatorLayoutGuide:(id)guide {
+    _separatorLayoutGuide = guide;
+}
+- (NSInteger)indentationLevel {
+    return _indentationLevel;
+}
+- (void)setIndentationLevel:(NSInteger)level {
+    if (level < 0) return;
+    _indentationLevel = level;
+}
+- (CGFloat)indentationWidth {
+    return _indentationWidth;
+}
+- (void)setIndentationWidth:(CGFloat)width {
+    if (!(width >= 0 && width < 1e308)) return;
+    _indentationWidth = width;
+}
+- (BOOL)indentsAccessories {
+    return _indentsAccessories;
+}
+- (void)setIndentsAccessories:(BOOL)indents {
+    _indentsAccessories = indents;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewListCell: indentationLevel=%ld indentationWidth=%f indentsAccessories=%d>",
+        (long)_indentationLevel,
+        (double)_indentationWidth,
+        (int)_indentsAccessories];
+}
+@end
+
+@implementation UICollectionViewTransitionLayout
+- (void)gu_transitionReset {
+    _currentLayout = nil;
+    _nextLayout = nil;
+    _transitionProgress = 0;
+    _animatedValues = [NSMutableDictionary dictionary];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_transitionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithCurrentLayout:(id)currentLayout
+                 nextLayout:(id)nextLayout {
+    if (currentLayout == nil || nextLayout == nil) {
+        return self;
+    }
+    self = [self init];
+    if (self) {
+        _currentLayout = currentLayout;
+        _nextLayout = nextLayout;
+    }
+    return self;
+}
+- (id)currentLayout { return _currentLayout; }
+- (id)nextLayout { return _nextLayout; }
+- (CGFloat)transitionProgress {
+    return _transitionProgress;
+}
+- (void)setTransitionProgress:(CGFloat)progress {
+    if (!(progress >= 0 && progress <= 1)) return;
+    _transitionProgress = progress;
+}
+- (void)updateValue:(CGFloat)value
+    forAnimatedKey:(id)key {
+    if (key == nil) return;
+    if (!(value > -1e308 && value < 1e308)) return;
+    [_animatedValues
+        setObject:[NSNumber numberWithDouble:value]
+           forKey:key];
+}
+- (CGFloat)valueForAnimatedKey:(id)key {
+    if (key == nil) return 0;
+    id value = [_animatedValues objectForKey:key];
+    return value ? [value doubleValue] : 0;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollectionViewTransitionLayout: transitionProgress=%f>",
+        (double)_transitionProgress];
+}
+@end
+
+@implementation UICollisionBehavior
+- (void)gu_collisionReset {
+    _items = [NSMutableArray array];
+    _boundaryIdentifiers = [NSMutableArray array];
+    _boundaryPaths = [NSMutableDictionary dictionary];
+    _collisionMode = 3;
+    _collisionDelegate = nil;
+    _translatesReferenceBoundsIntoBoundary = NO;
+    _referenceBoundsInsetTop = 0;
+    _referenceBoundsInsetLeft = 0;
+    _referenceBoundsInsetBottom = 0;
+    _referenceBoundsInsetRight = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_collisionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (NSInteger)collisionMode { return _collisionMode; }
+- (void)setCollisionMode:(NSInteger)mode {
+    if (mode < 0 || mode > 3) return;
+    _collisionMode = mode;
+}
+- (id)collisionDelegate { return _collisionDelegate; }
+- (void)setCollisionDelegate:(id)delegate {
+    _collisionDelegate = delegate;
+}
+- (BOOL)translatesReferenceBoundsIntoBoundary {
+    return _translatesReferenceBoundsIntoBoundary;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundary:
+    (BOOL)translates {
+    _translatesReferenceBoundsIntoBoundary = translates;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+    (UIEdgeInsets)insets {
+    if (!(insets.top > -1e308 && insets.top < 1e308)) return;
+    if (!(insets.left > -1e308 && insets.left < 1e308)) return;
+    if (!(insets.bottom > -1e308 &&
+          insets.bottom < 1e308)) return;
+    if (!(insets.right > -1e308 &&
+          insets.right < 1e308)) return;
+    _translatesReferenceBoundsIntoBoundary = YES;
+    _referenceBoundsInsetTop = insets.top;
+    _referenceBoundsInsetLeft = insets.left;
+    _referenceBoundsInsetBottom = insets.bottom;
+    _referenceBoundsInsetRight = insets.right;
+}
+- (void)setTranslatesReferenceBoundsIntoBoundaryWith:
+    (UIEdgeInsets)insets {
+    [self setTranslatesReferenceBoundsIntoBoundaryWithInsets:
+        insets];
+}
+- (void)gu_addBoundary:(id)identifier path:(id)path {
+    if (![_boundaryIdentifiers containsObject:identifier]) {
+        [_boundaryIdentifiers addObject:identifier];
+    }
+    if (path) {
+        [_boundaryPaths setObject:path forKey:identifier];
+    } else {
+        [_boundaryPaths removeObjectForKey:identifier];
+    }
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                          forPath:(id)path {
+    if (identifier == nil || path == nil) return;
+    [self gu_addBoundary:identifier path:path];
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                        fromPoint:(CGPoint)fromPoint
+                          toPoint:(CGPoint)toPoint {
+    if (identifier == nil) return;
+    if (!(fromPoint.x > -1e308 &&
+          fromPoint.x < 1e308)) return;
+    if (!(fromPoint.y > -1e308 &&
+          fromPoint.y < 1e308)) return;
+    if (!(toPoint.x > -1e308 && toPoint.x < 1e308)) return;
+    if (!(toPoint.y > -1e308 && toPoint.y < 1e308)) return;
+    [self gu_addBoundary:identifier path:nil];
+}
+- (void)addBoundaryWithIdentifier:(id)identifier
+                             from:(CGPoint)fromPoint
+                               to:(CGPoint)toPoint {
+    [self addBoundaryWithIdentifier:identifier
+                          fromPoint:fromPoint
+                            toPoint:toPoint];
+}
+- (id)boundaryIdentifiers {
+    return [_boundaryIdentifiers count]
+        ? _boundaryIdentifiers : nil;
+}
+- (id)boundaryWithIdentifier:(id)identifier {
+    if (identifier == nil) return nil;
+    return [_boundaryPaths objectForKey:identifier];
+}
+- (void)removeBoundaryWithIdentifier:(id)identifier {
+    if (identifier == nil) return;
+    [_boundaryIdentifiers removeObject:identifier];
+    [_boundaryPaths removeObjectForKey:identifier];
+}
+- (void)removeAllBoundaries {
+    [_boundaryIdentifiers removeAllObjects];
+    [_boundaryPaths removeAllObjects];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICollisionBehavior: collisionMode=%ld>",
+        (long)_collisionMode];
+}
+@end
+
+@implementation UIColorEffect
+- (id)init {
+    self = [super init];
+    if (self) _color = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithColor:(id)color {
+    self = [self init];
+    if (self) _color = color;
+    return self;
+}
++ (id)effectWithColor:(id)color {
+    return [[UIColorEffect alloc] initWithColor:color];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorEffect: color=%@>",
+        _color ? @"set" : @"nil"];
+}
+@end
+
+@implementation UIColorPickerViewController
+- (void)gu_colorPickerReset {
+    _delegate = nil;
+    _selectedColor = nil;
+    _supportsAlpha = YES;
+    _supportsEyedropper = YES;
+    _maximumLinearExposure = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_colorPickerReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithNibName:(NSString *)nibName
+               bundle:(NSBundle *)bundle {
+    self = [super initWithNibName:nibName bundle:bundle];
+    if (self) [self gu_colorPickerReset];
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)selectedColor { return _selectedColor; }
+- (void)setSelectedColor:(id)color {
+    if (color == nil) return;
+    _selectedColor = color;
+}
+- (BOOL)supportsAlpha { return _supportsAlpha; }
+- (void)setSupportsAlpha:(BOOL)supports {
+    _supportsAlpha = supports;
+}
+- (BOOL)supportsEyedropper { return _supportsEyedropper; }
+- (void)setSupportsEyedropper:(BOOL)supports {
+    _supportsEyedropper = supports;
+}
+- (CGFloat)maximumLinearExposure {
+    return _maximumLinearExposure;
+}
+- (void)setMaximumLinearExposure:(CGFloat)exposure {
+    if (!(exposure >= 0 && exposure < 1e308)) return;
+    _maximumLinearExposure = exposure;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorPickerViewController: supportsAlpha=%ld>",
+        (long)_supportsAlpha];
+}
+@end
+
+// Freestanding trig for behavior
+// angle/direction sync: range
+// reduction plus Taylor series,
+// accurate well past fixture
+// precision. No libm in guest.
+static double gu_reduce(double x) {
+    double two_pi = 6.283185307179586;
+    while (x > 3.141592653589793) x -= two_pi;
+    while (x < -3.141592653589793) x += two_pi;
+    return x;
+}
+static double gu_sin(double x) {
+    x = gu_reduce(x);
+    double term = x, sum = x;
+    for (int n = 1; n < 10; n++) {
+        term *= -x * x / ((2 * n) * (2 * n + 1));
+        sum += term;
+    }
+    return sum;
+}
+static double gu_cos(double x) {
+    x = gu_reduce(x);
+    double term = 1, sum = 1;
+    for (int n = 1; n < 10; n++) {
+        term *= -x * x / ((2 * n - 1) * (2 * n));
+        sum += term;
+    }
+    return sum;
+}
+static double gu_atan(double x) {
+    int neg = x < 0;
+    if (neg) x = -x;
+    int inv = x > 1;
+    if (inv) x = 1 / x;
+    double term = x, sum = x;
+    for (int n = 1; n < 12; n++) {
+        term *= -x * x;
+        sum += term / (2 * n + 1);
+    }
+    if (inv) sum = 1.5707963267948966 - sum;
+    return neg ? -sum : sum;
+}
+static double gu_atan2(double y, double x) {
+    if (x > 0) return gu_atan(y / x);
+    if (x < 0) {
+        return y >= 0
+            ? gu_atan(y / x) + 3.141592653589793
+            : gu_atan(y / x) - 3.141592653589793;
+    }
+    if (y > 0) return 1.5707963267948966;
+    if (y < 0) return -1.5707963267948966;
+    return 0;
+}
+
+@implementation UIGravityBehavior
+- (void)gu_gravityReset {
+    _items = [NSMutableArray array];
+    _gravityDirection = CGVectorMake(0, 1);
+    _angle = 1.5707963267948966;
+    _magnitude = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_gravityReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items {
+    if (items == nil) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (CGVector)gravityDirection { return _gravityDirection; }
+- (void)setGravityDirection:(CGVector)direction {
+    if (!(direction.dx > -1e308 && direction.dx < 1e308)) return;
+    if (!(direction.dy > -1e308 && direction.dy < 1e308)) return;
+    _gravityDirection = direction;
+    _angle = gu_atan2(direction.dy, direction.dx);
+}
+- (CGFloat)angle { return _angle; }
+- (void)setAngle:(CGFloat)angle {
+    if (!(angle > -1e308 && angle < 1e308)) return;
+    _angle = angle;
+    _gravityDirection = CGVectorMake(
+        gu_cos(angle), gu_sin(angle));
+}
+- (CGFloat)magnitude { return _magnitude; }
+- (void)setMagnitude:(CGFloat)magnitude {
+    if (!(magnitude >= 0 && magnitude < 1e308)) return;
+    _magnitude = magnitude;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIGravityBehavior: magnitude=%g>",
+        (double)_magnitude];
+}
+@end
+
+@implementation UIPushBehavior
+- (void)gu_pushReset {
+    _items = [NSMutableArray array];
+    _mode = 0;
+    _pushDirection = CGVectorMake(0, 0);
+    _angle = 0;
+    _magnitude = 0;
+    _active = YES;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_pushReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItems:(id)items mode:(NSInteger)mode {
+    if (items == nil) return self;
+    if (mode < 0 || mode > 1) return self;
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        if ([items objectAtIndex:i] == nil) return self;
+    }
+    self = [self init];
+    if (self) {
+        _items = [NSMutableArray arrayWithArray:items];
+        _mode = mode;
+    }
+    return self;
+}
+- (id)items {
+    return [_items count] ? _items : nil;
+}
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item]) {
+        [_items addObject:item];
+    }
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (NSInteger)mode { return _mode; }
+- (CGVector)pushDirection { return _pushDirection; }
+- (void)setPushDirection:(CGVector)direction {
+    if (!(direction.dx > -1e308 && direction.dx < 1e308)) return;
+    if (!(direction.dy > -1e308 && direction.dy < 1e308)) return;
+    _pushDirection = direction;
+    _angle = gu_atan2(direction.dy, direction.dx);
+}
+- (CGFloat)angle { return _angle; }
+- (void)setAngle:(CGFloat)angle {
+    if (!(angle > -1e308 && angle < 1e308)) return;
+    _angle = angle;
+    _pushDirection = CGVectorMake(
+        gu_cos(angle), gu_sin(angle));
+}
+- (CGFloat)magnitude { return _magnitude; }
+- (void)setMagnitude:(CGFloat)magnitude {
+    if (!(magnitude >= 0 && magnitude < 1e308)) return;
+    _magnitude = magnitude;
+}
+- (BOOL)isActive { return _active; }
+- (BOOL)active { return _active; }
+- (void)setActive:(BOOL)active { _active = active; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPushBehavior: mode=%ld>",
+        (long)_mode];
+}
+@end
+
+@implementation UIColorWell
+- (void)gu_colorWellReset {
+    _title = nil;
+    _selectedColor = nil;
+    _supportsAlpha = YES;
+    _supportsEyedropper = YES;
+    _maximumLinearExposure = 1;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_colorWellReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) [self gu_colorWellReset];
+    return self;
+}
+- (id)title { return _title; }
+- (void)setTitle:(id)title { _title = title; }
+- (id)selectedColor { return _selectedColor; }
+- (void)setSelectedColor:(id)color {
+    _selectedColor = color;
+}
+- (BOOL)supportsAlpha { return _supportsAlpha; }
+- (void)setSupportsAlpha:(BOOL)supports {
+    _supportsAlpha = supports;
+}
+- (BOOL)supportsEyedropper { return _supportsEyedropper; }
+- (CGFloat)maximumLinearExposure {
+    return _maximumLinearExposure;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIColorWell: supportsAlpha=%ld>",
+        (long)_supportsAlpha];
+}
+@end
+
+@implementation UICommandAlternate
+- (void)gu_commandAlternateReset {
+    _title = nil;
+    _action = 0;
+    _modifierFlags = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_commandAlternateReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title
+             action:(SEL)action
+      modifierFlags:(NSUInteger)modifierFlags {
+    if (title == nil || action == 0) return self;
+    if (modifierFlags & ~0xff0000) return self;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _action = action;
+        _modifierFlags = modifierFlags;
+    }
+    return self;
+}
++ (id)alternateWithTitle:(id)title
+                  action:(SEL)action
+           modifierFlags:(NSUInteger)modifierFlags {
+    return [[UICommandAlternate alloc]
+        initWithTitle:title
+               action:action
+        modifierFlags:modifierFlags];
+}
+- (id)title { return _title; }
+- (SEL)action { return _action; }
+- (NSUInteger)modifierFlags { return _modifierFlags; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICommandAlternate: modifierFlags=%lu>",
+        (unsigned long)_modifierFlags];
+}
+@end
+
+@implementation UIContentUnavailableButtonProperties
+- (void)gu_buttonPropertiesReset {
+    _enabled = YES;
+    _menu = nil;
+    _primaryAction = nil;
+    _role = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_buttonPropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isEnabled { return _enabled; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (id)menu { return _menu; }
+- (void)setMenu:(id)menu { _menu = menu; }
+- (id)primaryAction { return _primaryAction; }
+- (void)setPrimaryAction:(id)action {
+    _primaryAction = action;
+}
+- (id)role { return _role; }
+- (void)setRole:(id)role {
+    if (role != nil &&
+        ![role isKindOfClass:[NSNumber class]]) return;
+    if (role != nil &&
+        ([role integerValue] < 0 ||
+         [role integerValue] > 4)) return;
+    _role = role;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableButtonProperties: enabled=%ld>",
+        (long)_enabled];
+}
+@end
+
+@implementation UIContentUnavailableConfiguration
+- (void)gu_configurationReset {
+    _kind = nil;
+    _image = nil;
+    _imageProperties = nil;
+    _text = nil;
+    _attributedText = nil;
+    _textProperties = nil;
+    _secondaryText = nil;
+    _secondaryAttributedText = nil;
+    _secondaryTextProperties = nil;
+    _button = nil;
+    _buttonProperties = nil;
+    _secondaryButton = nil;
+    _secondaryButtonProperties = nil;
+    _background = nil;
+    _alignment = 0;
+    _axes = 0;
+    _margins = NSDirectionalEdgeInsetsMake(0, 0, 0, 0);
+    _imageToTextPadding = 0;
+    _textToSecondaryTextPadding = 0;
+    _textToButtonPadding = 0;
+    _buttonToSecondaryButtonPadding = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_configurationReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)emptyConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"empty";
+    return c;
+}
++ (id)loadingConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"loading";
+    return c;
+}
++ (id)searchConfiguration {
+    UIContentUnavailableConfiguration *c =
+        [[UIContentUnavailableConfiguration alloc] init];
+    c->_kind = @"search";
+    return c;
+}
+- (id)image { return _image; }
+- (void)setImage:(id)image {
+    if (image != nil &&
+        ![image isKindOfClass:[UIImage class]]) return;
+    _image = image;
+}
+- (id)imageProperties { return _imageProperties; }
+- (void)setImageProperties:(id)properties {
+    _imageProperties = properties;
+}
+- (id)text { return _text; }
+- (void)setText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _text = text;
+}
+- (id)attributedText { return _attributedText; }
+- (void)setAttributedText:(id)text {
+    _attributedText = text;
+}
+- (id)textProperties { return _textProperties; }
+- (void)setTextProperties:(id)properties {
+    _textProperties = properties;
+}
+- (id)secondaryText { return _secondaryText; }
+- (void)setSecondaryText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _secondaryText = text;
+}
+- (id)secondaryAttributedText {
+    return _secondaryAttributedText;
+}
+- (void)setSecondaryAttributedText:(id)text {
+    _secondaryAttributedText = text;
+}
+- (id)secondaryTextProperties {
+    return _secondaryTextProperties;
+}
+- (void)setSecondaryTextProperties:(id)properties {
+    _secondaryTextProperties = properties;
+}
+- (id)button { return _button; }
+- (void)setButton:(id)button { _button = button; }
+- (id)buttonProperties { return _buttonProperties; }
+- (void)setButtonProperties:(id)properties {
+    if (properties != nil &&
+        ![properties isKindOfClass:
+            [UIContentUnavailableButtonProperties class]])
+        return;
+    _buttonProperties = properties;
+}
+- (id)secondaryButton { return _secondaryButton; }
+- (void)setSecondaryButton:(id)button {
+    _secondaryButton = button;
+}
+- (id)secondaryButtonProperties {
+    return _secondaryButtonProperties;
+}
+- (void)setSecondaryButtonProperties:(id)properties {
+    if (properties != nil &&
+        ![properties isKindOfClass:
+            [UIContentUnavailableButtonProperties class]])
+        return;
+    _secondaryButtonProperties = properties;
+}
+- (id)background { return _background; }
+- (void)setBackground:(id)background {
+    _background = background;
+}
+- (NSInteger)alignment { return _alignment; }
+- (void)setAlignment:(NSInteger)alignment {
+    if (alignment < 0 || alignment > 1) return;
+    _alignment = alignment;
+}
+- (NSUInteger)axesPreservingSuperviewLayoutMargins {
+    return _axes;
+}
+- (void)setAxesPreservingSuperviewLayoutMargins:(NSUInteger)axes {
+    if (axes > 3) return;
+    _axes = axes;
+}
+- (NSDirectionalEdgeInsets)directionalLayoutMargins {
+    return _margins;
+}
+- (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins {
+    if (!(margins.top > -1e308 && margins.top < 1e308)) return;
+    if (!(margins.leading > -1e308 &&
+          margins.leading < 1e308)) return;
+    if (!(margins.bottom > -1e308 &&
+          margins.bottom < 1e308)) return;
+    if (!(margins.trailing > -1e308 &&
+          margins.trailing < 1e308)) return;
+    _margins = margins;
+}
+- (CGFloat)imageToTextPadding {
+    return _imageToTextPadding;
+}
+- (void)setImageToTextPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _imageToTextPadding = padding;
+}
+- (CGFloat)textToSecondaryTextPadding {
+    return _textToSecondaryTextPadding;
+}
+- (void)setTextToSecondaryTextPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _textToSecondaryTextPadding = padding;
+}
+- (CGFloat)textToButtonPadding {
+    return _textToButtonPadding;
+}
+- (void)setTextToButtonPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _textToButtonPadding = padding;
+}
+- (CGFloat)buttonToSecondaryButtonPadding {
+    return _buttonToSecondaryButtonPadding;
+}
+- (void)setButtonToSecondaryButtonPadding:(CGFloat)padding {
+    if (!(padding >= 0 && padding < 1e308)) return;
+    _buttonToSecondaryButtonPadding = padding;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableConfiguration: kind=%@ alignment=%ld>",
+        _kind, (long)_alignment];
+}
+@end
+
+@implementation UIContentUnavailableConfigurationState
+- (void)gu_stateReset {
+    _traitCollection = nil;
+    _searchText = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_stateReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTraitCollection:(id)collection {
+    if (collection != nil &&
+        ([collection isKindOfClass:[NSString class]] ||
+         [collection isKindOfClass:[NSNumber class]]))
+        return [self init];
+    self = [super init];
+    if (self) {
+        [self gu_stateReset];
+        _traitCollection = collection;
+    }
+    return self;
+}
+- (id)traitCollection { return _traitCollection; }
+- (void)setTraitCollection:(id)collection {
+    if (collection != nil &&
+        ([collection isKindOfClass:[NSString class]] ||
+         [collection isKindOfClass:[NSNumber class]]))
+        return;
+    _traitCollection = collection;
+}
+- (id)searchText { return _searchText; }
+- (void)setSearchText:(id)text {
+    if (text != nil &&
+        ![text isKindOfClass:[NSString class]]) return;
+    _searchText = text;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableConfigurationState: searchText=%@>",
+        _searchText];
+}
+@end
+
+@implementation UIContentUnavailableImageProperties
+- (void)gu_imagePropertiesReset {
+    _tintColor = nil;
+    _preferredSymbolConfiguration = nil;
+    _maximumSize = CGSizeMake(0, 0);
+    _cornerRadius = 0;
+    _accessibilityIgnoresInvertColors = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_imagePropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)tintColor { return _tintColor; }
+- (void)setTintColor:(id)color {
+    if (color != nil &&
+        ![color isKindOfClass:[UIColor class]]) return;
+    _tintColor = color;
+}
+- (id)preferredSymbolConfiguration {
+    return _preferredSymbolConfiguration;
+}
+- (void)setPreferredSymbolConfiguration:(id)config {
+    if (config != nil &&
+        ![config isKindOfClass:
+            [UIImageSymbolConfiguration class]]) return;
+    _preferredSymbolConfiguration = config;
+}
+- (CGSize)maximumSize { return _maximumSize; }
+- (void)setMaximumSize:(CGSize)size {
+    if (!(size.width >= 0 && size.width < 1e308)) return;
+    if (!(size.height >= 0 && size.height < 1e308)) return;
+    _maximumSize = size;
+}
+- (CGFloat)cornerRadius { return _cornerRadius; }
+- (void)setCornerRadius:(CGFloat)radius {
+    if (!(radius >= 0 && radius < 1e308)) return;
+    _cornerRadius = radius;
+}
+- (BOOL)accessibilityIgnoresInvertColors {
+    return _accessibilityIgnoresInvertColors;
+}
+- (void)setAccessibilityIgnoresInvertColors:(BOOL)flag {
+    _accessibilityIgnoresInvertColors = flag;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableImageProperties: cornerRadius=%f>",
+        _cornerRadius];
+}
+@end
+
+@implementation UIContentUnavailableTextProperties
+- (void)gu_textPropertiesReset {
+    _font = nil;
+    _color = nil;
+    _lineBreakMode = 0;
+    _numberOfLines = 0;
+    _adjustsFontSizeToFitWidth = NO;
+    _minimumScaleFactor = 0;
+    _allowsDefaultTighteningForTruncation = NO;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_textPropertiesReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)font { return _font; }
+- (void)setFont:(id)font {
+    if (font != nil &&
+        ![font isKindOfClass:[UIFont class]]) return;
+    _font = font;
+}
+- (id)color { return _color; }
+- (void)setColor:(id)color {
+    if (color != nil &&
+        ![color isKindOfClass:[UIColor class]]) return;
+    _color = color;
+}
+- (NSInteger)lineBreakMode { return _lineBreakMode; }
+- (void)setLineBreakMode:(NSInteger)mode {
+    if (mode < 0 || mode > 5) return;
+    _lineBreakMode = mode;
+}
+- (NSInteger)numberOfLines { return _numberOfLines; }
+- (void)setNumberOfLines:(NSInteger)lines {
+    if (lines < 0) return;
+    _numberOfLines = lines;
+}
+- (BOOL)adjustsFontSizeToFitWidth {
+    return _adjustsFontSizeToFitWidth;
+}
+- (void)setAdjustsFontSizeToFitWidth:(BOOL)flag {
+    _adjustsFontSizeToFitWidth = flag;
+}
+- (CGFloat)minimumScaleFactor {
+    return _minimumScaleFactor;
+}
+- (void)setMinimumScaleFactor:(CGFloat)factor {
+    if (!(factor >= 0 && factor <= 1)) return;
+    _minimumScaleFactor = factor;
+}
+- (BOOL)allowsDefaultTighteningForTruncation {
+    return _allowsDefaultTighteningForTruncation;
+}
+- (void)setAllowsDefaultTighteningForTruncation:(BOOL)flag {
+    _allowsDefaultTighteningForTruncation = flag;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContentUnavailableTextProperties: numberOfLines=%ld>",
+        (long)_numberOfLines];
+}
+@end
+
+@implementation UIContextMenuInteraction
+- (void)gu_contextMenuReset {
+    _delegate = nil;
+    _menuAppearance = 0;
+    _dismissCount = 0;
+    _updateBlock = nil;
+    _updateCount = 0;
+}
+- (BOOL)gu_delegateRefused:(id)delegate {
+    return delegate != nil &&
+        ([delegate isKindOfClass:[NSString class]] ||
+         [delegate isKindOfClass:[NSNumber class]]);
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextMenuReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDelegate:(id)delegate {
+    if ([self gu_delegateRefused:delegate])
+        return [self init];
+    self = [super init];
+    if (self) {
+        [self gu_contextMenuReset];
+        _delegate = delegate;
+    }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_delegateRefused:delegate]) return;
+    _delegate = delegate;
+}
+- (NSInteger)menuAppearance { return _menuAppearance; }
+- (void)setMenuAppearance:(NSInteger)appearance {
+    if (appearance < 0 || appearance > 1) return;
+    _menuAppearance = appearance;
+}
+- (NSInteger)appearance { return _menuAppearance; }
+- (void)setAppearance:(NSInteger)appearance {
+    [self setMenuAppearance:appearance];
+}
+- (void)dismissMenu { _dismissCount++; }
+- (void)updateVisibleMenuWithBlock:(id)block {
+    if (block == nil) return;
+    _updateBlock = block;
+    _updateCount++;
+}
+- (void)updateVisibleMenu:(id)block {
+    [self updateVisibleMenuWithBlock:block];
+}
+- (CGPoint)locationInView:(id)view {
+    if (view != nil &&
+        ([view isKindOfClass:[NSString class]] ||
+         [view isKindOfClass:[NSNumber class]]))
+        return CGPointMake(0, 0);
+    return CGPointMake(0, 0);
+}
+- (CGPoint)locationIn:(id)view {
+    return [self locationInView:view];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextMenuInteraction: menuAppearance=%ld>",
+        (long)_menuAppearance];
+}
+@end
+
+@implementation UIContextMenuSystem
++ (id)shared {
+    static id sharedSystem = nil;
+    if (sharedSystem == nil)
+        sharedSystem = [[UIContextMenuSystem alloc] init];
+    return sharedSystem;
+}
+- (id)init {
+    self = [super init];
+    if (self) _rebuildCount = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (void)setNeedsRebuild { _rebuildCount++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextMenuSystem: rebuilds=%lu>",
+        (unsigned long)_rebuildCount];
+}
+@end
+
+@implementation UIContextualAction
+- (BOOL)gu_partsRefused:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    if (style < 0 || style > 1) return YES;
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]])
+        return YES;
+    if (handler != nil &&
+        ([handler isKindOfClass:[NSString class]] ||
+         [handler isKindOfClass:[NSNumber class]]))
+        return YES;
+    return NO;
+}
+- (void)gu_actionReset {
+    _style = 0;
+    _title = nil;
+    _handler = nil;
+    _image = nil;
+    _backgroundColor = nil;
+}
++ (id)contextualActionWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    UIContextualAction *action =
+        [[UIContextualAction alloc] init];
+    if ([action gu_partsRefused:style
+            title:title handler:handler])
+        return nil;
+    return [action initWithStyle:style
+        title:title handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_actionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyle:(NSInteger)style
+    title:(id)title handler:(id)handler {
+    if ([self gu_partsRefused:style
+            title:title handler:handler])
+        return self;
+    self = [super init];
+    if (self) {
+        [self gu_actionReset];
+        _style = style;
+        _title = title;
+        _handler = handler;
+    }
+    return self;
+}
+- (NSInteger)style { return _style; }
+- (id)title { return _title; }
+- (void)setTitle:(id)title {
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]])
+        return;
+    _title = title;
+}
+- (id)handler { return _handler; }
+- (id)image { return _image; }
+- (void)setImage:(id)image {
+    if (image != nil &&
+        ([image isKindOfClass:[NSString class]] ||
+         [image isKindOfClass:[NSNumber class]]))
+        return;
+    _image = image;
+}
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    if (color != nil &&
+        ([color isKindOfClass:[NSString class]] ||
+         [color isKindOfClass:[NSNumber class]]))
+        return;
+    _backgroundColor = color;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIContextualAction: style=%ld title=%@>",
+        (long)_style, _title];
+}
+@end
+
+@implementation UIConversationContext
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_contextReset {
+    _entries = nil;
+    _participantNames = nil;
+    _responseRecipients = nil;
+    _selfIdentifiers = nil;
+    _threadIdentifier = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_contextReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)entries { return _entries; }
+- (void)setEntries:(id)entries {
+    if ([self gu_handleRefused:entries]) return;
+    _entries = entries;
+}
+- (id)participantNameByIdentifier {
+    return _participantNames;
+}
+- (void)setParticipantNameByIdentifier:(id)names {
+    if ([self gu_handleRefused:names]) return;
+    _participantNames = names;
+}
+- (id)responsePrimaryRecipientIdentifiers {
+    return _responseRecipients;
+}
+- (void)setResponsePrimaryRecipientIdentifiers:(id)ids {
+    if ([self gu_handleRefused:ids]) return;
+    _responseRecipients = ids;
+}
+- (id)selfIdentifiers { return _selfIdentifiers; }
+- (void)setSelfIdentifiers:(id)ids {
+    if ([self gu_handleRefused:ids]) return;
+    _selfIdentifiers = ids;
+}
+- (id)threadIdentifier { return _threadIdentifier; }
+- (void)setThreadIdentifier:(id)threadId {
+    if (threadId != nil &&
+        ![threadId isKindOfClass:[NSString class]])
+        return;
+    _threadIdentifier = threadId;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIConversationContext: thread=%@>",
+        _threadIdentifier];
+}
+@end
+
+@implementation UICornerConfiguration
++ (BOOL)gu_radiusRefused:(double)radius {
+    return !(radius >= 0.0) || radius != radius ||
+        radius > 1.0e308;
+}
++ (id)gu_makeKind:(NSInteger)kind topLeft:(double)tl
+    topRight:(double)tr bottomLeft:(double)bl
+    bottomRight:(double)br maximum:(double)maximum {
+    if ([self gu_radiusRefused:tl] ||
+        [self gu_radiusRefused:tr] ||
+        [self gu_radiusRefused:bl] ||
+        [self gu_radiusRefused:br] ||
+        (maximum >= 0.0 &&
+         [self gu_radiusRefused:maximum]))
+        return nil;
+    UICornerConfiguration *config =
+        [[UICornerConfiguration alloc] init];
+    config->_kind = kind;
+    config->_topLeftRadius = tl;
+    config->_topRightRadius = tr;
+    config->_bottomLeftRadius = bl;
+    config->_bottomRightRadius = br;
+    config->_maximumRadius = maximum;
+    return config;
+}
++ (id)capsuleConfiguration {
+    return [self gu_makeKind:0 topLeft:0 topRight:0
+        bottomLeft:0 bottomRight:0 maximum:-1];
+}
++ (id)capsuleConfigurationWithMaximumRadius:(double)radius {
+    if ([self gu_radiusRefused:radius]) return nil;
+    return [self gu_makeKind:0 topLeft:0 topRight:0
+        bottomLeft:0 bottomRight:0 maximum:radius];
+}
++ (id)configurationWithRadius:(double)radius {
+    return [self gu_makeKind:1 topLeft:radius
+        topRight:radius bottomLeft:radius
+        bottomRight:radius maximum:-1];
+}
++ (id)configurationWithTopLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:2 topLeft:topLeft
+        topRight:topRight bottomLeft:bottomLeft
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformBottomRadius:(double)bottom
+    topLeftRadius:(double)topLeft
+    topRightRadius:(double)topRight {
+    return [self gu_makeKind:3 topLeft:topLeft
+        topRight:topRight bottomLeft:bottom
+        bottomRight:bottom maximum:-1];
+}
++ (id)configurationWithUniformLeftRadius:(double)left
+    topRightRadius:(double)topRight
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:4 topLeft:left
+        topRight:topRight bottomLeft:left
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformLeftRadius:(double)left
+    uniformRightRadius:(double)right {
+    return [self gu_makeKind:5 topLeft:left
+        topRight:right bottomLeft:left
+        bottomRight:right maximum:-1];
+}
++ (id)configurationWithUniformRadius:(double)radius {
+    return [self gu_makeKind:6 topLeft:radius
+        topRight:radius bottomLeft:radius
+        bottomRight:radius maximum:-1];
+}
++ (id)configurationWithUniformRightRadius:(double)right
+    topLeftRadius:(double)topLeft
+    bottomLeftRadius:(double)bottomLeft {
+    return [self gu_makeKind:7 topLeft:topLeft
+        topRight:right bottomLeft:bottomLeft
+        bottomRight:right maximum:-1];
+}
++ (id)configurationWithUniformTopRadius:(double)top
+    bottomLeftRadius:(double)bottomLeft
+    bottomRightRadius:(double)bottomRight {
+    return [self gu_makeKind:8 topLeft:top
+        topRight:top bottomLeft:bottomLeft
+        bottomRight:bottomRight maximum:-1];
+}
++ (id)configurationWithUniformTopRadius:(double)top
+    uniformBottomRadius:(double)bottom {
+    return [self gu_makeKind:9 topLeft:top
+        topRight:top bottomLeft:bottom
+        bottomRight:bottom maximum:-1];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _topLeftRadius = 0;
+        _topRightRadius = 0;
+        _bottomLeftRadius = 0;
+        _bottomRightRadius = 0;
+        _maximumRadius = -1;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (double)topLeftRadius { return _topLeftRadius; }
+- (double)topRightRadius { return _topRightRadius; }
+- (double)bottomLeftRadius { return _bottomLeftRadius; }
+- (double)bottomRightRadius { return _bottomRightRadius; }
+- (double)maximumRadius { return _maximumRadius; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICornerConfiguration: kind=%ld "
+        @"radii=%g/%g/%g/%g max=%g>",
+        (long)_kind, _topLeftRadius, _topRightRadius,
+        _bottomLeftRadius, _bottomRightRadius,
+        _maximumRadius];
+}
+@end
+
+@implementation UICornerRadius
++ (BOOL)gu_radiusRefused:(double)radius {
+    return !(radius >= 0.0) || radius != radius ||
+        radius > 1.0e308;
+}
++ (id)gu_makeKind:(NSInteger)kind radius:(double)radius
+    minimum:(double)minimum {
+    if ([self gu_radiusRefused:radius] ||
+        (minimum >= 0.0 &&
+         [self gu_radiusRefused:minimum]))
+        return nil;
+    UICornerRadius *value =
+        [[UICornerRadius alloc] init];
+    value->_kind = kind;
+    value->_radius = radius;
+    value->_minimumRadius = minimum;
+    return value;
+}
++ (id)fixedRadius:(double)radius {
+    return [self gu_makeKind:0 radius:radius minimum:-1];
+}
++ (id)fixed:(double)radius {
+    return [self fixedRadius:radius];
+}
++ (id)containerConcentricRadius {
+    return [self gu_makeKind:1 radius:0 minimum:-1];
+}
++ (id)containerConcentricRadiusWithMinimum:(double)minimum {
+    if ([self gu_radiusRefused:minimum]) return nil;
+    return [self gu_makeKind:1 radius:0 minimum:minimum];
+}
++ (id)containerConcentricMinimum:(double)minimum {
+    return [self containerConcentricRadiusWithMinimum:minimum];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _radius = 0;
+        _minimumRadius = -1;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (double)radius { return _radius; }
+- (double)minimumRadius { return _minimumRadius; }
+- (BOOL)isContainerConcentric { return _kind == 1; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICornerRadius: kind=%ld radius=%g minimum=%g>",
+        (long)_kind, _radius, _minimumRadius];
+}
+@end
+
+@implementation UIDocumentProperties
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_documentReset {
+    _url = nil;
+    _metadata = nil;
+    _wantsIconRepresentation = NO;
+    _activityViewControllerProvider = nil;
+    _dragItemsProvider = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_documentReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if ([self gu_handleRefused:url]) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)initWithMetadata:(id)metadata {
+    if ([self gu_handleRefused:metadata]) return nil;
+    self = [self init];
+    if (self) _metadata = metadata;
+    return self;
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (void)setUrl:(id)url {
+    if ([self gu_handleRefused:url]) return;
+    _url = url;
+}
+- (void)setURL:(id)url { [self setUrl:url]; }
+- (id)metadata { return _metadata; }
+- (void)setMetadata:(id)metadata {
+    if ([self gu_handleRefused:metadata]) return;
+    _metadata = metadata;
+}
+- (BOOL)wantsIconRepresentation {
+    return _wantsIconRepresentation;
+}
+- (void)setWantsIconRepresentation:(BOOL)wants {
+    _wantsIconRepresentation = wants;
+}
+- (id)activityViewControllerProvider {
+    return _activityViewControllerProvider;
+}
+- (void)setActivityViewControllerProvider:(id)provider {
+    if ([self gu_handleRefused:provider]) return;
+    _activityViewControllerProvider = provider;
+}
+- (id)dragItemsProvider { return _dragItemsProvider; }
+- (void)setDragItemsProvider:(id)provider {
+    if ([self gu_handleRefused:provider]) return;
+    _dragItemsProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDocumentProperties: url=%@ icon=%d>",
+        _url, (int)_wantsIconRepresentation];
+}
+@end
+
+@implementation UIDocumentViewController
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_documentReset {
+    _document = nil;
+    _launchOptions = nil;
+    _primaryAction = nil;
+    _secondaryAction = nil;
+    _backgroundAccessoryView = nil;
+    _foregroundAccessoryView = nil;
+    _browserViewController = nil;
+    _documentTargetView = nil;
+    _undoRedoItemGroup = nil;
+    _openHandler = nil;
+    _lastIntent = nil;
+    [super setTitle:nil];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_documentReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDocument:(id)document {
+    if (document == nil ||
+        [self gu_handleRefused:document]) return nil;
+    self = [self init];
+    if (self) _document = document;
+    return self;
+}
+- (id)document { return _document; }
+- (void)setDocument:(id)document {
+    if ([self gu_handleRefused:document]) return;
+    _document = document;
+}
+- (id)launchOptions { return _launchOptions; }
+- (void)setLaunchOptions:(id)options {
+    if ([self gu_handleRefused:options]) return;
+    _launchOptions = options;
+}
+- (id)primaryAction { return _primaryAction; }
+- (void)setPrimaryAction:(id)action {
+    if ([self gu_handleRefused:action]) return;
+    _primaryAction = action;
+}
+- (id)secondaryAction { return _secondaryAction; }
+- (void)setSecondaryAction:(id)action {
+    if ([self gu_handleRefused:action]) return;
+    _secondaryAction = action;
+}
+- (id)backgroundAccessoryView {
+    return _backgroundAccessoryView;
+}
+- (void)setBackgroundAccessoryView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _backgroundAccessoryView = view;
+}
+- (id)foregroundAccessoryView {
+    return _foregroundAccessoryView;
+}
+- (void)setForegroundAccessoryView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _foregroundAccessoryView = view;
+}
+- (id)browserViewController {
+    return _browserViewController;
+}
+- (void)setBrowserViewController:(id)controller {
+    if ([self gu_handleRefused:controller]) return;
+    _browserViewController = controller;
+}
+- (id)documentTargetView { return _documentTargetView; }
+- (void)setDocumentTargetView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _documentTargetView = view;
+}
+- (id)undoRedoItemGroup { return _undoRedoItemGroup; }
+- (void)setUndoRedoItemGroup:(id)group {
+    if ([self gu_handleRefused:group]) return;
+    _undoRedoItemGroup = group;
+}
+- (void)setTitle:(NSString *)title {
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]]) return;
+    [super setTitle:title];
+}
+- (id)createDocumentActionWithIntent:(id)intent {
+    if ([self gu_handleRefused:intent]) return nil;
+    _lastIntent = intent;
+    return nil;
+}
+- (void)openDocumentCompletionHandler:(id)handler {
+    if ([self gu_handleRefused:handler]) return;
+    _openHandler = handler;
+}
+- (void)documentDidOpen {}
+- (void)navigationItemDidUpdate {}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDocumentViewController: document=%@ title=%@>",
+        _document, [self title]];
+}
+@end
+
+@implementation UIDragPreview
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_previewReset {
+    _view = nil;
+    _parameters = nil;
+    _url = nil;
+    _title = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_previewReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    return [self initWithView:view parameters:nil];
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    if (view == nil || [self gu_handleRefused:view] ||
+        [self gu_handleRefused:parameters]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+    }
+    return self;
+}
+- (id)initWithForURL:(id)url {
+    return [self initWithForURL:url title:nil];
+}
+- (id)initWithFor:(id)url {
+    return [self initWithForURL:url title:nil];
+}
+- (id)initWithForURL:(id)url title:(id)title {
+    if (url == nil || [self gu_handleRefused:url] ||
+        [self gu_handleRefused:title]) return nil;
+    self = [self init];
+    if (self) {
+        _url = url;
+        _title = title;
+    }
+    return self;
+}
+- (id)initWithFor:(id)url title:(id)title {
+    return [self initWithForURL:url title:title];
+}
++ (id)previewForURL:(id)url {
+    return [[UIDragPreview alloc] initWithForURL:url];
+}
++ (id)previewForUrl:(id)url {
+    return [self previewForURL:url];
+}
++ (id)previewForURL:(id)url title:(id)title {
+    return [[UIDragPreview alloc]
+        initWithForURL:url title:title];
+}
+- (id)view { return _view; }
+- (id)parameters { return _parameters; }
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (id)title { return _title; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreview: view=%@ url=%@>", _view, _url];
+}
+@end

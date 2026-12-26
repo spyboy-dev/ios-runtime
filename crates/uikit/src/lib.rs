@@ -3754,6 +3754,60 @@ impl UIKitRuntime {
             ("UIDictationPhrase", Some("NSObject")),
             ("UILexiconEntry", Some("NSObject")),
             ("NSStringDrawingContext", Some("NSObject")),
+            ("NSDataAsset", Some("NSObject")),
+            ("UIMenuItem", Some("NSObject")),
+            ("UIAccessibilityCustomRotor", Some("NSObject")),
+            ("UIBarButtonItemGroup", Some("NSObject")),
+            ("UIAccessibilityCustomRotorItemResult", Some("NSObject")),
+            ("UIAccessibilityCustomRotorSearchPredicate", Some("NSObject")),
+            ("UIAccessibilityLocationDescriptor", Some("NSObject")),
+            ("UIBarMinimization", Some("NSObject")),
+            ("UIActivityItemsConfiguration", Some("NSObject")),
+            ("UIBarButtonItemBadge", Some("NSObject")),
+            ("UIBandSelectionInteraction", Some("NSObject")),
+            ("UIArrangementViewState", Some("NSObject")),
+            ("UICalendarSelection", Some("NSObject")),
+            ("UICalendarViewDecoration", Some("NSObject")),
+            ("UICanvasFeedbackGenerator", Some("UIFeedbackGenerator")),
+            ("UICellAccessory", Some("NSObject")),
+            ("UICollectionLayoutListConfiguration", Some("NSObject")),
+            ("UICollectionLayoutSectionOrthogonalScrollingProperties", Some("NSObject")),
+            ("UICollectionViewCellRegistration", Some("NSObject")),
+            ("UICollectionViewCompositionalLayoutConfiguration", Some("NSObject")),
+            ("UICollectionViewDiffableDataSource", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceReference", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceReorderingHandlers", Some("NSObject")),
+            ("UICollectionViewDiffableDataSourceSectionSnapshotHandlers", Some("NSObject")),
+            ("UICollectionViewPlaceholder", Some("NSObject")),
+            ("UICollectionViewSupplementaryRegistration", Some("NSObject")),
+            ("UICollectionViewUpdateItem", Some("NSObject")),
+            ("UICollectionViewDropPlaceholder", Some("UICollectionViewPlaceholder")),
+            ("UICollectionViewDropProposal", Some("NSObject")),
+            ("UICollectionViewFlowLayoutInvalidationContext", Some("NSObject")),
+            ("UICollectionViewFocusUpdateContext", Some("NSObject")),
+            ("UICollectionViewListCell", Some("UICollectionViewCell")),
+            ("UICollectionViewTransitionLayout", Some("UICollectionViewLayout")),
+            ("UICollisionBehavior", Some("NSObject")),
+            ("UIColorEffect", Some("NSObject")),
+            ("UIColorPickerViewController", Some("UIViewController")),
+            ("UIGravityBehavior", Some("NSObject")),
+            ("UIPushBehavior", Some("NSObject")),
+            ("UIColorWell", Some("UIControl")),
+            ("UICommandAlternate", Some("NSObject")),
+            ("UIContentUnavailableButtonProperties", Some("NSObject")),
+            ("UIContentUnavailableConfiguration", Some("NSObject")),
+            ("UIContentUnavailableConfigurationState", Some("NSObject")),
+            ("UIContentUnavailableImageProperties", Some("NSObject")),
+            ("UIContentUnavailableTextProperties", Some("NSObject")),
+            ("UIContextMenuInteraction", Some("NSObject")),
+            ("UIContextMenuSystem", Some("NSObject")),
+            ("UIContextualAction", Some("NSObject")),
+            ("UIConversationContext", Some("NSObject")),
+            ("UICornerConfiguration", Some("NSObject")),
+            ("UICornerRadius", Some("NSObject")),
+            ("UIDocumentProperties", Some("NSObject")),
+            ("UIDocumentViewController", Some("UIViewController")),
+            ("UIDragPreview", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -11709,6 +11763,4326 @@ mod tests {
             send(&mut rt, "NSStringDrawingContext", "hash", context, &[]),
             DispatchValue::Int(context)
         );
+    }
+
+
+    #[test]
+    fn data_asset_and_menu_item_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain asset: empty name, no
+        // data, no type identifier,
+        // nothing invented.
+        let empty = alloc(&mut rt, "NSDataAsset");
+        send(&mut rt, "NSDataAsset", "init", empty, &[]);
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", empty, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", empty, &[]),
+            DispatchValue::Data(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "typeIdentifier", empty, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name-only init holds the
+        // name; no catalog is loaded,
+        // so data stays empty.
+        let asset = alloc(&mut rt, "NSDataAsset");
+        send(
+            &mut rt,
+            "NSDataAsset",
+            "initWithName:",
+            asset,
+            &[DispatchArg::Text("Payload".to_string())],
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", asset, &[]),
+            DispatchValue::Text("Payload".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(Vec::new())
+        );
+
+        // Supplied data and type
+        // identifier held exactly.
+        send(
+            &mut rt,
+            "NSDataAsset",
+            "initWithName:data:typeIdentifier:",
+            asset,
+            &[
+                DispatchArg::Text("Payload".to_string()),
+                DispatchArg::Data(vec![1, 2, 3, 4]),
+                DispatchArg::Text("public.data".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(vec![1, 2, 3, 4])
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "typeIdentifier", asset, &[]),
+            DispatchValue::Text("public.data".to_string())
+        );
+        // Read-only, identity, no copy.
+        assert!(rt
+            .dispatch_value(
+                "NSDataAsset",
+                "setName:",
+                asset,
+                &[DispatchArg::Text("x".to_string())],
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value("NSDataAsset", "copyWithZone:", asset, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "NSDataAsset",
+                "isEqual:",
+                asset,
+                &[DispatchArg::Object(asset)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "hash", asset, &[]),
+            DispatchValue::Int(asset)
+        );
+
+        // Nil name raises and the old
+        // values stay.
+        let err = rt
+            .dispatch_value(
+                "NSDataAsset",
+                "initWithName:",
+                asset,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "name", asset, &[]),
+            DispatchValue::Text("Payload".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "NSDataAsset", "data", asset, &[]),
+            DispatchValue::Data(vec![1, 2, 3, 4])
+        );
+
+        // Plain menu item: empty
+        // title, no action.
+        let item = alloc(&mut rt, "UIMenuItem");
+        send(&mut rt, "UIMenuItem", "init", item, &[]);
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text(String::new())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Title and action held as
+        // given; setters move them.
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "initWithTitle:action:",
+            item,
+            &[
+                DispatchArg::Text("Copy Link".to_string()),
+                DispatchArg::Text("copyLink:".to_string()),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Copy Link".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Text("copyLink:".to_string())
+        );
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "setTitle:",
+            item,
+            &[DispatchArg::Text("Share".to_string())],
+        );
+        send(
+            &mut rt,
+            "UIMenuItem",
+            "setAction:",
+            item,
+            &[DispatchArg::Text("share:".to_string())],
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Share".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "action", item, &[]),
+            DispatchValue::Text("share:".to_string())
+        );
+
+        // Nil title raises and the old
+        // title stays; asset selectors
+        // do not leak onto a menu item.
+        let err = rt
+            .dispatch_value(
+                "UIMenuItem",
+                "setTitle:",
+                item,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "title", item, &[]),
+            DispatchValue::Text("Share".to_string())
+        );
+        assert!(rt
+            .dispatch_value("UIMenuItem", "name", item, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIMenuItem", "copyWithZone:", item, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIMenuItem",
+                "isEqual:",
+                item,
+                &[DispatchArg::Object(item)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIMenuItem", "hash", item, &[]),
+            DispatchValue::Int(item)
+        );
+    }
+
+
+    #[test]
+    fn custom_rotor_and_bar_button_group_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+
+        // Plain rotor: no name, no
+        // attributed name, system
+        // type zero, no block,
+        // nothing invented.
+        let rotor = alloc(&mut rt, "UIAccessibilityCustomRotor");
+        send(&mut rt, "UIAccessibilityCustomRotor", "init", rotor, &[]);
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "attributedName",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "itemSearchBlock",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+
+        // Name and block handle held
+        // exactly; setters move them.
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "initWithName:itemSearchBlock:",
+            rotor,
+            &[
+                DispatchArg::Text("Headings".to_string()),
+                DispatchArg::Object(4242),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Headings".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "itemSearchBlock",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Object(4242)
+        );
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "setAttributedName:",
+            rotor,
+            &[DispatchArg::Text("Links".to_string())],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "attributedName",
+                rotor,
+                &[]
+            ),
+            DispatchValue::Text("Links".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Links".to_string())
+        );
+
+        // System type held exactly.
+        let system = alloc(&mut rt, "UIAccessibilityCustomRotor");
+        send(
+            &mut rt,
+            "UIAccessibilityCustomRotor",
+            "initWithSystemType:itemSearchBlock:",
+            system,
+            &[DispatchArg::Int(3), DispatchArg::Object(777)],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                system,
+                &[]
+            ),
+            DispatchValue::Int(3)
+        );
+
+        // Nil name and negative
+        // system type raise and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "initWithName:itemSearchBlock:",
+                rotor,
+                &[DispatchArg::Object(0), DispatchArg::Object(1)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "setName:",
+                rotor,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "initWithSystemType:itemSearchBlock:",
+                system,
+                &[DispatchArg::Int(-1), DispatchArg::Object(1)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "name", rotor, &[]),
+            DispatchValue::Text("Links".to_string())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "systemRotorType",
+                system,
+                &[]
+            ),
+            DispatchValue::Int(3)
+        );
+        // Identity, no copy, no leak.
+        assert!(rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "copyWithZone:",
+                rotor,
+                &[]
+            )
+            .is_err());
+        assert!(rt
+            .dispatch_value(
+                "UIAccessibilityCustomRotor",
+                "barButtonItems",
+                rotor,
+                &[]
+            )
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "isEqual:",
+                rotor,
+                &[DispatchArg::Object(rotor)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIAccessibilityCustomRotor",
+                "isEqual:",
+                rotor,
+                &[DispatchArg::Object(system)],
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIAccessibilityCustomRotor", "hash", rotor, &[]),
+            DispatchValue::Int(rotor)
+        );
+
+        // Plain group: no items, no
+        // representative, flags off,
+        // nothing invented.
+        let group = alloc(&mut rt, "UIBarButtonItemGroup");
+        send(&mut rt, "UIBarButtonItemGroup", "init", group, &[]);
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "representativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "isHidden", group, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "alwaysAvailable",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isDisplayingRepresentativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+
+        // Items and representative
+        // held exactly; setters move
+        // flags and menu handle.
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "initWithBarButtonItems:representativeItem:",
+            group,
+            &[
+                DispatchArg::Objects(vec![11, 22, 33]),
+                DispatchArg::Object(22),
+            ],
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(vec![11, 22, 33])
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "representativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(22)
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setHidden:",
+            group,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setAlwaysAvailable:",
+            group,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            "UIBarButtonItemGroup",
+            "setMenuRepresentation:",
+            group,
+            &[DispatchArg::Object(99)],
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "isHidden", group, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "alwaysAvailable",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "menuRepresentation",
+                group,
+                &[]
+            ),
+            DispatchValue::Object(99)
+        );
+        // No toolbar shown, so the
+        // representative never
+        // reports as displaying.
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isDisplayingRepresentativeItem",
+                group,
+                &[]
+            ),
+            DispatchValue::Int(0)
+        );
+
+        // Nil items raise and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                "UIBarButtonItemGroup",
+                "initWithBarButtonItems:representativeItem:",
+                group,
+                &[DispatchArg::Object(0), DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let err = rt
+            .dispatch_value(
+                "UIBarButtonItemGroup",
+                "setBarButtonItems:",
+                group,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "barButtonItems",
+                group,
+                &[]
+            ),
+            DispatchValue::Objects(vec![11, 22, 33])
+        );
+        // Identity, no copy, no leak.
+        assert!(rt
+            .dispatch_value("UIBarButtonItemGroup", "copyWithZone:", group, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value("UIBarButtonItemGroup", "name", group, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                "UIBarButtonItemGroup",
+                "isEqual:",
+                group,
+                &[DispatchArg::Object(group)],
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, "UIBarButtonItemGroup", "hash", group, &[]),
+            DispatchValue::Int(group)
+        );
+    }
+    #[test]
+    fn rotor_result_and_search_predicate_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let result_cls = "UIAccessibilityCustomRotorItemResult";
+        let predicate_cls = "UIAccessibilityCustomRotorSearchPredicate";
+
+        // Plain result: no target
+        // element, no target range,
+        // nothing invented.
+        let result = alloc(&mut rt, result_cls);
+        send(&mut rt, result_cls, "init", result, &[]);
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Handles held exactly;
+        // setters move them, nil
+        // clears them.
+        send(
+            &mut rt,
+            result_cls,
+            "initWithTargetElement:targetRange:",
+            result,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)],
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(111)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(222)
+        );
+        send(
+            &mut rt,
+            result_cls,
+            "setTargetElement:",
+            result,
+            &[DispatchArg::Object(333)],
+        );
+        send(
+            &mut rt,
+            result_cls,
+            "setTargetRange:",
+            result,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetElement", result, &[]),
+            DispatchValue::Object(333)
+        );
+        assert_eq!(
+            send(&mut rt, result_cls, "targetRange", result, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Plain predicate: no current
+        // item, direction unset.
+        let predicate = alloc(&mut rt, predicate_cls);
+        send(&mut rt, predicate_cls, "init", predicate, &[]);
+        assert_eq!(
+            send(&mut rt, predicate_cls, "currentItem", predicate, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Current item and direction
+        // held exactly.
+        send(
+            &mut rt,
+            predicate_cls,
+            "setCurrentItem:",
+            predicate,
+            &[DispatchArg::Object(result)],
+        );
+        send(
+            &mut rt,
+            predicate_cls,
+            "setSearchDirection:",
+            predicate,
+            &[DispatchArg::Int(1)],
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "currentItem", predicate, &[]),
+            DispatchValue::Object(result)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(1)
+        );
+        send(
+            &mut rt,
+            predicate_cls,
+            "setSearchDirection:",
+            predicate,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Bad direction raises and
+        // the old value stays.
+        for bad in [0, 3, -1] {
+            let err = rt
+                .dispatch_value(
+                    predicate_cls,
+                    "setSearchDirection:",
+                    predicate,
+                    &[DispatchArg::Int(bad)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, predicate_cls, "searchDirection", predicate, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(result_cls, "copyWithZone:", result, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(result_cls, "searchDirection", result, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(predicate_cls, "targetElement", predicate, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                result_cls,
+                "isEqual:",
+                result,
+                &[DispatchArg::Object(result)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, predicate_cls, "hash", predicate, &[]),
+            DispatchValue::Int(predicate)
+        );
+    }
+    #[test]
+    fn location_descriptor_and_bar_minimization_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let descriptor_cls = "UIAccessibilityLocationDescriptor";
+        let minimization_cls = "UIBarMinimization";
+
+        // Plain descriptor: no name,
+        // no attributed name, zero
+        // point, no view.
+        let descriptor = alloc(&mut rt, descriptor_cls);
+        send(&mut rt, descriptor_cls, "init", descriptor, &[]);
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "attributedName", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", descriptor, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name, point and view held
+        // exactly.
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithName:point:inView:",
+            descriptor,
+            &[
+                DispatchArg::Text("Checkout".to_string()),
+                DispatchArg::Point(CGPoint::new(12.5, 40.0)),
+                DispatchArg::Object(777),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Text("Checkout".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", descriptor, &[]),
+            DispatchValue::Point(CGPoint::new(12.5, 40.0))
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Attributed name held, name
+        // follows it.
+        let attributed = alloc(&mut rt, descriptor_cls);
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithAttributedName:point:inView:",
+            attributed,
+            &[
+                DispatchArg::Text("Cart".to_string()),
+                DispatchArg::Point(CGPoint::new(1.0, 2.0)),
+                DispatchArg::Object(0),
+            ],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "attributedName", attributed, &[]),
+            DispatchValue::Text("Cart".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", attributed, &[]),
+            DispatchValue::Text("Cart".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", attributed, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Name and view held, point
+        // stays zero, nothing
+        // invented.
+        let named_view = alloc(&mut rt, descriptor_cls);
+        send(
+            &mut rt,
+            descriptor_cls,
+            "initWithName:view:",
+            named_view,
+            &[DispatchArg::Text("Header".to_string()), DispatchArg::Object(888)],
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", named_view, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "point", named_view, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0))
+        );
+
+        // Nil name raises and the
+        // old values stay.
+        let err = rt
+            .dispatch_value(
+                descriptor_cls,
+                "initWithName:point:inView:",
+                descriptor,
+                &[
+                    DispatchArg::Object(0),
+                    DispatchArg::Point(CGPoint::new(9.0, 9.0)),
+                    DispatchArg::Object(999),
+                ],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "name", descriptor, &[]),
+            DispatchValue::Text("Checkout".to_string())
+        );
+        assert_eq!(
+            send(&mut rt, descriptor_cls, "view", descriptor, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Plain minimization: all
+        // behaviors automatic.
+        let minimization = alloc(&mut rt, minimization_cls);
+        send(&mut rt, minimization_cls, "init", minimization, &[]);
+        for sel in [
+            "minimizationBehavior",
+            "restorationBehavior",
+            "safeAreaAdjustment",
+        ] {
+            assert_eq!(
+                send(&mut rt, minimization_cls, sel, minimization, &[]),
+                DispatchValue::Int(0)
+            );
+        }
+
+        // Behaviors held exactly.
+        send(
+            &mut rt,
+            minimization_cls,
+            "setMinimizationBehavior:",
+            minimization,
+            &[DispatchArg::Int(3)],
+        );
+        send(
+            &mut rt,
+            minimization_cls,
+            "setRestorationBehavior:",
+            minimization,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            minimization_cls,
+            "setSafeAreaAdjustment:",
+            minimization,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "minimizationBehavior", minimization, &[]),
+            DispatchValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "restorationBehavior", minimization, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "safeAreaAdjustment", minimization, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Unknown behaviors raise
+        // and the old values stay.
+        for (sel, bad) in [
+            ("setMinimizationBehavior:", 4),
+            ("setMinimizationBehavior:", -1),
+            ("setRestorationBehavior:", 2),
+            ("setSafeAreaAdjustment:", 3),
+        ] {
+            let err = rt
+                .dispatch_value(minimization_cls, sel, minimization, &[DispatchArg::Int(bad)])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, minimization_cls, "minimizationBehavior", minimization, &[]),
+            DispatchValue::Int(3)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "restorationBehavior", minimization, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "safeAreaAdjustment", minimization, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(descriptor_cls, "copyWithZone:", descriptor, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(descriptor_cls, "minimizationBehavior", descriptor, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(minimization_cls, "point", minimization, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                descriptor_cls,
+                "isEqual:",
+                descriptor,
+                &[DispatchArg::Object(descriptor)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, minimization_cls, "hash", minimization, &[]),
+            DispatchValue::Int(minimization)
+        );
+    }
+
+    #[test]
+    fn activity_items_configuration_and_badge_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let config_cls = "UIActivityItemsConfiguration";
+        let badge_cls = "UIBarButtonItemBadge";
+
+        // Plain configuration: no
+        // providers, no objects, no
+        // local object, no
+        // interactions.
+        let config = alloc(&mut rt, config_cls);
+        send(&mut rt, config_cls, "init", config, &[]);
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Providers, local object
+        // and interactions held
+        // exactly.
+        send(
+            &mut rt,
+            config_cls,
+            "initWithItemProviders:",
+            config,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(vec![111, 222])
+        );
+        send(
+            &mut rt,
+            config_cls,
+            "setLocalObject:",
+            config,
+            &[DispatchArg::Object(333)],
+        );
+        send(
+            &mut rt,
+            config_cls,
+            "setSupportedInteractions:",
+            config,
+            &[DispatchArg::Int(3)],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(333)
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(3)
+        );
+
+        // Objects replace providers;
+        // local object and
+        // interactions stay.
+        send(
+            &mut rt,
+            config_cls,
+            "initWithObjects:",
+            config,
+            &[DispatchArg::Objects(vec![444])],
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(vec![444])
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "itemProviders", config, &[]),
+            DispatchValue::Objects(Vec::new())
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "localObject", config, &[]),
+            DispatchValue::Object(333)
+        );
+
+        // Nil array and unknown
+        // interaction raise and the
+        // old values stay.
+        for (sel, arg) in [
+            ("initWithItemProviders:", DispatchArg::Object(0)),
+            ("initWithObjects:", DispatchArg::Object(0)),
+            ("setSupportedInteractions:", DispatchArg::Int(4)),
+            ("setSupportedInteractions:", DispatchArg::Int(-1)),
+        ] {
+            let err = rt
+                .dispatch_value(config_cls, sel, config, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", config, &[]),
+            DispatchValue::Objects(vec![444])
+        );
+        assert_eq!(
+            send(&mut rt, config_cls, "supportedInteractions", config, &[]),
+            DispatchValue::Int(3)
+        );
+
+        // Class factories hold the
+        // same real values; nil
+        // raises.
+        let made = match rt
+            .dispatch_class(
+                config_cls,
+                "activityItemsConfigurationWithObjects:",
+                &[DispatchArg::Objects(vec![555, 666])],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, config_cls, "objects", made, &[]),
+            DispatchValue::Objects(vec![555, 666])
+        );
+        let err = rt
+            .dispatch_class(
+                config_cls,
+                "activityItemsConfigurationWithItemProviders:",
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+
+        // Plain badge: no string,
+        // no colors, no font.
+        let badge = alloc(&mut rt, badge_cls);
+        send(&mut rt, badge_cls, "init", badge, &[]);
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", badge, &[]),
+            DispatchValue::Object(0)
+        );
+        for sel in ["backgroundColor", "foregroundColor", "font"] {
+            assert_eq!(
+                send(&mut rt, badge_cls, sel, badge, &[]),
+                DispatchValue::Object(0)
+            );
+        }
+
+        // Count badge formats the
+        // count; colors and font
+        // held exactly.
+        let counted = match rt
+            .dispatch_class(badge_cls, "badgeWithCount:", &[DispatchArg::Int(12)])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("badgeWithCount: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", counted, &[]),
+            DispatchValue::Text("12".to_string())
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setBackgroundColor:",
+            counted,
+            &[DispatchArg::Object(777)],
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setForegroundColor:",
+            counted,
+            &[DispatchArg::Object(888)],
+        );
+        send(
+            &mut rt,
+            badge_cls,
+            "setFont:",
+            counted,
+            &[DispatchArg::Object(999)],
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "backgroundColor", counted, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "foregroundColor", counted, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "font", counted, &[]),
+            DispatchValue::Object(999)
+        );
+
+        // String badge held as
+        // given; indicator badge has
+        // no string.
+        let worded = match rt
+            .dispatch_class(
+                badge_cls,
+                "badgeWithString:",
+                &[DispatchArg::Text("New".to_string())],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("badgeWithString: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", worded, &[]),
+            DispatchValue::Text("New".to_string())
+        );
+        let indicator = match rt
+            .dispatch_class(badge_cls, "indicatorBadge", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("indicatorBadge: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, badge_cls, "stringValue", indicator, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Negative count and nil
+        // string raise.
+        for (sel, arg) in [
+            ("badgeWithCount:", DispatchArg::Int(-1)),
+            ("badgeWithString:", DispatchArg::Object(0)),
+        ] {
+            let err = rt.dispatch_class(badge_cls, sel, &[arg]).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(config_cls, "copyWithZone:", config, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(config_cls, "stringValue", config, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(badge_cls, "itemProviders", counted, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                config_cls,
+                "isEqual:",
+                config,
+                &[DispatchArg::Object(config)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, badge_cls, "hash", counted, &[]),
+            DispatchValue::Int(counted)
+        );
+    }
+
+
+    #[test]
+    fn band_selection_and_arrangement_view_state_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let band_cls = "UIBandSelectionInteraction";
+        let state_cls = "UIArrangementViewState";
+
+        // Plain interaction: enabled,
+        // state possible, zero rect,
+        // no modifier flags, no
+        // handlers.
+        let band = alloc(&mut rt, band_cls);
+        send(&mut rt, band_cls, "init", band, &[]);
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "state", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionRect", band, &[]),
+            DispatchValue::Rect(coregraphics::CGRect::new(0.0, 0.0, 0.0, 0.0))
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "initialModifierFlags", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "shouldBeginHandler", band, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Handler held exactly;
+        // disabling and should-begin
+        // handler held; state and
+        // rect stay untouched (no
+        // selection run or faked).
+        send(
+            &mut rt,
+            band_cls,
+            "initWithSelectionHandler:",
+            band,
+            &[DispatchArg::Object(111)],
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(111)
+        );
+        send(
+            &mut rt,
+            band_cls,
+            "setEnabled:",
+            band,
+            &[DispatchArg::Bool(false)],
+        );
+        send(
+            &mut rt,
+            band_cls,
+            "setShouldBeginHandler:",
+            band,
+            &[DispatchArg::Object(222)],
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "shouldBeginHandler", band, &[]),
+            DispatchValue::Object(222)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "state", band, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Nil selection handler
+        // raises and the old values
+        // stay.
+        let err = rt
+            .dispatch_value(
+                band_cls,
+                "initWithSelectionHandler:",
+                band,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "selectionHandler", band, &[]),
+            DispatchValue::Object(111)
+        );
+        assert_eq!(
+            send(&mut rt, band_cls, "isEnabled", band, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Plain arrangement state:
+        // visible, horizontal axis,
+        // z index zero.
+        let view_state = alloc(&mut rt, state_cls);
+        send(&mut rt, state_cls, "init", view_state, &[]);
+        assert_eq!(
+            send(&mut rt, state_cls, "hidden", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "zIndex", view_state, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Hidden, vertical axis and
+        // z index held exactly.
+        send(
+            &mut rt,
+            state_cls,
+            "setHidden:",
+            view_state,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            state_cls,
+            "setSplitAxis:",
+            view_state,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            state_cls,
+            "setZIndex:",
+            view_state,
+            &[DispatchArg::Int(-3)],
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "hidden", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "zIndex", view_state, &[]),
+            DispatchValue::Int((-3i64) as u64)
+        );
+
+        // Unknown split axis raises
+        // and the old value stays.
+        for axis in [2, -1] {
+            let err = rt
+                .dispatch_value(
+                    state_cls,
+                    "setSplitAxis:",
+                    view_state,
+                    &[DispatchArg::Int(axis)],
+                )
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, state_cls, "splitAxis", view_state, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Identity, no copy, no leak
+        // between the two objects.
+        assert!(rt
+            .dispatch_value(band_cls, "copyWithZone:", band, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(band_cls, "hidden", band, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(state_cls, "selectionRect", view_state, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                band_cls,
+                "isEqual:",
+                band,
+                &[DispatchArg::Object(band)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, state_cls, "hash", view_state, &[]),
+            DispatchValue::Int(view_state)
+        );
+    }
+
+    #[test]
+    fn calendar_selection_and_decoration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sel_cls = "UICalendarSelection";
+        let deco_cls = "UICalendarViewDecoration";
+        let desc = |rt: &mut UIKitRuntime, class: &str, obj: u64| match send(
+            rt,
+            class,
+            "description",
+            obj,
+            &[],
+        ) {
+            DispatchValue::Text(s) => s,
+            other => panic!("description {class}: {other:?}"),
+        };
+
+        // Plain selection: no
+        // updates yet; each
+        // updateSelectableDates
+        // adds exactly one, and a
+        // second selection counts
+        // on its own.
+        let selection = alloc(&mut rt, sel_cls);
+        send(&mut rt, sel_cls, "init", selection, &[]);
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=0"));
+        send(&mut rt, sel_cls, "updateSelectableDates", selection, &[]);
+        send(&mut rt, sel_cls, "updateSelectableDates", selection, &[]);
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=2"));
+        let other_sel = alloc(&mut rt, sel_cls);
+        send(&mut rt, sel_cls, "init", other_sel, &[]);
+        assert!(desc(&mut rt, sel_cls, other_sel).contains("updateCount=0"));
+        send(&mut rt, sel_cls, "updateSelectableDates", other_sel, &[]);
+        assert!(desc(&mut rt, sel_cls, other_sel).contains("updateCount=1"));
+        assert!(desc(&mut rt, sel_cls, selection).contains("updateCount=2"));
+
+        // Plain decoration: kind
+        // none, no handles, size
+        // small.
+        let plain = alloc(&mut rt, deco_cls);
+        send(&mut rt, deco_cls, "init", plain, &[]);
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("kind=0"), "{plain_desc}");
+        assert!(plain_desc.contains("color=0"), "{plain_desc}");
+        assert!(plain_desc.contains("image=0"), "{plain_desc}");
+        assert!(plain_desc.contains("size=0"), "{plain_desc}");
+        assert!(
+            plain_desc.contains("customViewProvider=0"),
+            "{plain_desc}"
+        );
+
+        // Color factory holds
+        // color and large size.
+        let color_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithColor:size:",
+                &[DispatchArg::Object(111), DispatchArg::Int(2)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithColor:size: {other:?}"),
+        };
+        let color_desc = desc(&mut rt, deco_cls, color_deco);
+        assert!(color_desc.contains("kind=1"), "{color_desc}");
+        assert!(color_desc.contains("color=111"), "{color_desc}");
+        assert!(color_desc.contains("size=2"), "{color_desc}");
+
+        // Image factory holds
+        // image, nil color and
+        // medium size; image-only
+        // factory defaults to
+        // medium with no color.
+        let image_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithImage:color:size:",
+                &[
+                    DispatchArg::Object(222),
+                    DispatchArg::Object(0),
+                    DispatchArg::Int(1),
+                ],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithImage:color:size: {other:?}"),
+        };
+        let image_desc = desc(&mut rt, deco_cls, image_deco);
+        assert!(image_desc.contains("kind=2"), "{image_desc}");
+        assert!(image_desc.contains("image=222"), "{image_desc}");
+        assert!(image_desc.contains("color=0"), "{image_desc}");
+        assert!(image_desc.contains("size=1"), "{image_desc}");
+        let image_only = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithImage:",
+                &[DispatchArg::Object(333)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithImage: {other:?}"),
+        };
+        let image_only_desc = desc(&mut rt, deco_cls, image_only);
+        assert!(image_only_desc.contains("image=333"), "{image_only_desc}");
+        assert!(image_only_desc.contains("size=1"), "{image_only_desc}");
+
+        // Custom view provider
+        // factory and init forms
+        // hold the provider.
+        let custom_deco = match rt
+            .dispatch_class(
+                deco_cls,
+                "decorationWithCustomViewProvider:",
+                &[DispatchArg::Object(444)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("decorationWithCustomViewProvider: {other:?}"),
+        };
+        let custom_desc = desc(&mut rt, deco_cls, custom_deco);
+        assert!(custom_desc.contains("kind=3"), "{custom_desc}");
+        assert!(
+            custom_desc.contains("customViewProvider=444"),
+            "{custom_desc}"
+        );
+        send(
+            &mut rt,
+            deco_cls,
+            "initWithImage:color:size:",
+            plain,
+            &[
+                DispatchArg::Object(555),
+                DispatchArg::Object(666),
+                DispatchArg::Int(0),
+            ],
+        );
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("kind=2"), "{plain_desc}");
+        assert!(plain_desc.contains("image=555"), "{plain_desc}");
+        assert!(plain_desc.contains("color=666"), "{plain_desc}");
+
+        // Nil color, image or
+        // provider and unknown
+        // size raise; the old
+        // values stay.
+        for (sel, args) in [
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(0), DispatchArg::Int(1)],
+            ),
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(111), DispatchArg::Int(3)],
+            ),
+            (
+                "decorationWithColor:size:",
+                vec![DispatchArg::Object(111), DispatchArg::Int(-1)],
+            ),
+            (
+                "decorationWithImage:color:size:",
+                vec![
+                    DispatchArg::Object(0),
+                    DispatchArg::Object(111),
+                    DispatchArg::Int(1),
+                ],
+            ),
+            (
+                "decorationWithImage:",
+                vec![DispatchArg::Object(0)],
+            ),
+            (
+                "decorationWithCustomViewProvider:",
+                vec![DispatchArg::Object(0)],
+            ),
+        ] {
+            let err = rt.dispatch_class(deco_cls, sel, &args).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        let err = rt
+            .dispatch_value(
+                deco_cls,
+                "initWithCustomViewProvider:",
+                plain,
+                &[DispatchArg::Object(0)],
+            )
+            .unwrap_err();
+        assert!(
+            format!("{err}").contains("NSInvalidArgumentException"),
+            "{err}"
+        );
+        let plain_desc = desc(&mut rt, deco_cls, plain);
+        assert!(plain_desc.contains("image=555"), "{plain_desc}");
+        assert!(plain_desc.contains("color=666"), "{plain_desc}");
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(sel_cls, "copyWithZone:", selection, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(sel_cls, "decorationWithImage:", selection, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(deco_cls, "updateSelectableDates", plain, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                sel_cls,
+                "isEqual:",
+                selection,
+                &[DispatchArg::Object(selection)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, deco_cls, "hash", plain, &[]),
+            DispatchValue::Int(plain)
+        );
+    }
+
+    #[test]
+    fn canvas_feedback_and_cell_accessory_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let canvas_cls = "UICanvasFeedbackGenerator";
+        let accessory_cls = "UICellAccessory";
+        let desc = |rt: &mut UIKitRuntime, class: &str, obj: u64| match send(
+            rt,
+            class,
+            "description",
+            obj,
+            &[],
+        ) {
+            DispatchValue::Text(s) => s,
+            other => panic!("description {class}: {other:?}"),
+        };
+
+        // Plain canvas generator:
+        // no prepares, alignments
+        // or paths yet.
+        let canvas = alloc(&mut rt, canvas_cls);
+        send(&mut rt, canvas_cls, "init", canvas, &[]);
+        let plain_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(plain_desc.contains("prepareCount=0"), "{plain_desc}");
+        assert!(plain_desc.contains("alignmentCount=0"), "{plain_desc}");
+        assert!(plain_desc.contains("pathCount=0"), "{plain_desc}");
+
+        // Prepare, alignment and
+        // path each add one and
+        // hold the last point.
+        send(&mut rt, canvas_cls, "prepare", canvas, &[]);
+        send(&mut rt, canvas_cls, "prepare", canvas, &[]);
+        send(
+            &mut rt,
+            canvas_cls,
+            "alignmentOccurredAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(12.5, 34.0))],
+        );
+        send(
+            &mut rt,
+            canvas_cls,
+            "pathCompletedAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(56.0, 78.5))],
+        );
+        send(
+            &mut rt,
+            canvas_cls,
+            "pathCompletedAt:",
+            canvas,
+            &[DispatchArg::Point(CGPoint::new(90.0, 11.0))],
+        );
+        let canvas_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(canvas_desc.contains("prepareCount=2"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentCount=1"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentX=12.5"), "{canvas_desc}");
+        assert!(canvas_desc.contains("alignmentY=34"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathCount=2"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathX=90"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathY=11"), "{canvas_desc}");
+        let other_canvas = alloc(&mut rt, canvas_cls);
+        send(&mut rt, canvas_cls, "init", other_canvas, &[]);
+        assert!(desc(&mut rt, canvas_cls, other_canvas)
+            .contains("alignmentCount=0"));
+
+        // Non-finite points raise;
+        // the old values stay.
+        for (sel, point) in [
+            ("alignmentOccurredAt:", CGPoint::new(f32::NAN, 1.0)),
+            ("pathCompletedAt:", CGPoint::new(1.0, f32::INFINITY)),
+        ] {
+            let err = rt
+                .dispatch_value(canvas_cls, sel, canvas, &[DispatchArg::Point(point)])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        let canvas_desc = desc(&mut rt, canvas_cls, canvas);
+        assert!(canvas_desc.contains("alignmentCount=1"), "{canvas_desc}");
+        assert!(canvas_desc.contains("pathCount=2"), "{canvas_desc}");
+
+        // Plain accessory: always
+        // displayed, not hidden,
+        // automatic width, no tint.
+        let accessory = alloc(&mut rt, accessory_cls);
+        send(&mut rt, accessory_cls, "init", accessory, &[]);
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "isHidden", accessory, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "tintColor", accessory, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Setters hold values as
+        // given; tint may go nil.
+        send(
+            &mut rt,
+            accessory_cls,
+            "setDisplayedState:",
+            accessory,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setHidden:",
+            accessory,
+            &[DispatchArg::Bool(true)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setReservedLayoutWidth:",
+            accessory,
+            &[DispatchArg::Number(44.5)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setTintColor:",
+            accessory,
+            &[DispatchArg::Object(777)],
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "hidden", accessory, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(44.5)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "tintColor", accessory, &[]),
+            DispatchValue::Object(777)
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setReservedLayoutWidth:",
+            accessory,
+            &[DispatchArg::Number(-1.0)],
+        );
+        send(
+            &mut rt,
+            accessory_cls,
+            "setTintColor:",
+            accessory,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+
+        // Unknown displayed state
+        // and invalid widths raise;
+        // the old values stay.
+        for (sel, args) in [
+            ("setDisplayedState:", vec![DispatchArg::Int(3)]),
+            ("setDisplayedState:", vec![DispatchArg::Int(-1)]),
+            ("setReservedLayoutWidth:", vec![DispatchArg::Number(-2.0)]),
+            (
+                "setReservedLayoutWidth:",
+                vec![DispatchArg::Number(f64::NAN)],
+            ),
+            (
+                "setReservedLayoutWidth:",
+                vec![DispatchArg::Number(f64::INFINITY)],
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(accessory_cls, sel, accessory, &args)
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, accessory_cls, "displayedState", accessory, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "reservedLayoutWidth", accessory, &[]),
+            DispatchValue::Double(-1.0)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(canvas_cls, "copyWithZone:", canvas, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(canvas_cls, "setDisplayedState:", canvas, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(accessory_cls, "alignmentOccurredAt:", accessory, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                canvas_cls,
+                "isEqual:",
+                canvas,
+                &[DispatchArg::Object(canvas)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, accessory_cls, "hash", accessory, &[]),
+            DispatchValue::Int(accessory)
+        );
+    }
+
+    #[test]
+    fn list_configuration_and_orthogonal_scrolling_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let list_cls = "UICollectionLayoutListConfiguration";
+        let ortho_cls = "UICollectionLayoutSectionOrthogonalScrollingProperties";
+
+        // Plain list config: plain
+        // appearance, separators
+        // shown, no handles, no
+        // header or footer mode,
+        // zero top padding.
+        let list = alloc(&mut rt, list_cls);
+        send(&mut rt, list_cls, "init", list, &[]);
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", list, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", list, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", list, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", list, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", list, &[]),
+            DispatchValue::Double(0.0)
+        );
+
+        // Appearance init and
+        // setters hold values as
+        // given; handles may go
+        // nil again.
+        let grouped = alloc(&mut rt, list_cls);
+        send(
+            &mut rt,
+            list_cls,
+            "initWithAppearance:",
+            grouped,
+            &[DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        for (sel, arg) in [
+            ("setShowsSeparators:", DispatchArg::Bool(false)),
+            ("setBackgroundColor:", DispatchArg::Object(777)),
+            ("setSeparatorConfiguration:", DispatchArg::Object(888)),
+            ("setHeaderMode:", DispatchArg::Int(1)),
+            ("setFooterMode:", DispatchArg::Int(2)),
+            ("setHeaderTopPadding:", DispatchArg::Number(12.5)),
+            (
+                "setLeadingSwipeActionsConfigurationProvider:",
+                DispatchArg::Object(901),
+            ),
+            (
+                "setTrailingSwipeActionsConfigurationProvider:",
+                DispatchArg::Object(902),
+            ),
+            ("setItemSeparatorHandler:", DispatchArg::Object(903)),
+        ] {
+            send(&mut rt, list_cls, sel, grouped, &[arg]);
+        }
+        assert_eq!(
+            send(&mut rt, list_cls, "showsSeparators", grouped, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", grouped, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "separatorConfiguration", grouped, &[]),
+            DispatchValue::Object(888)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "footerMode", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", grouped, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "leadingSwipeActionsConfigurationProvider",
+                grouped,
+                &[]
+            ),
+            DispatchValue::Object(901)
+        );
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "trailingSwipeActionsConfigurationProvider",
+                grouped,
+                &[]
+            ),
+            DispatchValue::Object(902)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "itemSeparatorHandler", grouped, &[]),
+            DispatchValue::Object(903)
+        );
+        send(
+            &mut rt,
+            list_cls,
+            "setBackgroundColor:",
+            grouped,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "backgroundColor", grouped, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Unknown appearance and
+        // modes and invalid
+        // padding raise; the old
+        // values stay.
+        for (sel, arg) in [
+            ("initWithAppearance:", DispatchArg::Int(5)),
+            ("initWithAppearance:", DispatchArg::Int(-1)),
+            ("setHeaderMode:", DispatchArg::Int(3)),
+            ("setFooterMode:", DispatchArg::Int(-1)),
+            ("setHeaderTopPadding:", DispatchArg::Number(-1.0)),
+            ("setHeaderTopPadding:", DispatchArg::Number(f64::NAN)),
+            (
+                "setHeaderTopPadding:",
+                DispatchArg::Number(f64::INFINITY),
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(list_cls, sel, grouped, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, list_cls, "appearance", grouped, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerMode", grouped, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, list_cls, "headerTopPadding", grouped, &[]),
+            DispatchValue::Double(12.5)
+        );
+
+        // Plain orthogonal
+        // properties: automatic
+        // bounce and rate.
+        let ortho = alloc(&mut rt, ortho_cls);
+        send(&mut rt, ortho_cls, "init", ortho, &[]);
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", ortho, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", ortho, &[]),
+            DispatchValue::Int(0)
+        );
+
+        // Bounce and rate init and
+        // setters hold values.
+        let fast = alloc(&mut rt, ortho_cls);
+        send(
+            &mut rt,
+            ortho_cls,
+            "initWithBounce:decelerationRate:",
+            fast,
+            &[DispatchArg::Int(1), DispatchArg::Int(2)],
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        send(
+            &mut rt,
+            ortho_cls,
+            "setBounce:",
+            fast,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            ortho_cls,
+            "setDecelerationRate:",
+            fast,
+            &[DispatchArg::Int(1)],
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Unknown bounce and rate
+        // raise; the old values
+        // stay.
+        for (sel, args) in [
+            ("setBounce:", vec![DispatchArg::Int(3)]),
+            ("setBounce:", vec![DispatchArg::Int(-1)]),
+            ("setDecelerationRate:", vec![DispatchArg::Int(3)]),
+            (
+                "initWithBounce:decelerationRate:",
+                vec![DispatchArg::Int(1), DispatchArg::Int(9)],
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(ortho_cls, sel, fast, &args)
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, ortho_cls, "bounce", fast, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "decelerationRate", fast, &[]),
+            DispatchValue::Int(1)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(list_cls, "copyWithZone:", grouped, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(list_cls, "setBounce:", grouped, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(ortho_cls, "setHeaderMode:", fast, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                list_cls,
+                "isEqual:",
+                grouped,
+                &[DispatchArg::Object(grouped)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, ortho_cls, "hash", fast, &[]),
+            DispatchValue::Int(fast)
+        );
+    }
+
+    #[test]
+    fn cell_registration_and_compositional_layout_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt
+            .dispatch_class(class, "alloc", &[])
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime,
+                    class: &str,
+                    sel: &str,
+                    obj: u64,
+                    args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let reg_cls = "UICollectionViewCellRegistration";
+        let cfg_cls = "UICollectionViewCompositionalLayoutConfiguration";
+
+        // Plain registration: no
+        // class, nib or handler.
+        let plain = alloc(&mut rt, reg_cls);
+        send(&mut rt, reg_cls, "init", plain, &[]);
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", plain, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", plain, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "configurationHandler", plain, &[]),
+            DispatchValue::Object(0)
+        );
+
+        // Class and nib factory
+        // forms hold handles as
+        // given, the other stays
+        // nil.
+        let by_class = match rt
+            .dispatch_class(
+                reg_cls,
+                "registrationWithCellClass:configurationHandler:",
+                &[DispatchArg::Object(777), DispatchArg::Object(888)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_class, &[]),
+            DispatchValue::Object(777)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", by_class, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "configurationHandler", by_class, &[]),
+            DispatchValue::Object(888)
+        );
+        let by_nib = match rt
+            .dispatch_class(
+                reg_cls,
+                "registrationWithCellNib:configurationHandler:",
+                &[DispatchArg::Object(999), DispatchArg::Object(888)],
+            )
+            .unwrap()
+        {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_nib, &[]),
+            DispatchValue::Object(0)
+        );
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellNib", by_nib, &[]),
+            DispatchValue::Object(999)
+        );
+
+        // Nil class, nib or
+        // handler raises; the
+        // made registrations stay.
+        for (sel, args) in [
+            (
+                "registrationWithCellClass:configurationHandler:",
+                vec![DispatchArg::Object(0), DispatchArg::Object(888)],
+            ),
+            (
+                "registrationWithCellClass:configurationHandler:",
+                vec![DispatchArg::Object(777), DispatchArg::Object(0)],
+            ),
+            (
+                "registrationWithCellNib:configurationHandler:",
+                vec![DispatchArg::Object(0), DispatchArg::Object(888)],
+            ),
+            (
+                "registrationWithCellNib:configurationHandler:",
+                vec![DispatchArg::Object(999), DispatchArg::Object(0)],
+            ),
+        ] {
+            let err = rt.dispatch_class(reg_cls, sel, &args).unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, reg_cls, "cellClass", by_class, &[]),
+            DispatchValue::Object(777)
+        );
+
+        // Plain configuration:
+        // vertical, zero spacing,
+        // automatic reference, no
+        // boundary items.
+        let cfg = alloc(&mut rt, cfg_cls);
+        send(&mut rt, cfg_cls, "init", cfg, &[]);
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(0.0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(0)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![])
+        );
+
+        // Setters hold values and
+        // item handles as given;
+        // items may go empty.
+        send(
+            &mut rt,
+            cfg_cls,
+            "setScrollDirection:",
+            cfg,
+            &[DispatchArg::Int(1)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setInterSectionSpacing:",
+            cfg,
+            &[DispatchArg::Number(12.5)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setContentInsetsReference:",
+            cfg,
+            &[DispatchArg::Int(2)],
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(2)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![111, 222])
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Object(0)],
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "boundarySupplementaryItems", cfg, &[]),
+            DispatchValue::Objects(vec![])
+        );
+        send(
+            &mut rt,
+            cfg_cls,
+            "setBoundarySupplementaryItems:",
+            cfg,
+            &[DispatchArg::Objects(vec![111, 222])],
+        );
+
+        // Unknown direction and
+        // reference and invalid
+        // spacing raise; the old
+        // values stay.
+        for (sel, arg) in [
+            ("setScrollDirection:", DispatchArg::Int(2)),
+            ("setScrollDirection:", DispatchArg::Int(-1)),
+            ("setContentInsetsReference:", DispatchArg::Int(5)),
+            ("setInterSectionSpacing:", DispatchArg::Number(-1.0)),
+            ("setInterSectionSpacing:", DispatchArg::Number(f64::NAN)),
+            (
+                "setInterSectionSpacing:",
+                DispatchArg::Number(f64::INFINITY),
+            ),
+        ] {
+            let err = rt
+                .dispatch_value(cfg_cls, sel, cfg, &[arg])
+                .unwrap_err();
+            assert!(
+                format!("{err}").contains("NSInvalidArgumentException"),
+                "{sel}: {err}"
+            );
+        }
+        assert_eq!(
+            send(&mut rt, cfg_cls, "scrollDirection", cfg, &[]),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "interSectionSpacing", cfg, &[]),
+            DispatchValue::Double(12.5)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "contentInsetsReference", cfg, &[]),
+            DispatchValue::Int(2)
+        );
+
+        // Identity, no copy, no
+        // leak between the two
+        // objects.
+        assert!(rt
+            .dispatch_value(reg_cls, "copyWithZone:", by_class, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(reg_cls, "setScrollDirection:", by_class, &[])
+            .is_err());
+        assert!(rt
+            .dispatch_value(cfg_cls, "cellClass", cfg, &[])
+            .is_err());
+        assert_eq!(
+            send(
+                &mut rt,
+                reg_cls,
+                "isEqual:",
+                by_class,
+                &[DispatchArg::Object(by_class)]
+            ),
+            DispatchValue::Int(1)
+        );
+        assert_eq!(
+            send(&mut rt, cfg_cls, "hash", cfg, &[]),
+            DispatchValue::Int(cfg)
+        );
+    }
+
+    #[test]
+    fn diffable_data_source_and_reference_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ds = "UICollectionViewDiffableDataSource";
+        let rf = "UICollectionViewDiffableDataSourceReference";
+
+        // Plain main: nothing held.
+        let plain = alloc(&mut rt, ds);
+        send(&mut rt, ds, "init", plain, &[]);
+        for sel in ["collectionView", "cellProvider", "supplementaryViewProvider", "reorderingHandlers", "sectionSnapshotHandlers", "snapshot"] {
+            assert_eq!(send(&mut rt, ds, sel, plain, &[]), DispatchValue::Object(0), "{sel}");
+        }
+
+        // Init holds collection view + cell provider as given.
+        let main = alloc(&mut rt, ds);
+        send(&mut rt, ds, "initWithCollectionView:cellProvider:", main, &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ds, "collectionView", main, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ds, "cellProvider", main, &[]), DispatchValue::Object(222));
+        // Handlers settable on main, may go nil again.
+        for (set, get, val) in [
+            ("setSupplementaryViewProvider:", "supplementaryViewProvider", 333),
+            ("setReorderingHandlers:", "reorderingHandlers", 444),
+            ("setSectionSnapshotHandlers:", "sectionSnapshotHandlers", 555),
+        ] {
+            send(&mut rt, ds, set, main, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, ds, get, main, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, ds, "setSupplementaryViewProvider:", main, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "supplementaryViewProvider", main, &[]), DispatchValue::Object(0));
+        send(&mut rt, ds, "setSupplementaryViewProvider:", main, &[DispatchArg::Object(333)]);
+
+        // Applied snapshots held as given, whole and per-section.
+        send(&mut rt, ds, "applySnapshot:animatingDifferences:", main, &[DispatchArg::Object(666), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(666));
+        send(&mut rt, ds, "applySnapshot:toSection:animatingDifferences:completion:", main, &[DispatchArg::Object(777), DispatchArg::Object(888), DispatchArg::Int(0), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(999)]), DispatchValue::Object(0));
+        send(&mut rt, ds, "applySnapshotUsingReloadData:completion:", main, &[DispatchArg::Object(670), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(670));
+
+        // Lookups find nothing, no items faked.
+        assert_eq!(send(&mut rt, ds, "indexForSectionIdentifier:", main, &[DispatchArg::Object(888)]), DispatchValue::Int(i64::MAX as u64));
+        assert_eq!(send(&mut rt, ds, "indexPathForItemIdentifier:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ds, "itemIdentifierForIndexPath:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ds, "sectionIdentifierForIndex:", main, &[DispatchArg::Int(0)]), DispatchValue::Object(0));
+
+        // Nil / invalid raises, old values stay.
+        for (sel, args) in [
+            ("initWithCollectionView:cellProvider:", vec![DispatchArg::Object(0), DispatchArg::Object(222)]),
+            ("initWithCollectionView:cellProvider:", vec![DispatchArg::Object(111), DispatchArg::Object(0)]),
+            ("applySnapshot:animatingDifferences:", vec![DispatchArg::Object(0), DispatchArg::Int(1)]),
+            ("applySnapshot:toSection:animatingDifferences:", vec![DispatchArg::Object(777), DispatchArg::Object(0), DispatchArg::Int(0)]),
+            ("applySnapshotUsingReloadData:", vec![DispatchArg::Object(0)]),
+            ("snapshotForSection:", vec![DispatchArg::Object(0)]),
+            ("indexForSectionIdentifier:", vec![DispatchArg::Object(0)]),
+            ("sectionIdentifierForIndex:", vec![DispatchArg::Int(-1)]),
+        ] {
+            let err = rt.dispatch_value(ds, sel, main, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{sel}: {err}");
+        }
+        assert_eq!(send(&mut rt, ds, "collectionView", main, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ds, "snapshot", main, &[]), DispatchValue::Object(670));
+        assert_eq!(send(&mut rt, ds, "snapshotForSection:", main, &[DispatchArg::Object(888)]), DispatchValue::Object(777));
+
+        // Reference: same holding, read-only handlers, For: lookups.
+        let refr = alloc(&mut rt, rf);
+        send(&mut rt, rf, "initWithCollectionView:cellProvider:", refr, &[DispatchArg::Object(121), DispatchArg::Object(232)]);
+        assert_eq!(send(&mut rt, rf, "collectionView", refr, &[]), DispatchValue::Object(121));
+        assert_eq!(send(&mut rt, rf, "cellProvider", refr, &[]), DispatchValue::Object(232));
+        send(&mut rt, rf, "applySnapshot:animatingDifferences:completion:", refr, &[DispatchArg::Object(343), DispatchArg::Int(1), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rf, "snapshot", refr, &[]), DispatchValue::Object(343));
+        assert_eq!(send(&mut rt, rf, "itemIdentifierFor:", refr, &[DispatchArg::Object(888)]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rf, "sectionIdentifierFor:", refr, &[DispatchArg::Int(2)]), DispatchValue::Object(0));
+        let err = rt.dispatch_value(rf, "applySnapshotUsingReloadData:", refr, &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"));
+        assert_eq!(send(&mut rt, rf, "snapshot", refr, &[]), DispatchValue::Object(343));
+
+        // Identity, no copy, no leak between forms.
+        assert!(rt.dispatch_value(ds, "copyWithZone:", main, &[]).is_err());
+        assert!(rt.dispatch_value(rf, "setSupplementaryViewProvider:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rf, "setReorderingHandlers:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rf, "itemIdentifierForIndexPath:", refr, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(ds, "itemIdentifierFor:", main, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, ds, "isEqual:", main, &[DispatchArg::Object(main)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rf, "hash", refr, &[]), DispatchValue::Int(refr));
+    }
+
+    #[test]
+    fn diffable_handlers_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let rh = "UICollectionViewDiffableDataSourceReorderingHandlers";
+        let sh = "UICollectionViewDiffableDataSourceSectionSnapshotHandlers";
+
+        let reordering = alloc(&mut rt, rh);
+        send(&mut rt, rh, "init", reordering, &[]);
+        for (set, get, val) in [
+            ("setCanReorderItemHandler:", "canReorderItemHandler", 111),
+            ("setWillReorderHandler:", "willReorderHandler", 222),
+            ("setDidReorderHandler:", "didReorderHandler", 333),
+        ] {
+            assert_eq!(send(&mut rt, rh, get, reordering, &[]), DispatchValue::Object(0), "{get}");
+            send(&mut rt, rh, set, reordering, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, rh, get, reordering, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, rh, "setCanReorderItemHandler:", reordering, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rh, "canReorderItemHandler", reordering, &[]), DispatchValue::Object(0));
+
+        let section = alloc(&mut rt, sh);
+        send(&mut rt, sh, "init", section, &[]);
+        for (set, get, val) in [
+            ("setShouldExpandItemHandler:", "shouldExpandItemHandler", 444),
+            ("setShouldCollapseItemHandler:", "shouldCollapseItemHandler", 555),
+            ("setSnapshotForExpandingParentItemHandler:", "snapshotForExpandingParentItemHandler", 666),
+            ("setWillExpandItemHandler:", "willExpandItemHandler", 777),
+            ("setWillCollapseItemHandler:", "willCollapseItemHandler", 888),
+        ] {
+            assert_eq!(send(&mut rt, sh, get, section, &[]), DispatchValue::Object(0), "{get}");
+            send(&mut rt, sh, set, section, &[DispatchArg::Object(val)]);
+            assert_eq!(send(&mut rt, sh, get, section, &[]), DispatchValue::Object(val));
+        }
+        send(&mut rt, sh, "setWillExpandItemHandler:", section, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sh, "willExpandItemHandler", section, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, rh, "init", reordering, &[]);
+        assert_eq!(send(&mut rt, rh, "willReorderHandler", reordering, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(rh, "setShouldExpandItemHandler:", reordering, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(sh, "setCanReorderItemHandler:", section, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(rh, "copyWithZone:", reordering, &[]).is_err());
+        assert_eq!(send(&mut rt, rh, "isEqual:", reordering, &[DispatchArg::Object(reordering)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sh, "hash", section, &[]), DispatchValue::Int(section));
+    }
+
+    #[test]
+    fn placeholder_and_supplementary_registration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ph = "UICollectionViewPlaceholder";
+        let sr = "UICollectionViewSupplementaryRegistration";
+
+        let placeholder = alloc(&mut rt, ph);
+        send(&mut rt, ph, "initWithInsertionIndexPath:reuseIdentifier:", placeholder,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".to_string())]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        send(&mut rt, ph, "setCellUpdateHandler:", placeholder, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(222));
+        send(&mut rt, ph, "setCellUpdateHandler:", placeholder, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        // Nil index path or empty reuse raises, old values stay.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("cell".to_string())],
+            vec![DispatchArg::Object(111), DispatchArg::Text(String::new())],
+        ] {
+            let err = rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:", placeholder, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        match send(&mut rt, ph, "description", placeholder, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("reuseIdentifier=cell"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let plain = alloc(&mut rt, sr);
+        send(&mut rt, sr, "init", plain, &[]);
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", plain, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", plain, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "elementKind", plain, &[]), DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, sr, "configurationHandler", plain, &[]), DispatchValue::Object(0));
+
+        let by_class = match rt.dispatch_class(sr,
+            "registrationWithSupplementaryClass:elementKind:configurationHandler:",
+            &[DispatchArg::Object(333), DispatchArg::Text("header".to_string()), DispatchArg::Object(444)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_class, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", by_class, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "elementKind", by_class, &[]), DispatchValue::Text("header".to_string()));
+        assert_eq!(send(&mut rt, sr, "configurationHandler", by_class, &[]), DispatchValue::Object(444));
+        let by_nib = match rt.dispatch_class(sr,
+            "registrationWithSupplementaryNib:elementKind:configurationHandler:",
+            &[DispatchArg::Object(555), DispatchArg::Text("footer".to_string()), DispatchArg::Object(444)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_nib, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sr, "supplementaryNib", by_nib, &[]), DispatchValue::Object(555));
+        assert_eq!(send(&mut rt, sr, "elementKind", by_nib, &[]), DispatchValue::Text("footer".to_string()));
+
+        for (sel, args) in [
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(0), DispatchArg::Text("header".to_string()), DispatchArg::Object(444)]),
+            ("registrationWithSupplementaryClass:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(333), DispatchArg::Text(String::new()), DispatchArg::Object(444)]),
+            ("registrationWithSupplementaryNib:elementKind:configurationHandler:",
+             vec![DispatchArg::Object(555), DispatchArg::Text("footer".to_string()), DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_class(sr, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{sel}: {err}");
+        }
+        assert_eq!(send(&mut rt, sr, "supplementaryClass", by_class, &[]), DispatchValue::Object(333));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ph, "init", placeholder, &[]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", placeholder, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(ph, "supplementaryClass", placeholder, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "setCellUpdateHandler:", by_class, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(ph, "copyWithZone:", placeholder, &[]).is_err());
+        assert_eq!(send(&mut rt, ph, "isEqual:", placeholder, &[DispatchArg::Object(placeholder)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "hash", by_class, &[]), DispatchValue::Int(by_class));
+    }
+
+    #[test]
+    fn update_item_and_drop_placeholder_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ui = "UICollectionViewUpdateItem";
+        let dp = "UICollectionViewDropPlaceholder";
+        let init_ui = "initWithAction:forIndexPathBeforeUpdate:forIndexPathAfterUpdate:";
+
+        let item = alloc(&mut rt, ui);
+        send(&mut rt, ui, "init", item, &[]);
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(4));
+        assert_eq!(send(&mut rt, ui, "indexPathBeforeUpdate", item, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ui, "indexPathAfterUpdate", item, &[]), DispatchValue::Object(0));
+        // Move holds both paths as given.
+        send(&mut rt, ui, init_ui, item,
+            &[DispatchArg::Int(3), DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, ui, "indexPathBeforeUpdate", item, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ui, "indexPathAfterUpdate", item, &[]), DispatchValue::Object(222));
+        // Insert needs after, delete/reload need before, unknown action raises; old stays.
+        for args in [
+            vec![DispatchArg::Int(0), DispatchArg::Object(111), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(1), DispatchArg::Object(0), DispatchArg::Object(222)],
+            vec![DispatchArg::Int(2), DispatchArg::Object(0), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(3), DispatchArg::Object(111), DispatchArg::Object(0)],
+            vec![DispatchArg::Int(9), DispatchArg::Object(111), DispatchArg::Object(222)],
+            vec![DispatchArg::Int(-1), DispatchArg::Object(111), DispatchArg::Object(222)],
+        ] {
+            let err = rt.dispatch_value(ui, init_ui, item, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ui, "updateAction", item, &[]), DispatchValue::Int(3));
+        match send(&mut rt, ui, "description", item, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("updateAction=3"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let drop = alloc(&mut rt, dp);
+        send(&mut rt, dp, "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", drop,
+            &[DispatchArg::Object(111), DispatchArg::Text("cell".to_string()), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(333));
+        // Inherited placeholder behavior works on the subclass.
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "setCellUpdateHandler:", drop, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(444));
+        send(&mut rt, dp, "setPreviewParametersProvider:", drop, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(0));
+        send(&mut rt, dp, "setPreviewParametersProvider:", drop, &[DispatchArg::Object(555)]);
+        // Nil index path or empty reuse raises, old values stay.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("cell".to_string()), DispatchArg::Object(999)],
+            vec![DispatchArg::Object(111), DispatchArg::Text(String::new()), DispatchArg::Object(999)],
+        ] {
+            let err = rt.dispatch_value(dp, "initWithInsertionIndexPath:reuseIdentifier:previewParametersProvider:", drop, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(555));
+        match send(&mut rt, dp, "description", drop, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UICollectionViewDropPlaceholder") && t.contains("reuseIdentifier=cell"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears both states, identity, no leak between forms.
+        send(&mut rt, dp, "init", drop, &[]);
+        assert_eq!(send(&mut rt, dp, "previewParametersProvider", drop, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dp, "cellUpdateHandler", drop, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(ui, "previewParametersProvider", item, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "updateAction", drop, &[]).is_err());
+        assert!(rt.dispatch_value(ui, "copyWithZone:", item, &[]).is_err());
+        assert_eq!(send(&mut rt, ui, "isEqual:", item, &[DispatchArg::Object(item)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "hash", drop, &[]), DispatchValue::Int(drop));
+    }
+
+    #[test]
+    fn drop_proposal_and_flow_layout_invalidation_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dp = "UICollectionViewDropProposal";
+        let fl = "UICollectionViewFlowLayoutInvalidationContext";
+
+        let proposal = alloc(&mut rt, dp);
+        send(&mut rt, dp, "init", proposal, &[]);
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", proposal, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "initWithOperation:intent:", proposal,
+            &[DispatchArg::Int(3), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(1));
+        send(&mut rt, dp, "setPrecise:", proposal, &[DispatchArg::Bool(true)]);
+        send(&mut rt, dp, "setPrefersFullSizePreview:", proposal, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dp, "precise", proposal, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "prefersFullSizePreview", proposal, &[]), DispatchValue::Int(1));
+        // Invalid operation/intent raise, old values stay.
+        for args in [
+            vec![DispatchArg::Int(4), DispatchArg::Int(1)],
+            vec![DispatchArg::Int(2), DispatchArg::Int(4)],
+            vec![DispatchArg::Int(-1), DispatchArg::Int(0)],
+        ] {
+            let err = rt.dispatch_value(dp, "initWithDropOperation:intent:", proposal, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, dp, "operation", proposal, &[]), DispatchValue::Int(3));
+        // Inherited single-arg init resets intent/precise.
+        send(&mut rt, dp, "initWithOperation:", proposal, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, dp, "intent", proposal, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", proposal, &[]), DispatchValue::Int(0));
+        match send(&mut rt, dp, "description", proposal, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("operation=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let ctx = alloc(&mut rt, fl);
+        send(&mut rt, fl, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutDelegateMetrics", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        send(&mut rt, fl, "setInvalidateFlowLayoutAttributes:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateFlowLayoutDelegateMetrics:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateEverything:", ctx, &[DispatchArg::Bool(true)]);
+        send(&mut rt, fl, "setInvalidateDataSourceCounts:", ctx, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "invalidateEverything", ctx, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "invalidateDataSourceCounts", ctx, &[]), DispatchValue::Int(1));
+        send(&mut rt, fl, "setContentOffsetAdjustment:", ctx,
+            &[DispatchArg::Point(CGPoint::new(4.0, -2.0))]);
+        match send(&mut rt, fl, "contentOffsetAdjustment", ctx, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (4.0, -2.0)),
+            other => panic!("contentOffsetAdjustment: {other:?}"),
+        }
+        send(&mut rt, fl, "invalidateItemsAtIndexPaths:", ctx,
+            &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, fl, "invalidateSupplementaryElementsOfKind:atIndexPaths:", ctx,
+            &[DispatchArg::Text("header".to_string()), DispatchArg::Objects(vec![333])]);
+        assert_eq!(send(&mut rt, fl, "invalidatedSupplementaryIndexPaths", ctx, &[]),
+            DispatchValue::Objects(vec![333]));
+        // Nil/empty parts and non-finite adjustments raise, old stays.
+        for (sel, args) in [
+            ("invalidateItemsAtIndexPaths:", vec![DispatchArg::Objects(vec![])]),
+            ("invalidateItemsAtIndexPaths:", vec![DispatchArg::Objects(vec![0])]),
+            ("invalidateDecorationElementsOfKind:atIndexPaths:",
+                vec![DispatchArg::Text(String::new()), DispatchArg::Objects(vec![111])]),
+            ("setContentOffsetAdjustment:",
+                vec![DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0))]),
+        ] {
+            let err = rt.dispatch_value(fl, sel, ctx, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, fl, "invalidatedDecorationIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        match send(&mut rt, fl, "description", ctx, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("invalidateFlowLayoutAttributes=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, fl, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fl, "invalidateFlowLayoutAttributes", ctx, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fl, "invalidatedItemIndexPaths", ctx, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dp, "invalidateFlowLayoutAttributes", proposal, &[]).is_err());
+        assert!(rt.dispatch_value(fl, "operation", ctx, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "copyWithZone:", proposal, &[]).is_err());
+        assert_eq!(send(&mut rt, dp, "isEqual:", proposal, &[DispatchArg::Object(proposal)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fl, "hash", ctx, &[]), DispatchValue::Int(ctx));
+    }
+
+    #[test]
+    fn focus_update_context_and_list_cell_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let fc = "UICollectionViewFocusUpdateContext";
+        let lc = "UICollectionViewListCell";
+
+        let ctx = alloc(&mut rt, fc);
+        send(&mut rt, fc, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(0));
+        send(&mut rt, fc, "setPreviouslyFocusedIndexPath:", ctx, &[DispatchArg::Object(111)]);
+        send(&mut rt, fc, "setNextFocusedIndexPath:", ctx, &[DispatchArg::Object(222)]);
+        send(&mut rt, fc, "setPreviouslyFocusedView:", ctx, &[DispatchArg::Object(333)]);
+        send(&mut rt, fc, "setNextFocusedView:", ctx, &[DispatchArg::Object(444)]);
+        send(&mut rt, fc, "setFocusHeading:", ctx, &[DispatchArg::Int(5)]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", ctx, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedView", ctx, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, fc, "nextFocusedView", ctx, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(5));
+        // Nil paths/views allowed, invalid heading raises, old stays.
+        send(&mut rt, fc, "setNextFocusedIndexPath:", ctx, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", ctx, &[]), DispatchValue::Object(0));
+        for heading in [7, -1] {
+            let err = rt.dispatch_value(fc, "setFocusHeading:", ctx, &[DispatchArg::Int(heading)]).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(5));
+        match send(&mut rt, fc, "description", ctx, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("focusHeading=5"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let cell = alloc(&mut rt, lc);
+        send(&mut rt, lc, "init", cell, &[]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, lc, "indentsAccessories", cell, &[]), DispatchValue::Int(0));
+        send(&mut rt, lc, "setAccessories:", cell, &[DispatchArg::Objects(vec![555, 666])]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Objects(vec![555, 666]));
+        send(&mut rt, lc, "setDefaultContentConfiguration:", cell, &[DispatchArg::Object(777)]);
+        send(&mut rt, lc, "setSeparatorLayoutGuide:", cell, &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, lc, "defaultContentConfiguration", cell, &[]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, lc, "separatorLayoutGuide", cell, &[]), DispatchValue::Object(888));
+        send(&mut rt, lc, "setIndentationLevel:", cell, &[DispatchArg::Int(2)]);
+        send(&mut rt, lc, "setIndentationWidth:", cell, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, lc, "setIndentsAccessories:", cell, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, lc, "indentationWidth", cell, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, lc, "indentsAccessories", cell, &[]), DispatchValue::Int(1));
+        // Nil accessories, negative level, invalid width raise, old stays.
+        for (sel, args) in [
+            ("setAccessories:", vec![DispatchArg::Object(0)]),
+            ("setAccessories:", vec![DispatchArg::Objects(vec![0])]),
+            ("setIndentationLevel:", vec![DispatchArg::Int(-1)]),
+            ("setIndentationWidth:", vec![DispatchArg::Number(-1.0)]),
+            ("setIndentationWidth:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_value(lc, sel, cell, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Objects(vec![555, 666]));
+        assert_eq!(send(&mut rt, lc, "indentationLevel", cell, &[]), DispatchValue::Int(2));
+        match send(&mut rt, lc, "description", cell, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("indentationLevel=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, fc, "init", ctx, &[]);
+        assert_eq!(send(&mut rt, fc, "focusHeading", ctx, &[]), DispatchValue::Int(0));
+        send(&mut rt, lc, "init", cell, &[]);
+        assert_eq!(send(&mut rt, lc, "accessories", cell, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(fc, "indentationLevel", ctx, &[]).is_err());
+        assert!(rt.dispatch_value(lc, "focusHeading", cell, &[]).is_err());
+        assert!(rt.dispatch_value(fc, "copyWithZone:", ctx, &[]).is_err());
+        assert_eq!(send(&mut rt, fc, "isEqual:", ctx, &[DispatchArg::Object(ctx)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, lc, "hash", cell, &[]), DispatchValue::Int(cell));
+    }
+
+    #[test]
+    fn transition_layout_and_collision_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tl = "UICollectionViewTransitionLayout";
+        let cb = "UICollisionBehavior";
+
+        let layout = alloc(&mut rt, tl);
+        send(&mut rt, tl, "init", layout, &[]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, tl, "initWithCurrentLayout:nextLayout:", layout,
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tl, "nextLayout", layout, &[]), DispatchValue::Object(222));
+        send(&mut rt, tl, "setTransitionProgress:", layout, &[DispatchArg::Number(0.25)]);
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.25));
+        send(&mut rt, tl, "updateValue:forAnimatedKey:", layout,
+            &[DispatchArg::Number(3.5), DispatchArg::Object(333)]);
+        send(&mut rt, tl, "updateValue:forAnimatedKey:", layout,
+            &[DispatchArg::Number(4.5), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, tl, "valueForAnimatedKey:", layout, &[DispatchArg::Object(333)]),
+            DispatchValue::Double(4.5));
+        assert_eq!(send(&mut rt, tl, "valueForAnimatedKey:", layout, &[DispatchArg::Object(444)]),
+            DispatchValue::Double(0.0));
+        // Nil layouts, bad progress/value/key raise, old stays.
+        for (sel, args) in [
+            ("initWithCurrentLayout:nextLayout:", vec![DispatchArg::Object(0), DispatchArg::Object(222)]),
+            ("initWithCurrentLayout:nextLayout:", vec![DispatchArg::Object(111), DispatchArg::Object(0)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(-0.1)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(1.1)]),
+            ("setTransitionProgress:", vec![DispatchArg::Number(f64::NAN)]),
+            ("updateValue:forAnimatedKey:", vec![DispatchArg::Number(f64::INFINITY), DispatchArg::Object(333)]),
+            ("updateValue:forAnimatedKey:", vec![DispatchArg::Number(1.0), DispatchArg::Object(0)]),
+            ("valueForAnimatedKey:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(tl, sel, layout, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, tl, "transitionProgress", layout, &[]), DispatchValue::Double(0.25));
+        match send(&mut rt, tl, "description", layout, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("transitionProgress=0.25"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let behavior = alloc(&mut rt, cb);
+        send(&mut rt, cb, "init", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cb, "translatesReferenceBoundsIntoBoundary", behavior, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, cb, "initWithItems:", behavior, &[DispatchArg::Objects(vec![555, 666])]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 666]));
+        send(&mut rt, cb, "addItem:", behavior, &[DispatchArg::Object(777)]);
+        send(&mut rt, cb, "addItem:", behavior, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]),
+            DispatchValue::Objects(vec![555, 666, 777]));
+        send(&mut rt, cb, "removeItem:", behavior, &[DispatchArg::Object(666)]);
+        send(&mut rt, cb, "removeItem:", behavior, &[DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 777]));
+        send(&mut rt, cb, "setCollisionMode:", behavior, &[DispatchArg::Int(1)]);
+        send(&mut rt, cb, "setCollisionDelegate:", behavior, &[DispatchArg::Object(888)]);
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "collisionDelegate", behavior, &[]), DispatchValue::Object(888));
+        send(&mut rt, cb, "setTranslatesReferenceBoundsIntoBoundaryWithInsets:", behavior,
+            &[DispatchArg::Insets(1.0, 2.0, 3.0, 4.0)]);
+        assert_eq!(send(&mut rt, cb, "translatesReferenceBoundsIntoBoundary", behavior, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, cb, "addBoundaryWithIdentifier:forPath:", behavior,
+            &[DispatchArg::Object(101), DispatchArg::Object(202)]);
+        send(&mut rt, cb, "addBoundaryWithIdentifier:fromPoint:toPoint:", behavior,
+            &[DispatchArg::Object(303),
+              DispatchArg::Point(coregraphics::CGPoint::new(0.0, 0.0)),
+              DispatchArg::Point(coregraphics::CGPoint::new(10.0, 20.0))]);
+        // Re-adding an identifier replaces its boundary.
+        send(&mut rt, cb, "addBoundaryWithIdentifier:forPath:", behavior,
+            &[DispatchArg::Object(101), DispatchArg::Object(404)]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]),
+            DispatchValue::Objects(vec![303, 101]));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(101)]),
+            DispatchValue::Object(404));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(303)]),
+            DispatchValue::Object(0));
+        send(&mut rt, cb, "removeBoundaryWithIdentifier:", behavior, &[DispatchArg::Object(303)]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]),
+            DispatchValue::Objects(vec![101]));
+        // Nil parts, bad mode, non-finite insets/points raise, old stays.
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![0])]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setCollisionMode:", vec![DispatchArg::Int(4)]),
+            ("setCollisionMode:", vec![DispatchArg::Int(-1)]),
+            ("setTranslatesReferenceBoundsIntoBoundaryWithInsets:",
+                vec![DispatchArg::Insets(f32::INFINITY, 0.0, 0.0, 0.0)]),
+            ("addBoundaryWithIdentifier:forPath:", vec![DispatchArg::Object(0), DispatchArg::Object(202)]),
+            ("addBoundaryWithIdentifier:forPath:", vec![DispatchArg::Object(101), DispatchArg::Object(0)]),
+            ("addBoundaryWithIdentifier:fromPoint:toPoint:",
+                vec![DispatchArg::Object(505),
+                     DispatchArg::Point(coregraphics::CGPoint::new(f32::NAN, 0.0)),
+                     DispatchArg::Point(coregraphics::CGPoint::new(1.0, 1.0))]),
+        ] {
+            let err = rt.dispatch_value(cb, sel, behavior, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Objects(vec![555, 777]));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "boundaryWithIdentifier:", behavior, &[DispatchArg::Object(101)]),
+            DispatchValue::Object(404));
+        match send(&mut rt, cb, "description", behavior, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("collisionMode=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, cb, "removeAllBoundaries", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "boundaryIdentifiers", behavior, &[]), DispatchValue::Object(0));
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, tl, "init", layout, &[]);
+        assert_eq!(send(&mut rt, tl, "currentLayout", layout, &[]), DispatchValue::Object(0));
+        send(&mut rt, cb, "init", behavior, &[]);
+        assert_eq!(send(&mut rt, cb, "items", behavior, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cb, "collisionMode", behavior, &[]), DispatchValue::Int(3));
+        assert!(rt.dispatch_value(tl, "collisionMode", layout, &[]).is_err());
+        assert!(rt.dispatch_value(cb, "transitionProgress", behavior, &[]).is_err());
+        assert!(rt.dispatch_value(tl, "copyWithZone:", layout, &[]).is_err());
+        assert_eq!(send(&mut rt, tl, "isEqual:", layout, &[DispatchArg::Object(layout)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cb, "hash", behavior, &[]), DispatchValue::Int(behavior));
+    }
+
+    #[test]
+    fn color_effect_and_color_picker_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ce = "UIColorEffect";
+        let cp = "UIColorPickerViewController";
+
+        let effect = alloc(&mut rt, ce);
+        send(&mut rt, ce, "init", effect, &[]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(111)]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=111"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Color is optional in the public API: nil is valid.
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(0)]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // No public color getter is invented.
+        assert!(rt.dispatch_value(ce, "color", effect, &[]).is_err());
+        assert!(rt.dispatch_value(ce, "selectedColor", effect, &[]).is_err());
+
+        let picker = alloc(&mut rt, cp);
+        send(&mut rt, cp, "init", picker, &[]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "supportsEyedropper", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, cp, "setSelectedColor:", picker, &[DispatchArg::Object(222)]);
+        send(&mut rt, cp, "setDelegate:", picker, &[DispatchArg::Object(333)]);
+        send(&mut rt, cp, "setSupportsAlpha:", picker, &[DispatchArg::Bool(false)]);
+        send(&mut rt, cp, "setSupportsEyedropper:", picker, &[DispatchArg::Bool(false)]);
+        send(&mut rt, cp, "setMaximumLinearExposure:", picker, &[DispatchArg::Number(4.0)]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cp, "supportsEyedropper", picker, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(4.0));
+        // Nil selected color, bad exposure raise, old stays.
+        for (sel, args) in [
+            ("setSelectedColor:", vec![DispatchArg::Object(0)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(-1.0)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMaximumLinearExposure:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_value(cp, sel, picker, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(4.0));
+        match send(&mut rt, cp, "description", picker, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("supportsAlpha=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Nil delegate clears; nib init resets picker state.
+        send(&mut rt, cp, "setDelegate:", picker, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cp, "delegate", picker, &[]), DispatchValue::Object(0));
+        send(&mut rt, cp, "initWithNibName:bundle:", picker,
+            &[DispatchArg::Text("Picker".to_string()), DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, cp, "selectedColor", picker, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cp, "supportsAlpha", picker, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "maximumLinearExposure", picker, &[]), DispatchValue::Double(1.0));
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ce, "initWithColor:", effect, &[DispatchArg::Object(111)]);
+        send(&mut rt, ce, "init", effect, &[]);
+        match send(&mut rt, ce, "description", effect, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("color=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        assert!(rt.dispatch_value(cp, "initWithColor:", picker, &[DispatchArg::Object(111)]).is_err());
+        assert!(rt.dispatch_value(cp, "copyWithZone:", picker, &[]).is_err());
+        assert_eq!(send(&mut rt, ce, "isEqual:", effect, &[DispatchArg::Object(effect)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cp, "hash", picker, &[]), DispatchValue::Int(picker));
+    }
+
+    #[test]
+    fn gravity_and_push_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let gb = "UIGravityBehavior";
+        let pb = "UIPushBehavior";
+
+        let gravity = alloc(&mut rt, gb);
+        send(&mut rt, gb, "init", gravity, &[]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(1.0));
+        match send(&mut rt, gb, "gravityDirection", gravity, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (0.0, 1.0)),
+            other => panic!("gravityDirection: {other:?}"),
+        }
+        send(&mut rt, gb, "initWithItems:", gravity, &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, gb, "addItem:", gravity, &[DispatchArg::Object(333)]);
+        send(&mut rt, gb, "addItem:", gravity, &[DispatchArg::Object(333)]);
+        send(&mut rt, gb, "removeItem:", gravity, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![222, 333]));
+        send(&mut rt, gb, "setGravityDirection:", gravity,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(1.0, 0.0))]);
+        assert_eq!(send(&mut rt, gb, "angle", gravity, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, gb, "setAngle:", gravity, &[DispatchArg::Number(0.0)]);
+        match send(&mut rt, gb, "gravityDirection", gravity, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (1.0, 0.0)),
+            other => panic!("gravityDirection: {other:?}"),
+        }
+        send(&mut rt, gb, "setMagnitude:", gravity, &[DispatchArg::Number(2.5)]);
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(2.5));
+        // Nil parts, non-finite and negative magnitude raise, old stays.
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![0])]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setGravityDirection:", vec![DispatchArg::Point(coregraphics::CGPoint::new(f32::NAN, 0.0))]),
+            ("setAngle:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setMagnitude:", vec![DispatchArg::Number(-1.0)]),
+            ("setMagnitude:", vec![DispatchArg::Number(f64::NAN)]),
+        ] {
+            let err = rt.dispatch_value(gb, sel, gravity, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]),
+            DispatchValue::Objects(vec![222, 333]));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(2.5));
+        match send(&mut rt, gb, "description", gravity, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("magnitude=2.5"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let push = alloc(&mut rt, pb);
+        send(&mut rt, pb, "init", push, &[]);
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, pb, "isActive", push, &[]), DispatchValue::Int(1));
+        send(&mut rt, pb, "initWithItems:mode:", push,
+            &[DispatchArg::Objects(vec![444]), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Objects(vec![444]));
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(1));
+        send(&mut rt, pb, "addItem:", push, &[DispatchArg::Object(555)]);
+        send(&mut rt, pb, "removeItem:", push, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Objects(vec![555]));
+        send(&mut rt, pb, "setPushDirection:", push,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(0.0, 1.0))]);
+        match send(&mut rt, pb, "angle", push, &[]) {
+            DispatchValue::Double(a) => assert!((a - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "{a}"),
+            other => panic!("angle: {other:?}"),
+        }
+        send(&mut rt, pb, "setAngle:", push, &[DispatchArg::Number(0.0)]);
+        match send(&mut rt, pb, "pushDirection", push, &[]) {
+            DispatchValue::Point(p) => assert_eq!((p.x, p.y), (1.0, 0.0)),
+            other => panic!("pushDirection: {other:?}"),
+        }
+        send(&mut rt, pb, "setMagnitude:", push, &[DispatchArg::Number(3.0)]);
+        send(&mut rt, pb, "setActive:", push, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(3.0));
+        assert_eq!(send(&mut rt, pb, "isActive", push, &[]), DispatchValue::Int(0));
+        // Nil parts, bad mode, non-finite and negative magnitude raise.
+        for (sel, args) in [
+            ("initWithItems:mode:", vec![DispatchArg::Object(0), DispatchArg::Int(0)]),
+            ("initWithItems:mode:", vec![DispatchArg::Objects(vec![444]), DispatchArg::Int(2)]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("setPushDirection:", vec![DispatchArg::Point(coregraphics::CGPoint::new(0.0, f32::INFINITY))]),
+            ("setAngle:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setMagnitude:", vec![DispatchArg::Number(-0.5)]),
+        ] {
+            let err = rt.dispatch_value(pb, sel, push, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pb, "magnitude", push, &[]), DispatchValue::Double(3.0));
+        match send(&mut rt, pb, "description", push, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("mode=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, gb, "init", gravity, &[]);
+        assert_eq!(send(&mut rt, gb, "items", gravity, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, gb, "magnitude", gravity, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, pb, "init", push, &[]);
+        assert_eq!(send(&mut rt, pb, "items", push, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, pb, "mode", push, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(gb, "setActive:", gravity, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(pb, "setGravityDirection:", push,
+            &[DispatchArg::Point(coregraphics::CGPoint::new(1.0, 0.0))]).is_err());
+        assert_eq!(send(&mut rt, gb, "isEqual:", gravity, &[DispatchArg::Object(gravity)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, pb, "hash", push, &[]), DispatchValue::Int(push));
+    }
+
+    #[test]
+    fn color_well_and_command_alternate_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cw = "UIColorWell";
+        let ca = "UICommandAlternate";
+
+        let well = alloc(&mut rt, cw);
+        send(&mut rt, cw, "init", well, &[]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cw, "supportsEyedropper", well, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cw, "maximumLinearExposure", well, &[]), DispatchValue::Double(1.0));
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Text("Accent".into())]);
+        send(&mut rt, cw, "setSelectedColor:", well, &[DispatchArg::Object(777)]);
+        send(&mut rt, cw, "setSupportsAlpha:", well, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Text("Accent".into()));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(777));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(0));
+        // Wrong-typed title/color raise, old values stay.
+        for (sel, args) in [
+            ("setTitle:", vec![DispatchArg::Int(3)]),
+            ("setSelectedColor:", vec![DispatchArg::Text("red".into())]),
+        ] {
+            let err = rt.dispatch_value(cw, sel, well, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Text("Accent".into()));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(777));
+        // Nil title/color clear (both optional).
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Object(0)]);
+        send(&mut rt, cw, "setSelectedColor:", well, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "selectedColor", well, &[]), DispatchValue::Object(0));
+        match send(&mut rt, cw, "description", well, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("supportsAlpha=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let alternate = alloc(&mut rt, ca);
+        send(&mut rt, ca, "init", alternate, &[]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "action", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]), DispatchValue::Int(0));
+        // Command (1<<20) | Shift (1<<17).
+        send(&mut rt, ca, "initWithTitle:action:modifierFlags:", alternate,
+            &[DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()),
+              DispatchArg::Int((1 << 20) | (1 << 17))]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Text("Save As".into()));
+        assert_eq!(send(&mut rt, ca, "action", alternate, &[]), DispatchValue::Text("saveAs:".into()));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]),
+            DispatchValue::Int((1 << 20) | (1 << 17)));
+        // Nil title/action and flags outside mask raise, old stays.
+        for args in [
+            vec![DispatchArg::Object(0), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(0)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Object(0), DispatchArg::Int(0)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(1)],
+            vec![DispatchArg::Text("Save As".into()), DispatchArg::Text("saveAs:".into()), DispatchArg::Int(-1)],
+        ] {
+            let err = rt.dispatch_value(ca, "initWithTitle:action:modifierFlags:", alternate, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Text("Save As".into()));
+        match send(&mut rt, ca, "description", alternate, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("action=saveAs:"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        // Class factory holds same values; invalid factory raises.
+        let made = match rt.dispatch_class(ca, "alternateWithTitle:action:modifierFlags:",
+            &[DispatchArg::Text("Open".into()), DispatchArg::Text("open:".into()),
+              DispatchArg::Int(1 << 19)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alternateWithTitle: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, ca, "title", made, &[]), DispatchValue::Text("Open".into()));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", made, &[]), DispatchValue::Int(1 << 19));
+        assert!(rt.dispatch_class(ca, "alternateWithTitle:action:modifierFlags:",
+            &[DispatchArg::Object(0), DispatchArg::Text("open:".into()), DispatchArg::Int(0)]).is_err());
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, cw, "setTitle:", well, &[DispatchArg::Text("Again".into())]);
+        send(&mut rt, cw, "initWithCoder:", well, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cw, "title", well, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cw, "supportsAlpha", well, &[]), DispatchValue::Int(1));
+        send(&mut rt, ca, "init", alternate, &[]);
+        assert_eq!(send(&mut rt, ca, "title", alternate, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ca, "modifierFlags", alternate, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(cw, "setSupportsEyedropper:", well, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(cw, "modifierFlags", well, &[]).is_err());
+        assert!(rt.dispatch_value(ca, "setSelectedColor:", alternate, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, cw, "isEqual:", well, &[DispatchArg::Object(well)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ca, "hash", alternate, &[]), DispatchValue::Int(alternate));
+    }
+
+    #[test]
+    fn content_unavailable_button_and_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let bp = "UIContentUnavailableButtonProperties";
+        let cc = "UIContentUnavailableConfiguration";
+
+        let props = alloc(&mut rt, bp);
+        send(&mut rt, bp, "init", props, &[]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "primaryAction", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(0));
+        send(&mut rt, bp, "setEnabled:", props, &[DispatchArg::Bool(false)]);
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(501)]);
+        send(&mut rt, bp, "setPrimaryAction:", props, &[DispatchArg::Object(502)]);
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(501));
+        assert_eq!(send(&mut rt, bp, "primaryAction", props, &[]), DispatchValue::Object(502));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Int(3));
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Object(503)]);
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(503));
+        // Wrong-typed parts and bad role raise, old values stay.
+        for (sel, args) in [
+            ("setEnabled:", vec![DispatchArg::Text("yes".into())]),
+            ("setMenu:", vec![DispatchArg::Text("menu".into())]),
+            ("setPrimaryAction:", vec![DispatchArg::Int(7)]),
+            ("setRole:", vec![DispatchArg::Int(9)]),
+            ("setRole:", vec![DispatchArg::Text("destructive".into())]),
+        ] {
+            let err = rt.dispatch_value(bp, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(501));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(503));
+        // Nil optional parts clear.
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(0)]);
+        send(&mut rt, bp, "setPrimaryAction:", props, &[DispatchArg::Object(0)]);
+        send(&mut rt, bp, "setRole:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, bp, "role", props, &[]), DispatchValue::Object(0));
+        match send(&mut rt, bp, "description", props, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("enabled=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let cfg = alloc(&mut rt, cc);
+        send(&mut rt, cc, "init", cfg, &[]);
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "image", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "axesPreservingSuperviewLayoutMargins", cfg, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, cc, "setImage:", cfg, &[DispatchArg::Object(601)]);
+        send(&mut rt, cc, "setText:", cfg, &[DispatchArg::Text("No Results".into())]);
+        send(&mut rt, cc, "setSecondaryText:", cfg, &[DispatchArg::Text("Try again".into())]);
+        send(&mut rt, cc, "setAttributedText:", cfg, &[DispatchArg::Object(602)]);
+        send(&mut rt, cc, "setButtonProperties:", cfg, &[DispatchArg::Object(props)]);
+        send(&mut rt, cc, "setBackground:", cfg, &[DispatchArg::Object(603)]);
+        send(&mut rt, cc, "setAlignment:", cfg, &[DispatchArg::Int(1)]);
+        send(&mut rt, cc, "setAxesPreservingSuperviewLayoutMargins:", cfg, &[DispatchArg::Int(3)]);
+        send(&mut rt, cc, "setDirectionalLayoutMargins:", cfg,
+            &[DispatchArg::Insets(10.0, 20.0, 30.0, 40.0)]);
+        send(&mut rt, cc, "setImageToTextPadding:", cfg, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, cc, "setTextToButtonPadding:", cfg, &[DispatchArg::Int(16)]);
+        assert_eq!(send(&mut rt, cc, "image", cfg, &[]), DispatchValue::Object(601));
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Text("No Results".into()));
+        assert_eq!(send(&mut rt, cc, "secondaryText", cfg, &[]), DispatchValue::Text("Try again".into()));
+        assert_eq!(send(&mut rt, cc, "attributedText", cfg, &[]), DispatchValue::Object(602));
+        assert_eq!(send(&mut rt, cc, "buttonProperties", cfg, &[]), DispatchValue::Object(props));
+        assert_eq!(send(&mut rt, cc, "background", cfg, &[]), DispatchValue::Object(603));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "axesPreservingSuperviewLayoutMargins", cfg, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cc, "directionalLayoutMargins", cfg, &[]),
+            DispatchValue::Insets(10.0, 20.0, 30.0, 40.0));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, cc, "textToButtonPadding", cfg, &[]), DispatchValue::Double(16.0));
+        // Wrong-typed parts, bad enums and bad paddings raise, old stays.
+        for (sel, args) in [
+            ("setText:", vec![DispatchArg::Int(3)]),
+            ("setImage:", vec![DispatchArg::Text("star".into())]),
+            ("setButtonProperties:", vec![DispatchArg::Int(3)]),
+            ("setAlignment:", vec![DispatchArg::Int(2)]),
+            ("setAxesPreservingSuperviewLayoutMargins:", vec![DispatchArg::Int(4)]),
+            ("setImageToTextPadding:", vec![DispatchArg::Number(-1.0)]),
+            ("setTextToButtonPadding:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setDirectionalLayoutMargins:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(cc, sel, cfg, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Text("No Results".into()));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "imageToTextPadding", cfg, &[]), DispatchValue::Double(12.5));
+        // Factories hold their kind, no UI faked.
+        for (sel, kind) in [
+            ("emptyConfiguration", "kind=empty"),
+            ("loadingConfiguration", "kind=loading"),
+            ("searchConfiguration", "kind=search"),
+        ] {
+            let made = match rt.dispatch_class(cc, sel, &[]).unwrap() {
+                DispatchValue::Object(h) => h,
+                other => panic!("{sel}: {other:?}"),
+            };
+            match send(&mut rt, cc, "description", made, &[]) {
+                DispatchValue::Text(t) => assert!(t.contains(kind), "{t}"),
+                other => panic!("description: {other:?}"),
+            }
+        }
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, bp, "setMenu:", props, &[DispatchArg::Object(501)]);
+        send(&mut rt, bp, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, bp, "enabled", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, bp, "menu", props, &[]), DispatchValue::Object(0));
+        send(&mut rt, cc, "init", cfg, &[]);
+        assert_eq!(send(&mut rt, cc, "text", cfg, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cc, "alignment", cfg, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(bp, "setText:", props, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(bp, "alignment", props, &[]).is_err());
+        assert!(rt.dispatch_value(cc, "setEnabled:", cfg, &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(cc, "menu", cfg, &[]).is_err());
+        assert_eq!(send(&mut rt, bp, "isEqual:", props, &[DispatchArg::Object(props)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "hash", cfg, &[]), DispatchValue::Int(cfg));
+    }
+
+    #[test]
+    fn content_unavailable_state_and_image_properties_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let st = "UIContentUnavailableConfigurationState";
+        let ip = "UIContentUnavailableImageProperties";
+
+        let state = alloc(&mut rt, st);
+        send(&mut rt, st, "initWithTraitCollection:", state, &[DispatchArg::Object(701)]);
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(701));
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Text("cats".into())]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Text("cats".into()));
+        for (sel, args) in [
+            ("setTraitCollection:", vec![DispatchArg::Text("dark".into())]),
+            ("setSearchText:", vec![DispatchArg::Int(3)]),
+            ("initWithTraitCollection:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(st, sel, state, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Text("cats".into()));
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(701));
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        match send(&mut rt, st, "description", state, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("traitCollection=701"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let props = alloc(&mut rt, ip);
+        send(&mut rt, ip, "init", props, &[]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ip, "maximumSize", props, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        send(&mut rt, ip, "setTintColor:", props, &[DispatchArg::Object(801)]);
+        send(&mut rt, ip, "setPreferredSymbolConfiguration:", props, &[DispatchArg::Object(802)]);
+        send(&mut rt, ip, "setMaximumSize:", props, &[DispatchArg::Size(CGSize::new(120.0, 80.0))]);
+        send(&mut rt, ip, "setCornerRadius:", props, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, ip, "setAccessibilityIgnoresInvertColors:", props, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(801));
+        assert_eq!(send(&mut rt, ip, "preferredSymbolConfiguration", props, &[]), DispatchValue::Object(802));
+        assert_eq!(send(&mut rt, ip, "maximumSize", props, &[]),
+            DispatchValue::Size(CGSize::new(120.0, 80.0)));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(1));
+        for (sel, args) in [
+            ("setTintColor:", vec![DispatchArg::Text("red".into())]),
+            ("setPreferredSymbolConfiguration:", vec![DispatchArg::Int(3)]),
+            ("setMaximumSize:", vec![DispatchArg::Size(CGSize::new(-1.0, 80.0))]),
+            ("setMaximumSize:", vec![DispatchArg::Text("big".into())]),
+            ("setCornerRadius:", vec![DispatchArg::Number(-2.0)]),
+            ("setCornerRadius:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setAccessibilityIgnoresInvertColors:", vec![DispatchArg::Text("yes".into())]),
+        ] {
+            let err = rt.dispatch_value(ip, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(801));
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(12.5));
+        send(&mut rt, ip, "setTintColor:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ip, "tintColor", props, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, st, "setSearchText:", state, &[DispatchArg::Text("dogs".into())]);
+        send(&mut rt, st, "init", state, &[]);
+        assert_eq!(send(&mut rt, st, "searchText", state, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, st, "traitCollection", state, &[]), DispatchValue::Object(0));
+        send(&mut rt, ip, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ip, "cornerRadius", props, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, ip, "accessibilityIgnoresInvertColors", props, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(st, "setTintColor:", state, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(st, "cornerRadius", state, &[]).is_err());
+        assert!(rt.dispatch_value(ip, "setSearchText:", props, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ip, "traitCollection", props, &[]).is_err());
+        assert_eq!(send(&mut rt, st, "isEqual:", state, &[DispatchArg::Object(state)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ip, "hash", props, &[]), DispatchValue::Int(props));
+    }
+
+    #[test]
+    fn content_unavailable_text_properties_and_context_menu_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tp = "UIContentUnavailableTextProperties";
+        let cm = "UIContextMenuInteraction";
+
+        let props = alloc(&mut rt, tp);
+        send(&mut rt, tp, "init", props, &[]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "color", props, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, tp, "setFont:", props, &[DispatchArg::Object(901)]);
+        send(&mut rt, tp, "setColor:", props, &[DispatchArg::Object(902)]);
+        send(&mut rt, tp, "setLineBreakMode:", props, &[DispatchArg::Int(4)]);
+        send(&mut rt, tp, "setNumberOfLines:", props, &[DispatchArg::Int(3)]);
+        send(&mut rt, tp, "setAdjustsFontSizeToFitWidth:", props, &[DispatchArg::Bool(true)]);
+        send(&mut rt, tp, "setMinimumScaleFactor:", props, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, tp, "setAllowsDefaultTighteningForTruncation:", props, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(901));
+        assert_eq!(send(&mut rt, tp, "color", props, &[]), DispatchValue::Object(902));
+        assert_eq!(send(&mut rt, tp, "lineBreakMode", props, &[]), DispatchValue::Int(4));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, tp, "adjustsFontSizeToFitWidth", props, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, tp, "allowsDefaultTighteningForTruncation", props, &[]), DispatchValue::Int(1));
+        for (sel, args) in [
+            ("setFont:", vec![DispatchArg::Text("bold".into())]),
+            ("setColor:", vec![DispatchArg::Int(3)]),
+            ("setLineBreakMode:", vec![DispatchArg::Int(6)]),
+            ("setLineBreakMode:", vec![DispatchArg::Int(-1)]),
+            ("setNumberOfLines:", vec![DispatchArg::Int(-2)]),
+            ("setAdjustsFontSizeToFitWidth:", vec![DispatchArg::Text("yes".into())]),
+            ("setMinimumScaleFactor:", vec![DispatchArg::Number(1.5)]),
+            ("setMinimumScaleFactor:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setAllowsDefaultTighteningForTruncation:", vec![DispatchArg::Text("yes".into())]),
+        ] {
+            let err = rt.dispatch_value(tp, sel, props, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(901));
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, tp, "minimumScaleFactor", props, &[]), DispatchValue::Double(0.5));
+        send(&mut rt, tp, "setFont:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "font", props, &[]), DispatchValue::Object(0));
+
+        let menu = alloc(&mut rt, cm);
+        send(&mut rt, cm, "initWithDelegate:", menu, &[DispatchArg::Object(1001)]);
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(1001));
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(0));
+        send(&mut rt, cm, "setMenuAppearance:", menu, &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, cm, "appearance", menu, &[]), DispatchValue::Int(1));
+        send(&mut rt, cm, "dismissMenu", menu, &[]);
+        send(&mut rt, cm, "updateVisibleMenuWithBlock:", menu, &[DispatchArg::Object(1002)]);
+        assert_eq!(send(&mut rt, cm, "locationInView:", menu, &[DispatchArg::Object(1003)]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        match send(&mut rt, cm, "description", menu, &[]) {
+            DispatchValue::Text(t) => {
+                assert!(t.contains("delegate=1001"), "{t}");
+                assert!(t.contains("dismissals=1"), "{t}");
+                assert!(t.contains("updates=1"), "{t}");
+            }
+            other => panic!("description: {other:?}"),
+        }
+        for (sel, args) in [
+            ("setDelegate:", vec![DispatchArg::Text("me".into())]),
+            ("initWithDelegate:", vec![DispatchArg::Int(3)]),
+            ("setMenuAppearance:", vec![DispatchArg::Int(2)]),
+            ("setAppearance:", vec![DispatchArg::Int(-1)]),
+            ("updateVisibleMenuWithBlock:", vec![DispatchArg::Object(0)]),
+            ("updateVisibleMenu:", vec![DispatchArg::Text("block".into())]),
+            ("locationInView:", vec![DispatchArg::Text("view".into())]),
+        ] {
+            let err = rt.dispatch_value(cm, sel, menu, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(1001));
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(1));
+        send(&mut rt, cm, "setDelegate:", menu, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cm, "delegate", menu, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, tp, "initWithCoder:", props, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tp, "numberOfLines", props, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tp, "adjustsFontSizeToFitWidth", props, &[]), DispatchValue::Int(0));
+        send(&mut rt, cm, "init", menu, &[]);
+        assert_eq!(send(&mut rt, cm, "menuAppearance", menu, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(tp, "setDelegate:", props, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(tp, "dismissMenu", props, &[]).is_err());
+        assert!(rt.dispatch_value(cm, "setFont:", menu, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(cm, "numberOfLines", menu, &[]).is_err());
+        assert_eq!(send(&mut rt, tp, "isEqual:", props, &[DispatchArg::Object(props)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cm, "hash", menu, &[]), DispatchValue::Int(menu));
+    }
+
+    #[test]
+    fn context_menu_system_and_contextual_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sys = "UIContextMenuSystem";
+        let act = "UIContextualAction";
+
+        let shared1 = match rt.dispatch_class(sys, "shared", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        let shared2 = match rt.dispatch_class(sys, "shared", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("shared: {other:?}"),
+        };
+        assert_eq!(shared1, shared2);
+        assert_ne!(shared1, 0);
+        send(&mut rt, sys, "setNeedsRebuild", shared1, &[]);
+        send(&mut rt, sys, "setNeedsRebuild", shared1, &[]);
+        match send(&mut rt, sys, "description", shared1, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=2"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let own = alloc(&mut rt, sys);
+        send(&mut rt, sys, "init", own, &[]);
+        assert_ne!(own, shared1);
+        match send(&mut rt, sys, "description", own, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        let action = alloc(&mut rt, act);
+        send(&mut rt, act, "initWithStyle:title:handler:", action,
+            &[DispatchArg::Int(1), DispatchArg::Text("Delete".into()), DispatchArg::Object(2001)]);
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Delete".into()));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(2001));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setTitle:", action, &[DispatchArg::Text("Remove".into())]);
+        send(&mut rt, act, "setImage:", action, &[DispatchArg::Object(2002)]);
+        send(&mut rt, act, "setBackgroundColor:", action, &[DispatchArg::Object(2003)]);
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(2002));
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(2003));
+
+        let made = match rt.dispatch_class(act, "contextualActionWithStyle:title:handler:",
+            &[DispatchArg::Int(0), DispatchArg::Text("Archive".into()), DispatchArg::Object(2004)]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, act, "style", made, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, act, "title", made, &[]), DispatchValue::Text("Archive".into()));
+        assert_eq!(send(&mut rt, act, "handler", made, &[]), DispatchValue::Object(2004));
+
+        for (sel, args) in [
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(2), DispatchArg::Text("X".into()), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(-1), DispatchArg::Text("X".into()), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(0), DispatchArg::Int(3), DispatchArg::Object(1)]),
+            ("initWithStyle:title:handler:", vec![DispatchArg::Int(0), DispatchArg::Text("X".into()), DispatchArg::Text("block".into())]),
+            ("setTitle:", vec![DispatchArg::Int(3)]),
+            ("setImage:", vec![DispatchArg::Text("trash".into())]),
+            ("setBackgroundColor:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(act, sel, action, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(act, "contextualActionWithStyle:title:handler:",
+            &[DispatchArg::Int(5), DispatchArg::Text("X".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(2001));
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(2002));
+        send(&mut rt, act, "setTitle:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "title", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setImage:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "image", action, &[]), DispatchValue::Object(0));
+        send(&mut rt, act, "setBackgroundColor:", action, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, act, "backgroundColor", action, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, sys, "initWithCoder:", shared1, &[DispatchArg::Object(0)]);
+        match send(&mut rt, sys, "description", shared1, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("rebuilds=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        send(&mut rt, act, "init", action, &[]);
+        assert_eq!(send(&mut rt, act, "style", action, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, act, "handler", action, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(sys, "setTitle:", shared1, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sys, "style", shared1, &[]).is_err());
+        assert!(rt.dispatch_value(act, "setNeedsRebuild", action, &[]).is_err());
+        assert!(rt.dispatch_value(act, "shared", action, &[]).is_err());
+        assert_eq!(send(&mut rt, sys, "isEqual:", shared1, &[DispatchArg::Object(shared1)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, act, "hash", action, &[]), DispatchValue::Int(action));
+    }
+
+    #[test]
+    fn conversation_context_and_corner_configuration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ctx = "UIConversationContext";
+        let corner = "UICornerConfiguration";
+
+        let c = alloc(&mut rt, ctx);
+        send(&mut rt, ctx, "init", c, &[]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ctx, "setEntries:", c, &[DispatchArg::Object(3001)]);
+        send(&mut rt, ctx, "setParticipantNameByIdentifier:", c, &[DispatchArg::Object(3002)]);
+        send(&mut rt, ctx, "setResponsePrimaryRecipientIdentifiers:", c, &[DispatchArg::Object(3003)]);
+        send(&mut rt, ctx, "setSelfIdentifiers:", c, &[DispatchArg::Object(3004)]);
+        send(&mut rt, ctx, "setThreadIdentifier:", c, &[DispatchArg::Text("thread-9".into())]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(3001));
+        assert_eq!(send(&mut rt, ctx, "participantNameByIdentifier", c, &[]), DispatchValue::Object(3002));
+        assert_eq!(send(&mut rt, ctx, "responsePrimaryRecipientIdentifiers", c, &[]), DispatchValue::Object(3003));
+        assert_eq!(send(&mut rt, ctx, "selfIdentifiers", c, &[]), DispatchValue::Object(3004));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Text("thread-9".into()));
+
+        let made = |rt: &mut UIKitRuntime, sel: &str, args: &[DispatchArg]| match rt.dispatch_class(corner, sel, args).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory {sel}: {other:?}"),
+        };
+        let capsule = made(&mut rt, "capsuleConfiguration", &[]);
+        assert_eq!(send(&mut rt, corner, "kind", capsule, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, corner, "maximumRadius", capsule, &[]), DispatchValue::Double(-1.0));
+        let capped = made(&mut rt, "capsuleConfigurationWithMaximumRadius:", &[DispatchArg::Number(18.0)]);
+        assert_eq!(send(&mut rt, corner, "maximumRadius", capped, &[]), DispatchValue::Double(18.0));
+        let per = made(&mut rt, "configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:",
+            &[DispatchArg::Number(4.0), DispatchArg::Number(8.0), DispatchArg::Number(12.0), DispatchArg::Number(16.0)]);
+        assert_eq!(send(&mut rt, corner, "kind", per, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(4.0));
+        assert_eq!(send(&mut rt, corner, "topRightRadius", per, &[]), DispatchValue::Double(8.0));
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", per, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", per, &[]), DispatchValue::Double(16.0));
+        let uni = made(&mut rt, "configurationWithUniformTopRadius:uniformBottomRadius:",
+            &[DispatchArg::Number(6.0), DispatchArg::Number(10.0)]);
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", uni, &[]), DispatchValue::Double(6.0));
+        assert_eq!(send(&mut rt, corner, "topRightRadius", uni, &[]), DispatchValue::Double(6.0));
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", uni, &[]), DispatchValue::Double(10.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", uni, &[]), DispatchValue::Double(10.0));
+        let left = made(&mut rt, "configurationWithUniformLeftRadius:uniformRightRadius:",
+            &[DispatchArg::Number(3.0), DispatchArg::Number(7.0)]);
+        assert_eq!(send(&mut rt, corner, "bottomLeftRadius", left, &[]), DispatchValue::Double(3.0));
+        assert_eq!(send(&mut rt, corner, "bottomRightRadius", left, &[]), DispatchValue::Double(7.0));
+
+        for (sel, args) in [
+            ("setEntries:", vec![DispatchArg::Text("x".into())]),
+            ("setParticipantNameByIdentifier:", vec![DispatchArg::Int(3)]),
+            ("setResponsePrimaryRecipientIdentifiers:", vec![DispatchArg::Number(1.0)]),
+            ("setSelfIdentifiers:", vec![DispatchArg::Text("me".into())]),
+            ("setThreadIdentifier:", vec![DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(ctx, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("capsuleConfigurationWithMaximumRadius:", vec![DispatchArg::Number(-1.0)]),
+            ("configurationWithRadius:", vec![DispatchArg::Number(f64::NAN)]),
+            ("configurationWithUniformRadius:", vec![DispatchArg::Text("big".into())]),
+            ("configurationWithTopLeftRadius:topRightRadius:bottomLeftRadius:bottomRightRadius:",
+             vec![DispatchArg::Number(1.0), DispatchArg::Number(2.0), DispatchArg::Number(-3.0), DispatchArg::Number(4.0)]),
+        ] {
+            let err = rt.dispatch_class(corner, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(3001));
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Text("thread-9".into()));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(4.0));
+        send(&mut rt, ctx, "setEntries:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "entries", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ctx, "setThreadIdentifier:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "threadIdentifier", c, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, ctx, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "selfIdentifiers", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, corner, "init", per, &[]);
+        assert_eq!(send(&mut rt, corner, "kind", per, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, corner, "topLeftRadius", per, &[]), DispatchValue::Double(0.0));
+        assert!(rt.dispatch_value(ctx, "topLeftRadius", c, &[]).is_err());
+        assert!(rt.dispatch_value(ctx, "capsuleConfiguration", c, &[]).is_err());
+        assert!(rt.dispatch_value(corner, "setEntries:", per, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(corner, "threadIdentifier", per, &[]).is_err());
+        assert_eq!(send(&mut rt, ctx, "isEqual:", c, &[DispatchArg::Object(c)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, corner, "hash", per, &[]), DispatchValue::Int(per));
+    }
+
+    #[test]
+    fn corner_radius_and_document_properties_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let rad = "UICornerRadius";
+        let doc = "UIDocumentProperties";
+
+        let made = |rt: &mut UIKitRuntime, sel: &str, args: &[DispatchArg]| match rt.dispatch_class(rad, sel, args).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory {sel}: {other:?}"),
+        };
+        let fixed = made(&mut rt, "fixedRadius:", &[DispatchArg::Number(12.0)]);
+        assert_eq!(send(&mut rt, rad, "kind", fixed, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rad, "radius", fixed, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", fixed, &[]), DispatchValue::Double(-1.0));
+        assert_eq!(send(&mut rt, rad, "isContainerConcentric", fixed, &[]), DispatchValue::Int(0));
+        let conc = made(&mut rt, "containerConcentricRadius", &[]);
+        assert_eq!(send(&mut rt, rad, "kind", conc, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", conc, &[]), DispatchValue::Double(-1.0));
+        assert_eq!(send(&mut rt, rad, "isContainerConcentric", conc, &[]), DispatchValue::Int(1));
+        let capped = made(&mut rt, "containerConcentricRadiusWithMinimum:", &[DispatchArg::Number(4.0)]);
+        assert_eq!(send(&mut rt, rad, "kind", capped, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", capped, &[]), DispatchValue::Double(4.0));
+        let alias = made(&mut rt, "fixed:", &[DispatchArg::Number(3.0)]);
+        assert_eq!(send(&mut rt, rad, "radius", alias, &[]), DispatchValue::Double(3.0));
+
+        let d = alloc(&mut rt, doc);
+        send(&mut rt, doc, "initWithURL:", d, &[DispatchArg::Object(4001)]);
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(4001));
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(0));
+        send(&mut rt, doc, "setMetadata:", d, &[DispatchArg::Object(4002)]);
+        send(&mut rt, doc, "setWantsIconRepresentation:", d, &[DispatchArg::Int(1)]);
+        send(&mut rt, doc, "setActivityViewControllerProvider:", d, &[DispatchArg::Object(4003)]);
+        send(&mut rt, doc, "setDragItemsProvider:", d, &[DispatchArg::Object(4004)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(4002));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, doc, "activityViewControllerProvider", d, &[]), DispatchValue::Object(4003));
+        assert_eq!(send(&mut rt, doc, "dragItemsProvider", d, &[]), DispatchValue::Object(4004));
+        let d2 = alloc(&mut rt, doc);
+        send(&mut rt, doc, "initWithMetadata:", d2, &[DispatchArg::Object(4005)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d2, &[]), DispatchValue::Object(4005));
+        assert_eq!(send(&mut rt, doc, "url", d2, &[]), DispatchValue::Object(0));
+
+        for (sel, args) in [
+            ("fixedRadius:", vec![DispatchArg::Number(-1.0)]),
+            ("fixed:", vec![DispatchArg::Number(f64::NAN)]),
+            ("containerConcentricRadiusWithMinimum:", vec![DispatchArg::Text("big".into())]),
+            ("containerConcentricMinimum:", vec![DispatchArg::Number(f64::INFINITY)]),
+        ] {
+            let err = rt.dispatch_class(rad, sel, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("setMetadata:", vec![DispatchArg::Text("x".into())]),
+            ("setActivityViewControllerProvider:", vec![DispatchArg::Int(3)]),
+            ("setDragItemsProvider:", vec![DispatchArg::Number(1.0)]),
+            ("setWantsIconRepresentation:", vec![DispatchArg::Text("yes".into())]),
+            ("setWantsIconRepresentation:", vec![DispatchArg::Int(2)]),
+            ("initWithURL:", vec![DispatchArg::Int(3)]),
+            ("initWithMetadata:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(doc, sel, d, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, rad, "radius", fixed, &[]), DispatchValue::Double(12.0));
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(4002));
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(4001));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(1));
+        send(&mut rt, doc, "setMetadata:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "metadata", d, &[]), DispatchValue::Object(0));
+        send(&mut rt, doc, "setActivityViewControllerProvider:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "activityViewControllerProvider", d, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, rad, "init", capped, &[]);
+        assert_eq!(send(&mut rt, rad, "kind", capped, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rad, "minimumRadius", capped, &[]), DispatchValue::Double(-1.0));
+        send(&mut rt, doc, "initWithCoder:", d, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, doc, "url", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "dragItemsProvider", d, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, doc, "wantsIconRepresentation", d, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(rad, "metadata", fixed, &[]).is_err());
+        assert!(rt.dispatch_value(rad, "setMetadata:", fixed, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(doc, "radius", d, &[]).is_err());
+        assert!(rt.dispatch_value(doc, "fixedRadius:", d, &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, rad, "isEqual:", fixed, &[DispatchArg::Object(fixed)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, doc, "hash", d, &[]), DispatchValue::Int(d));
+    }
+
+    #[test]
+    fn document_view_controller_and_drag_preview_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dvc = "UIDocumentViewController";
+        let drag = "UIDragPreview";
+
+        let c = alloc(&mut rt, dvc);
+        send(&mut rt, dvc, "initWithDocument:", c, &[DispatchArg::Object(5001)]);
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(5001));
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dvc, "backgroundAccessoryView", c, &[]), DispatchValue::Object(0));
+        for (sel, handle) in [
+            ("setLaunchOptions:", 5002u64),
+            ("setPrimaryAction:", 5003),
+            ("setSecondaryAction:", 5004),
+            ("setBackgroundAccessoryView:", 5005),
+            ("setForegroundAccessoryView:", 5006),
+            ("setBrowserViewController:", 5007),
+            ("setDocumentTargetView:", 5008),
+            ("setUndoRedoItemGroup:", 5009),
+        ] {
+            send(&mut rt, dvc, sel, c, &[DispatchArg::Object(handle)]);
+        }
+        for (sel, handle) in [
+            ("launchOptions", 5002u64),
+            ("primaryAction", 5003),
+            ("secondaryAction", 5004),
+            ("backgroundAccessoryView", 5005),
+            ("foregroundAccessoryView", 5006),
+            ("browserViewController", 5007),
+            ("documentTargetView", 5008),
+            ("undoRedoItemGroup", 5009),
+        ] {
+            assert_eq!(send(&mut rt, dvc, sel, c, &[]), DispatchValue::Object(handle));
+        }
+        send(&mut rt, dvc, "setTitle:", c, &[DispatchArg::Text("Doc".into())]);
+        assert_eq!(send(&mut rt, dvc, "title", c, &[]), DispatchValue::Text("Doc".into()));
+        assert_eq!(send(&mut rt, dvc, "createDocumentActionWithIntent:", c, &[DispatchArg::Object(5010)]),
+            DispatchValue::Object(0));
+        send(&mut rt, dvc, "openDocumentCompletionHandler:", c, &[DispatchArg::Object(5011)]);
+        send(&mut rt, dvc, "documentDidOpen", c, &[]);
+        send(&mut rt, dvc, "navigationItemDidUpdate", c, &[]);
+
+        let p = alloc(&mut rt, drag);
+        send(&mut rt, drag, "initWithView:parameters:", p,
+            &[DispatchArg::Object(6001), DispatchArg::Object(6002)]);
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(6001));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(6002));
+        assert_eq!(send(&mut rt, drag, "url", p, &[]), DispatchValue::Object(0));
+        let p2 = alloc(&mut rt, drag);
+        send(&mut rt, drag, "initWithView:", p2, &[DispatchArg::Object(6003)]);
+        assert_eq!(send(&mut rt, drag, "view", p2, &[]), DispatchValue::Object(6003));
+        assert_eq!(send(&mut rt, drag, "parameters", p2, &[]), DispatchValue::Object(0));
+        let made = match rt.dispatch_class(drag, "previewForURL:title:",
+            &[DispatchArg::Object(6004), DispatchArg::Text("File".into())]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, drag, "url", made, &[]), DispatchValue::Object(6004));
+        assert_eq!(send(&mut rt, drag, "title", made, &[]), DispatchValue::Text("File".into()));
+        assert_eq!(send(&mut rt, drag, "view", made, &[]), DispatchValue::Object(0));
+        let made2 = match rt.dispatch_class(drag, "previewForURL:",
+            &[DispatchArg::Text("https://example.com/a.pdf".into())]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, drag, "url", made2, &[]),
+            DispatchValue::Text("https://example.com/a.pdf".into()));
+
+        for (sel, args) in [
+            ("initWithDocument:", vec![DispatchArg::Object(0)]),
+            ("initWithDocument:", vec![DispatchArg::Int(3)]),
+            ("setPrimaryAction:", vec![DispatchArg::Text("x".into())]),
+            ("setBackgroundAccessoryView:", vec![DispatchArg::Number(1.0)]),
+            ("setTitle:", vec![DispatchArg::Int(2)]),
+            ("createDocumentActionWithIntent:", vec![DispatchArg::Int(1)]),
+        ] {
+            let err = rt.dispatch_value(dvc, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithView:", vec![DispatchArg::Object(0)]),
+            ("initWithView:parameters:", vec![DispatchArg::Object(6001), DispatchArg::Int(3)]),
+            ("initWithForURL:", vec![DispatchArg::Object(0)]),
+            ("initWithForURL:title:", vec![DispatchArg::Object(6004), DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(drag, sel, p, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(drag, "previewForURL:", &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(5001));
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(5003));
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(6001));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(6002));
+        send(&mut rt, dvc, "setPrimaryAction:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, dvc, "setTitle:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dvc, "title", c, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, dvc, "init", c, &[]);
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dvc, "undoRedoItemGroup", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, drag, "initWithCoder:", p, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dvc, "parameters", c, &[]).is_err());
+        assert!(rt.dispatch_value(dvc, "previewForURL:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(drag, "document", p, &[]).is_err());
+        assert!(rt.dispatch_value(drag, "setPrimaryAction:", p, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, dvc, "isEqual:", c, &[DispatchArg::Object(c)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, drag, "hash", p, &[]), DispatchValue::Int(p));
     }
 
 }

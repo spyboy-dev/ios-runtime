@@ -252,6 +252,61 @@ pub struct Wave2State {
     pub dictation_phrases: HashMap<u64, DictationPhraseState>,
     pub lexicon_entries: HashMap<u64, LexiconEntryState>,
     pub drawing_contexts: HashMap<u64, DrawingContextState>,
+    pub data_assets: HashMap<u64, DataAssetState>,
+    pub menu_items: HashMap<u64, MenuItemState>,
+    pub custom_rotors: HashMap<u64, CustomRotorState>,
+    pub bar_button_groups: HashMap<u64, BarButtonGroupState>,
+    pub rotor_item_results: HashMap<u64, RotorItemResultState>,
+    pub rotor_search_predicates: HashMap<u64, RotorSearchPredicateState>,
+    pub location_descriptors: HashMap<u64, LocationDescriptorState>,
+    pub bar_minimizations: HashMap<u64, BarMinimizationState>,
+    pub activity_items_configurations: HashMap<u64, ActivityItemsConfigurationState>,
+    pub bar_button_item_badges: HashMap<u64, BarButtonItemBadgeState>,
+    pub band_selection_interactions: HashMap<u64, BandSelectionInteractionState>,
+    pub arrangement_view_states: HashMap<u64, ArrangementViewStateState>,
+    pub calendar_selections: HashMap<u64, CalendarSelectionState>,
+    pub calendar_view_decorations: HashMap<u64, CalendarViewDecorationState>,
+    pub canvas_feedback_generators: HashMap<u64, CanvasFeedbackGeneratorState>,
+    pub cell_accessories: HashMap<u64, CellAccessoryState>,
+    pub collection_layout_list_configurations: HashMap<u64, CollectionLayoutListConfigurationState>,
+    pub orthogonal_scrolling_properties: HashMap<u64, OrthogonalScrollingPropertiesState>,
+    pub collection_view_cell_registrations: HashMap<u64, CollectionViewCellRegistrationState>,
+    pub compositional_layout_configurations: HashMap<u64, CompositionalLayoutConfigurationState>,
+    pub diffable_data_sources: HashMap<u64, DiffableDataSourceState>,
+    pub diffable_data_source_references: HashMap<u64, DiffableDataSourceState>,
+    pub diffable_reordering_handlers: HashMap<u64, ReorderingHandlersState>,
+    pub diffable_section_snapshot_handlers: HashMap<u64, SectionSnapshotHandlersState>,
+    pub collection_view_placeholders: HashMap<u64, CollectionViewPlaceholderState>,
+    pub collection_view_supplementary_registrations: HashMap<u64, CollectionViewSupplementaryRegistrationState>,
+    pub collection_view_update_items: HashMap<u64, CollectionViewUpdateItemState>,
+    pub collection_view_drop_placeholders: HashMap<u64, CollectionViewDropPlaceholderState>,
+    pub collection_view_drop_proposals: HashMap<u64, CollectionViewDropProposalState>,
+    pub flow_layout_invalidation_contexts: HashMap<u64, FlowLayoutInvalidationContextState>,
+    pub collection_view_focus_update_contexts: HashMap<u64, CollectionViewFocusUpdateContextState>,
+    pub collection_view_list_cells: HashMap<u64, CollectionViewListCellState>,
+    pub collection_view_transition_layouts: HashMap<u64, CollectionViewTransitionLayoutState>,
+    pub collision_behaviors: HashMap<u64, CollisionBehaviorState>,
+    pub color_effects: HashMap<u64, ColorEffectState>,
+    pub color_picker_view_controllers: HashMap<u64, ColorPickerViewControllerState>,
+    pub gravity_behaviors: HashMap<u64, GravityBehaviorState>,
+    pub push_behaviors: HashMap<u64, PushBehaviorState>,
+    pub color_wells: HashMap<u64, ColorWellState>,
+    pub command_alternates: HashMap<u64, CommandAlternateState>,
+    pub content_unavailable_button_properties: HashMap<u64, ContentUnavailableButtonPropertiesState>,
+    pub content_unavailable_configurations: HashMap<u64, ContentUnavailableConfigurationState>,
+    pub content_unavailable_configuration_states: HashMap<u64, ContentUnavailableConfigurationStateState>,
+    pub content_unavailable_image_properties: HashMap<u64, ContentUnavailableImagePropertiesState>,
+    pub content_unavailable_text_properties: HashMap<u64, ContentUnavailableTextPropertiesState>,
+    pub context_menu_interactions: HashMap<u64, ContextMenuInteractionState>,
+    pub context_menu_systems: HashMap<u64, ContextMenuSystemState>,
+    pub context_menu_system_shared: u64,
+    pub contextual_actions: HashMap<u64, ContextualActionState>,
+    pub conversation_contexts: HashMap<u64, ConversationContextState>,
+    pub corner_configurations: HashMap<u64, CornerConfigurationState>,
+    pub corner_radii: HashMap<u64, CornerRadiusState>,
+    pub document_properties: HashMap<u64, DocumentPropertiesState>,
+    pub document_view_controllers: HashMap<u64, DocumentViewControllerState>,
+    pub drag_previews: HashMap<u64, DragPreviewState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -1852,6 +1907,1099 @@ impl Default for DrawingContextState {
             total_bounds: (0.0, 0.0, 0.0, 0.0),
         }
     }
+}
+
+/// An NSDataAsset (gate widening
+/// 196). Real values only: the
+/// asset name as given, plus data
+/// bytes and type identifier when
+/// supplied. No asset catalog is
+/// loaded or invented here, so a
+/// name-only asset holds no data.
+#[derive(Debug, Clone, Default)]
+pub struct DataAssetState {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub type_identifier: String,
+}
+
+/// A UIMenuItem (gate widening
+/// 197). Real values only: the
+/// title and action selector name
+/// as given. No menu is shown or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct MenuItemState {
+    pub title: String,
+    pub action: String,
+}
+
+/// A UIAccessibilityCustomRotor
+/// (gate widening 198). Real
+/// values only: name and
+/// attributed name as given,
+/// system rotor type as given,
+/// item search block handle as
+/// given. No accessibility
+/// search is run or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CustomRotorState {
+    pub name: String,
+    pub attributed_name: String,
+    pub system_rotor_type: i64,
+    pub item_search_block: u64,
+}
+
+/// A UIBarButtonItemGroup (gate
+/// widening 199). Real values
+/// only: bar button item handles
+/// and representative item as
+/// given, hidden and always
+/// available flags as set, menu
+/// representation handle as
+/// given. No toolbar is shown
+/// or faked here, so the
+/// representative item is never
+/// reported as displaying.
+#[derive(Debug, Clone, Default)]
+pub struct BarButtonGroupState {
+    pub bar_button_items: Vec<u64>,
+    pub representative_item: u64,
+    pub hidden: bool,
+    pub always_available: bool,
+    pub menu_representation: u64,
+}
+
+/// A UIAccessibilityCustomRotorItemResult
+/// (gate widening 200). Real
+/// values only: target element
+/// and target range handles as
+/// given, either may be nil. No
+/// accessibility search is run
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct RotorItemResultState {
+    pub target_element: u64,
+    pub target_range: u64,
+}
+
+/// A UIAccessibilityCustomRotorSearchPredicate
+/// (gate widening 201). Real
+/// values only: current item
+/// handle as given, search
+/// direction as given (1 next,
+/// 2 previous, 0 unset). No
+/// accessibility search is run
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct RotorSearchPredicateState {
+    pub current_item: u64,
+    pub search_direction: i64,
+}
+
+/// A UIAccessibilityLocationDescriptor
+/// (gate widening 202). Real
+/// values only: name and
+/// attributed name text, point
+/// and view handle as given.
+/// No accessibility location is
+/// announced or faked here.
+#[derive(Debug, Clone)]
+pub struct LocationDescriptorState {
+    pub name: String,
+    pub attributed_name: String,
+    pub point: CGPoint,
+    pub view: u64,
+}
+
+impl Default for LocationDescriptorState {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            attributed_name: String::new(),
+            point: CGPoint::new(0.0, 0.0),
+            view: 0,
+        }
+    }
+}
+
+/// A UIBarMinimization
+/// (gate widening 203). Real
+/// values only: minimization,
+/// restoration and safe area
+/// behaviors as given (0
+/// automatic). No bar is
+/// minimized or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct BarMinimizationState {
+    pub minimization_behavior: i64,
+    pub restoration_behavior: i64,
+    pub safe_area_adjustment: i64,
+}
+
+/// A UIActivityItemsConfiguration
+/// (gate widening 204). Real
+/// values only: item provider
+/// and object handles, local
+/// object handle and supported
+/// interactions (copy 1, share
+/// 2) as given. No share sheet
+/// is shown or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityItemsConfigurationState {
+    pub item_providers: Vec<u64>,
+    pub objects: Vec<u64>,
+    pub local_object: u64,
+    pub supported_interactions: i64,
+}
+
+/// A UIBarButtonItemBadge
+/// (gate widening 205). Real
+/// values only: string value
+/// (count badges format the
+/// count), indicator flag and
+/// background color, foreground
+/// color and font handles as
+/// given. No badge is drawn
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct BarButtonItemBadgeState {
+    pub string_value: String,
+    pub has_string_value: bool,
+    pub is_indicator: bool,
+    pub background_color: u64,
+    pub foreground_color: u64,
+    pub font: u64,
+}
+
+/// A UIBandSelectionInteraction
+/// (gate widening 206). Real
+/// values only: enabled flag,
+/// state (possible 0, began 1,
+/// selecting 2, ended 3),
+/// selection rect, initial
+/// modifier flags and the
+/// selection and should-begin
+/// handler handles as given.
+/// No band selection is run
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct BandSelectionInteractionState {
+    pub enabled: bool,
+    pub state: i64,
+    pub selection_rect: CGRect,
+    pub initial_modifier_flags: i64,
+    pub selection_handler: u64,
+    pub should_begin_handler: u64,
+}
+
+impl Default for BandSelectionInteractionState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            state: 0,
+            selection_rect: CGRect::new(0.0, 0.0, 0.0, 0.0),
+            initial_modifier_flags: 0,
+            selection_handler: 0,
+            should_begin_handler: 0,
+        }
+    }
+}
+
+/// A UIArrangementViewState
+/// (gate widening 207). Real
+/// values only: hidden flag,
+/// split axis (horizontal 0,
+/// vertical 1) and z index as
+/// given. No view is arranged,
+/// hidden or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ArrangementViewStateState {
+    pub hidden: bool,
+    pub split_axis: i64,
+    pub z_index: i64,
+}
+
+/// A UICalendarSelection
+/// (gate widening 208). Real
+/// value only: how many times
+/// updateSelectableDates was
+/// sent. No calendar view is
+/// attached, refreshed or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CalendarSelectionState {
+    pub update_count: i64,
+}
+
+/// A UICalendarViewDecoration
+/// (gate widening 209). Real
+/// values only: kind (none 0,
+/// color 1, image 2, custom
+/// view 3), color, image and
+/// custom view provider
+/// handles and size (small 0,
+/// medium 1, large 2) as
+/// given. No decoration is
+/// drawn or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CalendarViewDecorationState {
+    pub kind: i64,
+    pub color: u64,
+    pub image: u64,
+    pub size: i64,
+    pub custom_view_provider: u64,
+}
+
+/// A UICanvasFeedbackGenerator
+/// (gate widening 210). Real
+/// values only: prepare,
+/// alignment and path-completed
+/// counts and the last point
+/// given for each. No haptic
+/// is played or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CanvasFeedbackGeneratorState {
+    pub prepare_count: i64,
+    pub alignment_count: i64,
+    pub alignment_x: f64,
+    pub alignment_y: f64,
+    pub path_count: i64,
+    pub path_x: f64,
+    pub path_y: f64,
+}
+
+/// A UICellAccessory
+/// (gate widening 211). Real
+/// values only: displayed
+/// state (always 0, when
+/// editing 1, when not
+/// editing 2), hidden flag,
+/// reserved layout width
+/// (-1 automatic) and tint
+/// color handle as given.
+/// No accessory is drawn,
+/// laid out or faked here.
+#[derive(Debug, Clone)]
+pub struct CellAccessoryState {
+    pub displayed_state: i64,
+    pub hidden: bool,
+    pub reserved_layout_width: f64,
+    pub tint_color: u64,
+}
+
+impl Default for CellAccessoryState {
+    fn default() -> Self {
+        Self {
+            displayed_state: 0,
+            hidden: false,
+            reserved_layout_width: -1.0,
+            tint_color: 0,
+        }
+    }
+}
+
+/// A
+/// UICollectionLayoutListConfiguration
+/// (gate widening 212). Real
+/// values only: appearance
+/// (plain 0, grouped 1,
+/// inset grouped 2, sidebar
+/// 3, sidebar plain 4),
+/// shows separators,
+/// background color and
+/// separator configuration
+/// handles, header and
+/// footer modes (none 0,
+/// supplementary 1, first
+/// item in section 2),
+/// header top padding, and
+/// swipe and separator
+/// handler handles as given.
+/// No list is laid out or
+/// faked here.
+#[derive(Debug, Clone)]
+pub struct CollectionLayoutListConfigurationState {
+    pub appearance: i64,
+    pub shows_separators: bool,
+    pub background_color: u64,
+    pub separator_configuration: u64,
+    pub header_mode: i64,
+    pub footer_mode: i64,
+    pub header_top_padding: f64,
+    pub leading_swipe_provider: u64,
+    pub trailing_swipe_provider: u64,
+    pub item_separator_handler: u64,
+}
+
+impl Default for CollectionLayoutListConfigurationState {
+    fn default() -> Self {
+        Self {
+            appearance: 0,
+            shows_separators: true,
+            background_color: 0,
+            separator_configuration: 0,
+            header_mode: 0,
+            footer_mode: 0,
+            header_top_padding: 0.0,
+            leading_swipe_provider: 0,
+            trailing_swipe_provider: 0,
+            item_separator_handler: 0,
+        }
+    }
+}
+
+/// A
+/// UICollectionLayoutSectionOrthogonalScrollingProperties
+/// (gate widening 213). Real
+/// values only: bounce
+/// (automatic 0, always 1,
+/// never 2) and deceleration
+/// rate (automatic 0, normal
+/// 1, fast 2) as given. No
+/// section is scrolled or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct OrthogonalScrollingPropertiesState {
+    pub bounce: i64,
+    pub deceleration_rate: i64,
+}
+
+/// A UICollectionViewCellRegistration
+/// (gate widening 214). Real
+/// values only: cell class or
+/// cell nib handle and the
+/// configuration handler
+/// handle as given. No cell
+/// is registered, dequeued
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewCellRegistrationState {
+    pub cell_class: u64,
+    pub cell_nib: u64,
+    pub configuration_handler: u64,
+}
+
+/// A
+/// UICollectionViewCompositionalLayoutConfiguration
+/// (gate widening 215). Real
+/// values only: scroll
+/// direction (vertical 0,
+/// horizontal 1), inter
+/// section spacing, content
+/// insets reference
+/// (automatic 0, none 1,
+/// safe area 2, layout
+/// margins 3, readable
+/// content 4) and boundary
+/// supplementary item
+/// handles as given. No
+/// layout is computed or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CompositionalLayoutConfigurationState {
+    pub scroll_direction: i64,
+    pub inter_section_spacing: f64,
+    pub content_insets_reference: i64,
+    pub boundary_supplementary_items: Vec<u64>,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// (gate widening 216) or its
+/// Reference form (217). Real
+/// handles only: collection
+/// view, cell and supplementary
+/// providers, reordering and
+/// section snapshot handlers,
+/// and the last applied
+/// snapshot (whole or for one
+/// section) as given. No cell
+/// is provided, no snapshot
+/// diff is computed, no
+/// collection view is reloaded
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DiffableDataSourceState {
+    pub collection_view: u64,
+    pub cell_provider: u64,
+    pub supplementary_view_provider: u64,
+    pub reordering_handlers: u64,
+    pub section_snapshot_handlers: u64,
+    pub snapshot: u64,
+    pub section_snapshot: u64,
+    pub section_snapshot_section: u64,
+    pub animating_differences: bool,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// ReorderingHandlers (gate
+/// widening 218). Real handler
+/// block handles held as given;
+/// no handler is invoked and
+/// no reorder is faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ReorderingHandlersState {
+    pub can_reorder_item_handler: u64,
+    pub will_reorder_handler: u64,
+    pub did_reorder_handler: u64,
+}
+
+/// A UICollectionViewDiffableDataSource
+/// SectionSnapshotHandlers
+/// (gate widening 219). Real
+/// handler block handles held
+/// as given; no handler is
+/// invoked and no expand or
+/// collapse is faked here.
+#[derive(Debug, Clone, Default)]
+pub struct SectionSnapshotHandlersState {
+    pub should_expand_item_handler: u64,
+    pub should_collapse_item_handler: u64,
+    pub snapshot_for_expanding_parent_item_handler: u64,
+    pub will_expand_item_handler: u64,
+    pub will_collapse_item_handler: u64,
+}
+
+/// A UICollectionViewPlaceholder
+/// (gate widening 220). Real
+/// insertion index path and
+/// reuse identifier held as
+/// given, cell update handler
+/// settable back to nil; no
+/// placeholder cell is inserted
+/// or handler invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub cell_update_handler: u64,
+}
+
+/// A
+/// UICollectionViewSupplementaryRegistration
+/// (gate widening 221). Real
+/// supplementary class or nib,
+/// element kind and handler
+/// held as given; no view is
+/// registered, dequeued or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewSupplementaryRegistrationState {
+    pub supplementary_class: u64,
+    pub supplementary_nib: u64,
+    pub element_kind: String,
+    pub configuration_handler: u64,
+}
+
+/// A UICollectionViewUpdateItem
+/// (gate widening 222). Real
+/// update action (insert 0,
+/// delete 1, reload 2, move 3,
+/// none 4) and before/after
+/// index paths held as given;
+/// no layout update is
+/// performed or faked here.
+#[derive(Debug, Clone)]
+pub struct CollectionViewUpdateItemState {
+    pub update_action: i64,
+    pub index_path_before_update: u64,
+    pub index_path_after_update: u64,
+}
+impl Default for CollectionViewUpdateItemState {
+    fn default() -> Self { Self { update_action: 4, index_path_before_update: 0, index_path_after_update: 0 } }
+}
+
+/// A
+/// UICollectionViewDropPlaceholder
+/// (gate widening 223), a
+/// UICollectionViewPlaceholder
+/// subclass. Real preview
+/// parameters provider held as
+/// given, settable back to nil;
+/// insertion index path, reuse
+/// identifier and cell update
+/// handler live in the
+/// placeholder state. No drop
+/// is committed, no preview
+/// parameters requested and no
+/// provider invoked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewDropPlaceholderState {
+    pub preview_parameters_provider: u64,
+}
+
+/// A UICollectionViewDropProposal
+/// (gate widening 224), a
+/// UIDropProposal subclass.
+/// Real operation (cancel 0,
+/// forbidden 1, copy 2, move 3),
+/// intent (unspecified 0,
+/// insertAt 1, insertInto 2,
+/// automatic 3), precise and
+/// prefersFullSizePreview held
+/// as given; no drop is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewDropProposalState {
+    pub operation: i64,
+    pub intent: i64,
+    pub precise: bool,
+    pub prefers_full_size_preview: bool,
+}
+
+/// A
+/// UICollectionViewFlowLayoutInvalidationContext
+/// (gate widening 225), a
+/// UICollectionViewLayoutInvalidationContext
+/// subclass. Real flow flags,
+/// inherited everything/counts
+/// flags, content adjustments
+/// and invalidated index path
+/// handles held as given; no
+/// layout invalidation is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct FlowLayoutInvalidationContextState {
+    pub invalidate_flow_layout_attributes: bool,
+    pub invalidate_flow_layout_delegate_metrics: bool,
+    pub invalidate_everything: bool,
+    pub invalidate_data_source_counts: bool,
+    pub content_offset_adjustment: coregraphics::CGPoint,
+    pub content_size_adjustment: CGSize,
+    pub invalidated_items: Vec<u64>,
+    pub invalidated_supplementary: Vec<(String, u64)>,
+    pub invalidated_decoration: Vec<(String, u64)>,
+}
+
+/// A UICollectionViewFocusUpdateContext
+/// (gate widening 226), a
+/// UIFocusUpdateContext subclass
+/// flattened to NSObject like
+/// guest. Real previously/next
+/// focused index path and view
+/// handles and focus heading
+/// (none 0, up 1, down 2, left 3,
+/// right 4, next 5, previous 6)
+/// held as given, nil paths/views
+/// allowed; no focus update is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewFocusUpdateContextState {
+    pub previously_focused_index_path: u64,
+    pub next_focused_index_path: u64,
+    pub previously_focused_view: u64,
+    pub next_focused_view: u64,
+    pub focus_heading: i64,
+}
+
+/// A UICollectionViewListCell
+/// (gate widening 227), a
+/// UICollectionViewCell subclass.
+/// Real accessories handles,
+/// default content configuration
+/// and separator layout guide
+/// handles, indentation level and
+/// width and indentsAccessories
+/// held as given; no list layout
+/// or separator drawing is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewListCellState {
+    pub accessories: Vec<u64>,
+    pub default_content_configuration: u64,
+    pub separator_layout_guide: u64,
+    pub indentation_level: i64,
+    pub indentation_width: f64,
+    pub indents_accessories: bool,
+}
+
+/// A UICollectionViewTransitionLayout
+/// (gate widening 228), a
+/// UICollectionViewLayout subclass.
+/// Real current/next layout handles,
+/// transition progress and animated
+/// key values held as given; no
+/// layout transition is performed
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct CollectionViewTransitionLayoutState {
+    pub current_layout: u64,
+    pub next_layout: u64,
+    pub transition_progress: f64,
+    pub animated_values: Vec<(u64, f64)>,
+}
+
+/// One UICollisionBehavior boundary:
+/// identifier and path handles, or
+/// the from/to points as given.
+#[derive(Debug, Clone, Default)]
+pub struct CollisionBoundaryState {
+    pub identifier: u64,
+    pub path: u64,
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub has_points: bool,
+}
+
+/// A UICollisionBehavior (gate
+/// widening 229), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item and
+/// boundary handles, collision mode
+/// (items 1, boundaries 2, everything
+/// 3), delegate handle and reference
+/// bounds translation held as given;
+/// no collision physics is performed
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct CollisionBehaviorState {
+    pub items: Vec<u64>,
+    pub boundaries: Vec<CollisionBoundaryState>,
+    pub collision_mode: i64,
+    pub collision_delegate: u64,
+    pub translates_reference_bounds: bool,
+    pub reference_bounds_insets: [f64; 4],
+}
+
+impl Default for CollisionBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            boundaries: Vec::new(),
+            collision_mode: 3,
+            collision_delegate: 0,
+            translates_reference_bounds: false,
+            reference_bounds_insets: [0.0; 4],
+        }
+    }
+}
+
+/// A UIColorEffect (gate widening
+/// 230), a UIVisualEffect subclass
+/// flattened to NSObject in core
+/// (UIVisualEffect unregistered;
+/// guest keeps the true subclass).
+/// Real color handle held as given;
+/// the color is optional in the
+/// public API, so nil is valid and
+/// no public color getter exists.
+/// No solid-color effect is applied
+/// or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ColorEffectState {
+    pub color: u64,
+}
+
+/// A UIColorPickerViewController
+/// (gate widening 231), a
+/// UIViewController subclass. Real
+/// delegate and selected color
+/// handles, supportsAlpha and
+/// supportsEyedropper (both default
+/// true), maximumLinearExposure
+/// (default 1) and nib name/bundle
+/// held as given; no color picking
+/// UI is presented or faked here
+/// and the delegate is never called.
+#[derive(Debug, Clone)]
+pub struct ColorPickerViewControllerState {
+    pub delegate: u64,
+    pub selected_color: u64,
+    pub supports_alpha: bool,
+    pub supports_eyedropper: bool,
+    pub maximum_linear_exposure: f64,
+    pub nib_name: String,
+    pub nib_bundle: u64,
+}
+
+impl Default for ColorPickerViewControllerState {
+    fn default() -> Self {
+        Self {
+            delegate: 0,
+            selected_color: 0,
+            supports_alpha: true,
+            supports_eyedropper: true,
+            maximum_linear_exposure: 1.0,
+            nib_name: String::new(),
+            nib_bundle: 0,
+        }
+    }
+}
+
+/// A UIGravityBehavior (gate
+/// widening 232), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item handles,
+/// gravity direction vector, angle
+/// and magnitude (default direction
+/// (0,1), angle pi/2, magnitude 1)
+/// held as given; setting angle
+/// sets the unit direction. No
+/// gravity physics is performed
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct GravityBehaviorState {
+    pub items: Vec<u64>,
+    pub direction: (f64, f64),
+    pub angle: f64,
+    pub magnitude: f64,
+}
+
+impl Default for GravityBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            direction: (0.0, 1.0),
+            angle: std::f64::consts::FRAC_PI_2,
+            magnitude: 1.0,
+        }
+    }
+}
+
+/// A UIPushBehavior (gate widening
+/// 233), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest. Real item handles,
+/// mode (continuous 0,
+/// instantaneous 1), push direction
+/// vector, angle, magnitude
+/// (default 0) and active flag
+/// held as given; setting angle
+/// sets the unit direction. No
+/// push physics is performed or
+/// faked here.
+#[derive(Debug, Clone)]
+pub struct PushBehaviorState {
+    pub items: Vec<u64>,
+    pub mode: i64,
+    pub direction: (f64, f64),
+    pub angle: f64,
+    pub magnitude: f64,
+    pub active: bool,
+}
+
+impl Default for PushBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            mode: 0,
+            direction: (0.0, 0.0),
+            angle: 0.0,
+            magnitude: 0.0,
+            active: true,
+        }
+    }
+}
+
+/// A UIColorWell (gate widening
+/// 234), a UIControl subclass.
+/// Real title text and selected
+/// color handle held as given,
+/// both optional so nil clears;
+/// supportsAlpha (default true)
+/// settable, supportsEyedropper
+/// (default true) and
+/// maximumLinearExposure (default
+/// 1) read-only per registry. No
+/// color picking UI is presented
+/// or faked here.
+#[derive(Debug, Clone)]
+pub struct ColorWellState {
+    pub title: String,
+    pub selected_color: u64,
+    pub supports_alpha: bool,
+    pub supports_eyedropper: bool,
+    pub maximum_linear_exposure: f64,
+}
+
+impl Default for ColorWellState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            selected_color: 0,
+            supports_alpha: true,
+            supports_eyedropper: true,
+            maximum_linear_exposure: 1.0,
+        }
+    }
+}
+
+/// A UICommandAlternate (gate
+/// widening 235). Real title and
+/// action selector name and
+/// modifier flags held as given.
+/// No command is performed or
+/// faked here; the action is
+/// never sent.
+#[derive(Debug, Clone, Default)]
+pub struct CommandAlternateState {
+    pub title: String,
+    pub action: String,
+    pub modifier_flags: u64,
+}
+
+/// A UIContentUnavailableButtonProperties
+/// (gate widening 236). Real enabled
+/// flag (default true), menu and
+/// primary action handles and role
+/// held as given, all optional so
+/// nil clears. No button is shown,
+/// enabled, or performed here.
+#[derive(Debug, Clone)]
+pub struct ContentUnavailableButtonPropertiesState {
+    pub enabled: bool,
+    pub menu: u64,
+    pub primary_action: u64,
+    pub role_handle: u64,
+    pub role_value: i64,
+    pub has_role_value: bool,
+}
+
+impl Default for ContentUnavailableButtonPropertiesState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            menu: 0,
+            primary_action: 0,
+            role_handle: 0,
+            role_value: 0,
+            has_role_value: false,
+        }
+    }
+}
+
+/// A UIContentUnavailableConfiguration
+/// (gate widening 237). Real image,
+/// text, secondary text, button and
+/// background parts, alignment, axes,
+/// margins and paddings held as
+/// given; empty/loading/search kind
+/// held from the factory. No content
+/// unavailable view, spinner, or
+/// search UI is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableConfigurationState {
+    pub kind: String,
+    pub image: u64,
+    pub image_properties: u64,
+    pub text: String,
+    pub attributed_text: u64,
+    pub text_properties: u64,
+    pub secondary_text: String,
+    pub secondary_attributed_text: u64,
+    pub secondary_text_properties: u64,
+    pub button: u64,
+    pub button_properties: u64,
+    pub secondary_button: u64,
+    pub secondary_button_properties: u64,
+    pub background: u64,
+    pub alignment: i64,
+    pub axes: i64,
+    pub margins: (f32, f32, f32, f32),
+    pub image_to_text_padding: f64,
+    pub text_to_secondary_text_padding: f64,
+    pub text_to_button_padding: f64,
+    pub button_to_secondary_button_padding: f64,
+}
+
+/// A UIContentUnavailableConfigurationState
+/// (gate widening 238). Real trait
+/// collection handle and search text
+/// held as given; both optional so
+/// nil clears. No unavailable view
+/// or search UI is presented here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableConfigurationStateState {
+    pub trait_collection: u64,
+    pub search_text: String,
+}
+
+/// A UIContentUnavailableImageProperties
+/// (gate widening 239). Real tint
+/// color and symbol configuration
+/// handles, maximum size, corner
+/// radius and invert-colors flag
+/// held as given. No image is
+/// rendered, tinted, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableImagePropertiesState {
+    pub tint_color: u64,
+    pub preferred_symbol_configuration: u64,
+    pub maximum_size: (f64, f64),
+    pub corner_radius: f64,
+    pub accessibility_ignores_invert_colors: bool,
+}
+
+/// A UIContentUnavailableTextProperties
+/// (gate widening 240). Real font
+/// and color handles, line break
+/// mode, line count, fit/tightening
+/// flags and minimum scale held as
+/// given. No text is laid out,
+/// drawn, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContentUnavailableTextPropertiesState {
+    pub font: u64,
+    pub color: u64,
+    pub line_break_mode: i64,
+    pub number_of_lines: i64,
+    pub adjusts_font_size_to_fit_width: bool,
+    pub minimum_scale_factor: f64,
+    pub allows_default_tightening_for_truncation: bool,
+}
+
+/// A UIContextMenuInteraction
+/// (gate widening 241). Real
+/// delegate handle and menu
+/// appearance held as given;
+/// dismiss/update requests counted
+/// with no menu visible. No context
+/// menu is presented or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextMenuInteractionState {
+    pub delegate: u64,
+    pub menu_appearance: i64,
+    pub dismiss_count: u64,
+    pub update_block: u64,
+    pub update_count: u64,
+}
+
+/// A UIContextMenuSystem
+/// (gate widening 242). Shared
+/// instance identity held real;
+/// rebuild requests counted. No
+/// context menu is built,
+/// presented, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextMenuSystemState {
+    pub rebuild_count: u64,
+}
+
+/// A UIContextualAction
+/// (gate widening 243). Real
+/// style, title, handler, image
+/// and background color handles
+/// held as given. No swipe
+/// action is shown, run, or
+/// faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ContextualActionState {
+    pub style: i64,
+    pub title: String,
+    pub handler: u64,
+    pub image: u64,
+    pub background_color: u64,
+}
+
+/// A UIConversationContext
+/// (gate widening 244). Real
+/// entries, participant names,
+/// recipient and self identifier
+/// handles and thread identifier
+/// held as given. No conversation
+/// is read, sent, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct ConversationContextState {
+    pub entries: u64,
+    pub participant_names: u64,
+    pub response_recipients: u64,
+    pub self_identifiers: u64,
+    pub thread_identifier: String,
+}
+
+/// A UICornerConfiguration
+/// (gate widening 245). Real
+/// kind, four corner radii and
+/// capsule maximum radius held
+/// as given. No corner is
+/// rendered or faked here.
+#[derive(Debug, Clone)]
+pub struct CornerConfigurationState {
+    pub kind: i64,
+    pub radii: [f64; 4],
+    pub maximum_radius: f64,
+}
+
+impl Default for CornerConfigurationState {
+    fn default() -> Self {
+        Self { kind: 0, radii: [0.0; 4], maximum_radius: -1.0 }
+    }
+}
+
+/// A UICornerRadius
+/// (gate widening 246). Real
+/// kind, fixed radius and
+/// container-concentric minimum
+/// radius held as given. No
+/// corner is rendered or faked.
+#[derive(Debug, Clone)]
+pub struct CornerRadiusState {
+    pub kind: i64,
+    pub radius: f64,
+    pub minimum_radius: f64,
+}
+
+impl Default for CornerRadiusState {
+    fn default() -> Self {
+        Self { kind: 0, radius: 0.0, minimum_radius: -1.0 }
+    }
+}
+
+/// A UIDocumentProperties
+/// (gate widening 247). Real
+/// URL, metadata, icon flag and
+/// provider handles held as
+/// given. No document is opened,
+/// shared, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DocumentPropertiesState {
+    pub url: u64,
+    pub url_text: String,
+    pub metadata: u64,
+    pub wants_icon: bool,
+    pub activity_provider: u64,
+    pub drag_provider: u64,
+}
+
+/// A UIDocumentViewController
+/// (gate widening 248). Real
+/// document, launch options,
+/// action, accessory view,
+/// browser, target, undo group
+/// and title handles held as
+/// given. No document is opened
+/// or presented, no action run.
+#[derive(Debug, Clone, Default)]
+pub struct DocumentViewControllerState {
+    pub document: u64,
+    pub launch_options: u64,
+    pub primary_action: u64,
+    pub secondary_action: u64,
+    pub background_accessory_view: u64,
+    pub foreground_accessory_view: u64,
+    pub browser_view_controller: u64,
+    pub document_target_view: u64,
+    pub undo_redo_item_group: u64,
+    pub title: u64,
+    pub title_text: String,
+    pub open_handler: u64,
+    pub last_intent: u64,
+}
+
+/// A UIDragPreview
+/// (gate widening 249). Real
+/// view, parameters, URL and
+/// title handles held as given.
+/// No preview is rendered,
+/// lifted, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DragPreviewState {
+    pub view: u64,
+    pub parameters: u64,
+    pub url: u64,
+    pub url_text: String,
+    pub title: u64,
+    pub title_text: String,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -5208,7 +6356,15 @@ impl UIKitRuntime {
             "encodeRestorableStateWithCoder:" | "decodeRestorableStateWithCoder:" | "encodeWithCoder:" if is_view => {
                 Some(Ok(DispatchValue::Void))
             }
-            "initWithCoder:" if is_view => Some(Ok(DispatchValue::Object(object))),
+            "initWithCoder:" if is_view => Some((|| {
+                // Gate widening 234: core dispatch runs
+                // before widened, so reset color well
+                // state here or re-init would not clear.
+                if self.wave2.color_wells.contains_key(&object) {
+                    self.wave2.color_wells.insert(object, ColorWellState::default());
+                }
+                Ok(DispatchValue::Object(object))
+            })()),
             "addMotionEffect:" if is_view => Some((|| {
                 let effect = arg::object_at(args, 0, selector)?;
                 let ext = self.view_ext_mut(view);
@@ -5419,10 +6575,27 @@ impl UIKitRuntime {
             // --- UIViewController ---
             "initWithNibName:bundle:" if is_controller => Some((|| {
                 let nib = arg::text_at(args, 0, selector).unwrap_or_default();
-                self.controller_ext_mut(controller).nib_name = nib;
+                self.controller_ext_mut(controller).nib_name = nib.clone();
+                // Gate widening 231: core dispatch runs
+                // before widened, so reset color picker
+                // state here or re-init would not clear.
+                if self.wave2.color_picker_view_controllers.contains_key(&object) {
+                    let mut fresh = ColorPickerViewControllerState::default();
+                    fresh.nib_name = nib;
+                    fresh.nib_bundle = arg::object_at(args, 1, selector).unwrap_or(0);
+                    self.wave2.color_picker_view_controllers.insert(object, fresh);
+                }
                 Ok(DispatchValue::Object(object))
             })()),
-            "initWithCoder:" if is_controller => Some(Ok(DispatchValue::Object(object))),
+            "initWithCoder:" if is_controller => Some((|| {
+                if self.wave2.color_picker_view_controllers.contains_key(&object) {
+                    self.wave2.color_picker_view_controllers.insert(
+                        object,
+                        ColorPickerViewControllerState::default(),
+                    );
+                }
+                Ok(DispatchValue::Object(object))
+            })()),
             "loadView" if is_controller => Some((|| {
                 if self.controllers.get(&controller).and_then(|c| c.view).is_none() {
                     let view = self.alloc_view("UIView")?;
@@ -7335,6 +8508,114 @@ impl UIKitRuntime {
             Some("UILexiconEntry")
         } else if w.drawing_contexts.contains_key(&handle) {
             Some("NSStringDrawingContext")
+        } else if w.data_assets.contains_key(&handle) {
+            Some("NSDataAsset")
+        } else if w.menu_items.contains_key(&handle) {
+            Some("UIMenuItem")
+        } else if w.custom_rotors.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotor")
+        } else if w.bar_button_groups.contains_key(&handle) {
+            Some("UIBarButtonItemGroup")
+        } else if w.rotor_item_results.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotorItemResult")
+        } else if w.rotor_search_predicates.contains_key(&handle) {
+            Some("UIAccessibilityCustomRotorSearchPredicate")
+        } else if w.location_descriptors.contains_key(&handle) {
+            Some("UIAccessibilityLocationDescriptor")
+        } else if w.bar_minimizations.contains_key(&handle) {
+            Some("UIBarMinimization")
+        } else if w.activity_items_configurations.contains_key(&handle) {
+            Some("UIActivityItemsConfiguration")
+        } else if w.bar_button_item_badges.contains_key(&handle) {
+            Some("UIBarButtonItemBadge")
+        } else if w.band_selection_interactions.contains_key(&handle) {
+            Some("UIBandSelectionInteraction")
+        } else if w.arrangement_view_states.contains_key(&handle) {
+            Some("UIArrangementViewState")
+        } else if w.calendar_selections.contains_key(&handle) {
+            Some("UICalendarSelection")
+        } else if w.calendar_view_decorations.contains_key(&handle) {
+            Some("UICalendarViewDecoration")
+        } else if w.canvas_feedback_generators.contains_key(&handle) {
+            Some("UICanvasFeedbackGenerator")
+        } else if w.cell_accessories.contains_key(&handle) {
+            Some("UICellAccessory")
+        } else if w.collection_layout_list_configurations.contains_key(&handle) {
+            Some("UICollectionLayoutListConfiguration")
+        } else if w.orthogonal_scrolling_properties.contains_key(&handle) {
+            Some("UICollectionLayoutSectionOrthogonalScrollingProperties")
+        } else if w.collection_view_cell_registrations.contains_key(&handle) {
+            Some("UICollectionViewCellRegistration")
+        } else if w.compositional_layout_configurations.contains_key(&handle) {
+            Some("UICollectionViewCompositionalLayoutConfiguration")
+        } else if w.diffable_data_sources.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSource")
+        } else if w.diffable_data_source_references.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceReference")
+        } else if w.diffable_reordering_handlers.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceReorderingHandlers")
+        } else if w.diffable_section_snapshot_handlers.contains_key(&handle) {
+            Some("UICollectionViewDiffableDataSourceSectionSnapshotHandlers")
+        } else if w.collection_view_drop_proposals.contains_key(&handle) {
+            Some("UICollectionViewDropProposal")
+        } else if w.flow_layout_invalidation_contexts.contains_key(&handle) {
+            Some("UICollectionViewFlowLayoutInvalidationContext")
+        } else if w.collection_view_focus_update_contexts.contains_key(&handle) {
+            Some("UICollectionViewFocusUpdateContext")
+        } else if w.collection_view_list_cells.contains_key(&handle) {
+            Some("UICollectionViewListCell")
+        } else if w.collection_view_transition_layouts.contains_key(&handle) {
+            Some("UICollectionViewTransitionLayout")
+        } else if w.collision_behaviors.contains_key(&handle) {
+            Some("UICollisionBehavior")
+        } else if w.color_effects.contains_key(&handle) {
+            Some("UIColorEffect")
+        } else if w.color_picker_view_controllers.contains_key(&handle) {
+            Some("UIColorPickerViewController")
+        } else if w.gravity_behaviors.contains_key(&handle) {
+            Some("UIGravityBehavior")
+        } else if w.push_behaviors.contains_key(&handle) {
+            Some("UIPushBehavior")
+        } else if w.color_wells.contains_key(&handle) {
+            Some("UIColorWell")
+        } else if w.command_alternates.contains_key(&handle) {
+            Some("UICommandAlternate")
+        } else if w.content_unavailable_button_properties.contains_key(&handle) {
+            Some("UIContentUnavailableButtonProperties")
+        } else if w.content_unavailable_configurations.contains_key(&handle) {
+            Some("UIContentUnavailableConfiguration")
+        } else if w.content_unavailable_configuration_states.contains_key(&handle) {
+            Some("UIContentUnavailableConfigurationState")
+        } else if w.content_unavailable_image_properties.contains_key(&handle) {
+            Some("UIContentUnavailableImageProperties")
+        } else if w.content_unavailable_text_properties.contains_key(&handle) {
+            Some("UIContentUnavailableTextProperties")
+        } else if w.context_menu_interactions.contains_key(&handle) {
+            Some("UIContextMenuInteraction")
+        } else if w.context_menu_systems.contains_key(&handle) {
+            Some("UIContextMenuSystem")
+        } else if w.contextual_actions.contains_key(&handle) {
+            Some("UIContextualAction")
+        } else if w.conversation_contexts.contains_key(&handle) {
+            Some("UIConversationContext")
+        } else if w.corner_configurations.contains_key(&handle) {
+            Some("UICornerConfiguration")
+        } else if w.corner_radii.contains_key(&handle) {
+            Some("UICornerRadius")
+        } else if w.document_properties.contains_key(&handle) {
+            Some("UIDocumentProperties")
+        } else if w.document_view_controllers.contains_key(&handle) {
+            Some("UIDocumentViewController")
+        } else if w.drag_previews.contains_key(&handle) {
+            Some("UIDragPreview")
+        } else if w.collection_view_drop_placeholders.contains_key(&handle) {
+            Some("UICollectionViewDropPlaceholder")
+        } else if w.collection_view_update_items.contains_key(&handle) {
+            Some("UICollectionViewUpdateItem")
+        } else if w.collection_view_placeholders.contains_key(&handle) {
+            Some("UICollectionViewPlaceholder")
+        } else if w.collection_view_supplementary_registrations.contains_key(&handle) {
+            Some("UICollectionViewSupplementaryRegistration")
         } else if w.shortcut_items.contains_key(&handle) {
             Some("UIApplicationShortcutItem")
         } else if w.renderers.contains_key(&handle) {
@@ -7491,6 +8772,10 @@ impl UIKitRuntime {
                 },
             );
             containers::setup_controller(self, id, class_name);
+            // Controller subclasses with aux state (gate
+            // widening 231 color picker) need it set up
+            // here; this branch never ran setup_aux_state.
+            self.setup_aux_state(id.0 as u64, class_name);
             return Ok(id.0 as u64);
         }
         // Views get a view entry plus specialized state.
@@ -7620,6 +8905,15 @@ impl UIKitRuntime {
         object: u64,
         args: &[DispatchArg],
     ) -> Option<Result<DispatchValue, UIKitError>> {
+        // Widened aux objects first: their handles can
+        // numerically collide with view ids, and core
+        // view selectors (tintColor, cornerRadius via
+        // layer paths) must not shadow the real aux
+        // state. Widened dispatch returns None for
+        // inherited selectors, so core still runs.
+        if let Some(result) = misc::widened_dispatch(self, selector, object, args) {
+            return Some(result);
+        }
         if let Some(result) = self.dispatch_core_value(class_name, selector, object, args) {
             return Some(result);
         }
