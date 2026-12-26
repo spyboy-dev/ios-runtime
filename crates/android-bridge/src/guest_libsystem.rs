@@ -28497,9 +28497,17 @@ pub fn call_libsys_fn(
         | f::ACL_GET_PERM_NP
         | f::ACL_GET_PERMSET_MASK_NP
         | f::ACL_SET_PERMSET_MASK_NP
-        | f::ACL_MAXIMAL_PERMSET_MASK_NP => {
-            // ACL core and perm families;
-            // see ACL_INIT and ACL_ADD_PERM.
+        | f::ACL_MAXIMAL_PERMSET_MASK_NP
+        | f::ACL_ADD_FLAG_NP
+        | f::ACL_CLEAR_FLAGS_NP
+        | f::ACL_DELETE_FLAG_NP
+        | f::ACL_GET_FLAG_NP
+        | f::ACL_GET_FLAGSET_NP
+        | f::ACL_SET_FLAGSET_NP => {
+            // ACL core, perm and flag
+            // families; see ACL_INIT,
+            // ACL_ADD_PERM and
+            // ACL_ADD_FLAG_NP.
             let mut state = cell.borrow_mut();
             let read_word = |core: &BridgeCore,
                              addr: u64|
@@ -29062,6 +29070,135 @@ pub fn call_libsys_fn(
                                 == 0 =>
                         {
                             *stored = mask;
+                            ret(gate, 0);
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_ADD_FLAG_NP
+                | f::ACL_DELETE_FLAG_NP
+                | f::ACL_GET_FLAG_NP => {
+                    // One valid flag bit only,
+                    // on the stored entry flags
+                    // behind the flagset handle;
+                    // see ACL_ADD_FLAG_NP.
+                    let flag = x[1] as u32;
+                    let valid = flag != 0
+                        && flag & (flag - 1) == 0
+                        && flag
+                            & !ACL_FLAG_MAXIMAL_MASK
+                            == 0;
+                    let entry = state
+                        .libsys
+                        .acl_flagsets
+                        .get(&x[0])
+                        .copied();
+                    match entry.and_then(|e| {
+                        state
+                            .libsys
+                            .acl_entries
+                            .get_mut(&e)
+                    }) {
+                        Some(e) if valid => {
+                            if index
+                                == f::ACL_ADD_FLAG_NP
+                            {
+                                e.flags |= flag;
+                                ret(gate, 0);
+                            } else if index
+                                == f::ACL_DELETE_FLAG_NP
+                            {
+                                e.flags &= !flag;
+                                ret(gate, 0);
+                            } else {
+                                ret(
+                                    gate,
+                                    u64::from(
+                                        e.flags & flag
+                                            != 0,
+                                    ),
+                                );
+                            }
+                        }
+                        _ => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_CLEAR_FLAGS_NP => {
+                    let entry = state
+                        .libsys
+                        .acl_flagsets
+                        .get(&x[0])
+                        .copied();
+                    match entry.and_then(|e| {
+                        state
+                            .libsys
+                            .acl_entries
+                            .get_mut(&e)
+                    }) {
+                        Some(e) => {
+                            e.flags = 0;
+                            ret(gate, 0);
+                        }
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                    }
+                }
+                f::ACL_GET_FLAGSET_NP => {
+                    match state
+                        .libsys
+                        .acl_entries
+                        .get(&x[0])
+                        .map(|e| e.flagset)
+                    {
+                        None => fail(
+                            core, &mut state, gate,
+                            EINVAL,
+                        ),
+                        Some(_) if x[1] == 0 => fail(
+                            core, &mut state, gate,
+                            EFAULT,
+                        ),
+                        Some(flagset) => {
+                            core.write_u64(
+                                x[1], flagset,
+                            );
+                            ret(gate, 0);
+                        }
+                    }
+                }
+                f::ACL_SET_FLAGSET_NP => {
+                    // acl_set_flagset_np(entry,
+                    // flagset): copy the flags
+                    // into the entry.
+                    let flags = state
+                        .libsys
+                        .acl_flagsets
+                        .get(&x[1])
+                        .copied()
+                        .and_then(|e| {
+                            state
+                                .libsys
+                                .acl_entries
+                                .get(&e)
+                                .map(|e| e.flags)
+                        });
+                    match (
+                        state
+                            .libsys
+                            .acl_entries
+                            .get_mut(&x[0]),
+                        flags,
+                    ) {
+                        (Some(e), Some(flags)) => {
+                            e.flags = flags;
                             ret(gate, 0);
                         }
                         _ => fail(
@@ -73496,6 +73633,338 @@ mod tests {
                         f::ACL_CLEAR_PERMS,
                         [perm2, 0, 0, 0, 0, 0, 0,
                          0, 0]),
+                   -1);
+    }
+    #[test]
+    fn acl_flag_family_guest_round_trip() {
+        // All six were registry-only and
+        // unwired: stored entry flags only,
+        // no file ACL enforcement faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_acl_add_flag_np",
+             f::ACL_ADD_FLAG_NP),
+            ("_acl_clear_flags_np",
+             f::ACL_CLEAR_FLAGS_NP),
+            ("_acl_delete_flag_np",
+             f::ACL_DELETE_FLAG_NP),
+            ("_acl_get_flag_np",
+             f::ACL_GET_FLAG_NP),
+            ("_acl_get_flagset_np",
+             f::ACL_GET_FLAGSET_NP),
+            ("_acl_set_flagset_np",
+             f::ACL_SET_FLAGSET_NP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ACL_SET_FLAGSET_NP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let mut errno = |core: &mut BridgeCore| -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let word_cell = |core: &mut BridgeCore,
+                         value: u64|
+         -> u64 {
+            let addr = core.data_alloc(8, 8);
+            core.write_u64(addr, value);
+            addr
+        };
+        let read_word = |core: &BridgeCore,
+                         addr: u64|
+         -> u64 {
+            u64::from_le_bytes(
+                core.read_bytes(addr, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // Darwin acl_flag_t bits.
+        const DEFER: u64 = 1 << 0;
+        const INHERITED: u64 = 1 << 4;
+        const FILE_INHERIT: u64 = 1 << 5;
+        const DIR_INHERIT: u64 = 1 << 6;
+        const LIMIT: u64 = 1 << 7;
+        const ONLY: u64 = 1 << 8;
+        const NO_INHERIT: u64 = 1 << 17;
+        // One acl, two entries, their own
+        // flagsets from the core family.
+        let acl = call(&mut core, f::ACL_INIT,
+                       [2, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        let acl_cell = word_cell(&mut core, acl);
+        let entry_cell = word_cell(&mut core, 0);
+        let flag_cell = word_cell(&mut core, 0);
+        let mut flagset_of =
+            |core: &mut BridgeCore,
+             call: &mut dyn FnMut(
+                &mut BridgeCore, u32, [u64; 9],
+            ) -> i64|
+             -> (u64, u64) {
+                assert_eq!(
+                    call(core, f::ACL_CREATE_ENTRY,
+                         [acl_cell, entry_cell, 0,
+                          0, 0, 0, 0, 0, 0]),
+                    0);
+                let entry = read_word(core, entry_cell);
+                assert_eq!(
+                    call(core, f::ACL_GET_FLAGSET_NP,
+                         [entry, flag_cell, 0, 0,
+                          0, 0, 0, 0, 0]),
+                    0);
+                (entry, read_word(core, flag_cell))
+            };
+        let (entry1, flags1) =
+            flagset_of(&mut core, &mut call);
+        let (entry2, flags2) =
+            flagset_of(&mut core, &mut call);
+        assert!(flags1 > 0 && flags2 > 0
+                && flags1 != flags2);
+        // Same own handle every time; NULL
+        // out EFAULT, unknown entry EINVAL.
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_FLAGSET_NP,
+                        [entry1, flag_cell, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(read_word(&core, flag_cell), flags1);
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_FLAGSET_NP,
+                        [entry1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_FLAGSET_NP,
+                        [0xdead, flag_cell, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Empty at first; add three flags,
+        // re-adding is a no-op.
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags1, FILE_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   0);
+        for flag in [FILE_INHERIT, DIR_INHERIT,
+                     NO_INHERIT, FILE_INHERIT] {
+            assert_eq!(
+                call(&mut core, f::ACL_ADD_FLAG_NP,
+                     [flags1, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                0);
+        }
+        for flag in [FILE_INHERIT, DIR_INHERIT,
+                     NO_INHERIT] {
+            assert_eq!(
+                call(&mut core, f::ACL_GET_FLAG_NP,
+                     [flags1, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                1);
+        }
+        for flag in [DEFER, INHERITED, LIMIT, ONLY] {
+            assert_eq!(
+                call(&mut core, f::ACL_GET_FLAG_NP,
+                     [flags1, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                0);
+        }
+        // Undefined, combined, out-of-union
+        // and unknown-handle calls fail and
+        // leave the flags alone. An entry
+        // handle is not a flagset handle.
+        for (handle, flag) in [
+            (flags1, 0),
+            (flags1, FILE_INHERIT | DIR_INHERIT),
+            (flags1, 1 << 1),
+            (flags1, 1 << 9),
+            (flags1, 1 << 16),
+            (0xdead, FILE_INHERIT),
+            (entry1, FILE_INHERIT),
+        ] {
+            assert_eq!(
+                call(&mut core, f::ACL_ADD_FLAG_NP,
+                     [handle, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+            assert_eq!(errno(&mut core), EINVAL);
+            assert_eq!(
+                call(&mut core,
+                     f::ACL_DELETE_FLAG_NP,
+                     [handle, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+            assert_eq!(
+                call(&mut core, f::ACL_GET_FLAG_NP,
+                     [handle, flag, 0, 0, 0, 0,
+                      0, 0, 0]),
+                -1);
+        }
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags1, FILE_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   1);
+        // Delete one, delete an absent one.
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_FLAG_NP,
+                        [flags1, FILE_INHERIT, 0,
+                         0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_FLAG_NP,
+                        [flags1, DEFER, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags1, FILE_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags1, DIR_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   1);
+        // acl_set_flagset_np copies the
+        // flags into entry2; clearing flags1
+        // then leaves flags2 alone. Unknown
+        // entry or flagset is EINVAL.
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_FLAGSET_NP,
+                        [entry2, flags1, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_FLAGSET_NP,
+                        [entry2, 0xdead, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core,
+                        f::ACL_SET_FLAGSET_NP,
+                        [0xdead, flags1, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_FLAGS_NP,
+                        [flags1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags1, DIR_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags2, DIR_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   1);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags2, NO_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   1);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_FLAGS_NP,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // Flagset handles are not acl_free
+        // targets.
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [flags1, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        // Dup deep-copies flags: clearing
+        // the copy leaves the original.
+        let dup = call(&mut core, f::ACL_DUP,
+                       [acl, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(dup > 0 && dup != acl);
+        core.write_u64(entry_cell, 0);
+        assert_eq!(call(&mut core, f::ACL_GET_ENTRY,
+                        [dup, 0, entry_cell, 0, 0,
+                         0, 0, 0, 0]),
+                   1);
+        let dup_entry1 = read_word(&core, entry_cell);
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_ENTRY,
+                        [dup, u64::MAX, entry_cell,
+                         0, 0, 0, 0, 0, 0]),
+                   1);
+        let dup_entry2 = read_word(&core, entry_cell);
+        assert!(dup_entry1 != entry1
+                && dup_entry2 != entry2);
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_FLAGSET_NP,
+                        [dup_entry2, flag_cell, 0,
+                         0, 0, 0, 0, 0, 0]),
+                   0);
+        let dup_flags2 = read_word(&core, flag_cell);
+        assert!(dup_flags2 > 0
+                && dup_flags2 != flags2);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [dup_flags2, DIR_INHERIT,
+                         0, 0, 0, 0, 0, 0, 0]),
+                   1);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_FLAGS_NP,
+                        [dup_flags2, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_GET_FLAG_NP,
+                        [flags2, DIR_INHERIT, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   1);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [dup, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_ADD_FLAG_NP,
+                        [dup_flags2, DEFER, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   -1);
+        // Deleting an entry invalidates its
+        // flagset; freeing the acl
+        // invalidates the rest.
+        assert_eq!(call(&mut core,
+                        f::ACL_DELETE_ENTRY,
+                        [acl, entry1, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_ADD_FLAG_NP,
+                        [flags1, DEFER, 0, 0, 0,
+                         0, 0, 0, 0]),
+                   -1);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [acl, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(call(&mut core,
+                        f::ACL_CLEAR_FLAGS_NP,
+                        [flags2, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(call(&mut core,
+                        f::ACL_GET_FLAGSET_NP,
+                        [entry2, flag_cell, 0, 0,
+                         0, 0, 0, 0, 0]),
                    -1);
     }
 }
