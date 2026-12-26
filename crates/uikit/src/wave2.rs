@@ -343,6 +343,20 @@ pub struct Wave2State {
     pub printers: HashMap<u64, PrinterState>,
     pub printer_destinations: HashMap<u64, PrinterDestinationState>,
     pub printer_picker_controllers: HashMap<u64, PrinterPickerControllerState>,
+    pub regions: HashMap<u64, RegionState>,
+    pub resolved_shapes: HashMap<u64, ResolvedShapeState>,
+    pub scene_accessories: HashMap<u64, SceneAccessoryState>,
+    pub scene_accessory_registrations: HashMap<u64, SceneAccessoryRegistrationState>,
+    pub scene_activation_request_options: HashMap<u64, SceneActivationRequestOptionsState>,
+    pub scene_closure_confirmations: HashMap<u64, SceneClosureConfirmationState>,
+    pub scene_destruction_conditions: HashMap<u64, SceneDestructionConditionState>,
+    pub scene_destruction_request_options: HashMap<u64, SceneDestructionRequestOptionsState>,
+    pub scene_open_external_url_options: HashMap<u64, SceneOpenExternalURLOptionsState>,
+    pub scene_open_url_options: HashMap<u64, SceneOpenURLOptionsState>,
+    pub scene_size_restrictions: HashMap<u64, SceneSizeRestrictionsState>,
+    pub scene_windowing_behaviors: HashMap<u64, SceneWindowingBehaviorsState>,
+    pub screenshot_services: HashMap<u64, ScreenshotServiceState>,
+    pub scribble_interactions: HashMap<u64, ScribbleInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3716,6 +3730,189 @@ pub struct PrinterPickerControllerState {
     pub last_presenter: u64,
     pub last_completion_handler: u64,
     pub last_animated: bool,
+}
+
+/// A UIRegion (gate widening
+/// 286). Kind: 0 empty, 1
+/// infinite, 2 circle (radius,
+/// centred on origin), 3 rect
+/// (width/height, centred on
+/// origin), 4 inverse of left,
+/// 5 union, 6 intersection,
+/// 7 difference (left minus
+/// right). containsPoint is
+/// evaluated for real.
+#[derive(Debug, Clone, Default)]
+pub struct RegionState {
+    pub kind: i64,
+    pub radius: f64,
+    pub width: f64,
+    pub height: f64,
+    pub left: u64,
+    pub right: u64,
+}
+
+/// A UIResolvedShape (gate
+/// widening 287). Shape and
+/// path handles and the
+/// bounding rect held real;
+/// applying an inset returns
+/// a new shape whose rect is
+/// really inset (clamped at
+/// zero size). No path is
+/// drawn or resolved here.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedShapeState {
+    pub shape: u64,
+    pub path: u64,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A UISceneAccessory (gate
+/// widening 288). Kind: 0 none,
+/// 1 camera capture, 2 external
+/// non-interactive. Scene
+/// configuration and userInfo
+/// handles held real; no scene
+/// is created or presented.
+#[derive(Debug, Clone, Default)]
+pub struct SceneAccessoryState {
+    pub kind: i64,
+    pub scene_configuration: u64,
+    pub user_info: u64,
+}
+
+/// A UISceneAccessoryRegistration
+/// (gate widening 289).
+/// Available/enabled held real;
+/// enabling while unavailable is
+/// refused, losing availability
+/// clears enabled. No accessory
+/// hardware is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneAccessoryRegistrationState {
+    pub available: bool,
+    pub enabled: bool,
+}
+
+/// A UISceneActivationRequestOptions
+/// (gate widening 290).
+/// Requesting scene handle and
+/// collection join behavior
+/// (0 default, 1 create only,
+/// 2 join only) held real; no
+/// scene activation is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneActivationRequestOptionsState {
+    pub requesting_scene: u64,
+    pub collection_join_behavior: i64,
+}
+
+/// A UISceneClosureConfirmation
+/// (gate widening 291). Title,
+/// message and actions handle
+/// held real; no confirmation
+/// is presented.
+#[derive(Debug, Clone, Default)]
+pub struct SceneClosureConfirmationState {
+    pub title: String,
+    pub message: String,
+    pub actions: u64,
+}
+
+/// A UISceneDestructionCondition
+/// (gate widening 292). Kind held
+/// real: 0 unspecified, 1 system
+/// disconnection, 2 user initiated
+/// dismissal. No scene is removed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneDestructionConditionState {
+    pub kind: i64,
+}
+
+/// A UISceneDestructionRequestOptions
+/// (gate widening 293). Conditions
+/// handle held real; no scene or
+/// session destruction is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneDestructionRequestOptionsState {
+    pub conditions: u64,
+}
+
+/// A UISceneOpenExternalURLOptions
+/// (gate widening 294).
+/// universalLinksOnly and the
+/// event attribution handle held
+/// real; no URL is opened.
+#[derive(Debug, Clone, Default)]
+pub struct SceneOpenExternalURLOptionsState {
+    pub universal_links_only: bool,
+    pub event_attribution: u64,
+}
+
+/// A UISceneOpenURLOptions
+/// (gate widening 295). Source
+/// application, annotation,
+/// openInPlace and event
+/// attribution held real; no URL
+/// opening is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneOpenURLOptionsState {
+    pub source_application: String,
+    pub annotation: u64,
+    pub open_in_place: bool,
+    pub event_attribution: u64,
+}
+
+/// A UISceneSizeRestrictions
+/// (gate widening 296). Minimum
+/// and maximum sizes and
+/// allowsFullScreen held real;
+/// no scene is resized.
+#[derive(Debug, Clone, Default)]
+pub struct SceneSizeRestrictionsState {
+    pub minimum_width: f32,
+    pub minimum_height: f32,
+    pub maximum_width: f32,
+    pub maximum_height: f32,
+    pub allows_full_screen: bool,
+}
+
+/// A UISceneWindowingBehaviors
+/// (gate widening 297). Closable
+/// and miniaturizable held real;
+/// no window is closed or
+/// miniaturized.
+#[derive(Debug, Clone, Default)]
+pub struct SceneWindowingBehaviorsState {
+    pub closable: bool,
+    pub miniaturizable: bool,
+}
+
+/// A UIScreenshotService
+/// (gate widening 298). Delegate
+/// held real, windowScene nil
+/// (no scene attached); no
+/// screenshot is captured.
+#[derive(Debug, Clone, Default)]
+pub struct ScreenshotServiceState {
+    pub delegate: u64,
+    pub window_scene: u64,
+}
+
+/// A UIScribbleInteraction
+/// (gate widening 299). Delegate
+/// held real; handlingWriting
+/// and pencilInputExpected stay
+/// NO, no scribble recognition.
+#[derive(Debug, Clone, Default)]
+pub struct ScribbleInteractionState {
+    pub delegate: u64,
+    pub handling_writing: bool,
+    pub pencil_input_expected: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9396,6 +9593,34 @@ impl UIKitRuntime {
             Some("UIPrinterDestination")
         } else if w.printer_picker_controllers.contains_key(&handle) {
             Some("UIPrinterPickerController")
+        } else if w.regions.contains_key(&handle) {
+            Some("UIRegion")
+        } else if w.resolved_shapes.contains_key(&handle) {
+            Some("UIResolvedShape")
+        } else if w.scene_accessories.contains_key(&handle) {
+            Some("UISceneAccessory")
+        } else if w.scene_accessory_registrations.contains_key(&handle) {
+            Some("UISceneAccessoryRegistration")
+        } else if w.scene_activation_request_options.contains_key(&handle) {
+            Some("UISceneActivationRequestOptions")
+        } else if w.scene_closure_confirmations.contains_key(&handle) {
+            Some("UISceneClosureConfirmation")
+        } else if w.scene_destruction_conditions.contains_key(&handle) {
+            Some("UISceneDestructionCondition")
+        } else if w.scene_destruction_request_options.contains_key(&handle) {
+            Some("UISceneDestructionRequestOptions")
+        } else if w.scene_open_external_url_options.contains_key(&handle) {
+            Some("UISceneOpenExternalURLOptions")
+        } else if w.scene_open_url_options.contains_key(&handle) {
+            Some("UISceneOpenURLOptions")
+        } else if w.scene_size_restrictions.contains_key(&handle) {
+            Some("UISceneSizeRestrictions")
+        } else if w.scene_windowing_behaviors.contains_key(&handle) {
+            Some("UISceneWindowingBehaviors")
+        } else if w.screenshot_services.contains_key(&handle) {
+            Some("UIScreenshotService")
+        } else if w.scribble_interactions.contains_key(&handle) {
+            Some("UIScribbleInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
