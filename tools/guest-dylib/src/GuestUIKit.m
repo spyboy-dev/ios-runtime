@@ -20441,3 +20441,43 @@ static double gu_atan2(double y, double x) {
         _angle, (long)_status];
 }
 @end
+
+@implementation UIHoverAutomaticEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverAutomaticEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverAutomaticEffect: kind=%ld>", (long)_kind];
+}
+@end
+
+@implementation UIHoverHighlightEffect
+- (id)init {
+    self = [super init];
+    if (self) _kind = 1;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (BOOL)automatic { return _kind == 0; }
+- (BOOL)highlight { return _kind == 1; }
+- (id)copyWithZone:(void *)zone {
+    return [[UIHoverHighlightEffect alloc] init];
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIHoverHighlightEffect: kind=%ld>", (long)_kind];
+}
+@end

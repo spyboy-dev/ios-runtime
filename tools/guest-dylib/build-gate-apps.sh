@@ -602,3 +602,5 @@ build_one focuseffect GateFocusEffectApp com.example.gate.focuseffect
 build_one focushaloeffect GateFocusHaloEffectApp com.example.gate.focushaloeffect
 build_one focusmovementhint GateFocusMovementHintApp com.example.gate.focusmovementhint
 build_one hinge GateHingeApp com.example.gate.hinge
+build_one hoverautomaticeffect GateHoverAutomaticEffectApp com.example.gate.hoverautomaticeffect
+build_one hoverhighlighteffect GateHoverHighlightEffectApp com.example.gate.hoverhighlighteffect

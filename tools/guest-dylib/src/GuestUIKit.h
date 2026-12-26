@@ -6164,4 +6164,32 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIHoverAutomaticEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIHoverHighlightEffect : NSObject {
+@public
+    NSInteger _kind;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (BOOL)automatic;
+- (BOOL)highlight;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
