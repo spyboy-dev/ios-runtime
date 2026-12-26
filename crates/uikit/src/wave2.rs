@@ -327,6 +327,8 @@ pub struct Wave2State {
     pub pencil_hover_poses: HashMap<u64, PencilHoverPoseState>,
     pub focus_guides: HashMap<u64, FocusGuideState>,
     pub pointer_hover_effects: HashMap<u64, PointerHoverEffectState>,
+    pub pointer_highlight_effects: HashMap<u64, PointerHighlightEffectState>,
+    pub pointer_lift_effects: HashMap<u64, PointerLiftEffectState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3439,6 +3441,26 @@ pub struct PointerHoverEffectState {
     pub preferred_tint_mode: i64,
     pub prefers_shadow: bool,
     pub prefers_scaled_content: bool,
+}
+
+/// A UIPointerHighlightEffect
+/// (gate widening 270).
+/// Preview handle held as
+/// given. No pointer is
+/// rendered or highlighted.
+#[derive(Debug, Clone, Default)]
+pub struct PointerHighlightEffectState {
+    pub preview: u64,
+}
+
+/// A UIPointerLiftEffect
+/// (gate widening 271).
+/// Preview handle held as
+/// given. No pointer is
+/// rendered or lifted.
+#[derive(Debug, Clone, Default)]
+pub struct PointerLiftEffectState {
+    pub preview: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9087,6 +9109,10 @@ impl UIKitRuntime {
             Some("UIFocusGuide")
         } else if w.pointer_hover_effects.contains_key(&handle) {
             Some("UIPointerHoverEffect")
+        } else if w.pointer_highlight_effects.contains_key(&handle) {
+            Some("UIPointerHighlightEffect")
+        } else if w.pointer_lift_effects.contains_key(&handle) {
+            Some("UIPointerLiftEffect")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
