@@ -588,3 +588,5 @@ build_one conversationcontext GateConversationContextApp com.example.gate.conver
 build_one cornerconfiguration GateCornerConfigurationApp com.example.gate.cornerconfiguration
 build_one cornerradius GateCornerRadiusApp com.example.gate.cornerradius
 build_one documentproperties GateDocumentPropertiesApp com.example.gate.documentproperties
+build_one documentviewcontroller GateDocumentViewControllerApp com.example.gate.documentviewcontroller
+build_one dragpreview GateDragPreviewApp com.example.gate.dragpreview

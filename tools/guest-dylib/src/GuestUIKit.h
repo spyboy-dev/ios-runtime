@@ -5701,4 +5701,72 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIDocumentViewController : UIViewController {
+@public
+    id _document;
+    id _launchOptions;
+    id _primaryAction;
+    id _secondaryAction;
+    id _backgroundAccessoryView;
+    id _foregroundAccessoryView;
+    id _browserViewController;
+    id _documentTargetView;
+    id _undoRedoItemGroup;
+    id _openHandler;
+    id _lastIntent;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDocument:(id)document;
+- (id)document;
+- (void)setDocument:(id)document;
+- (id)launchOptions;
+- (void)setLaunchOptions:(id)options;
+- (id)primaryAction;
+- (void)setPrimaryAction:(id)action;
+- (id)secondaryAction;
+- (void)setSecondaryAction:(id)action;
+- (id)backgroundAccessoryView;
+- (void)setBackgroundAccessoryView:(id)view;
+- (id)foregroundAccessoryView;
+- (void)setForegroundAccessoryView:(id)view;
+- (id)browserViewController;
+- (void)setBrowserViewController:(id)controller;
+- (id)documentTargetView;
+- (void)setDocumentTargetView:(id)view;
+- (id)undoRedoItemGroup;
+- (void)setUndoRedoItemGroup:(id)group;
+- (id)createDocumentActionWithIntent:(id)intent;
+- (void)openDocumentCompletionHandler:(id)handler;
+- (void)documentDidOpen;
+- (void)navigationItemDidUpdate;
+- (NSString *)description;
+@end
+
+@interface UIDragPreview : NSObject {
+@public
+    id _view;
+    id _parameters;
+    id _url;
+    id _title;
+}
++ (id)previewForURL:(id)url;
++ (id)previewForUrl:(id)url;
++ (id)previewForURL:(id)url title:(id)title;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view parameters:(id)parameters;
+- (id)initWithForURL:(id)url;
+- (id)initWithFor:(id)url;
+- (id)initWithForURL:(id)url title:(id)title;
+- (id)initWithFor:(id)url title:(id)title;
+- (id)view;
+- (id)parameters;
+- (id)url;
+- (id)URL;
+- (id)title;
+- (NSString *)description;
+@end
+
 #endif

@@ -19141,3 +19141,180 @@ static double gu_atan2(double y, double x) {
         _url, (int)_wantsIconRepresentation];
 }
 @end
+
+@implementation UIDocumentViewController
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_documentReset {
+    _document = nil;
+    _launchOptions = nil;
+    _primaryAction = nil;
+    _secondaryAction = nil;
+    _backgroundAccessoryView = nil;
+    _foregroundAccessoryView = nil;
+    _browserViewController = nil;
+    _documentTargetView = nil;
+    _undoRedoItemGroup = nil;
+    _openHandler = nil;
+    _lastIntent = nil;
+    [super setTitle:nil];
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_documentReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDocument:(id)document {
+    if (document == nil ||
+        [self gu_handleRefused:document]) return nil;
+    self = [self init];
+    if (self) _document = document;
+    return self;
+}
+- (id)document { return _document; }
+- (void)setDocument:(id)document {
+    if ([self gu_handleRefused:document]) return;
+    _document = document;
+}
+- (id)launchOptions { return _launchOptions; }
+- (void)setLaunchOptions:(id)options {
+    if ([self gu_handleRefused:options]) return;
+    _launchOptions = options;
+}
+- (id)primaryAction { return _primaryAction; }
+- (void)setPrimaryAction:(id)action {
+    if ([self gu_handleRefused:action]) return;
+    _primaryAction = action;
+}
+- (id)secondaryAction { return _secondaryAction; }
+- (void)setSecondaryAction:(id)action {
+    if ([self gu_handleRefused:action]) return;
+    _secondaryAction = action;
+}
+- (id)backgroundAccessoryView {
+    return _backgroundAccessoryView;
+}
+- (void)setBackgroundAccessoryView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _backgroundAccessoryView = view;
+}
+- (id)foregroundAccessoryView {
+    return _foregroundAccessoryView;
+}
+- (void)setForegroundAccessoryView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _foregroundAccessoryView = view;
+}
+- (id)browserViewController {
+    return _browserViewController;
+}
+- (void)setBrowserViewController:(id)controller {
+    if ([self gu_handleRefused:controller]) return;
+    _browserViewController = controller;
+}
+- (id)documentTargetView { return _documentTargetView; }
+- (void)setDocumentTargetView:(id)view {
+    if ([self gu_handleRefused:view]) return;
+    _documentTargetView = view;
+}
+- (id)undoRedoItemGroup { return _undoRedoItemGroup; }
+- (void)setUndoRedoItemGroup:(id)group {
+    if ([self gu_handleRefused:group]) return;
+    _undoRedoItemGroup = group;
+}
+- (void)setTitle:(NSString *)title {
+    if (title != nil &&
+        ![title isKindOfClass:[NSString class]]) return;
+    [super setTitle:title];
+}
+- (id)createDocumentActionWithIntent:(id)intent {
+    if ([self gu_handleRefused:intent]) return nil;
+    _lastIntent = intent;
+    return nil;
+}
+- (void)openDocumentCompletionHandler:(id)handler {
+    if ([self gu_handleRefused:handler]) return;
+    _openHandler = handler;
+}
+- (void)documentDidOpen {}
+- (void)navigationItemDidUpdate {}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDocumentViewController: document=%@ title=%@>",
+        _document, [self title]];
+}
+@end
+
+@implementation UIDragPreview
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_previewReset {
+    _view = nil;
+    _parameters = nil;
+    _url = nil;
+    _title = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_previewReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithView:(id)view {
+    return [self initWithView:view parameters:nil];
+}
+- (id)initWithView:(id)view parameters:(id)parameters {
+    if (view == nil || [self gu_handleRefused:view] ||
+        [self gu_handleRefused:parameters]) return nil;
+    self = [self init];
+    if (self) {
+        _view = view;
+        _parameters = parameters;
+    }
+    return self;
+}
+- (id)initWithForURL:(id)url {
+    return [self initWithForURL:url title:nil];
+}
+- (id)initWithFor:(id)url {
+    return [self initWithForURL:url title:nil];
+}
+- (id)initWithForURL:(id)url title:(id)title {
+    if (url == nil || [self gu_handleRefused:url] ||
+        [self gu_handleRefused:title]) return nil;
+    self = [self init];
+    if (self) {
+        _url = url;
+        _title = title;
+    }
+    return self;
+}
+- (id)initWithFor:(id)url title:(id)title {
+    return [self initWithForURL:url title:title];
+}
++ (id)previewForURL:(id)url {
+    return [[UIDragPreview alloc] initWithForURL:url];
+}
++ (id)previewForUrl:(id)url {
+    return [self previewForURL:url];
+}
++ (id)previewForURL:(id)url title:(id)title {
+    return [[UIDragPreview alloc]
+        initWithForURL:url title:title];
+}
+- (id)view { return _view; }
+- (id)parameters { return _parameters; }
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (id)title { return _title; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreview: view=%@ url=%@>", _view, _url];
+}
+@end
