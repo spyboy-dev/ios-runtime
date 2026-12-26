@@ -10511,6 +10511,54 @@ fn hinge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[Di
     Some(Ok(result))
 }
 
+fn hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg], highlight: bool) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 262+263.
+    // Kind held real, fixed
+    // by class (0 automatic,
+    // 1 highlight); re-init
+    // restores it. No hover
+    // is tracked or drawn.
+    let (name, kind) = if highlight {
+        ("UIHoverHighlightEffect", 1)
+    } else {
+        ("UIHoverAutomaticEffect", 0)
+    };
+    let state = if highlight {
+        rt.wave2.hover_highlight_effects.get(&handle).cloned().unwrap_or(HoverEffectState { kind })
+    } else {
+        rt.wave2.hover_automatic_effects.get(&handle).cloned().unwrap_or_default()
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            if highlight {
+                rt.wave2.hover_highlight_effects.insert(handle, HoverEffectState { kind });
+            } else {
+                rt.wave2.hover_automatic_effects.insert(handle, HoverEffectState { kind });
+            }
+            DispatchValue::Object(handle)
+        }
+        "kind" => dv_int(state.kind),
+        "automatic" => dv_int(i64::from(state.kind == 0)),
+        "highlight" => dv_int(i64::from(state.kind == 1)),
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux(name);
+            if highlight {
+                rt.wave2.hover_highlight_effects.insert(copy, state.clone());
+            } else {
+                rt.wave2.hover_automatic_effects.insert(copy, state.clone());
+            }
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<{name}: kind={}>", state.kind
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12389,6 +12437,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(HingeState::default);
     }
+    if rt.class_inherits(class_name, "UIHoverAutomaticEffect") {
+        rt.wave2
+            .hover_automatic_effects
+            .entry(handle)
+            .or_insert_with(HoverEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIHoverHighlightEffect") {
+        rt.wave2
+            .hover_highlight_effects
+            .entry(handle)
+            .or_insert_with(|| HoverEffectState { kind: 1 });
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13821,6 +13881,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.hover_automatic_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, false) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hover_highlight_effects.contains_key(&object) {
+        if let Some(result) = hover_effect_dispatch(rt, object, selector, args, true) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14041,6 +14111,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.hinges.contains_key(&object) {
         return hinge_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hover_automatic_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.hover_highlight_effects.contains_key(&object) {
+        return hover_effect_dispatch(rt, object, selector, args, true);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16380,6 +16456,18 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("closed", "q@:"),
             ("partiallyOpen", "q@:"),
             ("fullyOpen", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHoverAutomaticEffect" | "UIHoverHighlightEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("kind", "q@:"),
+            ("automatic", "B@:"),
+            ("highlight", "B@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

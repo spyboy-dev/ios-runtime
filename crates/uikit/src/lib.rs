@@ -3823,6 +3823,8 @@ impl UIKitRuntime {
             ("UIFocusHaloEffect", Some("UIFocusEffect")),
             ("UIFocusMovementHint", Some("NSObject")),
             ("UIHinge", Some("NSObject")),
+            ("UIHoverAutomaticEffect", Some("NSObject")),
+            ("UIHoverHighlightEffect", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16790,6 +16792,62 @@ mod tests {
         assert_eq!(send(&mut rt, hint, "isEqual:", m, &[DispatchArg::Object(m)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, hinge, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn hover_automatic_and_highlight_effects_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let auto = "UIHoverAutomaticEffect";
+        let high = "UIHoverHighlightEffect";
+
+        let a = alloc(&mut rt, auto);
+        send(&mut rt, auto, "init", a, &[]);
+        assert_eq!(send(&mut rt, auto, "kind", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, auto, "automatic", a, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, auto, "highlight", a, &[]), DispatchValue::Int(0));
+
+        let h = alloc(&mut rt, high);
+        send(&mut rt, high, "init", h, &[]);
+        assert_eq!(send(&mut rt, high, "kind", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, high, "automatic", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "highlight", h, &[]), DispatchValue::Int(1));
+
+        // Copy keeps kind, distinct identity; descriptions name class+kind.
+        let copy = match send(&mut rt, high, "copy", h, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, h);
+        assert_eq!(send(&mut rt, high, "kind", copy, &[]), DispatchValue::Int(1));
+        match send(&mut rt, auto, "description", a, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverAutomaticEffect") && t.contains("kind=0"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        match send(&mut rt, high, "description", h, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIHoverHighlightEffect") && t.contains("kind=1"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init restores fixed kind, identity equality/hash, no leak
+        // of other classes' selectors into either hover effect.
+        send(&mut rt, auto, "init", a, &[]);
+        send(&mut rt, high, "initWithCoder:", h, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, auto, "kind", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "kind", h, &[]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(auto, "angle", a, &[]).is_err());
+        assert!(rt.dispatch_value(high, "translation", h, &[]).is_err());
+        assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(a)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, auto, "isEqual:", a, &[DispatchArg::Object(h)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, high, "hash", h, &[]), DispatchValue::Int(h));
     }
 
 }

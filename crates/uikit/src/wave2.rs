@@ -319,6 +319,8 @@ pub struct Wave2State {
     pub focus_halo_effects: HashMap<u64, FocusEffectState>,
     pub focus_movement_hints: HashMap<u64, FocusMovementHintState>,
     pub hinges: HashMap<u64, HingeState>,
+    pub hover_automatic_effects: HashMap<u64, HoverEffectState>,
+    pub hover_highlight_effects: HashMap<u64, HoverEffectState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3331,6 +3333,26 @@ pub struct HingeState {
 impl Default for HingeState {
     fn default() -> Self {
         Self { angle: 0.0, status: 0 }
+    }
+}
+
+/// A UIHoverAutomaticEffect
+/// (gate widening 262) or
+/// UIHoverHighlightEffect
+/// (gate widening 263).
+/// Kind held real (0
+/// automatic, 1 highlight),
+/// fixed by the class. No
+/// hover is tracked, drawn
+/// or faked.
+#[derive(Debug, Clone)]
+pub struct HoverEffectState {
+    pub kind: i64,
+}
+
+impl Default for HoverEffectState {
+    fn default() -> Self {
+        Self { kind: 0 }
     }
 }
 
@@ -8958,6 +8980,10 @@ impl UIKitRuntime {
             Some("UIFocusMovementHint")
         } else if w.hinges.contains_key(&handle) {
             Some("UIHinge")
+        } else if w.hover_automatic_effects.contains_key(&handle) {
+            Some("UIHoverAutomaticEffect")
+        } else if w.hover_highlight_effects.contains_key(&handle) {
+            Some("UIHoverHighlightEffect")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
