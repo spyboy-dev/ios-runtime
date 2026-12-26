@@ -12570,6 +12570,17 @@ pub fn setup_view_state(rt: &mut UIKitRuntime, view: ViewId, class_name: &str) {
             .entry(view.0 as u64)
             .or_insert_with(ColorWellState::default);
     }
+    // Gate widening 274: popover
+    // background views alloc as
+    // views (UIView subclass), so
+    // their aux state is set up
+    // here, not in setup_aux_state.
+    if rt.class_inherits(class_name, "UIPopoverBackgroundView") {
+        rt.wave2
+            .popover_background_views
+            .entry(view.0 as u64)
+            .or_insert_with(PopoverBackgroundViewState::default);
+    }
     if rt.class_inherits(class_name, "UIVisualEffectView") {
         if !rt.visual_effect_views.contains_key(&view) {
             let content = rt.alloc_view("UIView").unwrap_or(ViewId(0));
