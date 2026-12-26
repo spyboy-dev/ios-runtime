@@ -4,6 +4,10 @@ Per-version history for ios-runtime. Newest first.
 
 ## Unreleased
 
+## v0.257.0 (2026-12-26)
+
+Raw-block audit: the NSTimer crash class (stored raw block, freed captures) audited across Foundation, UIKit and GCD. Notification observers, block operations and queues, undo handlers, predicates, threads, progress and file-handle handlers, run-loop and managed-object-context performBlock, URL session and item-provider completions, UIView animation/transition blocks, presentation completions, UIAction/UIAlertAction handlers and dynamic color providers now copy the block (retain malloc, heap-copy stack) before the host stores it; synchronous enumeration forms are not copied. Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
+
 ## v0.256.0 (2026-12-26)
 
 SwiftUI tap re-render crash fix: on the v0.255.0 tester the SwiftUI fixture launched and rendered Count: 0 / Increment, and a tap incremented internally to Count: 1, but the process SIGSEGVed on re-render before Count: 1 could display. OpenSwiftUI withDelay copies and then releases its heap block after scheduling, assuming NSTimer copies the block; the HLE dispatch stored the raw block address, so the dispose freed the captured closure box and the timer later branched into reused heap data. NSTimer block dispatch now copies the block (retain malloc, heap-copy stack) before Foundation stores it (verify/swiftui-tap-rerender-v255 at bfaafbc9). Tester verdict decides. Coverage 34.4% host / 35.0% guest-adjusted, unchanged, not re-audited.
