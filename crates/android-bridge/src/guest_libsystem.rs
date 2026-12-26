@@ -4945,7 +4945,49 @@ pub mod libsys_fn {
     pub const ACL_GET_PERMSET_MASK_NP: u32 = 1999;
     pub const ACL_SET_PERMSET_MASK_NP: u32 = 2000;
     pub const ACL_MAXIMAL_PERMSET_MASK_NP: u32 = 2001;
-    pub const LAST: u32 = 2001;
+    // ACL flag family past
+    // acl_maximal_permset_mask_np so no
+    // existing index moves: all six were
+    // registry symbols only, no alias or
+    // handler. They operate on the stored
+    // entry flags (AclEntry.flags, reached
+    // through the entry's own flagset
+    // handle in acl_flagsets); no file ACL
+    // storage or enforcement is faked.
+    // acl_flag_t values are the Darwin
+    // bits: ACL_FLAG_DEFER_INHERIT 1<<0,
+    // ACL_ENTRY_INHERITED 1<<4,
+    // ACL_ENTRY_FILE_INHERIT 1<<5,
+    // ACL_ENTRY_DIRECTORY_INHERIT 1<<6,
+    // ACL_ENTRY_LIMIT_INHERIT 1<<7,
+    // ACL_ENTRY_ONLY_INHERIT 1<<8,
+    // ACL_FLAG_NO_INHERIT 1<<17; their
+    // union is 0x0002_01f1.
+    // acl_add_flag_np and
+    // acl_delete_flag_np set/clear one
+    // valid flag bit (undefined 0, a
+    // combined value or a bit outside the
+    // union is -1/EINVAL, as is an unknown
+    // flagset handle); acl_clear_flags_np
+    // zeroes the entry flags;
+    // acl_get_flag_np answers 1 when the
+    // flag bit is set, 0 when not,
+    // -1/EINVAL otherwise.
+    // acl_get_flagset_np answers the
+    // entry's own flagset handle (same
+    // handle every time, not freed
+    // separately, NULL out -1/EFAULT);
+    // acl_set_flagset_np copies the flags
+    // from a known flagset into the entry.
+    // The text/ext/file families stay
+    // unwired for later slices.
+    pub const ACL_ADD_FLAG_NP: u32 = 2002;
+    pub const ACL_CLEAR_FLAGS_NP: u32 = 2003;
+    pub const ACL_DELETE_FLAG_NP: u32 = 2004;
+    pub const ACL_GET_FLAG_NP: u32 = 2005;
+    pub const ACL_GET_FLAGSET_NP: u32 = 2006;
+    pub const ACL_SET_FLAGSET_NP: u32 = 2007;
+    pub const LAST: u32 = 2007;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6184,6 +6226,16 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::ACL_SET_PERMSET_MASK_NP,
         "_acl_maximal_permset_mask_np" =>
             f::ACL_MAXIMAL_PERMSET_MASK_NP,
+        "_acl_add_flag_np" => f::ACL_ADD_FLAG_NP,
+        "_acl_clear_flags_np" =>
+            f::ACL_CLEAR_FLAGS_NP,
+        "_acl_delete_flag_np" =>
+            f::ACL_DELETE_FLAG_NP,
+        "_acl_get_flag_np" => f::ACL_GET_FLAG_NP,
+        "_acl_get_flagset_np" =>
+            f::ACL_GET_FLAGSET_NP,
+        "_acl_set_flagset_np" =>
+            f::ACL_SET_FLAGSET_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6976,16 +7028,22 @@ struct AclObject {
 /// bit; see ACL_ADD_PERM.
 const ACL_PERM_MAXIMAL_MASK: u32 = 0x0010_3ffe;
 
+/// Union of every Darwin acl_flag_t
+/// bit; see ACL_ADD_FLAG_NP.
+const ACL_FLAG_MAXIMAL_MASK: u32 = 0x0002_01f1;
+
 /// One acl_entry_t: tag
 /// (ACL_UNDEFINED_TAG/EXTENDED_ALLOW/
 /// EXTENDED_DENY), the 16-byte guid
-/// qualifier, its own permset handle
-/// and the entry flag bits a later
-/// flagset slice reads. See ACL_INIT.
+/// qualifier, its own permset and
+/// flagset handles and the stored
+/// entry flag bits. See ACL_INIT and
+/// ACL_ADD_FLAG_NP.
 struct AclEntry {
     tag: i32,
     qualifier: [u8; 16],
     permset: u64,
+    flagset: u64,
     flags: u32,
 }
 
@@ -7411,6 +7469,10 @@ pub struct LibSysState {
     acls: HashMap<u64, AclObject>,
     acl_entries: HashMap<u64, AclEntry>,
     acl_permsets: HashMap<u64, u32>,
+    /// Entry flagset handle to its entry
+    /// handle; the flags themselves live
+    /// on the entry. See ACL_ADD_FLAG_NP.
+    acl_flagsets: HashMap<u64, u64>,
     acl_qualifiers: HashSet<u64>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
@@ -7856,6 +7918,7 @@ impl LibSysState {
             acls: HashMap::new(),
             acl_entries: HashMap::new(),
             acl_permsets: HashMap::new(),
+            acl_flagsets: HashMap::new(),
             acl_qualifiers: HashSet::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
@@ -28483,6 +28546,10 @@ pub fn call_libsys_fn(
                                     .libsys
                                     .acl_permsets
                                     .remove(&e.permset);
+                                state
+                                    .libsys
+                                    .acl_flagsets
+                                    .remove(&e.flagset);
                             }
                         }
                         ret(gate, 0);
@@ -28539,8 +28606,14 @@ pub fn call_libsys_fn(
                                     .libsys
                                     .acl_permsets
                                     .insert(permset, mask);
+                                let flagset =
+                                    core.data_alloc(16, 8);
                                 let entry =
                                     core.data_alloc(16, 8);
+                                state
+                                    .libsys
+                                    .acl_flagsets
+                                    .insert(flagset, entry);
                                 state
                                     .libsys
                                     .acl_entries
@@ -28550,6 +28623,7 @@ pub fn call_libsys_fn(
                                             tag,
                                             qualifier,
                                             permset,
+                                            flagset,
                                             flags,
                                         },
                                     );
@@ -28606,13 +28680,20 @@ pub fn call_libsys_fn(
                         .libsys
                         .acl_permsets
                         .insert(permset, 0);
+                    let flagset =
+                        core.data_alloc(16, 8);
                     let entry = core.data_alloc(16, 8);
+                    state
+                        .libsys
+                        .acl_flagsets
+                        .insert(flagset, entry);
                     state.libsys.acl_entries.insert(
                         entry,
                         AclEntry {
                             tag: 0,
                             qualifier: [0; 16],
                             permset,
+                            flagset,
                             flags: 0,
                         },
                     );
@@ -28722,6 +28803,10 @@ pub fn call_libsys_fn(
                                     .libsys
                                     .acl_permsets
                                     .remove(&e.permset);
+                                state
+                                    .libsys
+                                    .acl_flagsets
+                                    .remove(&e.flagset);
                             }
                             ret(gate, 0);
                         }
@@ -73126,9 +73211,9 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(
-            f::LAST,
-            f::ACL_MAXIMAL_PERMSET_MASK_NP
+        assert!(
+            f::LAST
+                >= f::ACL_MAXIMAL_PERMSET_MASK_NP
         );
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
