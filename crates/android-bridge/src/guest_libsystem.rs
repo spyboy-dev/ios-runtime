@@ -4203,7 +4203,263 @@ pub mod libsys_fn {
     pub const CGETSET: u32 = 1887;
     pub const CGETFIRST: u32 = 1888;
     pub const CGETNEXT: u32 = 1889;
-    pub const LAST: u32 = 1889;
+    // ttys database family past cgetnext so no
+    // existing index moves: all five were
+    // registry symbols only, no alias or handler.
+    // getttyent/getttynam/setttyent/endttyent
+    // read the guest /etc/ttys when that file is
+    // present in the guest filesystem view,
+    // snapshotted on open; with no such file the
+    // modelled database is the one line this
+    // guest can honestly publish, the console
+    // ("/usr/libexec/getty std.9600", vt100, on
+    // secure), and no virtual terminals are
+    // invented. Lines are name, getty, type, then
+    // on/off and secure/insecure keywords, an
+    // optional window command, and a '#'
+    // comment; getty/window may be double-quoted
+    // to hold spaces, blank and '#'-led lines
+    // are skipped, and unspecified string fields
+    // answer NULL with ty_status 0 when no flag
+    // is given (TTY_ON 0x01, TTY_SECURE 0x02).
+    // Results live in one static ttyent buffer
+    // (arm64 layout: name, getty, type at
+    // 0/8/16, status i32 at 24, window and
+    // comment at 32/40, strings packed after),
+    // overwritten by the next call like
+    // libSystem. setttyent (re)opens and rewinds,
+    // answering 1, or 0 when a present guest
+    // file cannot be read; endttyent closes,
+    // answering 1 when one was open, else 0, and
+    // the next getttyent reopens from the top.
+    // getttynam rewinds, scans for an exact
+    // ty_name match (NULL name is NULL/EFAULT,
+    // no match NULL/ENOENT) and leaves the
+    // iteration just past the match, as the BSD
+    // scan through getttyent does. ttyslot
+    // answers 0: no fd on this bridge is a
+    // terminal and the guest has no controlling
+    // terminal (the ttyname verdict), so no
+    // entry can be the current user's; like the
+    // BSD original it still runs setttyent then
+    // endttyent, closing any open iteration.
+    pub const TTYSLOT: u32 = 1890;
+    pub const GETTTYENT: u32 = 1891;
+    pub const GETTTYNAM: u32 = 1892;
+    pub const SETTYENT: u32 = 1893;
+    pub const ENDTTYENT: u32 = 1894;
+    // utmpx user accounting family past endttyent
+    // so no existing index moves: all eight were
+    // registry symbols only, no alias or handler
+    // (setlogin was already wired with getlogin).
+    // The guest database is the modelled file at
+    // utmpxname's path, default /var/run/utmpx in
+    // the guest filesystem view; no login sessions
+    // are invented, so a missing file reads as an
+    // empty database and getutxent answers NULL.
+    // Records on disk are Darwin's 628-byte slot
+    // (user 256, id 4, line 32, pid i32, type i16,
+    // 2 pad, tv i32 sec/i32 usec, host 256, 64
+    // reserved), slot 0 the SIGNATURE record
+    // "utmpx-1.00" when this bridge writes the
+    // file; a guest-supplied file without one is
+    // still read record by record, and signature
+    // and EMPTY slots are skipped by the readers.
+    // In memory the arm64 struct utmpx is 640
+    // bytes: user at 0, id 256, line 260, pid 292,
+    // type 296, ut_tv at 304 (i64 sec, i32 usec),
+    // host 320, reserved 576..640, returned in
+    // one static buffer overwritten by the next
+    // call like libSystem. setutxent (re)opens a
+    // snapshot and rewinds, endutxent closes, and
+    // the readers auto-open when closed and search
+    // forward from the cursor, leaving it just
+    // past a match; no match is NULL/ENOENT and a
+    // NULL argument is NULL/EFAULT. getutxid
+    // matches ut_type for RUN_LVL/BOOT_TIME/
+    // OLD_TIME/NEW_TIME and the process types
+    // (INIT/LOGIN/USER/DEAD) by ut_id, getutxline
+    // matches LOGIN/USER_PROCESS by ut_line.
+    // pututxline replaces the entry getutxid
+    // would find, else appends, writes the whole
+    // guest file back (creating its directories
+    // in the sandbox; a system-image path is
+    // EROFS), leaves the cursor past the written
+    // entry, and answers a copy of it; mask bits
+    // above the type are stripped, never stored,
+    // an empty ut_id is filled from the last four
+    // characters of ut_line, a zero ut_tv from the
+    // clock, and a zero ut_pid from the guest pid
+    // getpid reports. SIGNATURE and out-of-range
+    // types are NULL/EINVAL. utmpxname saves a
+    // new database path and closes any open
+    // iteration, answering 1, or 0/EINVAL when
+    // the name is empty or does not end in 'x'
+    // (0/EFAULT for NULL, 0/ENAMETOOLONG past
+    // 1023 bytes); it does not open the file.
+    // logwtmp(line, name, host) appends one
+    // record to the modelled guest log
+    // /var/log/wtmpx (USER_PROCESS, or
+    // DEAD_PROCESS when name is empty; NULL
+    // strings read as empty), stamped now with
+    // the guest pid; it answers nothing, and a
+    // failed append only sets errno.
+    pub const GETUTXENT: u32 = 1895;
+    pub const SETUTXENT: u32 = 1896;
+    pub const ENDUTXENT: u32 = 1897;
+    pub const GETUTXID: u32 = 1898;
+    pub const GETUTXLINE: u32 = 1899;
+    pub const PUTUTXLINE: u32 = 1900;
+    pub const UTMPXNAME: u32 = 1901;
+    pub const LOGWTMP: u32 = 1902;
+    // wtmp/lastlog family past logwtmp so no
+    // existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // The wtmp history is the modelled guest log
+    // at wtmpxname's path, default /var/log/wtmpx
+    // (the file logwtmp appends), in the same
+    // 628-byte slots as utmpx; no sessions are
+    // invented, so a missing file reads empty.
+    // setutxent_wtmp(forward) snapshots it:
+    // nonzero reads chronological file order,
+    // zero reverse chronological (newest first,
+    // the last(1) order); getutxent_wtmp returns
+    // the next record in the shared static utmpx
+    // buffer, skipping EMPTY and SIGNATURE slots,
+    // auto-opening reverse when closed, NULL at
+    // the end; endutxent_wtmp closes.
+    // wtmpxname(path) saves a new log path and
+    // closes any open iteration, answering 1, or
+    // 0/EINVAL when empty or not ending in 'x'
+    // (0/ENAMETOOLONG past 1023 bytes); NULL
+    // resets to the default log, the guest shape
+    // of Darwin's read-from-asl default. It does
+    // not open the file, and logwtmp still
+    // appends the default log.
+    // getlastlogx(uid, ll) and
+    // getlastlogxbyname(name, ll) answer the
+    // latest USER_PROCESS record for that user
+    // in the modelled log (Darwin's lastlog
+    // facility equivalent), as struct lastlogx:
+    // ll_tv at 0 (i64 sec, i32 usec), ll_line
+    // [32] at 16, ll_host[256] at 48, 304 bytes.
+    // Only uid 501 (mobile) is a modelled user;
+    // an unknown uid or name, or no matching
+    // record, is NULL/ENOENT, a NULL name
+    // NULL/EFAULT. A non-NULL ll is filled and
+    // returned; NULL ll allocates a fresh guest
+    // buffer the caller owns (free() shape).
+    // login_tty(fd) would setsid, claim fd as
+    // controlling terminal and dup it onto
+    // 0/1/2, but no fd on this bridge is a
+    // terminal (the tc*/ttyname verdict), so it
+    // answers -1 with EBADF for an unknown or
+    // closed fd and ENOTTY for an open one, with
+    // no session or descriptor side effects.
+    pub const GETUTXENT_WTMP: u32 = 1903;
+    pub const SETUTXENT_WTMP: u32 = 1904;
+    pub const ENDUTXENT_WTMP: u32 = 1905;
+    pub const WTMPXNAME: u32 = 1906;
+    pub const GETLASTLOGX: u32 = 1907;
+    pub const GETLASTLOGXBYNAME: u32 = 1908;
+    pub const LOGIN_TTY: u32 = 1909;
+    // mbr_* membership family past login_tty so
+    // no existing index moves: all seven were
+    // registry symbols only, no alias or handler.
+    // Only the modelled guest identities exist:
+    // uid 501 (mobile) and gid 20 (staff), the
+    // same entries getpwuid/getgrgid publish, so
+    // no other user or group is invented. Their
+    // Darwin local-directory UUIDs carry the
+    // id in the last word: user
+    // FFFFEEEE-DDDD-CCCC-BBBB-AAAA000001F5,
+    // group ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000014.
+    // Every call answers 0 on success or the
+    // errno value itself on failure (and sets
+    // errno): ENOENT for an unknown id/UUID,
+    // EFAULT for a NULL pointer, EINVAL for a
+    // malformed SID or identifier type/size.
+    // mbr_uuid_to_id(uu, &id, &id_type) answers
+    // ID_TYPE_UID (0) for mobile, ID_TYPE_GID
+    // (1) for staff; either out pointer may be
+    // NULL. mbr_check_membership(user, group,
+    // &ismember) sets 1 only for mobile in
+    // staff; a UUID that is not the modelled
+    // user/group is ENOENT, not a guessed 0.
+    // The guest has no NT directory, so neither
+    // modelled identity has an SID: a
+    // well-formed nt_sid_t (kind 1, authcount
+    // at most 16, 72 bytes) to
+    // mbr_sid_to_uuid and either modelled UUID
+    // to mbr_uuid_to_sid answer ENOENT rather
+    // than an invented SID. mbr_identifier_
+    // to_uuid(type, identifier, size, uu)
+    // accepts ID_TYPE_UID/GID (4-byte id),
+    // ID_TYPE_SID (nt_sid_t) and ID_TYPE_UUID
+    // (16 bytes, copied only when it is a
+    // modelled identity); other types EINVAL.
+    pub const MBR_UID_TO_UUID: u32 = 1910;
+    pub const MBR_GID_TO_UUID: u32 = 1911;
+    pub const MBR_UUID_TO_ID: u32 = 1912;
+    pub const MBR_SID_TO_UUID: u32 = 1913;
+    pub const MBR_UUID_TO_SID: u32 = 1914;
+    pub const MBR_CHECK_MEMBERSHIP: u32 = 1915;
+    pub const MBR_IDENTIFIER_TO_UUID: u32 = 1916;
+    // aio_* POSIX asynchronous I/O family past
+    // mbr_identifier_to_uuid so no existing
+    // index moves: all seven were registry
+    // symbols only, no alias or handler.
+    // Operations complete synchronously on
+    // this bridge (the pread/pwrite/fsync
+    // mechanisms on the same guest fd table),
+    // so by the time aio_read/aio_write/
+    // aio_fsync answer 0 the operation is
+    // done: aio_error answers 0 or the errno
+    // value the operation failed with (never
+    // EINPROGRESS), aio_return the byte count
+    // (0 for fsync) or -1 with that errno,
+    // aio_cancel AIO_ALLDONE (2), and
+    // aio_suspend 0 at once when any listed
+    // aiocb was submitted. Completions are
+    // kept by aiocb address until the aiocb
+    // is resubmitted, so error-then-return
+    // and a repeated return read the same
+    // result. struct aiocb head (arm64):
+    // aio_fildes i32 at 0, aio_offset i64 at
+    // 8, aio_buf at 16, aio_nbytes at 24;
+    // aio_reqprio/sigevent/lio_opcode past 32
+    // are not read (no signal is delivered
+    // for an operation already complete on
+    // return). A NULL/short aiocb is -1/
+    // EFAULT at submission; a negative
+    // offset or nbytes past SSIZE_MAX
+    // completes EINVAL, a NULL buf with
+    // nbytes EFAULT, an unknown fd EBADF and
+    // a non-file fd ESPIPE (aio_fsync keeps
+    // the fsync rule: a live non-file fd
+    // completes 0). aio_fsync takes O_SYNC
+    // (0x80) or O_DSYNC (0x400000), else
+    // -1/EINVAL before any completion is
+    // stored. An aiocb never submitted is
+    // EINVAL to aio_error (as the value),
+    // aio_return and aio_cancel (-1, errno
+    // set); aio_cancel with a NULL aiocb is
+    // AIO_ALLDONE for an open fd (nothing is
+    // ever pending) and -1/EBADF for a
+    // closed one, and an fd that does not
+    // match the aiocb's is -1/EINVAL.
+    // aio_suspend ignores its timeout (no
+    // wait is needed), skips NULL entries,
+    // and is -1/EINVAL for a NULL list,
+    // nent <= 0, or no submitted entry.
+    pub const AIO_READ: u32 = 1917;
+    pub const AIO_WRITE: u32 = 1918;
+    pub const AIO_ERROR: u32 = 1919;
+    pub const AIO_RETURN: u32 = 1920;
+    pub const AIO_CANCEL: u32 = 1921;
+    pub const AIO_SUSPEND: u32 = 1922;
+    pub const AIO_FSYNC: u32 = 1923;
+    pub const LAST: u32 = 1923;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5334,6 +5590,40 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_cgetset" => f::CGETSET,
         "_cgetfirst" => f::CGETFIRST,
         "_cgetnext" => f::CGETNEXT,
+        "_ttyslot" => f::TTYSLOT,
+        "_getttyent" => f::GETTTYENT,
+        "_getttynam" => f::GETTTYNAM,
+        "_setttyent" => f::SETTYENT,
+        "_endttyent" => f::ENDTTYENT,
+        "_getutxent" => f::GETUTXENT,
+        "_setutxent" => f::SETUTXENT,
+        "_endutxent" => f::ENDUTXENT,
+        "_getutxid" => f::GETUTXID,
+        "_getutxline" => f::GETUTXLINE,
+        "_pututxline" => f::PUTUTXLINE,
+        "_utmpxname" => f::UTMPXNAME,
+        "_logwtmp" => f::LOGWTMP,
+        "_getutxent_wtmp" => f::GETUTXENT_WTMP,
+        "_setutxent_wtmp" => f::SETUTXENT_WTMP,
+        "_endutxent_wtmp" => f::ENDUTXENT_WTMP,
+        "_wtmpxname" => f::WTMPXNAME,
+        "_getlastlogx" => f::GETLASTLOGX,
+        "_getlastlogxbyname" => f::GETLASTLOGXBYNAME,
+        "_login_tty" => f::LOGIN_TTY,
+        "_mbr_uid_to_uuid" => f::MBR_UID_TO_UUID,
+        "_mbr_gid_to_uuid" => f::MBR_GID_TO_UUID,
+        "_mbr_uuid_to_id" => f::MBR_UUID_TO_ID,
+        "_mbr_sid_to_uuid" => f::MBR_SID_TO_UUID,
+        "_mbr_uuid_to_sid" => f::MBR_UUID_TO_SID,
+        "_mbr_check_membership" => f::MBR_CHECK_MEMBERSHIP,
+        "_mbr_identifier_to_uuid" => f::MBR_IDENTIFIER_TO_UUID,
+        "_aio_read" => f::AIO_READ,
+        "_aio_write" => f::AIO_WRITE,
+        "_aio_error" => f::AIO_ERROR,
+        "_aio_return" => f::AIO_RETURN,
+        "_aio_cancel" => f::AIO_CANCEL,
+        "_aio_suspend" => f::AIO_SUSPEND,
+        "_aio_fsync" => f::AIO_FSYNC,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6396,6 +6686,34 @@ pub struct LibSysState {
     cget_set_entry: Option<String>,
     cget_seq_files: Option<Vec<Vec<String>>>,
     cget_seq_cursor: (usize, usize),
+    /// ttys database snapshot and iteration
+    /// cursor; None when closed, plus the static
+    /// ttyent result buffer, 0 until first use.
+    ttyent_entries: Option<Vec<TtyEnt>>,
+    ttyent_cursor: usize,
+    ttyent_addr: u64,
+    /// utmpx database path saved by utmpxname
+    /// (None is the default /var/run/utmpx),
+    /// snapshot and iteration cursor (None when
+    /// closed), plus the static utmpx result
+    /// buffer, 0 until first use. See GETUTXENT.
+    utmpx_path: Option<String>,
+    utmpx_entries: Option<Vec<UtmpxEnt>>,
+    utmpx_cursor: usize,
+    utmpx_addr: u64,
+    /// wtmp log path saved by wtmpxname (None is
+    /// the default /var/log/wtmpx), snapshot in
+    /// traversal order and iteration cursor
+    /// (None when closed). See GETUTXENT_WTMP.
+    wtmpx_path: Option<String>,
+    wtmpx_entries: Option<Vec<UtmpxEnt>>,
+    wtmpx_cursor: usize,
+    /// aio_* completions by guest aiocb
+    /// address: (error, return value, fd).
+    /// Operations complete synchronously, so
+    /// an entry exists only once done. See
+    /// AIO_READ.
+    aio_done: HashMap<u64, (i32, i64, i32)>,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -6793,6 +7111,17 @@ impl LibSysState {
             cget_set_entry: None,
             cget_seq_files: None,
             cget_seq_cursor: (0, 0),
+            ttyent_entries: None,
+            ttyent_cursor: 0,
+            ttyent_addr: 0,
+            utmpx_path: None,
+            utmpx_entries: None,
+            utmpx_cursor: 0,
+            utmpx_addr: 0,
+            wtmpx_path: None,
+            wtmpx_entries: None,
+            wtmpx_cursor: 0,
+            aio_done: HashMap::new(),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -11045,6 +11374,374 @@ fn put_bytes(core: &mut BridgeCore, addr: u64, bytes: &[u8]) {
     if addr != 0 && !bytes.is_empty() {
         core.write_bytes(addr, bytes).ok();
     }
+}
+
+/// One parsed /etc/ttys line; see TTYSLOT.
+#[derive(Clone)]
+struct TtyEnt {
+    name: String,
+    getty: Option<String>,
+    ty_type: Option<String>,
+    status: i32,
+    window: Option<String>,
+    comment: Option<String>,
+}
+
+/// Modelled /etc/ttys when the guest view has no
+/// such file: the console alone, no invented
+/// virtual terminals. See TTYSLOT.
+fn ttyent_defaults() -> Vec<TtyEnt> {
+    vec![TtyEnt {
+        name: "console".to_string(),
+        getty: Some("/usr/libexec/getty std.9600".to_string()),
+        ty_type: Some("vt100".to_string()),
+        status: 0x01 | 0x02,
+        window: None,
+        comment: None,
+    }]
+}
+
+
+/// One utmpx record; see GETUTXENT for the
+/// on-disk and in-memory layouts. String fields
+/// keep their full fixed width, NUL padding and
+/// all, so a guest-supplied record round-trips.
+#[derive(Clone)]
+struct UtmpxEnt {
+    user: [u8; 256],
+    id: [u8; 4],
+    line: [u8; 32],
+    pid: i32,
+    ty: i16,
+    tv_sec: i64,
+    tv_usec: i32,
+    host: [u8; 256],
+}
+
+impl UtmpxEnt {
+    fn blank() -> Self {
+        UtmpxEnt {
+            user: [0; 256],
+            id: [0; 4],
+            line: [0; 32],
+            pid: 0,
+            ty: 0,
+            tv_sec: 0,
+            tv_usec: 0,
+            host: [0; 256],
+        }
+    }
+}
+
+/// A utmpx string field up to its first NUL.
+fn utmpx_field(bytes: &[u8]) -> &[u8] {
+    let end = bytes
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+/// Copy `text` into a fixed utmpx field,
+/// truncating at the field width.
+fn utmpx_set_field(field: &mut [u8], text: &[u8]) {
+    field.fill(0);
+    let n = text.len().min(field.len());
+    field[..n].copy_from_slice(&text[..n]);
+}
+
+/// Parse guest utmpx file bytes: 628-byte Darwin
+/// slots, a trailing partial slot ignored, the
+/// slot-0 SIGNATURE record dropped. See
+/// GETUTXENT.
+fn utmpx_parse(bytes: &[u8]) -> Vec<UtmpxEnt> {
+    let mut entries = Vec::new();
+    for (slot, rec) in bytes.chunks_exact(628).enumerate() {
+        let mut ent = UtmpxEnt::blank();
+        ent.user.copy_from_slice(&rec[0..256]);
+        ent.id.copy_from_slice(&rec[256..260]);
+        ent.line.copy_from_slice(&rec[260..292]);
+        ent.pid =
+            i32::from_le_bytes(rec[292..296].try_into().unwrap());
+        ent.ty =
+            i16::from_le_bytes(rec[296..298].try_into().unwrap());
+        ent.tv_sec = i64::from(i32::from_le_bytes(
+            rec[300..304].try_into().unwrap(),
+        ));
+        ent.tv_usec =
+            i32::from_le_bytes(rec[304..308].try_into().unwrap());
+        ent.host.copy_from_slice(&rec[308..564]);
+        if slot == 0
+            && ent.ty == 10
+            && utmpx_field(&ent.user).starts_with(b"utmpx-")
+        {
+            continue;
+        }
+        entries.push(ent);
+    }
+    entries
+}
+
+/// Serialize one record as a 628-byte Darwin
+/// slot; ut_tv seconds narrow to the on-disk
+/// i32 like the real file format.
+fn utmpx_serialize(ent: &UtmpxEnt) -> [u8; 628] {
+    let mut rec = [0u8; 628];
+    rec[0..256].copy_from_slice(&ent.user);
+    rec[256..260].copy_from_slice(&ent.id);
+    rec[260..292].copy_from_slice(&ent.line);
+    rec[292..296].copy_from_slice(&ent.pid.to_le_bytes());
+    rec[296..298].copy_from_slice(&ent.ty.to_le_bytes());
+    rec[300..304]
+        .copy_from_slice(&(ent.tv_sec as i32).to_le_bytes());
+    rec[304..308].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    rec[308..564].copy_from_slice(&ent.host);
+    rec
+}
+
+/// The SIGNATURE slot this bridge writes first
+/// when it creates a utmpx file.
+fn utmpx_signature() -> UtmpxEnt {
+    let mut ent = UtmpxEnt::blank();
+    utmpx_set_field(&mut ent.user, b"utmpx-1.00");
+    ent.ty = 10;
+    ent
+}
+
+/// Read the modelled utmpx database: a missing
+/// guest file is an empty database, never
+/// invented sessions. See GETUTXENT.
+fn utmpx_load(
+    libsys: &mut LibSysState,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    let path = libsys
+        .utmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/run/utmpx".to_string());
+    utmpx_load_path(libsys, &path)
+}
+
+/// Read a modelled utmpx-slot file at `path`: a
+/// missing guest file is an empty database.
+fn utmpx_load_path(
+    libsys: &mut LibSysState,
+    path: &str,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    match libsys.resolve_path_checked(path, true) {
+        Ok((host, _)) => match std::fs::read(&host) {
+            Ok(bytes) => Ok(utmpx_parse(&bytes)),
+            Err(e) => Err(errno_of(&e)),
+        },
+        Err(ENOENT) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read the modelled wtmp log: wtmpxname's path,
+/// default /var/log/wtmpx. See GETUTXENT_WTMP.
+fn wtmpx_load(
+    libsys: &mut LibSysState,
+) -> Result<Vec<UtmpxEnt>, i32> {
+    let path = libsys
+        .wtmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/log/wtmpx".to_string());
+    utmpx_load_path(libsys, &path)
+}
+
+/// Write `ent` as a struct lastlogx (304-byte
+/// arm64 layout, see GETUTXENT_WTMP) at `buf`.
+fn lastlogx_write_guest(
+    core: &mut BridgeCore,
+    buf: u64,
+    ent: &UtmpxEnt,
+) {
+    let mut raw = [0u8; 304];
+    raw[0..8].copy_from_slice(&ent.tv_sec.to_le_bytes());
+    raw[8..12].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    raw[16..48].copy_from_slice(&ent.line);
+    raw[48..304].copy_from_slice(&ent.host);
+    put_bytes(core, buf, &raw);
+}
+
+/// Write the modelled utmpx database back to its
+/// guest file, signature slot first, creating
+/// sandbox directories as needed; a path under
+/// the system image is EROFS.
+fn utmpx_store(
+    libsys: &mut LibSysState,
+    entries: &[UtmpxEnt],
+) -> Result<(), i32> {
+    let path = libsys
+        .utmpx_path
+        .clone()
+        .unwrap_or_else(|| "/var/run/utmpx".to_string());
+    let (host, under_system) = libsys.resolve_path(&path);
+    if under_system {
+        return Err(EROFS);
+    }
+    if let Some(parent) = host.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| errno_of(&e))?;
+    }
+    let mut bytes = Vec::with_capacity(628 * (entries.len() + 1));
+    bytes.extend_from_slice(&utmpx_serialize(&utmpx_signature()));
+    for ent in entries {
+        bytes.extend_from_slice(&utmpx_serialize(ent));
+    }
+    std::fs::write(&host, bytes).map_err(|e| errno_of(&e))
+}
+
+/// Read a guest struct utmpx (640-byte arm64
+/// layout, see GETUTXENT); None when the whole
+/// struct is not readable guest memory.
+fn utmpx_read_guest(
+    core: &BridgeCore,
+    addr: u64,
+) -> Option<UtmpxEnt> {
+    let raw = guest_bytes(core, addr, 640);
+    if raw.len() < 640 {
+        return None;
+    }
+    let mut ent = UtmpxEnt::blank();
+    ent.user.copy_from_slice(&raw[0..256]);
+    ent.id.copy_from_slice(&raw[256..260]);
+    ent.line.copy_from_slice(&raw[260..292]);
+    ent.pid =
+        i32::from_le_bytes(raw[292..296].try_into().unwrap());
+    ent.ty =
+        i16::from_le_bytes(raw[296..298].try_into().unwrap());
+    ent.tv_sec =
+        i64::from_le_bytes(raw[304..312].try_into().unwrap());
+    ent.tv_usec =
+        i32::from_le_bytes(raw[312..316].try_into().unwrap());
+    ent.host.copy_from_slice(&raw[320..576]);
+    Some(ent)
+}
+
+/// Write `ent` into the static guest utmpx
+/// buffer, zeroing padding and reserved bytes.
+fn utmpx_write_guest(
+    core: &mut BridgeCore,
+    buf: u64,
+    ent: &UtmpxEnt,
+) {
+    let mut raw = [0u8; 640];
+    raw[0..256].copy_from_slice(&ent.user);
+    raw[256..260].copy_from_slice(&ent.id);
+    raw[260..292].copy_from_slice(&ent.line);
+    raw[292..296].copy_from_slice(&ent.pid.to_le_bytes());
+    raw[296..298].copy_from_slice(&ent.ty.to_le_bytes());
+    raw[304..312].copy_from_slice(&ent.tv_sec.to_le_bytes());
+    raw[312..316].copy_from_slice(&ent.tv_usec.to_le_bytes());
+    raw[320..576].copy_from_slice(&ent.host);
+    put_bytes(core, buf, &raw);
+}
+
+/// The base ut_type with mask bits stripped, or
+/// None for SIGNATURE / out-of-range values a
+/// caller may not write. See GETUTXENT.
+fn utmpx_base_type(raw: i16) -> Option<i16> {
+    let base = raw & 0x00ff;
+    if (0..=11).contains(&base) && base != 10 {
+        Some(base)
+    } else {
+        None
+    }
+}
+
+/// getutxid's match rule: ut_type for the
+/// time/run-level types, ut_id across the
+/// process types. See GETUTXENT.
+fn utmpx_id_match(want: &UtmpxEnt, ent: &UtmpxEnt) -> bool {
+    let want_ty = want.ty & 0x00ff;
+    if (5..=8).contains(&want_ty) {
+        (5..=8).contains(&ent.ty)
+            && utmpx_field(&ent.id) == utmpx_field(&want.id)
+    } else {
+        ent.ty == want_ty
+    }
+}
+
+/// Parse /etc/ttys text: blank and '#'-led lines
+/// are skipped; fields split on whitespace with
+/// double-quoted fields keeping their spaces; a
+/// '#' outside quotes starts the comment. The
+/// first three fields are name, getty, type;
+/// later tokens are on/off, secure/insecure, or
+/// the window command. A line with no name field
+/// yields no entry.
+fn ttyent_parse(text: &str) -> Vec<TtyEnt> {
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut tokens: Vec<String> = Vec::new();
+        let mut comment: Option<String> = None;
+        let mut chars = line.chars().peekable();
+        while let Some(&c) = chars.peek() {
+            if c.is_whitespace() {
+                chars.next();
+            } else if c == '#' {
+                chars.next();
+                let rest: String = chars.by_ref().collect();
+                let rest = rest.trim();
+                if !rest.is_empty() {
+                    comment = Some(rest.to_string());
+                }
+                break;
+            } else if c == '"' {
+                chars.next();
+                let mut token = String::new();
+                for c in chars.by_ref() {
+                    if c == '"' {
+                        break;
+                    }
+                    token.push(c);
+                }
+                tokens.push(token);
+            } else {
+                let mut token = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_whitespace() || c == '#' {
+                        break;
+                    }
+                    token.push(c);
+                    chars.next();
+                }
+                tokens.push(token);
+            }
+        }
+        let mut fields = tokens.into_iter();
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        let mut entry = TtyEnt {
+            name,
+            getty: fields.next(),
+            ty_type: fields.next(),
+            status: 0,
+            window: None,
+            comment,
+        };
+        for token in fields {
+            match token.as_str() {
+                "on" => entry.status |= 0x01,
+                "off" => entry.status &= !0x01,
+                "secure" => entry.status |= 0x02,
+                "insecure" => entry.status &= !0x02,
+                _ => {
+                    if entry.window.is_none() {
+                        entry.window = Some(token);
+                    }
+                }
+            }
+        }
+        entries.push(entry);
+    }
+    entries
 }
 
 /// Logical records of one ASCII capability database:
@@ -23680,6 +24377,1114 @@ pub fn call_libsys_fn(
                     );
                 }
                 Err(()) => ret_i64(gate, -2),
+            }
+        }
+        f::TTYSLOT | f::GETTTYENT | f::GETTTYNAM
+        | f::SETTYENT | f::ENDTTYENT => {
+            // ttys database family; see TTYSLOT.
+            let mut state = cell.borrow_mut();
+            if index == f::ENDTTYENT {
+                let was_open =
+                    state.libsys.ttyent_entries.take().is_some();
+                state.libsys.ttyent_cursor = 0;
+                ret_i64(gate, i64::from(was_open));
+                return Ok(());
+            }
+            if index == f::TTYSLOT {
+                // No controlling terminal, so no
+                // slot; the BSD set/end pair still
+                // closes any open iteration.
+                state.libsys.ttyent_entries = None;
+                state.libsys.ttyent_cursor = 0;
+                ret_i64(gate, 0);
+                return Ok(());
+            }
+            if index == f::GETTTYNAM && x[0] == 0 {
+                state.libsys.set_errno(core, EFAULT);
+                ret(gate, 0);
+                return Ok(());
+            }
+            // (Re)open on setttyent/getttynam, and
+            // on getttyent when closed: snapshot
+            // the guest /etc/ttys when present,
+            // else the modelled console line. A
+            // present but unreadable file fails
+            // the open, as fopen would.
+            if index != f::GETTTYENT
+                || state.libsys.ttyent_entries.is_none()
+            {
+                let loaded =
+                    match state.libsys.resolve_path_checked(
+                        "/etc/ttys", true,
+                    ) {
+                        Ok((host, _)) => {
+                            match std::fs::read_to_string(&host)
+                            {
+                                Ok(text) => {
+                                    Some(ttyent_parse(&text))
+                                }
+                                Err(e) => {
+                                    state.libsys.set_errno(
+                                        core,
+                                        errno_of(&e),
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        Err(ENOENT) => {
+                            Some(ttyent_defaults())
+                        }
+                        Err(e) => {
+                            state.libsys.set_errno(core, e);
+                            None
+                        }
+                    };
+                match loaded {
+                    Some(entries) => {
+                        state.libsys.ttyent_entries =
+                            Some(entries);
+                        state.libsys.ttyent_cursor = 0;
+                    }
+                    None => {
+                        state.libsys.ttyent_entries = None;
+                        state.libsys.ttyent_cursor = 0;
+                        ret_i64(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETTYENT {
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .ttyent_entries
+                .clone()
+                .unwrap_or_default();
+            let found = if index == f::GETTTYNAM {
+                let wanted = read_cstr_lossy(core, x[0]);
+                match entries
+                    .iter()
+                    .position(|e| e.name == wanted)
+                {
+                    Some(pos) => {
+                        state.libsys.ttyent_cursor = pos + 1;
+                        Some(entries[pos].clone())
+                    }
+                    None => {
+                        state.libsys.ttyent_cursor =
+                            entries.len();
+                        state.libsys.set_errno(core, ENOENT);
+                        None
+                    }
+                }
+            } else {
+                let cursor = state.libsys.ttyent_cursor;
+                match entries.get(cursor) {
+                    Some(entry) => {
+                        state.libsys.ttyent_cursor = cursor + 1;
+                        Some(entry.clone())
+                    }
+                    None => None,
+                }
+            };
+            let Some(entry) = found else {
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.ttyent_addr == 0 {
+                state.libsys.ttyent_addr =
+                    core.data_alloc(2048, 8);
+            }
+            let buf = state.libsys.ttyent_addr;
+            // Strings packed after the 48-byte
+            // struct in fixed slots; an absent
+            // field is a NULL pointer.
+            let mut slot = |core: &mut BridgeCore,
+                            off: u64,
+                            text: &Option<String>,
+                            max: usize|
+             -> u64 {
+                match text {
+                    Some(text) => {
+                        write_cstr(core, buf + off, text, max);
+                        buf + off
+                    }
+                    None => 0,
+                }
+            };
+            let name = slot(
+                core,
+                48,
+                &Some(entry.name.clone()),
+                256,
+            );
+            let getty = slot(core, 304, &entry.getty, 512);
+            let ty_type = slot(core, 816, &entry.ty_type, 128);
+            let window = slot(core, 944, &entry.window, 512);
+            let comment =
+                slot(core, 1456, &entry.comment, 512);
+            core.write_u64(buf, name);
+            core.write_u64(buf + 8, getty);
+            core.write_u64(buf + 16, ty_type);
+            core.write_u64(
+                buf + 24,
+                u64::from(entry.status as u32),
+            );
+            core.write_u64(buf + 32, window);
+            core.write_u64(buf + 40, comment);
+            ret(gate, buf);
+        }
+        f::GETUTXENT | f::SETUTXENT | f::ENDUTXENT
+        | f::GETUTXID | f::GETUTXLINE | f::PUTUTXLINE
+        | f::UTMPXNAME | f::LOGWTMP => {
+            // utmpx user accounting family; see
+            // GETUTXENT.
+            let mut state = cell.borrow_mut();
+            if index == f::ENDUTXENT {
+                state.libsys.utmpx_entries = None;
+                state.libsys.utmpx_cursor = 0;
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::UTMPXNAME {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                let name = read_cstr_lossy(core, x[0]);
+                if name.len() > 1023 {
+                    state
+                        .libsys
+                        .set_errno(core, ENAMETOOLONG);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                if name.is_empty() || !name.ends_with('x') {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.utmpx_path = Some(name);
+                state.libsys.utmpx_entries = None;
+                state.libsys.utmpx_cursor = 0;
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            if index == f::LOGWTMP {
+                // Append one record to the modelled
+                // guest log; NULL strings are empty.
+                let line = read_cstr_lossy(core, x[0]);
+                let name = read_cstr_lossy(core, x[1]);
+                let host = read_cstr_lossy(core, x[2]);
+                let mut ent = UtmpxEnt::blank();
+                utmpx_set_field(
+                    &mut ent.line,
+                    line.as_bytes(),
+                );
+                utmpx_set_field(
+                    &mut ent.user,
+                    name.as_bytes(),
+                );
+                utmpx_set_field(
+                    &mut ent.host,
+                    host.as_bytes(),
+                );
+                let line_field =
+                    utmpx_field(&ent.line).to_vec();
+                let id_from =
+                    line_field.len().saturating_sub(4);
+                utmpx_set_field(
+                    &mut ent.id,
+                    &line_field[id_from..],
+                );
+                ent.ty = if name.is_empty() { 8 } else { 7 };
+                ent.pid = std::process::id() as i32;
+                let now = std::time::SystemTime::now()
+                    .duration_since(
+                        std::time::UNIX_EPOCH,
+                    )
+                    .unwrap_or_default();
+                ent.tv_sec = now.as_secs() as i64;
+                ent.tv_usec = now.subsec_micros() as i32;
+                let (host_path, under_system) = state
+                    .libsys
+                    .resolve_path("/var/log/wtmpx");
+                let appended = if under_system {
+                    Err(EROFS)
+                } else {
+                    use std::io::Write as _;
+                    let fresh = std::fs::metadata(&host_path)
+                        .map(|m| m.len() == 0)
+                        .unwrap_or(true);
+                    let dir_ok = host_path
+                        .parent()
+                        .map(|parent| {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|e| errno_of(&e))
+                        })
+                        .unwrap_or(Ok(()));
+                    dir_ok.and_then(|()| {
+                        let mut file =
+                            std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&host_path)
+                                .map_err(|e| errno_of(&e))?;
+                        if fresh {
+                            file.write_all(&utmpx_serialize(
+                                &utmpx_signature(),
+                            ))
+                            .map_err(|e| errno_of(&e))?;
+                        }
+                        file.write_all(&utmpx_serialize(&ent))
+                            .map_err(|e| errno_of(&e))
+                    })
+                };
+                if let Err(e) = appended {
+                    state.libsys.set_errno(core, e);
+                }
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::PUTUTXLINE {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                let Some(mut ent) =
+                    utmpx_read_guest(core, x[0])
+                else {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let Some(base) = utmpx_base_type(ent.ty)
+                else {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                ent.ty = base;
+                if utmpx_field(&ent.id).is_empty()
+                    && !utmpx_field(&ent.line).is_empty()
+                {
+                    let line_field =
+                        utmpx_field(&ent.line).to_vec();
+                    let id_from =
+                        line_field.len().saturating_sub(4);
+                    utmpx_set_field(
+                        &mut ent.id,
+                        &line_field[id_from..],
+                    );
+                }
+                if ent.tv_sec == 0 && ent.tv_usec == 0 {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(
+                            std::time::UNIX_EPOCH,
+                        )
+                        .unwrap_or_default();
+                    ent.tv_sec = now.as_secs() as i64;
+                    ent.tv_usec =
+                        now.subsec_micros() as i32;
+                }
+                if ent.pid == 0 {
+                    ent.pid = std::process::id() as i32;
+                }
+                let mut entries =
+                    match utmpx_load(&mut state.libsys) {
+                        Ok(entries) => entries,
+                        Err(e) => {
+                            state.libsys.set_errno(core, e);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                let pos = if base == 0 {
+                    entries.iter().position(|e| {
+                        utmpx_field(&e.id)
+                            == utmpx_field(&ent.id)
+                    })
+                } else {
+                    entries
+                        .iter()
+                        .position(|e| utmpx_id_match(&ent, e))
+                };
+                let at = match pos {
+                    Some(at) => {
+                        entries[at] = ent.clone();
+                        at
+                    }
+                    None => {
+                        entries.push(ent.clone());
+                        entries.len() - 1
+                    }
+                };
+                if let Err(e) =
+                    utmpx_store(&mut state.libsys, &entries)
+                {
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.utmpx_entries = Some(entries);
+                state.libsys.utmpx_cursor = at + 1;
+                if state.libsys.utmpx_addr == 0 {
+                    state.libsys.utmpx_addr =
+                        core.data_alloc(640, 8);
+                }
+                let buf = state.libsys.utmpx_addr;
+                utmpx_write_guest(core, buf, &ent);
+                ret(gate, buf);
+                return Ok(());
+            }
+            // Readers and setutxent. A NULL or
+            // unreadable search struct is EFAULT
+            // before the database is touched.
+            let want = if index == f::GETUTXID
+                || index == f::GETUTXLINE
+            {
+                if x[0] == 0 {
+                    state.libsys.set_errno(core, EFAULT);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                match utmpx_read_guest(core, x[0]) {
+                    Some(want) => Some(want),
+                    None => {
+                        state
+                            .libsys
+                            .set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            } else {
+                None
+            };
+            if index == f::SETUTXENT
+                || state.libsys.utmpx_entries.is_none()
+            {
+                match utmpx_load(&mut state.libsys) {
+                    Ok(entries) => {
+                        state.libsys.utmpx_entries =
+                            Some(entries);
+                        state.libsys.utmpx_cursor = 0;
+                    }
+                    Err(e) => {
+                        state.libsys.utmpx_entries = None;
+                        state.libsys.utmpx_cursor = 0;
+                        state.libsys.set_errno(core, e);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETUTXENT {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .utmpx_entries
+                .clone()
+                .unwrap_or_default();
+            let mut pos = state.libsys.utmpx_cursor;
+            let mut found: Option<UtmpxEnt> = None;
+            while pos < entries.len() {
+                let ent = &entries[pos];
+                pos += 1;
+                if ent.ty == 0 {
+                    continue;
+                }
+                let hit = match index {
+                    f::GETUTXID => want
+                        .as_ref()
+                        .map(|want| {
+                            utmpx_id_match(want, ent)
+                        })
+                        .unwrap_or(false),
+                    f::GETUTXLINE => {
+                        (ent.ty == 6 || ent.ty == 7)
+                            && want
+                                .as_ref()
+                                .map(|want| {
+                                    utmpx_field(&ent.line)
+                                        == utmpx_field(
+                                            &want.line,
+                                        )
+                                })
+                                .unwrap_or(false)
+                    }
+                    _ => true,
+                };
+                if hit {
+                    found = Some(ent.clone());
+                    break;
+                }
+            }
+            state.libsys.utmpx_cursor = pos;
+            let Some(ent) = found else {
+                if index != f::GETUTXENT {
+                    state.libsys.set_errno(core, ENOENT);
+                }
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.utmpx_addr == 0 {
+                state.libsys.utmpx_addr =
+                    core.data_alloc(640, 8);
+            }
+            let buf = state.libsys.utmpx_addr;
+            utmpx_write_guest(core, buf, &ent);
+            ret(gate, buf);
+        }
+        f::GETUTXENT_WTMP | f::SETUTXENT_WTMP
+        | f::ENDUTXENT_WTMP | f::WTMPXNAME
+        | f::GETLASTLOGX | f::GETLASTLOGXBYNAME
+        | f::LOGIN_TTY => {
+            // wtmp/lastlog family; see
+            // GETUTXENT_WTMP.
+            let mut state = cell.borrow_mut();
+            if index == f::LOGIN_TTY {
+                // No fd is a terminal here, so the
+                // tc* verdict is the whole answer
+                // and nothing is dup'd or claimed.
+                match tc_tty_guest(&mut state, core, &x) {
+                    Ok(_) => ret_i64(gate, -1),
+                    Err(e) => {
+                        fail(core, &mut state, gate, e)
+                    }
+                }
+                return Ok(());
+            }
+            if index == f::ENDUTXENT_WTMP {
+                state.libsys.wtmpx_entries = None;
+                state.libsys.wtmpx_cursor = 0;
+                ret(gate, 0);
+                return Ok(());
+            }
+            if index == f::WTMPXNAME {
+                if x[0] == 0 {
+                    // NULL resets to the default
+                    // log (Darwin: read from asl).
+                    state.libsys.wtmpx_path = None;
+                    state.libsys.wtmpx_entries = None;
+                    state.libsys.wtmpx_cursor = 0;
+                    ret_i64(gate, 1);
+                    return Ok(());
+                }
+                let name = read_cstr_lossy(core, x[0]);
+                if name.len() > 1023 {
+                    state
+                        .libsys
+                        .set_errno(core, ENAMETOOLONG);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                if name.is_empty() || !name.ends_with('x') {
+                    state.libsys.set_errno(core, EINVAL);
+                    ret_i64(gate, 0);
+                    return Ok(());
+                }
+                state.libsys.wtmpx_path = Some(name);
+                state.libsys.wtmpx_entries = None;
+                state.libsys.wtmpx_cursor = 0;
+                ret_i64(gate, 1);
+                return Ok(());
+            }
+            if index == f::GETLASTLOGX
+                || index == f::GETLASTLOGXBYNAME
+            {
+                let (user, ll) =
+                    if index == f::GETLASTLOGX {
+                        let user = if x[0] as u32 == 501 {
+                            Some("mobile".to_string())
+                        } else {
+                            None
+                        };
+                        (user, x[1])
+                    } else {
+                        if x[0] == 0 {
+                            state
+                                .libsys
+                                .set_errno(core, EFAULT);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                        (
+                            Some(read_cstr_lossy(
+                                core, x[0],
+                            )),
+                            x[1],
+                        )
+                    };
+                let Some(user) = user else {
+                    state.libsys.set_errno(core, ENOENT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let entries =
+                    match wtmpx_load(&mut state.libsys) {
+                        Ok(entries) => entries,
+                        Err(e) => {
+                            state
+                                .libsys
+                                .set_errno(core, e);
+                            ret(gate, 0);
+                            return Ok(());
+                        }
+                    };
+                // Latest USER_PROCESS for the user;
+                // file order breaks a time tie, so
+                // the last append wins.
+                let mut best: Option<UtmpxEnt> = None;
+                for ent in entries {
+                    if ent.ty != 7
+                        || utmpx_field(&ent.user)
+                            != user.as_bytes()
+                    {
+                        continue;
+                    }
+                    let newer = best
+                        .as_ref()
+                        .map(|b| {
+                            (ent.tv_sec, ent.tv_usec)
+                                >= (b.tv_sec, b.tv_usec)
+                        })
+                        .unwrap_or(true);
+                    if newer {
+                        best = Some(ent);
+                    }
+                }
+                let Some(ent) = best else {
+                    state.libsys.set_errno(core, ENOENT);
+                    ret(gate, 0);
+                    return Ok(());
+                };
+                let buf = if ll == 0 {
+                    core.data_alloc(304, 8)
+                } else {
+                    ll
+                };
+                lastlogx_write_guest(core, buf, &ent);
+                ret(gate, buf);
+                return Ok(());
+            }
+            // setutxent_wtmp(forward) snapshots in
+            // traversal order; getutxent_wtmp
+            // auto-opens reverse when closed.
+            if index == f::SETUTXENT_WTMP
+                || state.libsys.wtmpx_entries.is_none()
+            {
+                let forward = index == f::SETUTXENT_WTMP
+                    && x[0] as i32 != 0;
+                match wtmpx_load(&mut state.libsys) {
+                    Ok(mut entries) => {
+                        if !forward {
+                            entries.reverse();
+                        }
+                        state.libsys.wtmpx_entries =
+                            Some(entries);
+                        state.libsys.wtmpx_cursor = 0;
+                    }
+                    Err(e) => {
+                        state.libsys.wtmpx_entries = None;
+                        state.libsys.wtmpx_cursor = 0;
+                        state.libsys.set_errno(core, e);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            }
+            if index == f::SETUTXENT_WTMP {
+                ret(gate, 0);
+                return Ok(());
+            }
+            let entries = state
+                .libsys
+                .wtmpx_entries
+                .clone()
+                .unwrap_or_default();
+            let mut pos = state.libsys.wtmpx_cursor;
+            let mut found: Option<UtmpxEnt> = None;
+            while pos < entries.len() {
+                let ent = &entries[pos];
+                pos += 1;
+                if ent.ty == 0 || ent.ty == 10 {
+                    continue;
+                }
+                found = Some(ent.clone());
+                break;
+            }
+            state.libsys.wtmpx_cursor = pos;
+            let Some(ent) = found else {
+                ret(gate, 0);
+                return Ok(());
+            };
+            if state.libsys.utmpx_addr == 0 {
+                state.libsys.utmpx_addr =
+                    core.data_alloc(640, 8);
+            }
+            let buf = state.libsys.utmpx_addr;
+            utmpx_write_guest(core, buf, &ent);
+            ret(gate, buf);
+        }
+        f::MBR_UID_TO_UUID | f::MBR_GID_TO_UUID
+        | f::MBR_UUID_TO_ID | f::MBR_SID_TO_UUID
+        | f::MBR_UUID_TO_SID | f::MBR_CHECK_MEMBERSHIP
+        | f::MBR_IDENTIFIER_TO_UUID => {
+            // mbr_* membership family; see
+            // MBR_UID_TO_UUID. Failures answer
+            // the errno value, not -1.
+            const USER_UUID: [u8; 16] = [
+                0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd,
+                0xcc, 0xcc, 0xbb, 0xbb, 0xaa, 0xaa,
+                0x00, 0x00, 0x01, 0xf5,
+            ];
+            const GROUP_UUID: [u8; 16] = [
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef,
+                0x00, 0x00, 0x00, 0x14,
+            ];
+            let mut state = cell.borrow_mut();
+            let fail_mbr = |state: &mut HleState,
+                            core: &mut BridgeCore,
+                            gate: &mut DirectGate,
+                            e: i32| {
+                state.libsys.set_errno(core, e);
+                ret_i64(gate, i64::from(e));
+            };
+            let read_uuid = |core: &BridgeCore,
+                             at: u64|
+             -> Option<[u8; 16]> {
+                if at == 0 {
+                    return None;
+                }
+                guest_bytes(core, at, 16)
+                    .try_into()
+                    .ok()
+            };
+            // nt_sid_t: kind, authcount, 6-byte
+            // authority, 16 u32 authorities.
+            let sid_ok = |core: &BridgeCore,
+                          at: u64|
+             -> Option<bool> {
+                if at == 0 {
+                    return None;
+                }
+                let raw = guest_bytes(core, at, 72);
+                if raw.len() != 72 {
+                    return None;
+                }
+                Some(raw[0] == 1 && raw[1] <= 16)
+            };
+            match index {
+                f::MBR_UID_TO_UUID | f::MBR_GID_TO_UUID => {
+                    let known = if index == f::MBR_UID_TO_UUID {
+                        (x[0] as u32 == 501)
+                            .then_some(USER_UUID)
+                    } else {
+                        (x[0] as u32 == 20)
+                            .then_some(GROUP_UUID)
+                    };
+                    let Some(uuid) = known else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if x[1] == 0
+                        || core.write_bytes(x[1], &uuid).is_err()
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                f::MBR_UUID_TO_ID => {
+                    let Some(uuid) = read_uuid(core, x[0])
+                    else {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let (id, id_type) = if uuid == USER_UUID {
+                        (501u32, 0i32)
+                    } else if uuid == GROUP_UUID {
+                        (20u32, 1i32)
+                    } else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if (x[1] != 0
+                        && core
+                            .write_bytes(x[1], &id.to_le_bytes())
+                            .is_err())
+                        || (x[2] != 0
+                            && core
+                                .write_bytes(
+                                    x[2],
+                                    &id_type.to_le_bytes(),
+                                )
+                                .is_err())
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                f::MBR_SID_TO_UUID => {
+                    match sid_ok(core, x[0]) {
+                        None => fail_mbr(
+                            &mut state, core, gate, EFAULT,
+                        ),
+                        Some(false) => fail_mbr(
+                            &mut state, core, gate, EINVAL,
+                        ),
+                        // No NT directory, no SID
+                        // maps to a modelled UUID.
+                        Some(true) if x[1] == 0 => fail_mbr(
+                            &mut state, core, gate, EFAULT,
+                        ),
+                        Some(true) => fail_mbr(
+                            &mut state, core, gate, ENOENT,
+                        ),
+                    }
+                }
+                f::MBR_UUID_TO_SID => {
+                    if read_uuid(core, x[0]).is_none()
+                        || x[1] == 0
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    // Modelled identities have no
+                    // SID; unknown UUIDs neither.
+                    fail_mbr(&mut state, core, gate, ENOENT);
+                }
+                f::MBR_CHECK_MEMBERSHIP => {
+                    let (Some(user), Some(group)) = (
+                        read_uuid(core, x[0]),
+                        read_uuid(core, x[1]),
+                    ) else {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    };
+                    if x[2] == 0 {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    if user != USER_UUID || group != GROUP_UUID {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    }
+                    // mobile's primary group is staff.
+                    if core
+                        .write_bytes(x[2], &1i32.to_le_bytes())
+                        .is_err()
+                    {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+                _ => {
+                    // mbr_identifier_to_uuid(type,
+                    // identifier, size, uu)
+                    let (id_type, ident, size, uu) =
+                        (x[0] as i32, x[1], x[2], x[3]);
+                    if ident == 0 || uu == 0 {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let uuid = match id_type {
+                        0 | 1 => {
+                            if size != 4 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            let raw = guest_bytes(core, ident, 4);
+                            if raw.len() != 4 {
+                                fail_mbr(&mut state, core, gate, EFAULT);
+                                return Ok(());
+                            }
+                            let id = u32::from_le_bytes(
+                                raw.try_into().unwrap(),
+                            );
+                            if id_type == 0 && id == 501 {
+                                Some(USER_UUID)
+                            } else if id_type == 1 && id == 20 {
+                                Some(GROUP_UUID)
+                            } else {
+                                None
+                            }
+                        }
+                        2 => {
+                            if size < 8 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            match sid_ok(core, ident) {
+                                None => {
+                                    fail_mbr(&mut state, core, gate, EFAULT);
+                                    return Ok(());
+                                }
+                                Some(false) => {
+                                    fail_mbr(&mut state, core, gate, EINVAL);
+                                    return Ok(());
+                                }
+                                Some(true) => None,
+                            }
+                        }
+                        3 => {
+                            if size != 16 {
+                                fail_mbr(&mut state, core, gate, EINVAL);
+                                return Ok(());
+                            }
+                            match read_uuid(core, ident) {
+                                Some(u)
+                                    if u == USER_UUID
+                                        || u == GROUP_UUID =>
+                                {
+                                    Some(u)
+                                }
+                                Some(_) => None,
+                                None => {
+                                    fail_mbr(&mut state, core, gate, EFAULT);
+                                    return Ok(());
+                                }
+                            }
+                        }
+                        _ => {
+                            fail_mbr(&mut state, core, gate, EINVAL);
+                            return Ok(());
+                        }
+                    };
+                    let Some(uuid) = uuid else {
+                        fail_mbr(&mut state, core, gate, ENOENT);
+                        return Ok(());
+                    };
+                    if core.write_bytes(uu, &uuid).is_err() {
+                        fail_mbr(&mut state, core, gate, EFAULT);
+                        return Ok(());
+                    }
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::AIO_READ | f::AIO_WRITE | f::AIO_ERROR
+        | f::AIO_RETURN | f::AIO_CANCEL
+        | f::AIO_SUSPEND | f::AIO_FSYNC => {
+            // aio_* family; see AIO_READ.
+            let mut state = cell.borrow_mut();
+            // Std fds exist only after ensure_files,
+            // so an aiocb on stdin/stdout reads as a
+            // non-file fd (ESPIPE), not EBADF.
+            state.libsys.ensure_files(core);
+            // aiocb head: fd, offset, buf, nbytes.
+            let aiocb_head = |core: &BridgeCore,
+                              cb: u64|
+             -> Option<(i32, i64, u64, u64)> {
+                if cb == 0 {
+                    return None;
+                }
+                let raw = guest_bytes(core, cb, 32);
+                if raw.len() != 32 {
+                    return None;
+                }
+                let fd = i32::from_le_bytes(
+                    raw[0..4].try_into().unwrap());
+                let offset = i64::from_le_bytes(
+                    raw[8..16].try_into().unwrap());
+                let buf = u64::from_le_bytes(
+                    raw[16..24].try_into().unwrap());
+                let nbytes = u64::from_le_bytes(
+                    raw[24..32].try_into().unwrap());
+                Some((fd, offset, buf, nbytes))
+            };
+            match index {
+                f::AIO_READ | f::AIO_WRITE => {
+                    let Some((fd, offset, buf, nbytes)) =
+                        aiocb_head(core, x[0])
+                    else {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let done: (i32, i64) =
+                        if offset < 0
+                            || nbytes > i64::MAX as u64
+                        {
+                            (EINVAL, -1)
+                        } else if buf == 0 && nbytes > 0 {
+                            (EFAULT, -1)
+                        } else {
+                            match state.libsys.fds.get(&fd) {
+                                Some(Fd::File(file)) => {
+                                    use std::os::unix::fs::FileExt;
+                                    let at = offset as u64;
+                                    let result =
+                                        if index == f::AIO_READ {
+                                            let mut data = vec![
+                                                0u8;
+                                                nbytes as usize
+                                            ];
+                                            let read = file
+                                                .read_at(
+                                                    &mut data, at);
+                                            if let Ok(n) = read {
+                                                put_bytes(
+                                                    core, buf,
+                                                    &data[..n]);
+                                            }
+                                            read
+                                        } else {
+                                            let data = guest_bytes(
+                                                core, buf,
+                                                nbytes as usize);
+                                            if data.len()
+                                                != nbytes as usize
+                                            {
+                                                Err(std::io::Error::
+                                                    from_raw_os_error(
+                                                        EFAULT))
+                                            } else {
+                                                file.write_at(
+                                                    &data, at)
+                                            }
+                                        };
+                                    match result {
+                                        Ok(n) => (0, n as i64),
+                                        Err(e) => {
+                                            (errno_of(&e), -1)
+                                        }
+                                    }
+                                }
+                                Some(_) => (ESPIPE, -1),
+                                None => (EBADF, -1),
+                            }
+                        };
+                    state.libsys.aio_done.insert(
+                        x[0], (done.0, done.1, fd));
+                    ret(gate, 0);
+                }
+                f::AIO_FSYNC => {
+                    // aio_fsync(op, aiocb)
+                    let op = x[0] as i32;
+                    if op != 0x80 && op != 0x40_0000 {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let Some((fd, _, _, _)) =
+                        aiocb_head(core, x[1])
+                    else {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    };
+                    let done: (i32, i64) =
+                        match state.libsys.fds.get(&fd) {
+                            Some(Fd::File(file)) => {
+                                let synced = if op == 0x80 {
+                                    file.sync_all()
+                                } else {
+                                    file.sync_data()
+                                };
+                                match synced {
+                                    Ok(()) => (0, 0),
+                                    Err(e) => {
+                                        (errno_of(&e), -1)
+                                    }
+                                }
+                            }
+                            // fsync rule for a live
+                            // non-file descriptor.
+                            Some(_) => (0, 0),
+                            None => (EBADF, -1),
+                        };
+                    state.libsys.aio_done.insert(
+                        x[1], (done.0, done.1, fd));
+                    ret(gate, 0);
+                }
+                f::AIO_ERROR => {
+                    // The errno value itself, 0 when
+                    // the operation succeeded.
+                    let error = state
+                        .libsys
+                        .aio_done
+                        .get(&x[0])
+                        .map(|done| done.0)
+                        .unwrap_or(EINVAL);
+                    ret_i64(gate, i64::from(error));
+                }
+                f::AIO_RETURN => {
+                    match state.libsys.aio_done.get(&x[0]) {
+                        Some(&(0, n, _)) => ret_i64(gate, n),
+                        Some(&(error, _, _)) => {
+                            fail(core, &mut state, gate, error)
+                        }
+                        None => {
+                            fail(core, &mut state, gate, EINVAL)
+                        }
+                    }
+                }
+                f::AIO_CANCEL => {
+                    // aio_cancel(fd, aiocb): nothing
+                    // is ever pending, so a known
+                    // operation is AIO_ALLDONE (2).
+                    let fd = x[0] as i32;
+                    if x[1] != 0 {
+                        match state.libsys.aio_done.get(&x[1])
+                        {
+                            Some(&(_, _, done_fd))
+                                if done_fd == fd =>
+                            {
+                                ret_i64(gate, 2)
+                            }
+                            _ => fail(
+                                core, &mut state, gate, EINVAL),
+                        }
+                    } else if state.libsys.fds.contains_key(&fd)
+                    {
+                        ret_i64(gate, 2);
+                    } else {
+                        fail(core, &mut state, gate, EBADF);
+                    }
+                }
+                _ => {
+                    // aio_suspend(list, nent, timeout):
+                    // the timeout is not read, every
+                    // submitted operation is done.
+                    let nent = x[1] as i32;
+                    if x[0] == 0 || nent <= 0 {
+                        fail(core, &mut state, gate, EINVAL);
+                        return Ok(());
+                    }
+                    let raw = guest_bytes(
+                        core, x[0], nent as usize * 8);
+                    if raw.len() != nent as usize * 8 {
+                        fail(core, &mut state, gate, EFAULT);
+                        return Ok(());
+                    }
+                    let submitted = raw
+                        .chunks_exact(8)
+                        .map(|chunk| {
+                            u64::from_le_bytes(
+                                chunk.try_into().unwrap())
+                        })
+                        .any(|cb| {
+                            cb != 0
+                                && state
+                                    .libsys
+                                    .aio_done
+                                    .contains_key(&cb)
+                        });
+                    if submitted {
+                        ret(gate, 0);
+                    } else {
+                        fail(core, &mut state, gate, EINVAL);
+                    }
+                }
             }
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
@@ -64761,7 +66566,7 @@ mod tests {
             assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::CGETNEXT);
+        assert!((f::FIRST..=f::LAST).contains(&f::CGETNEXT));
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore, index: u32,
@@ -64953,4 +66758,1184 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn ttyslot_getttyent_family_guest_round_trip() {
+        // ttyslot/getttyent/getttynam/setttyent/
+        // endttyent were registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_ttyslot", f::TTYSLOT),
+            ("_getttyent", f::GETTTYENT),
+            ("_getttynam", f::GETTTYNAM),
+            ("_setttyent", f::SETTYENT),
+            ("_endttyent", f::ENDTTYENT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::ENDTTYENT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-ttys-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // No guest /etc/ttys: the modelled console
+        // line alone, then NULL; setttyent rewinds.
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::SETTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        let ent = call(&mut core, f::GETTTYENT,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        let field = |core: &BridgeCore, off: u64| -> String {
+            let ptr = core.read_u64(ent + off).unwrap();
+            if ptr == 0 {
+                String::new()
+            } else {
+                read_cstr_lossy(core, ptr)
+            }
+        };
+        assert_eq!(field(&core, 0), "console");
+        assert_eq!(field(&core, 8),
+                   "/usr/libexec/getty std.9600");
+        assert_eq!(field(&core, 16), "vt100");
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 3);
+        assert_eq!(core.read_u64(ent + 32).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 40).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // ttyslot: no controlling terminal, and it
+        // closes the iteration, so the next
+        // getttyent reopens from the top.
+        assert_eq!(
+            call(&mut core, f::TTYSLOT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "console");
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // A present guest /etc/ttys is parsed:
+        // quoted getty/window, keywords, comment,
+        // and a bare line with NULL fields.
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::write(
+            root.join("etc/ttys"),
+            "# guest ttys\n\
+             console \"/usr/libexec/getty std.9600\" vt100 on secure\n\
+             ttyv0 \"/usr/libexec/getty Pc\" xterm off insecure \"/usr/bin/xdm -nodaemon\" # windowed\n\
+             \n\
+             ttys000\n",
+        )
+        .unwrap();
+        assert_eq!(
+            call(&mut core, f::SETTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "console");
+        // getttynam rewinds and scans; the
+        // iteration then continues past the match.
+        let ttyv0 = write_cstr(&mut core, "ttyv0");
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [ttyv0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "ttyv0");
+        assert_eq!(field(&core, 8), "/usr/libexec/getty Pc");
+        assert_eq!(field(&core, 16), "xterm");
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 0);
+        assert_eq!(field(&core, 32), "/usr/bin/xdm -nodaemon");
+        assert_eq!(field(&core, 40), "windowed");
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, 0), "ttys000");
+        assert_eq!(core.read_u64(ent + 8).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 16).unwrap(), 0);
+        assert_eq!(core.read_u64(ent + 24).unwrap(), 0);
+        assert_eq!(
+            call(&mut core, f::GETTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Unknown and NULL names answer NULL.
+        let nope = write_cstr(&mut core, "nope");
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [nope, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::GETTTYNAM,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::ENDTTYENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn utmpx_family_guest_round_trip() {
+        // getutxent/setutxent/endutxent/getutxid/
+        // getutxline/pututxline/utmpxname/logwtmp
+        // were registry-only; setlogin was already
+        // wired with getlogin.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getutxent", f::GETUTXENT),
+            ("_setutxent", f::SETUTXENT),
+            ("_endutxent", f::ENDUTXENT),
+            ("_getutxid", f::GETUTXID),
+            ("_getutxline", f::GETUTXLINE),
+            ("_pututxline", f::PUTUTXLINE),
+            ("_utmpxname", f::UTMPXNAME),
+            ("_logwtmp", f::LOGWTMP),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert!(f::LAST >= f::LOGWTMP);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-utmpx-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        // No guest database file: empty, no
+        // invented login sessions.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // utmpxname: must end in 'x', NULL refused.
+        let bad = write_cstr(&mut core, "/tmp/guest-utmp");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [bad, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EFAULT
+        );
+        let db = write_cstr(&mut core, "/tmp/guest-utmpx");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [db, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // Build a guest struct utmpx at the arm64
+        // offsets: user 0, id 256, line 260, pid
+        // 292, type 296, tv 304/312, host 320.
+        let mut make_ent = |core: &mut BridgeCore,
+                            user: &str, id: &str,
+                            line: &str, pid: i32,
+                            ty: i16, sec: i64,
+                            usec: i32, host: &str|
+         -> u64 {
+            let addr = core.data_alloc(640, 8);
+            core.write_bytes(addr, &[0u8; 640]).ok();
+            core.write_bytes(addr, user.as_bytes()).ok();
+            core.write_bytes(addr + 256, id.as_bytes())
+                .ok();
+            core.write_bytes(addr + 260, line.as_bytes())
+                .ok();
+            core.write_bytes(
+                addr + 292,
+                &pid.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(addr + 296, &ty.to_le_bytes())
+                .ok();
+            core.write_bytes(
+                addr + 304,
+                &sec.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(
+                addr + 312,
+                &usec.to_le_bytes(),
+            )
+            .ok();
+            core.write_bytes(addr + 320, host.as_bytes())
+                .ok();
+            addr
+        };
+        // Bounded field read: a full ut_id[4]
+        // carries no NUL terminator.
+        let field = |core: &BridgeCore, ent: u64,
+                     off: u64, width: usize| -> String {
+            let raw = guest_bytes(core, ent + off, width);
+            String::from_utf8_lossy(utmpx_field(&raw))
+                .into_owned()
+        };
+        let i32_at = |core: &BridgeCore, ent: u64,
+                      off: u64| -> i32 {
+            let b = guest_bytes(core, ent + off, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+        // pututxline writes the guest file and
+        // answers a copy in the static buffer.
+        let first = make_ent(
+            &mut core, "mobile", "s000", "ttys000",
+            4242, 7, 1_700_000_000, 123, "example",
+        );
+        let ent = call(&mut core, f::PUTUTXLINE,
+                       [first, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 256, 4), "s000");
+        assert_eq!(field(&core, ent, 260, 32), "ttys000");
+        assert_eq!(i32_at(&core, ent, 292), 4242);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 7);
+        assert_eq!(
+            core.read_u64(ent + 304).unwrap(),
+            1_700_000_000
+        );
+        assert_eq!(i32_at(&core, ent, 312), 123);
+        assert_eq!(field(&core, ent, 320, 256), "example");
+        assert_eq!(core.read_u64(ent + 576).unwrap(), 0);
+        let raw =
+            std::fs::read(root.join("tmp/guest-utmpx"))
+                .unwrap();
+        assert_eq!(raw.len(), 628 * 2);
+        assert_eq!(&raw[0..10], b"utmpx-1.00");
+        assert_eq!(
+            i32::from_le_bytes(
+                raw[628 + 292..628 + 296]
+                    .try_into()
+                    .unwrap()
+            ),
+            4242
+        );
+        // A second entry with zero pid/tv is
+        // stamped with the guest pid and clock.
+        let second = make_ent(
+            &mut core, "login", "", "ttys001",
+            0, 6, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [second, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 256, 4), "s001");
+        assert_eq!(
+            i32_at(&core, ent, 292),
+            std::process::id() as i32
+        );
+        assert!(core.read_u64(ent + 304).unwrap() > 0);
+        // Rewriting id s000 as DEAD_PROCESS
+        // replaces in place, no third entry.
+        let dead = make_ent(
+            &mut core, "", "s000", "ttys000",
+            4242, 8, 1_700_000_100, 0, "",
+        );
+        call(&mut core, f::PUTUTXLINE,
+             [dead, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            std::fs::metadata(root.join("tmp/guest-utmpx"))
+                .unwrap()
+                .len(),
+            628 * 3
+        );
+        // Sequential read: dead, login, NULL.
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(field(&core, ent, 260, 32), "ttys000");
+        call(&mut core, f::GETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "login");
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // getutxid by process id, getutxline by
+        // line (LOGIN/USER only, so the dead
+        // ttys000 entry does not match).
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let want_id = make_ent(
+            &mut core, "", "s001", "", 0, 7, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [want_id, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 260, 32), "ttys001");
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let want_line = make_ent(
+            &mut core, "", "", "ttys000", 0, 0, 0, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::GETUTXLINE,
+                 [want_line, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        let want_boot = make_ent(
+            &mut core, "", "", "", 0, 2, 0, 0, "",
+        );
+        call(&mut core, f::SETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [want_boot, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // NULL and invalid writes are refused.
+        assert_eq!(
+            call(&mut core, f::GETUTXID,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        let bogus = make_ent(
+            &mut core, "x", "s009", "ttys009",
+            1, 99, 1, 0, "",
+        );
+        assert_eq!(
+            call(&mut core, f::PUTUTXLINE,
+                 [bogus, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // logwtmp appends USER then DEAD records
+        // to the modelled guest log, readable
+        // back through utmpxname.
+        let line = write_cstr(&mut core, "ttys002");
+        let name = write_cstr(&mut core, "mobile");
+        let host = write_cstr(&mut core, "host.example");
+        call(&mut core, f::LOGWTMP,
+             [line, name, host, 0, 0, 0, 0, 0, 0]);
+        let empty = write_cstr(&mut core, "");
+        call(&mut core, f::LOGWTMP,
+             [line, empty, empty, 0, 0, 0, 0, 0, 0]);
+        let log =
+            std::fs::read(root.join("var/log/wtmpx"))
+                .unwrap();
+        assert_eq!(log.len(), 628 * 3);
+        assert_eq!(
+            i16::from_le_bytes(
+                log[628 + 296..628 + 298]
+                    .try_into()
+                    .unwrap()
+            ),
+            7
+        );
+        assert_eq!(
+            i16::from_le_bytes(
+                log[628 * 2 + 296..628 * 2 + 298]
+                    .try_into()
+                    .unwrap()
+            ),
+            8
+        );
+        let log_path =
+            write_cstr(&mut core, "/var/log/wtmpx");
+        assert_eq!(
+            call(&mut core, f::UTMPXNAME,
+                 [log_path, 0, 0, 0, 0, 0, 0, 0, 0])
+                as i64,
+            1
+        );
+        // Auto-open on first read after close.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 260, 32), "ttys002");
+        assert_eq!(field(&core, ent, 320, 256), "host.example");
+        call(&mut core, f::GETUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wtmp_lastlog_family_guest_round_trip() {
+        // getutxent_wtmp/setutxent_wtmp/
+        // endutxent_wtmp/wtmpxname/getlastlogx/
+        // getlastlogxbyname/login_tty were
+        // registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getutxent_wtmp", f::GETUTXENT_WTMP),
+            ("_setutxent_wtmp", f::SETUTXENT_WTMP),
+            ("_endutxent_wtmp", f::ENDUTXENT_WTMP),
+            ("_wtmpxname", f::WTMPXNAME),
+            ("_getlastlogx", f::GETLASTLOGX),
+            ("_getlastlogxbyname", f::GETLASTLOGXBYNAME),
+            ("_login_tty", f::LOGIN_TTY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::AIO_FSYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-wtmp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let field = |core: &BridgeCore, ent: u64,
+                     off: u64, width: usize| -> String {
+            let raw = guest_bytes(core, ent + off, width);
+            String::from_utf8_lossy(utmpx_field(&raw))
+                .into_owned()
+        };
+        let i32_at = |core: &BridgeCore, ent: u64,
+                      off: u64| -> i32 {
+            let b = guest_bytes(core, ent + off, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+        // No guest log file: empty history, no
+        // invented sessions, no last login.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let ll = core.data_alloc(304, 8);
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [501, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        // A guest-supplied log at a wtmpxname path:
+        // signature, two mobile logins around
+        // another user, a later DEAD, an EMPTY
+        // slot. Readers skip signature and EMPTY.
+        let mut rec = |user: &str, line: &str,
+                       ty: i16, sec: i64, usec: i32,
+                       host: &str| -> UtmpxEnt {
+            let mut ent = UtmpxEnt::blank();
+            utmpx_set_field(&mut ent.user, user.as_bytes());
+            utmpx_set_field(&mut ent.line, line.as_bytes());
+            utmpx_set_field(&mut ent.host, host.as_bytes());
+            ent.ty = ty;
+            ent.tv_sec = sec;
+            ent.tv_usec = usec;
+            ent
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(
+            &utmpx_serialize(&utmpx_signature()),
+        );
+        for ent in [
+            rec("mobile", "ttys000", 7, 100, 0, "old"),
+            rec("other", "ttys009", 7, 300, 0, ""),
+            rec("mobile", "ttys001", 7, 200, 7,
+                "new.example"),
+            rec("", "ttys001", 8, 400, 0, ""),
+            rec("", "", 0, 0, 0, ""),
+        ] {
+            bytes.extend_from_slice(&utmpx_serialize(&ent));
+        }
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(root.join("tmp/guest-wtmpx"), &bytes)
+            .unwrap();
+        // wtmpxname: must end in 'x'.
+        let bad = write_cstr(&mut core, "/tmp/guest-wtmp");
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [bad, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        let path = write_cstr(&mut core, "/tmp/guest-wtmpx");
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [path, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // Forward: chronological file order.
+        call(&mut core, f::SETUTXENT_WTMP,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let ent = call(&mut core, f::GETUTXENT_WTMP,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 100);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "other");
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 260, 32), "ttys001");
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 200);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Reverse: newest first, the last(1)
+        // order; DEAD (400) leads, EMPTY skipped.
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 400);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 200);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "other");
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 100);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Auto-open after close is reverse.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 400);
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Last login is the latest USER_PROCESS
+        // for the user, not the later DEAD and
+        // not the other user's newer login.
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [501, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(core.read_u64(ll).unwrap(), 200);
+        assert_eq!(i32_at(&core, ll, 8), 7);
+        assert_eq!(field(&core, ll, 16, 32), "ttys001");
+        assert_eq!(field(&core, ll, 48, 256), "new.example");
+        // NULL ll allocates a caller-owned buffer.
+        let owned = call(&mut core, f::GETLASTLOGX,
+                         [501, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(owned, 0);
+        assert_ne!(owned, ll);
+        assert_eq!(field(&core, owned, 16, 32), "ttys001");
+        // Unknown uid has no modelled user.
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [0, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        let mobile = write_cstr(&mut core, "mobile");
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [mobile, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(core.read_u64(ll).unwrap(), 200);
+        let nobody = write_cstr(&mut core, "nobody");
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [nobody, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [0, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EFAULT
+        );
+        // wtmpxname(NULL) resets to the default
+        // log, which logwtmp appends: reverse
+        // read sees DEAD then the USER record,
+        // and lastlog answers that login.
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        let line = write_cstr(&mut core, "ttys002");
+        let host = write_cstr(&mut core, "host.example");
+        call(&mut core, f::LOGWTMP,
+             [line, mobile, host, 0, 0, 0, 0, 0, 0]);
+        let empty = write_cstr(&mut core, "");
+        call(&mut core, f::LOGWTMP,
+             [line, empty, empty, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 260, 32), "ttys002");
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [mobile, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(field(&core, ll, 16, 32), "ttys002");
+        assert_eq!(field(&core, ll, 48, 256), "host.example");
+        assert!(core.read_u64(ll).unwrap() > 0);
+        // login_tty: no fd is a terminal here.
+        assert_eq!(
+            call(&mut core, f::LOGIN_TTY,
+                 [9999, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EBADF
+        );
+        assert_eq!(
+            call(&mut core, f::LOGIN_TTY,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOTTY
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mbr_membership_family_guest_round_trip() {
+        // mbr_* were registry-only. Modelled
+        // identities only: uid 501 mobile,
+        // gid 20 staff.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_mbr_uid_to_uuid", f::MBR_UID_TO_UUID),
+            ("_mbr_gid_to_uuid", f::MBR_GID_TO_UUID),
+            ("_mbr_uuid_to_id", f::MBR_UUID_TO_ID),
+            ("_mbr_sid_to_uuid", f::MBR_SID_TO_UUID),
+            ("_mbr_uuid_to_sid", f::MBR_UUID_TO_SID),
+            ("_mbr_check_membership", f::MBR_CHECK_MEMBERSHIP),
+            ("_mbr_identifier_to_uuid", f::MBR_IDENTIFIER_TO_UUID),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::AIO_FSYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let user_uuid: [u8; 16] = [
+            0xff, 0xff, 0xee, 0xee, 0xdd, 0xdd, 0xcc, 0xcc,
+            0xbb, 0xbb, 0xaa, 0xaa, 0x00, 0x00, 0x01, 0xf5,
+        ];
+        let group_uuid: [u8; 16] = [
+            0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd,
+            0xef, 0xab, 0xcd, 0xef, 0x00, 0x00, 0x00, 0x14,
+        ];
+        let uu = core.data_alloc(16, 1);
+        let gu = core.data_alloc(16, 1);
+        assert_eq!(call(&mut core, f::MBR_UID_TO_UUID,
+                        [501, uu, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, uu, 16), user_uuid);
+        assert_eq!(call(&mut core, f::MBR_GID_TO_UUID,
+                        [20, gu, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, gu, 16), group_uuid);
+        // Unknown ids: errno value, not -1, and
+        // the output buffer is untouched.
+        for (index, id) in [(f::MBR_UID_TO_UUID, 0u64),
+                            (f::MBR_UID_TO_UUID, 502),
+                            (f::MBR_GID_TO_UUID, 501),
+                            (f::MBR_GID_TO_UUID, 80)] {
+            assert_eq!(call(&mut core, index,
+                            [id, uu, 0, 0, 0, 0, 0, 0, 0]),
+                       i64::from(ENOENT));
+            assert_eq!(cell.borrow_mut().libsys
+                           .errno_value(&mut core), ENOENT);
+        }
+        assert_eq!(guest_bytes(&core, uu, 16), user_uuid);
+        assert_eq!(call(&mut core, f::MBR_UID_TO_UUID,
+                        [501, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // uuid -> id/type round trip, NULL outs ok.
+        let id = core.data_alloc(4, 4);
+        let ty = core.data_alloc(4, 4);
+        let i32_at = |core: &BridgeCore, at: u64| -> i32 {
+            i32::from_le_bytes(
+                guest_bytes(core, at, 4).try_into().unwrap())
+        };
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [uu, id, ty, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!((i32_at(&core, id), i32_at(&core, ty)), (501, 0));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [gu, id, ty, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!((i32_at(&core, id), i32_at(&core, ty)), (20, 1));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [uu, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let other = core.data_alloc(16, 1);
+        core.write_bytes(other, &[7u8; 16]).unwrap();
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [other, id, ty, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_ID,
+                        [0, id, ty, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // Membership: mobile in staff is 1;
+        // anything else modelled-unknown is
+        // ENOENT, never a guessed answer.
+        let member = core.data_alloc(4, 4);
+        core.write_bytes(member, &(-1i32).to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP,
+                        [uu, gu, member, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(i32_at(&core, member), 1);
+        for x in [[other, gu, member, 0, 0, 0, 0, 0, 0],
+                  [uu, other, member, 0, 0, 0, 0, 0, 0],
+                  [gu, uu, member, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP, x),
+                       i64::from(ENOENT));
+        }
+        assert_eq!(call(&mut core, f::MBR_CHECK_MEMBERSHIP,
+                        [uu, gu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // SID: no NT directory, so no invented
+        // SID either way; malformed is EINVAL.
+        let sid = core.data_alloc(72, 4);
+        let mut sid_bytes = [0u8; 72];
+        sid_bytes[0] = 1; // revision
+        sid_bytes[1] = 5; // authcount
+        sid_bytes[7] = 5; // NT authority
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_SID,
+                        [uu, sid, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_UUID_TO_SID,
+                        [gu, sid, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        sid_bytes[0] = 2;
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        sid_bytes[0] = 1;
+        sid_bytes[1] = 17;
+        core.write_bytes(sid, &sid_bytes).unwrap();
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [sid, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_SID_TO_UUID,
+                        [0, uu, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+        // identifier_to_uuid: UID/GID/UUID types
+        // round-trip the modelled identities.
+        let ident = core.data_alloc(16, 4);
+        let out = core.data_alloc(16, 1);
+        core.write_bytes(ident, &501u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 4, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), user_uuid);
+        core.write_bytes(ident, &20u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [1, ident, 4, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), group_uuid);
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [3, gu, 16, out, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, out, 16), group_uuid);
+        // Unknown id/uuid, bad type, bad size.
+        core.write_bytes(ident, &0u32.to_le_bytes()).unwrap();
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [3, other, 16, out, 0, 0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [99, ident, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, ident, 8, out, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::MBR_IDENTIFIER_TO_UUID,
+                        [0, 0, 4, out, 0, 0, 0, 0, 0]),
+                   i64::from(EFAULT));
+    }
+
+
+    #[test]
+    fn aio_family_guest_round_trip() {
+        // aio_* were registry-only. Operations
+        // complete synchronously: submission
+        // answers 0, aio_error/aio_return read
+        // the stored completion.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_aio_read", f::AIO_READ),
+            ("_aio_write", f::AIO_WRITE),
+            ("_aio_error", f::AIO_ERROR),
+            ("_aio_return", f::AIO_RETURN),
+            ("_aio_cancel", f::AIO_CANCEL),
+            ("_aio_suspend", f::AIO_SUSPEND),
+            ("_aio_fsync", f::AIO_FSYNC),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::AIO_FSYNC);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>,
+                     core: &mut BridgeCore|
+         -> i32 { cell.borrow_mut().libsys.errno_value(core) };
+        // Real sandbox file via the guest open.
+        let path_text = format!(
+            "/tmp/aio-family-test-{}\0", std::process::id());
+        let name = core.data_alloc(64, 8);
+        put_bytes(&mut core, name, path_text.as_bytes());
+        // Darwin O_RDWR|O_CREAT|O_TRUNC.
+        let fd = call(&mut core, f::OPEN,
+                      [name, 0x0602, 0o600, 0, 0, 0, 0, 0, 0]);
+        assert!(fd > 2, "{fd}");
+        // aiocb head: fd 0, offset 8, buf 16,
+        // nbytes 24.
+        let make_cb = |core: &mut BridgeCore, fd: i64,
+                       offset: i64, buf: u64, nbytes: u64|
+         -> u64 {
+            let cb = core.data_alloc(64, 8);
+            core.write_bytes(cb, &(fd as i32).to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 8, &offset.to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 16, &buf.to_le_bytes())
+                .unwrap();
+            core.write_bytes(cb + 24, &nbytes.to_le_bytes())
+                .unwrap();
+            cb
+        };
+        let buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, buf, b"hello aio");
+        let wcb = make_cb(&mut core, fd, 0, buf, 9);
+        assert_eq!(call(&mut core, f::AIO_WRITE,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 9);
+        // Completion is kept until resubmission.
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 9);
+        // Nothing pending: AIO_ALLDONE, per-aiocb
+        // and whole-fd.
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, wcb, 0, 0, 0, 0, 0, 0, 0]), 2);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 2);
+        // Positioned read back, then past EOF.
+        let out = core.data_alloc(16, 8);
+        let rcb = make_cb(&mut core, fd, 6, out, 3);
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [rcb, 0, 0, 0, 0, 0, 0, 0, 0]), 3);
+        assert_eq!(guest_bytes(&core, out, 3), b"aio");
+        let ecb = make_cb(&mut core, fd, 100, out, 4);
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [ecb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [ecb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        // Suspend: NULL entries skipped, a
+        // submitted entry answers at once.
+        let list = core.data_alloc(16, 8);
+        core.write_bytes(list, &0u64.to_le_bytes()).unwrap();
+        core.write_bytes(list + 8, &rcb.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_SUSPEND,
+                        [list, 2, 0, 0, 0, 0, 0, 0, 0]), 0);
+        let unknown = make_cb(&mut core, fd, 0, out, 1);
+        core.write_bytes(list, &unknown.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_SUSPEND,
+                        [list, 1, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        for x in [[0, 1, 0, 0, 0, 0, 0, 0, 0],
+                  [list, 0, 0, 0, 0, 0, 0, 0, 0]] {
+            assert_eq!(call(&mut core, f::AIO_SUSPEND, x), -1);
+            assert_eq!(errno(&cell, &mut core), EINVAL);
+        }
+        // fsync both ops; a bad op stores no
+        // completion.
+        let scb = make_cb(&mut core, fd, 0, 0, 0);
+        for op in [0x80u64, 0x40_0000] {
+            assert_eq!(call(&mut core, f::AIO_FSYNC,
+                            [op, scb, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_ERROR,
+                            [scb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_RETURN,
+                            [scb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        }
+        let bad_op = make_cb(&mut core, fd, 0, 0, 0);
+        assert_eq!(call(&mut core, f::AIO_FSYNC,
+                        [1, bad_op, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [bad_op, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        // Failed operations complete with the
+        // errno: unknown fd, non-file fd,
+        // negative offset, NULL buf.
+        for (cb, want) in [
+            (make_cb(&mut core, 9999, 0, out, 1), EBADF),
+            (make_cb(&mut core, 0, 0, out, 1), ESPIPE),
+            (make_cb(&mut core, fd, -1, out, 1), EINVAL),
+            (make_cb(&mut core, fd, 0, 0, 1), EFAULT),
+        ] {
+            assert_eq!(call(&mut core, f::AIO_READ,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+            assert_eq!(call(&mut core, f::AIO_ERROR,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]),
+                       i64::from(want));
+            assert_eq!(call(&mut core, f::AIO_RETURN,
+                            [cb, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+            assert_eq!(errno(&cell, &mut core), want);
+        }
+        let bad_sync = make_cb(&mut core, 9999, 0, 0, 0);
+        assert_eq!(call(&mut core, f::AIO_FSYNC,
+                        [0x80, bad_sync, 0, 0, 0, 0, 0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [bad_sync, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EBADF));
+        // NULL aiocb at submission, never-
+        // submitted aiocb, mismatched/closed fd.
+        for (index, x) in [
+            (f::AIO_READ, [0; 9]),
+            (f::AIO_WRITE, [0; 9]),
+            (f::AIO_FSYNC, [0x80, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(call(&mut core, index, x), -1);
+            assert_eq!(errno(&cell, &mut core), EFAULT);
+        }
+        assert_eq!(call(&mut core, f::AIO_ERROR,
+                        [unknown, 0, 0, 0, 0, 0, 0, 0, 0]),
+                   i64::from(EINVAL));
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [unknown, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [fd as u64, unknown, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [(fd + 100) as u64, wcb, 0, 0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&cell, &mut core), EINVAL);
+        assert_eq!(call(&mut core, f::AIO_CANCEL,
+                        [9999, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&cell, &mut core), EBADF);
+        // Resubmitting an aiocb replaces its
+        // completion.
+        core.write_bytes(wcb + 16, &out.to_le_bytes())
+            .unwrap();
+        core.write_bytes(wcb + 24, &5u64.to_le_bytes())
+            .unwrap();
+        assert_eq!(call(&mut core, f::AIO_READ,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::AIO_RETURN,
+                        [wcb, 0, 0, 0, 0, 0, 0, 0, 0]), 5);
+        assert_eq!(guest_bytes(&core, out, 5), b"hello");
+        assert_eq!(call(&mut core, f::CLOSE,
+                        [fd as u64, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(call(&mut core, f::UNLINK,
+                        [name, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    }
+
 }
