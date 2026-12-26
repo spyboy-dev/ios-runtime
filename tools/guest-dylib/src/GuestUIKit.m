@@ -21497,3 +21497,162 @@ static BOOL guestPopoverFinite(double v) {
         [self displayName], (long)_contacts];
 }
 @end
+
+@implementation UIPrinterDestination
+- (id)init {
+    self = [super init];
+    if (self) {
+        _url = nil;
+        _displayName = nil;
+        _txtRecord = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if (!url) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (void)setURL:(id)url {
+    if (!url) return;
+    _url = url;
+}
+- (void)setUrl:(id)url { [self setURL:url]; }
+- (NSString *)displayName {
+    if (_displayName) return _displayName;
+    if (!_url) return @"";
+    NSString *text = nil;
+    if ([_url respondsToSelector:@selector(absoluteString)]) {
+        text = [_url absoluteString];
+    } else if ([_url isKindOfClass:[NSString class]]) {
+        text = _url;
+    }
+    if (!text || [text length] == 0) return @"";
+    NSRange scheme = [text rangeOfString:@"://"];
+    NSString *rest = scheme.location == NSNotFound
+        ? text
+        : [text substringFromIndex:scheme.location + 3];
+    NSUInteger end = [rest length];
+    for (NSUInteger i = 0; i < [rest length]; i++) {
+        unichar c = [rest characterAtIndex:i];
+        if (c == '/' || c == ':' || c == '?' || c == '#') {
+            end = i;
+            break;
+        }
+    }
+    return [rest substringToIndex:end];
+}
+- (void)setDisplayName:(NSString *)name {
+    _displayName = name;
+}
+- (id)txtRecord { return _txtRecord; }
+- (void)setTxtRecord:(id)record {
+    _txtRecord = record;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinterDestination *copy =
+        [[UIPrinterDestination alloc] init];
+    copy->_url = _url;
+    copy->_displayName = _displayName;
+    copy->_txtRecord = _txtRecord;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinterDestination: displayName=%@>",
+        [self displayName]];
+}
+@end
+
+@implementation UIPrinterPickerController
++ (id)printerPickerControllerWithInitiallySelectedPrinter:(id)printer {
+    return [[UIPrinterPickerController alloc]
+        initWithInitiallySelectedPrinter:printer];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _selectedPrinter = nil;
+        _delegate = nil;
+        _presentations = 0;
+        _dismissals = 0;
+        _lastPresenter = nil;
+        _lastCompletionHandler = nil;
+        _lastAnimated = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInitiallySelectedPrinter:(id)printer {
+    self = [self init];
+    if (self) _selectedPrinter = printer;
+    return self;
+}
+- (id)selectedPrinter { return _selectedPrinter; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    _delegate = delegate;
+}
+- (void)recordPresentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler {
+    _presentations++;
+    _lastPresenter = presenter;
+    _lastAnimated = animated;
+    _lastCompletionHandler = handler;
+}
+- (void)presentAnimated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:nil animated:animated
+        completionHandler:handler];
+}
+- (void)presentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:presenter animated:animated
+        completionHandler:handler];
+}
+- (void)presentFrom:(id)presenter in:(id)container
+    animated:(BOOL)animated completionHandler:(id)handler {
+    [self recordPresentFrom:presenter animated:animated
+        completionHandler:handler];
+}
+- (void)presentFromBarButtonItem:(id)item animated:(BOOL)animated
+    completionHandler:(id)handler {
+    [self recordPresentFrom:item animated:animated
+        completionHandler:handler];
+}
+- (void)presentFromRect:(CGRect)rect inView:(id)view
+    animated:(BOOL)animated completionHandler:(id)handler {
+    [self recordPresentFrom:view animated:animated
+        completionHandler:handler];
+}
+- (void)dismissAnimated:(BOOL)animated {
+    _dismissals++;
+    _lastAnimated = animated;
+}
+- (id)copyWithZone:(void *)zone {
+    UIPrinterPickerController *copy =
+        [[UIPrinterPickerController alloc] init];
+    copy->_selectedPrinter = _selectedPrinter;
+    copy->_delegate = _delegate;
+    copy->_presentations = _presentations;
+    copy->_dismissals = _dismissals;
+    copy->_lastPresenter = _lastPresenter;
+    copy->_lastCompletionHandler = _lastCompletionHandler;
+    copy->_lastAnimated = _lastAnimated;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPrinterPickerController: presentations=%ld dismissals=%ld>",
+        (long)_presentations, (long)_dismissals];
+}
+@end

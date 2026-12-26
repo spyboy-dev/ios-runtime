@@ -624,3 +624,5 @@ build_one printpagerenderer GatePrintPageRendererApp com.example.gate.printpager
 build_one printpaper GatePrintPaperApp com.example.gate.printpaper
 build_one printserviceextension GatePrintServiceExtensionApp com.example.gate.printserviceextension
 build_one printer GatePrinterApp com.example.gate.printer
+build_one printerdestination GatePrinterDestinationApp com.example.gate.printerdestination
+build_one printerpickercontroller GatePrinterPickerControllerApp com.example.gate.printerpickercontroller

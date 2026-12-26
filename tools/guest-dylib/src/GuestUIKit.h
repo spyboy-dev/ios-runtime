@@ -6419,6 +6419,63 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+
+@interface UIPrinterDestination : NSObject {
+@public
+    id _url;
+    NSString *_displayName;
+    id _txtRecord;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)url;
+- (id)URL;
+- (void)setURL:(id)url;
+- (void)setUrl:(id)url;
+- (NSString *)displayName;
+- (void)setDisplayName:(NSString *)name;
+- (id)txtRecord;
+- (void)setTxtRecord:(id)record;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPrinterPickerController : NSObject {
+@public
+    id _selectedPrinter;
+    id _delegate;
+    NSInteger _presentations;
+    NSInteger _dismissals;
+    id _lastPresenter;
+    id _lastCompletionHandler;
+    BOOL _lastAnimated;
+}
++ (id)printerPickerControllerWithInitiallySelectedPrinter:(id)printer;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInitiallySelectedPrinter:(id)printer;
+- (id)selectedPrinter;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (void)presentAnimated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFrom:(id)presenter animated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFrom:(id)presenter in:(id)container
+    animated:(BOOL)animated completionHandler:(id)handler;
+- (void)presentFromBarButtonItem:(id)item animated:(BOOL)animated
+    completionHandler:(id)handler;
+- (void)presentFromRect:(CGRect)rect inView:(id)view
+    animated:(BOOL)animated completionHandler:(id)handler;
+- (void)dismissAnimated:(BOOL)animated;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
