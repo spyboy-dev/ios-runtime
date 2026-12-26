@@ -4697,7 +4697,52 @@ pub mod libsys_fn {
     pub const FILESEC_UNSET_PROPERTY: u32 = 1964;
     pub const CHMODX_NP: u32 = 1965;
     pub const FCHMODX_NP: u32 = 1966;
-    pub const LAST: u32 = 1966;
+    // Message catalog and syslog control
+    // past fchmodx_np so no existing index
+    // moves: all six registry symbols were
+    // unwired, and syslog/vsyslog are still
+    // unwired too, so this slice wires the
+    // catalog family for real and the syslog
+    // control state a later syslog slice
+    // will read; nothing fakes delivery to
+    // a syslogd that does not exist here.
+    // catopen(name, oflag): a name with a
+    // slash is a guest pathname, a bare name
+    // is searched as <name>.cat under
+    // /usr/share/locale/en_US/LC_MESSAGES
+    // then .../C/LC_MESSAGES. The file is
+    // parsed as the BSD .cat format gencat
+    // writes (magic 0xff88ff89, set and
+    // message header tables, NUL-terminated
+    // strings); a missing catalog is
+    // (nl_catd)-1/ENOENT, a malformed one
+    // -1/EINVAL, NULL/empty name -1/EINVAL,
+    // an oflag other than 0/NL_CAT_LOCALE(1)
+    // -1/EINVAL. catgets(catd, set, msg,
+    // default) answers the catalog string in
+    // a per-catalog static buffer, or the
+    // default pointer itself when the set or
+    // message is absent; an unknown or
+    // closed catd answers the default with
+    // errno EBADF. catclose answers 0, or
+    // -1/EBADF for an unknown/closed catd.
+    // openlog(ident, logopt, facility)
+    // stores a copy of ident (NULL clears
+    // it), the option bits, and the facility
+    // masked to LOG_FACMASK; closelog resets
+    // ident/option and facility to LOG_USER
+    // and is idempotent. setlogmask(mask)
+    // answers the previous mask, a mask of
+    // 0 only queries, and the stored mask is
+    // the low eight priority bits (default
+    // 0xff, every priority enabled).
+    pub const CATOPEN: u32 = 1967;
+    pub const CATGETS: u32 = 1968;
+    pub const CATCLOSE: u32 = 1969;
+    pub const OPENLOG: u32 = 1970;
+    pub const CLOSELOG: u32 = 1971;
+    pub const SETLOGMASK: u32 = 1972;
+    pub const LAST: u32 = 1972;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5898,6 +5943,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_filesec_unset_property" => f::FILESEC_UNSET_PROPERTY,
         "_chmodx_np" => f::CHMODX_NP,
         "_fchmodx_np" => f::FCHMODX_NP,
+        "_catopen" => f::CATOPEN,
+        "_catgets" => f::CATGETS,
+        "_catclose" => f::CATCLOSE,
+        "_openlog" => f::OPENLOG,
+        "_closelog" => f::CLOSELOG,
+        "_setlogmask" => f::SETLOGMASK,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6704,6 +6755,19 @@ struct FilesecObject {
     acl_allocsize: Option<u64>,
 }
 
+/// One open message catalog: bridge-held
+/// behind the nl_catd catopen hands out.
+/// sets maps set number to its (message
+/// number, text) pairs in file order;
+/// buf_addr is the static result buffer
+/// catgets copies into, 0 until first use.
+/// See CATOPEN.
+struct CatalogObject {
+    sets: Vec<(i32, Vec<(i32, String)>)>,
+    buf_addr: u64,
+    buf_cap: usize,
+}
+
 pub struct LibSysState {
     /// Live guest mmap regions by base address.
     mappings: HashMap<u64, GuestMapping>,
@@ -7053,6 +7117,18 @@ pub struct LibSysState {
     /// filesec_t objects by guest handle;
     /// see FILESEC_INIT.
     filesecs: HashMap<u64, FilesecObject>,
+    /// Open message catalogs by nl_catd;
+    /// see CATOPEN.
+    catalogs: HashMap<u64, CatalogObject>,
+    /// syslog control state: ident copy
+    /// (None until openlog names one),
+    /// option bits, facility (LOG_USER
+    /// until openlog says otherwise), and
+    /// the priority mask. See OPENLOG.
+    syslog_ident: Option<String>,
+    syslog_option: i32,
+    syslog_facility: i32,
+    syslog_mask: i32,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7468,6 +7544,11 @@ impl LibSysState {
             fsent_cursor: 0,
             fsent_addr: 0,
             filesecs: HashMap::new(),
+            catalogs: HashMap::new(),
+            syslog_ident: None,
+            syslog_option: 0,
+            syslog_facility: 8,
+            syslog_mask: 0xff,
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
