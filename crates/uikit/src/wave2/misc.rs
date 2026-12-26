@@ -13062,6 +13062,107 @@ fn scribble_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &
     Some(Ok(result))
 }
 
+fn scroll_edge_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 300. Style
+    // (0 automatic, 1 soft,
+    // 2 hard) and isHidden held
+    // real; wrong types and
+    // out-of-range styles raise,
+    // old values stay. No scroll
+    // edge effect is rendered.
+    let state = rt.wave2.scroll_edge_effects.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScrollEdgeEffect {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scroll_edge_effects.insert(handle, ScrollEdgeEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "automatic" => dv_int(0),
+        "soft" => dv_int(1),
+        "hard" => dv_int(2),
+        "style" => dv_int(state.style),
+        "setStyle:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                _ => return invalid("style must be 0 automatic, 1 soft or 2 hard"),
+            };
+            let mut fresh = state.clone();
+            fresh.style = value;
+            rt.wave2.scroll_edge_effects.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isHidden" | "hidden" => dv_int(i64::from(state.is_hidden)),
+        "setHidden:" | "setIsHidden:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => *v != 0,
+                _ => return invalid("isHidden must be BOOL"),
+            };
+            let mut fresh = state.clone();
+            fresh.is_hidden = value;
+            rt.wave2.scroll_edge_effects.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScrollEdgeEffect: style={} isHidden={}>",
+            state.style, state.is_hidden
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scroll_edge_element_container_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 301.
+    // scrollView and edge
+    // (UIRectEdge bits 0..=15)
+    // held real from
+    // initWithScrollView:edge:;
+    // wrong types raise, old
+    // values stay. No scroll
+    // edge effect is rendered.
+    let state = rt.wave2.scroll_edge_element_container_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScrollEdgeElementContainerInteraction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scroll_edge_element_container_interactions.insert(handle, ScrollEdgeElementContainerInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithScrollView:edge:" => {
+            let scroll_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                _ => return invalid("scrollView must be an object or nil"),
+            };
+            let edge = match args.get(1) {
+                Some(DispatchArg::Int(v)) if (0..=15).contains(v) => *v,
+                _ => return invalid("edge must be UIRectEdge bits 0..=15"),
+            };
+            rt.wave2.scroll_edge_element_container_interactions.insert(handle, ScrollEdgeElementContainerInteractionState { scroll_view, edge });
+            DispatchValue::Object(handle)
+        }
+        "scrollView" => DispatchValue::Object(state.scroll_view),
+        "edge" => dv_int(state.edge),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScrollEdgeElementContainerInteraction: scrollView={} edge={}>",
+            state.scroll_view, state.edge
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15168,6 +15269,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ScribbleInteractionState::default);
     }
+    if rt.class_inherits(class_name, "UIScrollEdgeEffect") {
+        rt.wave2
+            .scroll_edge_effects
+            .entry(handle)
+            .or_insert_with(ScrollEdgeEffectState::default);
+    }
+    if rt.class_inherits(class_name, "UIScrollEdgeElementContainerInteraction") {
+        rt.wave2
+            .scroll_edge_element_container_interactions
+            .entry(handle)
+            .or_insert_with(ScrollEdgeElementContainerInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16978,6 +17091,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scroll_edge_effects.contains_key(&object) {
+        if let Some(result) = scroll_edge_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scroll_edge_element_container_interactions.contains_key(&object) {
+        if let Some(result) = scroll_edge_element_container_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17312,6 +17435,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scribble_interactions.contains_key(&object) {
         return scribble_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scroll_edge_effects.contains_key(&object) {
+        return scroll_edge_effect_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scroll_edge_element_container_interactions.contains_key(&object) {
+        return scroll_edge_element_container_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -20272,6 +20401,32 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("handlingWriting", "B@:"),
             ("isPencilInputExpected", "B@:"),
             ("pencilInputExpected", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScrollEdgeEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automatic", "q@:"),
+            ("soft", "q@:"),
+            ("hard", "q@:"),
+            ("style", "q@:"),
+            ("setStyle:", "v@:q"),
+            ("isHidden", "B@:"),
+            ("hidden", "B@:"),
+            ("setHidden:", "v@:B"),
+            ("setIsHidden:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScrollEdgeElementContainerInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithScrollView:edge:", "@@:@Q"),
+            ("scrollView", "@@:"),
+            ("edge", "Q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -3859,6 +3859,8 @@ impl UIKitRuntime {
             ("UISceneWindowingBehaviors", Some("NSObject")),
             ("UIScreenshotService", Some("NSObject")),
             ("UIScribbleInteraction", Some("NSObject")),
+            ("UIScrollEdgeEffect", Some("NSObject")),
+            ("UIScrollEdgeElementContainerInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18224,6 +18226,134 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn scroll_edge_effect_and_element_container_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let se = "UIScrollEdgeEffect";
+        let ci = "UIScrollEdgeElementContainerInteraction";
+
+        let s = rt.alloc_aux(se);
+        rt.setup_aux_state(s, se);
+        send(&mut rt, se, "init", s, &[]);
+        assert_eq!(send(&mut rt, se, "style", s, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, se, "automatic", s, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, se, "soft", s, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, se, "hard", s, &[]),
+            DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, se, "isHidden", s, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, se, "setStyle:", s, &[DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, se, "style", s, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, se, "setHidden:", s, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, se, "isHidden", s, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, se, "hidden", s, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(se, "setStyle:", s,
+            &[DispatchArg::Text("soft".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(se, "setStyle:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(se, "setStyle:", s,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(se, "setStyle:", s,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(se, "setHidden:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(se, "setHidden:", s,
+            &[DispatchArg::Int(2)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, se, "style", s, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, se, "isHidden", s, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, se, "setStyle:", s, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, se, "style", s, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, se, "init", s, &[]);
+        assert_eq!(send(&mut rt, se, "style", s, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, se, "isHidden", s, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, se, "setIsHidden:", s, &[DispatchArg::Int(1)]);
+        send(&mut rt, se, "initWithCoder:", s, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, se, "isHidden", s, &[]),
+            DispatchValue::Int(0));
+
+        let w = rt.alloc_aux(ci);
+        rt.setup_aux_state(w, ci);
+        send(&mut rt, ci, "init", w, &[]);
+        assert_eq!(send(&mut rt, ci, "scrollView", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(0));
+        let scroll = rt.alloc_aux("NSObject");
+        send(&mut rt, ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Object(scroll), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ci, "scrollView", w, &[]),
+            DispatchValue::Object(scroll));
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Text("x".into()), DispatchArg::Int(4)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Object(scroll), DispatchArg::Int(16)]).is_err());
+        assert!(rt.dispatch_value(ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Object(scroll), DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Object(scroll), DispatchArg::Text("top".into())]).is_err());
+        // Old values stay after refused re-init.
+        assert_eq!(send(&mut rt, ci, "scrollView", w, &[]),
+            DispatchValue::Object(scroll));
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, ci, "initWithScrollView:edge:", w,
+            &[DispatchArg::Object(0), DispatchArg::Int(15)]);
+        assert_eq!(send(&mut rt, ci, "scrollView", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(15));
+        send(&mut rt, ci, "init", w, &[]);
+        assert_eq!(send(&mut rt, ci, "scrollView", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, ci, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ci, "edge", w, &[]),
+            DispatchValue::Int(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(se, "scrollView", s, &[]).is_err());
+        assert!(rt.dispatch_value(se, "edge", s, &[]).is_err());
+        assert!(rt.dispatch_value(se, "initWithScrollView:edge:", s,
+            &[DispatchArg::Object(scroll), DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(ci, "style", w, &[]).is_err());
+        assert!(rt.dispatch_value(ci, "setStyle:", w,
+            &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(ci, "isHidden", w, &[]).is_err());
+        assert!(rt.dispatch_value(ci, "setHidden:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert_eq!(send(&mut rt, se, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, se, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, se, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, ci, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ci, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ci, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn screenshot_service_and_scribble_interaction_hold_real_values() {
