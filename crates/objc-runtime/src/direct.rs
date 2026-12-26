@@ -1351,7 +1351,9 @@ pub struct DyldImageInfo {
     pub end: u64,
 }
 
-const STUB_REGION_BYTES: usize = 768 * 1024;
+// 4096 C_FN slots + bulk/host/fastpath at 272 B a slot
+// needs ~1.3 MB; arena gap to the object base is 16 MB.
+const STUB_REGION_BYTES: usize = 1536 * 1024;
 const DATA_REGION_BYTES: usize = 4 * 1024 * 1024;
 const OBJECT_REGION_BYTES: usize = 8 * 1024 * 1024;
 /// Bridge object slot stride. Guest code writes ivars

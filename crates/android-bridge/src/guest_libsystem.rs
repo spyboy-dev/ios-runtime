@@ -60133,10 +60133,7 @@ mod tests {
             libsys_fn_for_symbol("_mach_msg_destroy"),
             Some(libsys_fn::MACH_MSG_DESTROY)
         );
-        assert_eq!(
-            libsys_fn::LAST,
-            libsys_fn::MACH_ERROR
-        );
+        assert_eq!(libsys_fn::LAST, libsys_fn::GLOB_B);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let call = |core: &mut BridgeCore, index: u32, x: [u64; 9]| -> i64 {
