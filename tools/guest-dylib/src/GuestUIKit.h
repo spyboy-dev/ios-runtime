@@ -6755,6 +6755,38 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIScrollEdgeEffect : NSObject {
+@public
+    NSInteger _style;
+    BOOL _isHidden;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)automatic;
+- (NSInteger)soft;
+- (NSInteger)hard;
+- (NSInteger)style;
+- (void)setStyle:(NSInteger)value;
+- (BOOL)isHidden;
+- (BOOL)hidden;
+- (void)setHidden:(BOOL)value;
+- (void)setIsHidden:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UIScrollEdgeElementContainerInteraction : NSObject {
+@public
+    id _scrollView;
+    NSUInteger _edge;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithScrollView:(id)scrollView edge:(NSUInteger)edge;
+- (id)scrollView;
+- (NSUInteger)edge;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

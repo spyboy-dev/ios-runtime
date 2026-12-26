@@ -22381,3 +22381,56 @@ static BOOL guestWidenFinite(double v) {
         (int)_pencilInputExpected];
 }
 @end
+
+@implementation UIScrollEdgeEffect
+- (id)init {
+    self = [super init];
+    if (self) {
+        _style = 0;
+        _isHidden = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)automatic { return 0; }
+- (NSInteger)soft { return 1; }
+- (NSInteger)hard { return 2; }
+- (NSInteger)style { return _style; }
+- (void)setStyle:(NSInteger)value { _style = value; }
+- (BOOL)isHidden { return _isHidden; }
+- (BOOL)hidden { return _isHidden; }
+- (void)setHidden:(BOOL)value { _isHidden = value; }
+- (void)setIsHidden:(BOOL)value { _isHidden = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScrollEdgeEffect: style=%ld isHidden=%d>",
+        (long)_style, (int)_isHidden];
+}
+@end
+
+@implementation UIScrollEdgeElementContainerInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _scrollView = nil;
+        _edge = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithScrollView:(id)scrollView edge:(NSUInteger)edge {
+    self = [self init];
+    if (self) {
+        _scrollView = scrollView;
+        _edge = edge;
+    }
+    return self;
+}
+- (id)scrollView { return _scrollView; }
+- (NSUInteger)edge { return _edge; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScrollEdgeElementContainerInteraction: scrollView=%@ edge=%lu>",
+        _scrollView, (unsigned long)_edge];
+}
+@end
