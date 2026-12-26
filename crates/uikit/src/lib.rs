@@ -3857,6 +3857,8 @@ impl UIKitRuntime {
             ("UISceneOpenExternalURLOptions", Some("NSObject")),
             ("UISceneSizeRestrictions", Some("NSObject")),
             ("UISceneWindowingBehaviors", Some("NSObject")),
+            ("UIScreenshotService", Some("NSObject")),
+            ("UIScribbleInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18222,6 +18224,103 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn screenshot_service_and_scribble_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ss = "UIScreenshotService";
+        let sc = "UIScribbleInteraction";
+
+        let s = rt.alloc_aux(ss);
+        rt.setup_aux_state(s, ss);
+        send(&mut rt, ss, "init", s, &[]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ss, "windowScene", s, &[]),
+            DispatchValue::Object(0));
+        let delegate = rt.alloc_aux("NSObject");
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(delegate)]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(delegate));
+        let err = rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old delegate stays after refused sets.
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(delegate));
+        assert_eq!(send(&mut rt, ss, "windowScene", s, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(delegate)]);
+        send(&mut rt, ss, "init", s, &[]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(sc);
+        rt.setup_aux_state(w, sc);
+        send(&mut rt, sc, "init", w, &[]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sc, "isHandlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "handlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "isPencilInputExpected", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "pencilInputExpected", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sc, "initWithDelegate:", w,
+            &[DispatchArg::Object(delegate)]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(delegate));
+        let err = rt.dispatch_value(sc, "initWithDelegate:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sc, "initWithDelegate:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old delegate stays after refused re-init.
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(delegate));
+        assert_eq!(send(&mut rt, sc, "isHandlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sc, "init", w, &[]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(ss, "isHandlingWriting", s, &[]).is_err());
+        assert!(rt.dispatch_value(ss, "initWithDelegate:", s,
+            &[DispatchArg::Object(delegate)]).is_err());
+        assert!(rt.dispatch_value(sc, "windowScene", w, &[]).is_err());
+        assert!(rt.dispatch_value(sc, "setDelegate:", w,
+            &[DispatchArg::Object(delegate)]).is_err());
+        assert_eq!(send(&mut rt, ss, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ss, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ss, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, sc, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sc, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn scene_size_restrictions_and_windowing_behaviors_hold_real_values() {

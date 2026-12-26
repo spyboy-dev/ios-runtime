@@ -12967,6 +12967,101 @@ fn scene_windowing_behaviors_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn screenshot_service_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 298. Delegate
+    // held real, windowScene nil
+    // (no scene attached); wrong
+    // types raise, old delegate
+    // stays. No screenshot or PDF
+    // is captured or generated.
+    let state = rt.wave2.screenshot_services.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScreenshotService {what}"
+        ))))
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.screenshot_services.insert(handle, ScreenshotServiceState::default());
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("delegate must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.delegate = value;
+            rt.wave2.screenshot_services.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "windowScene" => DispatchValue::Object(state.window_scene),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScreenshotService: delegate={} windowScene={}>",
+            state.delegate, state.window_scene
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scribble_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 299. Delegate
+    // held real from
+    // initWithDelegate:;
+    // handlingWriting and
+    // pencilInputExpected stay NO,
+    // wrong types raise, old
+    // delegate stays. No scribble
+    // recognition is faked.
+    let state = rt.wave2.scribble_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScribbleInteraction {what}"
+        ))))
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scribble_interactions.insert(handle, ScribbleInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDelegate:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("delegate must be an object or nil");
+            };
+            let mut fresh = ScribbleInteractionState::default();
+            fresh.delegate = value;
+            rt.wave2.scribble_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "isHandlingWriting" | "handlingWriting" => dv_int(i64::from(state.handling_writing)),
+        "isPencilInputExpected" | "pencilInputExpected" => dv_int(i64::from(state.pencil_input_expected)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScribbleInteraction: delegate={} handlingWriting={} pencilInputExpected={}>",
+            state.delegate, state.handling_writing, state.pencil_input_expected
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15061,6 +15156,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SceneWindowingBehaviorsState::default);
     }
+    if rt.class_inherits(class_name, "UIScreenshotService") {
+        rt.wave2
+            .screenshot_services
+            .entry(handle)
+            .or_insert_with(ScreenshotServiceState::default);
+    }
+    if rt.class_inherits(class_name, "UIScribbleInteraction") {
+        rt.wave2
+            .scribble_interactions
+            .entry(handle)
+            .or_insert_with(ScribbleInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16861,6 +16968,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.screenshot_services.contains_key(&object) {
+        if let Some(result) = screenshot_service_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scribble_interactions.contains_key(&object) {
+        if let Some(result) = scribble_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17189,6 +17306,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_windowing_behaviors.contains_key(&object) {
         return scene_windowing_behaviors_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.screenshot_services.contains_key(&object) {
+        return screenshot_service_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scribble_interactions.contains_key(&object) {
+        return scribble_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -20126,6 +20249,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setMiniaturizable:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScreenshotService" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("windowScene", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScribbleInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDelegate:", "@@:@"),
+            ("delegate", "@@:"),
+            ("isHandlingWriting", "B@:"),
+            ("handlingWriting", "B@:"),
+            ("isPencilInputExpected", "B@:"),
+            ("pencilInputExpected", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

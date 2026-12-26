@@ -355,6 +355,8 @@ pub struct Wave2State {
     pub scene_open_url_options: HashMap<u64, SceneOpenURLOptionsState>,
     pub scene_size_restrictions: HashMap<u64, SceneSizeRestrictionsState>,
     pub scene_windowing_behaviors: HashMap<u64, SceneWindowingBehaviorsState>,
+    pub screenshot_services: HashMap<u64, ScreenshotServiceState>,
+    pub scribble_interactions: HashMap<u64, ScribbleInteractionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3888,6 +3890,29 @@ pub struct SceneSizeRestrictionsState {
 pub struct SceneWindowingBehaviorsState {
     pub closable: bool,
     pub miniaturizable: bool,
+}
+
+/// A UIScreenshotService
+/// (gate widening 298). Delegate
+/// held real, windowScene nil
+/// (no scene attached); no
+/// screenshot is captured.
+#[derive(Debug, Clone, Default)]
+pub struct ScreenshotServiceState {
+    pub delegate: u64,
+    pub window_scene: u64,
+}
+
+/// A UIScribbleInteraction
+/// (gate widening 299). Delegate
+/// held real; handlingWriting
+/// and pencilInputExpected stay
+/// NO, no scribble recognition.
+#[derive(Debug, Clone, Default)]
+pub struct ScribbleInteractionState {
+    pub delegate: u64,
+    pub handling_writing: bool,
+    pub pencil_input_expected: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9586,6 +9611,10 @@ impl UIKitRuntime {
             Some("UISceneSizeRestrictions")
         } else if w.scene_windowing_behaviors.contains_key(&handle) {
             Some("UISceneWindowingBehaviors")
+        } else if w.screenshot_services.contains_key(&handle) {
+            Some("UIScreenshotService")
+        } else if w.scribble_interactions.contains_key(&handle) {
+            Some("UIScribbleInteraction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
