@@ -3809,6 +3809,8 @@ impl UIKitRuntime {
             ("UICornerConfiguration", Some("NSObject")),
             ("UICornerRadius", Some("NSObject")),
             ("UIDocumentProperties", Some("NSObject")),
+            ("UIDocumentViewController", Some("UIViewController")),
+            ("UIDragPreview", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -15961,6 +15963,129 @@ mod tests {
         assert_eq!(send(&mut rt, rad, "isEqual:", fixed, &[DispatchArg::Object(fixed)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, doc, "hash", d, &[]), DispatchValue::Int(d));
+    }
+
+    #[test]
+    fn document_view_controller_and_drag_preview_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dvc = "UIDocumentViewController";
+        let drag = "UIDragPreview";
+
+        let c = alloc(&mut rt, dvc);
+        send(&mut rt, dvc, "initWithDocument:", c, &[DispatchArg::Object(5001)]);
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(5001));
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dvc, "backgroundAccessoryView", c, &[]), DispatchValue::Object(0));
+        for (sel, handle) in [
+            ("setLaunchOptions:", 5002u64),
+            ("setPrimaryAction:", 5003),
+            ("setSecondaryAction:", 5004),
+            ("setBackgroundAccessoryView:", 5005),
+            ("setForegroundAccessoryView:", 5006),
+            ("setBrowserViewController:", 5007),
+            ("setDocumentTargetView:", 5008),
+            ("setUndoRedoItemGroup:", 5009),
+        ] {
+            send(&mut rt, dvc, sel, c, &[DispatchArg::Object(handle)]);
+        }
+        for (sel, handle) in [
+            ("launchOptions", 5002u64),
+            ("primaryAction", 5003),
+            ("secondaryAction", 5004),
+            ("backgroundAccessoryView", 5005),
+            ("foregroundAccessoryView", 5006),
+            ("browserViewController", 5007),
+            ("documentTargetView", 5008),
+            ("undoRedoItemGroup", 5009),
+        ] {
+            assert_eq!(send(&mut rt, dvc, sel, c, &[]), DispatchValue::Object(handle));
+        }
+        send(&mut rt, dvc, "setTitle:", c, &[DispatchArg::Text("Doc".into())]);
+        assert_eq!(send(&mut rt, dvc, "title", c, &[]), DispatchValue::Text("Doc".into()));
+        assert_eq!(send(&mut rt, dvc, "createDocumentActionWithIntent:", c, &[DispatchArg::Object(5010)]),
+            DispatchValue::Object(0));
+        send(&mut rt, dvc, "openDocumentCompletionHandler:", c, &[DispatchArg::Object(5011)]);
+        send(&mut rt, dvc, "documentDidOpen", c, &[]);
+        send(&mut rt, dvc, "navigationItemDidUpdate", c, &[]);
+
+        let p = alloc(&mut rt, drag);
+        send(&mut rt, drag, "initWithView:parameters:", p,
+            &[DispatchArg::Object(6001), DispatchArg::Object(6002)]);
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(6001));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(6002));
+        assert_eq!(send(&mut rt, drag, "url", p, &[]), DispatchValue::Object(0));
+        let p2 = alloc(&mut rt, drag);
+        send(&mut rt, drag, "initWithView:", p2, &[DispatchArg::Object(6003)]);
+        assert_eq!(send(&mut rt, drag, "view", p2, &[]), DispatchValue::Object(6003));
+        assert_eq!(send(&mut rt, drag, "parameters", p2, &[]), DispatchValue::Object(0));
+        let made = match rt.dispatch_class(drag, "previewForURL:title:",
+            &[DispatchArg::Object(6004), DispatchArg::Text("File".into())]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, drag, "url", made, &[]), DispatchValue::Object(6004));
+        assert_eq!(send(&mut rt, drag, "title", made, &[]), DispatchValue::Text("File".into()));
+        assert_eq!(send(&mut rt, drag, "view", made, &[]), DispatchValue::Object(0));
+        let made2 = match rt.dispatch_class(drag, "previewForURL:",
+            &[DispatchArg::Text("https://example.com/a.pdf".into())]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("factory: {other:?}"),
+        };
+        assert_eq!(send(&mut rt, drag, "url", made2, &[]),
+            DispatchValue::Text("https://example.com/a.pdf".into()));
+
+        for (sel, args) in [
+            ("initWithDocument:", vec![DispatchArg::Object(0)]),
+            ("initWithDocument:", vec![DispatchArg::Int(3)]),
+            ("setPrimaryAction:", vec![DispatchArg::Text("x".into())]),
+            ("setBackgroundAccessoryView:", vec![DispatchArg::Number(1.0)]),
+            ("setTitle:", vec![DispatchArg::Int(2)]),
+            ("createDocumentActionWithIntent:", vec![DispatchArg::Int(1)]),
+        ] {
+            let err = rt.dispatch_value(dvc, sel, c, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithView:", vec![DispatchArg::Object(0)]),
+            ("initWithView:parameters:", vec![DispatchArg::Object(6001), DispatchArg::Int(3)]),
+            ("initWithForURL:", vec![DispatchArg::Object(0)]),
+            ("initWithForURL:title:", vec![DispatchArg::Object(6004), DispatchArg::Int(3)]),
+        ] {
+            let err = rt.dispatch_value(drag, sel, p, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        let err = rt.dispatch_class(drag, "previewForURL:", &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(5001));
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(5003));
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(6001));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(6002));
+        send(&mut rt, dvc, "setPrimaryAction:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dvc, "primaryAction", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, dvc, "setTitle:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dvc, "title", c, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, dvc, "init", c, &[]);
+        assert_eq!(send(&mut rt, dvc, "document", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dvc, "undoRedoItemGroup", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, drag, "initWithCoder:", p, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, drag, "view", p, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, drag, "parameters", p, &[]), DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dvc, "parameters", c, &[]).is_err());
+        assert!(rt.dispatch_value(dvc, "previewForURL:", c, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(drag, "document", p, &[]).is_err());
+        assert!(rt.dispatch_value(drag, "setPrimaryAction:", p, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, dvc, "isEqual:", c, &[DispatchArg::Object(c)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, drag, "hash", p, &[]), DispatchValue::Int(p));
     }
 
 }

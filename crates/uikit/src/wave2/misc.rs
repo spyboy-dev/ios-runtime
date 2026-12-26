@@ -9066,6 +9066,210 @@ fn document_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &s
     Some(Ok(result))
 }
 
+fn widen_text_or_obj_arg(args: &[DispatchArg], i: usize, class: &str, what: &str) -> Result<(u64, String), UIKitError> {
+    match args.get(i) {
+        Some(DispatchArg::Object(o)) => Ok((*o, String::new())),
+        Some(DispatchArg::Guest(g)) => Ok((*g, String::new())),
+        Some(DispatchArg::Text(t)) => Ok((0, t.clone())),
+        None => Ok((0, String::new())),
+        _ => Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: {class} {what} must be an object or nil"
+        ))),
+    }
+}
+
+fn document_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 248. Real
+    // document, options, action,
+    // accessory, browser, target,
+    // undo group and title handles
+    // held as given, nil clears.
+    // Wrong-typed parts and a nil
+    // document raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // document opens, no action
+    // is created or run here.
+    let class = "UIDocumentViewController";
+    let state = rt.wave2.document_view_controllers.get(&handle).cloned().unwrap_or_default();
+    macro_rules! obj_prop {
+        ($get:ident, $set:expr, $field:ident) => {
+            match selector {
+                stringify!($get) => return Some(Ok(DispatchValue::Object(state.$field))),
+                $set => {
+                    let v = match widen_obj_arg(args, class, stringify!($get)) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+                    rt.wave2.document_view_controllers.entry(handle).or_default().$field = v;
+                    return Some(Ok(DispatchValue::Void));
+                }
+                _ => {}
+            }
+        };
+    }
+    obj_prop!(launchOptions, "setLaunchOptions:", launch_options);
+    obj_prop!(primaryAction, "setPrimaryAction:", primary_action);
+    obj_prop!(secondaryAction, "setSecondaryAction:", secondary_action);
+    obj_prop!(backgroundAccessoryView, "setBackgroundAccessoryView:", background_accessory_view);
+    obj_prop!(foregroundAccessoryView, "setForegroundAccessoryView:", foreground_accessory_view);
+    obj_prop!(browserViewController, "setBrowserViewController:", browser_view_controller);
+    obj_prop!(documentTargetView, "setDocumentTargetView:", document_target_view);
+    obj_prop!(undoRedoItemGroup, "setUndoRedoItemGroup:", undo_redo_item_group);
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.document_view_controllers.insert(handle, DocumentViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDocument:" => {
+            let v = match widen_obj_arg(args, class, "document") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if v == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} document must not be nil"
+                ))));
+            }
+            let mut fresh = DocumentViewControllerState::default();
+            fresh.document = v;
+            rt.wave2.document_view_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "document" => DispatchValue::Object(state.document),
+        "setDocument:" => {
+            let v = match widen_obj_arg(args, class, "document") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().document = v;
+            DispatchValue::Void
+        }
+        "title" => {
+            if !state.title_text.is_empty() {
+                DispatchValue::Text(state.title_text.clone())
+            } else {
+                DispatchValue::Object(state.title)
+            }
+        }
+        "setTitle:" => {
+            let (title, title_text) = match widen_text_or_obj_arg(args, 0, class, "title") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let entry = rt.wave2.document_view_controllers.entry(handle).or_default();
+            entry.title = title;
+            entry.title_text = title_text;
+            DispatchValue::Void
+        }
+        "createDocumentActionWithIntent:" => {
+            let v = match widen_obj_arg(args, class, "intent") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().last_intent = v;
+            DispatchValue::Object(0)
+        }
+        "openDocumentCompletionHandler:" => {
+            let v = match widen_obj_arg(args, class, "completionHandler") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.document_view_controllers.entry(handle).or_default().open_handler = v;
+            DispatchValue::Void
+        }
+        "documentDidOpen" | "navigationItemDidUpdate" => DispatchValue::Void,
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDocumentViewController: document={} title={}>",
+            state.document, state.title_text
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn drag_preview_state(selector: &str, args: &[DispatchArg]) -> Result<DragPreviewState, UIKitError> {
+    let class = "UIDragPreview";
+    let mut fresh = DragPreviewState::default();
+    match selector {
+        "previewForURL:" | "previewForUrl:" | "initWithForURL:" | "initWithFor:" => {
+            let (url, url_text) = widen_text_or_obj_arg(args, 0, class, "url")?;
+            if url == 0 && url_text.is_empty() {
+                return Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} url must not be nil"
+                )));
+            }
+            fresh.url = url;
+            fresh.url_text = url_text;
+        }
+        "previewForURL:title:" | "initWithForURL:title:" | "initWithFor:title:" => {
+            let (url, url_text) = widen_text_or_obj_arg(args, 0, class, "url")?;
+            if url == 0 && url_text.is_empty() {
+                return Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} url must not be nil"
+                )));
+            }
+            let (title, title_text) = widen_text_or_obj_arg(args, 1, class, "title")?;
+            fresh.url = url;
+            fresh.url_text = url_text;
+            fresh.title = title;
+            fresh.title_text = title_text;
+        }
+        _ => return Err(UIKitError::InvalidState(
+            "NSInvalidArgumentException: UIDragPreview unknown factory".into())),
+    }
+    Ok(fresh)
+}
+
+fn drag_preview_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 249. Real
+    // view, parameters, URL and
+    // title handles held as given,
+    // nil clears where allowed. A
+    // nil view or URL and wrong-
+    // typed parts raise
+    // NSInvalidArgumentException
+    // and old values stay. No
+    // preview renders or lifts.
+    let class = "UIDragPreview";
+    let state = rt.wave2.drag_previews.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.drag_previews.insert(handle, DragPreviewState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithView:" | "initWithView:parameters:" => {
+            let view = match widen_obj_arg(args, class, "view") { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            if view == 0 {
+                return Some(Err(UIKitError::InvalidState(format!(
+                    "NSInvalidArgumentException: {class} view must not be nil"
+                ))));
+            }
+            let parameters = if selector == "initWithView:parameters:" {
+                match widen_obj_arg(&args[1.min(args.len())..], class, "parameters") { Ok(v) => v, Err(e) => return Some(Err(e)) }
+            } else { 0 };
+            let mut fresh = DragPreviewState::default();
+            fresh.view = view;
+            fresh.parameters = parameters;
+            rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithForURL:" | "initWithFor:" | "initWithForURL:title:" | "initWithFor:title:" => {
+            let fresh = match drag_preview_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            rt.wave2.drag_previews.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "view" => DispatchValue::Object(state.view),
+        "parameters" => DispatchValue::Object(state.parameters),
+        "url" | "URL" => {
+            if !state.url_text.is_empty() {
+                DispatchValue::Text(state.url_text.clone())
+            } else {
+                DispatchValue::Object(state.url)
+            }
+        }
+        "title" => {
+            if !state.title_text.is_empty() {
+                DispatchValue::Text(state.title_text.clone())
+            } else {
+                DispatchValue::Object(state.title)
+            }
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIDragPreview: view={} parameters={} url={}>",
+            state.view, state.parameters, state.url
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -10861,6 +11065,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(DocumentPropertiesState::default);
     }
+    if rt.class_inherits(class_name, "UIDocumentViewController") {
+        rt.wave2
+            .document_view_controllers
+            .entry(handle)
+            .or_insert_with(DocumentViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UIDragPreview") {
+        rt.wave2
+            .drag_previews
+            .entry(handle)
+            .or_insert_with(DragPreviewState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -10972,6 +11188,14 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let fresh = match corner_radius_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
             let handle = rt.alloc_aux("UICornerRadius");
             rt.wave2.corner_radii.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIDragPreview", "previewForURL:")
+        | ("UIDragPreview", "previewForUrl:")
+        | ("UIDragPreview", "previewForURL:title:") => {
+            let fresh = match drag_preview_state(selector, args) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let handle = rt.alloc_aux("UIDragPreview");
+            rt.wave2.drag_previews.insert(handle, fresh);
             DispatchValue::Object(handle)
         }
         ("UIActivityItemsConfiguration", "activityItemsConfigurationWithItemProviders:") => {
@@ -12180,6 +12404,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.document_view_controllers.contains_key(&object) {
+        if let Some(result) = document_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.drag_previews.contains_key(&object) {
+        if let Some(result) = drag_preview_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -12358,6 +12592,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.document_properties.contains_key(&object) {
         return document_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.document_view_controllers.contains_key(&object) {
+        return document_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.drag_previews.contains_key(&object) {
+        return drag_preview_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -14384,6 +14624,59 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setActivityViewControllerProvider:", "v@:@"),
             ("dragItemsProvider", "@@:"),
             ("setDragItemsProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDocumentViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDocument:", "@@:@"),
+            ("document", "@@:"),
+            ("setDocument:", "v@:@"),
+            ("launchOptions", "@@:"),
+            ("setLaunchOptions:", "v@:@"),
+            ("primaryAction", "@@:"),
+            ("setPrimaryAction:", "v@:@"),
+            ("secondaryAction", "@@:"),
+            ("setSecondaryAction:", "v@:@"),
+            ("backgroundAccessoryView", "@@:"),
+            ("setBackgroundAccessoryView:", "v@:@"),
+            ("foregroundAccessoryView", "@@:"),
+            ("setForegroundAccessoryView:", "v@:@"),
+            ("browserViewController", "@@:"),
+            ("setBrowserViewController:", "v@:@"),
+            ("documentTargetView", "@@:"),
+            ("setDocumentTargetView:", "v@:@"),
+            ("undoRedoItemGroup", "@@:"),
+            ("setUndoRedoItemGroup:", "v@:@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("createDocumentActionWithIntent:", "@@:@"),
+            ("openDocumentCompletionHandler:", "v@:@"),
+            ("documentDidOpen", "v@:"),
+            ("navigationItemDidUpdate", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIDragPreview" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:parameters:", "@@:@@"),
+            ("initWithForURL:", "@@:@"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForURL:title:", "@@:@@"),
+            ("initWithFor:title:", "@@:@@"),
+            ("previewForURL:", "@@:@"),
+            ("previewForUrl:", "@@:@"),
+            ("previewForURL:title:", "@@:@@"),
+            ("view", "@@:"),
+            ("parameters", "@@:"),
+            ("url", "@@:"),
+            ("URL", "@@:"),
+            ("title", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

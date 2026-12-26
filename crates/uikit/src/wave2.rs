@@ -305,6 +305,8 @@ pub struct Wave2State {
     pub corner_configurations: HashMap<u64, CornerConfigurationState>,
     pub corner_radii: HashMap<u64, CornerRadiusState>,
     pub document_properties: HashMap<u64, DocumentPropertiesState>,
+    pub document_view_controllers: HashMap<u64, DocumentViewControllerState>,
+    pub drag_previews: HashMap<u64, DragPreviewState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -2957,6 +2959,47 @@ pub struct DocumentPropertiesState {
     pub wants_icon: bool,
     pub activity_provider: u64,
     pub drag_provider: u64,
+}
+
+/// A UIDocumentViewController
+/// (gate widening 248). Real
+/// document, launch options,
+/// action, accessory view,
+/// browser, target, undo group
+/// and title handles held as
+/// given. No document is opened
+/// or presented, no action run.
+#[derive(Debug, Clone, Default)]
+pub struct DocumentViewControllerState {
+    pub document: u64,
+    pub launch_options: u64,
+    pub primary_action: u64,
+    pub secondary_action: u64,
+    pub background_accessory_view: u64,
+    pub foreground_accessory_view: u64,
+    pub browser_view_controller: u64,
+    pub document_target_view: u64,
+    pub undo_redo_item_group: u64,
+    pub title: u64,
+    pub title_text: String,
+    pub open_handler: u64,
+    pub last_intent: u64,
+}
+
+/// A UIDragPreview
+/// (gate widening 249). Real
+/// view, parameters, URL and
+/// title handles held as given.
+/// No preview is rendered,
+/// lifted, or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct DragPreviewState {
+    pub view: u64,
+    pub parameters: u64,
+    pub url: u64,
+    pub url_text: String,
+    pub title: u64,
+    pub title_text: String,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -8555,6 +8598,10 @@ impl UIKitRuntime {
             Some("UICornerRadius")
         } else if w.document_properties.contains_key(&handle) {
             Some("UIDocumentProperties")
+        } else if w.document_view_controllers.contains_key(&handle) {
+            Some("UIDocumentViewController")
+        } else if w.drag_previews.contains_key(&handle) {
+            Some("UIDragPreview")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
