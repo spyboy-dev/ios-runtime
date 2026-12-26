@@ -20139,3 +20139,140 @@ static double gu_atan2(double y, double x) {
         _strength];
 }
 @end
+
+@implementation UIFocusEffect
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_focusReset {
+    _kind = 0;
+    _path = nil;
+    _rectX = 0;
+    _rectY = 0;
+    _rectWidth = 0;
+    _rectHeight = 0;
+    _cornerRadius = 0;
+    _curve = 0;
+    _containerView = nil;
+    _referenceView = nil;
+    _position = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_focusReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)effect { return self; }
++ (id)effect {
+    return [[UIFocusEffect alloc] init];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusEffect: kind=%ld position=%ld cornerRadius=%g>",
+        (long)_kind, (long)_position, _cornerRadius];
+}
+@end
+
+@implementation UIFocusHaloEffect
+- (BOOL)gu_rectRefused:(CGRect)rect {
+    return ![self gu_finite:rect.origin.x] ||
+        ![self gu_finite:rect.origin.y] ||
+        ![self gu_finite:rect.size.width] ||
+        ![self gu_finite:rect.size.height] ||
+        rect.size.width < 0 || rect.size.height < 0;
+}
+- (void)gu_setRect:(CGRect)rect {
+    _rectX = rect.origin.x;
+    _rectY = rect.origin.y;
+    _rectWidth = rect.size.width;
+    _rectHeight = rect.size.height;
+}
+- (id)initWithPath:(id)path {
+    if (path == nil ||
+        [path isKindOfClass:[NSNumber class]] ||
+        [path isKindOfClass:[NSString class]]) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 1;
+        _path = path;
+    }
+    return self;
+}
+- (id)initWithRect:(CGRect)rect {
+    if ([self gu_rectRefused:rect]) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        [self gu_setRect:rect];
+    }
+    return self;
+}
+- (id)initWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve {
+    if ([self gu_rectRefused:rect] ||
+        ![self gu_finite:cornerRadius] ||
+        cornerRadius < 0 ||
+        curve < 0 || curve > 1) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        [self gu_setRect:rect];
+        _cornerRadius = cornerRadius;
+        _curve = curve;
+    }
+    return self;
+}
+- (id)initWithRawValue:(NSInteger)rawValue {
+    if (rawValue < 0 || rawValue > 2) return nil;
+    self = [self init];
+    if (self) _position = rawValue;
+    return self;
+}
++ (id)effectWithPath:(id)path {
+    return [[UIFocusHaloEffect alloc] initWithPath:path];
+}
++ (id)effectWithRect:(CGRect)rect {
+    return [[UIFocusHaloEffect alloc] initWithRect:rect];
+}
++ (id)effectWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve {
+    return [[UIFocusHaloEffect alloc]
+        initWithRoundedRect:rect
+        cornerRadius:cornerRadius
+        curve:curve];
+}
+- (id)path { return _path; }
+- (CGRect)rect {
+    return CGRectMake(_rectX, _rectY, _rectWidth, _rectHeight);
+}
+- (double)cornerRadius { return _cornerRadius; }
+- (NSInteger)curve { return _curve; }
+- (id)containerView { return _containerView; }
+- (void)setContainerView:(id)view {
+    if ([view isKindOfClass:[NSNumber class]] ||
+        [view isKindOfClass:[NSString class]]) return;
+    _containerView = view;
+}
+- (id)referenceView { return _referenceView; }
+- (void)setReferenceView:(id)view {
+    if ([view isKindOfClass:[NSNumber class]] ||
+        [view isKindOfClass:[NSString class]]) return;
+    _referenceView = view;
+}
+- (NSInteger)position { return _position; }
+- (void)setPosition:(NSInteger)position {
+    if (position < 0 || position > 2) return;
+    _position = position;
+}
+- (NSInteger)automatic { return 0; }
+- (NSInteger)outside { return 1; }
+- (NSInteger)inside { return 2; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFocusHaloEffect: kind=%ld position=%ld cornerRadius=%g>",
+        (long)_kind, (long)_position, _cornerRadius];
+}
+@end

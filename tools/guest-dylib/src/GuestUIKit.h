@@ -6051,4 +6051,52 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIFocusEffect : NSObject {
+@public
+    NSInteger _kind;
+    id _path;
+    double _rectX;
+    double _rectY;
+    double _rectWidth;
+    double _rectHeight;
+    double _cornerRadius;
+    NSInteger _curve;
+    id _containerView;
+    id _referenceView;
+    NSInteger _position;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)effect;
++ (id)effect;
+- (NSString *)description;
+@end
+
+@interface UIFocusHaloEffect : UIFocusEffect
+- (id)initWithPath:(id)path;
+- (id)initWithRect:(CGRect)rect;
+- (id)initWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve;
+- (id)initWithRawValue:(NSInteger)rawValue;
++ (id)effectWithPath:(id)path;
++ (id)effectWithRect:(CGRect)rect;
++ (id)effectWithRoundedRect:(CGRect)rect
+    cornerRadius:(double)cornerRadius
+    curve:(NSInteger)curve;
+- (id)path;
+- (CGRect)rect;
+- (double)cornerRadius;
+- (NSInteger)curve;
+- (id)containerView;
+- (void)setContainerView:(id)view;
+- (id)referenceView;
+- (void)setReferenceView:(id)view;
+- (NSInteger)position;
+- (void)setPosition:(NSInteger)position;
+- (NSInteger)automatic;
+- (NSInteger)outside;
+- (NSInteger)inside;
+@end
+
 #endif

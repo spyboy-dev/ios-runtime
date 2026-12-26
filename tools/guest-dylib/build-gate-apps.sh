@@ -598,3 +598,5 @@ build_one dynamicitemgroup GateDynamicItemGroupApp com.example.gate.dynamicitemg
 build_one editmenuconfiguration GateEditMenuConfigurationApp com.example.gate.editmenuconfiguration
 build_one eventattribution GateEventAttributionApp com.example.gate.eventattribution
 build_one fieldbehavior GateFieldBehaviorApp com.example.gate.fieldbehavior
+build_one focuseffect GateFocusEffectApp com.example.gate.focuseffect
+build_one focushaloeffect GateFocusHaloEffectApp com.example.gate.focushaloeffect
