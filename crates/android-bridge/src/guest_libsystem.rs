@@ -66014,4 +66014,309 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn wtmp_lastlog_family_guest_round_trip() {
+        // getutxent_wtmp/setutxent_wtmp/
+        // endutxent_wtmp/wtmpxname/getlastlogx/
+        // getlastlogxbyname/login_tty were
+        // registry-only.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_getutxent_wtmp", f::GETUTXENT_WTMP),
+            ("_setutxent_wtmp", f::SETUTXENT_WTMP),
+            ("_endutxent_wtmp", f::ENDUTXENT_WTMP),
+            ("_wtmpxname", f::WTMPXNAME),
+            ("_getlastlogx", f::GETLASTLOGX),
+            ("_getlastlogxbyname", f::GETLASTLOGXBYNAME),
+            ("_login_tty", f::LOGIN_TTY),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol), Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::LOGIN_TTY);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call = |core: &mut BridgeCore, index: u32,
+                        x: [u64; 9]| -> u64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0]
+        };
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-wtmp-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let field = |core: &BridgeCore, ent: u64,
+                     off: u64, width: usize| -> String {
+            let raw = guest_bytes(core, ent + off, width);
+            String::from_utf8_lossy(utmpx_field(&raw))
+                .into_owned()
+        };
+        let i32_at = |core: &BridgeCore, ent: u64,
+                      off: u64| -> i32 {
+            let b = guest_bytes(core, ent + off, 4);
+            i32::from_le_bytes(b.try_into().unwrap())
+        };
+        // No guest log file: empty history, no
+        // invented sessions, no last login.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let ll = core.data_alloc(304, 8);
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [501, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        // A guest-supplied log at a wtmpxname path:
+        // signature, two mobile logins around
+        // another user, a later DEAD, an EMPTY
+        // slot. Readers skip signature and EMPTY.
+        let mut rec = |user: &str, line: &str,
+                       ty: i16, sec: i64, usec: i32,
+                       host: &str| -> UtmpxEnt {
+            let mut ent = UtmpxEnt::blank();
+            utmpx_set_field(&mut ent.user, user.as_bytes());
+            utmpx_set_field(&mut ent.line, line.as_bytes());
+            utmpx_set_field(&mut ent.host, host.as_bytes());
+            ent.ty = ty;
+            ent.tv_sec = sec;
+            ent.tv_usec = usec;
+            ent
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(
+            &utmpx_serialize(&utmpx_signature()),
+        );
+        for ent in [
+            rec("mobile", "ttys000", 7, 100, 0, "old"),
+            rec("other", "ttys009", 7, 300, 0, ""),
+            rec("mobile", "ttys001", 7, 200, 7,
+                "new.example"),
+            rec("", "ttys001", 8, 400, 0, ""),
+            rec("", "", 0, 0, 0, ""),
+        ] {
+            bytes.extend_from_slice(&utmpx_serialize(&ent));
+        }
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(root.join("tmp/guest-wtmpx"), &bytes)
+            .unwrap();
+        // wtmpxname: must end in 'x'.
+        let bad = write_cstr(&mut core, "/tmp/guest-wtmp");
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [bad, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EINVAL
+        );
+        let path = write_cstr(&mut core, "/tmp/guest-wtmpx");
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [path, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        // Forward: chronological file order.
+        call(&mut core, f::SETUTXENT_WTMP,
+             [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let ent = call(&mut core, f::GETUTXENT_WTMP,
+                       [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(ent, 0);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 100);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "other");
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 260, 32), "ttys001");
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 200);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        // Reverse: newest first, the last(1)
+        // order; DEAD (400) leads, EMPTY skipped.
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 400);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 200);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "other");
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 100);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Auto-open after close is reverse.
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(core.read_u64(ent + 304).unwrap(), 400);
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // Last login is the latest USER_PROCESS
+        // for the user, not the later DEAD and
+        // not the other user's newer login.
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [501, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(core.read_u64(ll).unwrap(), 200);
+        assert_eq!(i32_at(&core, ll, 8), 7);
+        assert_eq!(field(&core, ll, 16, 32), "ttys001");
+        assert_eq!(field(&core, ll, 48, 256), "new.example");
+        // NULL ll allocates a caller-owned buffer.
+        let owned = call(&mut core, f::GETLASTLOGX,
+                         [501, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_ne!(owned, 0);
+        assert_ne!(owned, ll);
+        assert_eq!(field(&core, owned, 16, 32), "ttys001");
+        // Unknown uid has no modelled user.
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGX,
+                 [0, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        let mobile = write_cstr(&mut core, "mobile");
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [mobile, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(core.read_u64(ll).unwrap(), 200);
+        let nobody = write_cstr(&mut core, "nobody");
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [nobody, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [0, ll, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EFAULT
+        );
+        // wtmpxname(NULL) resets to the default
+        // log, which logwtmp appends: reverse
+        // read sees DEAD then the USER record,
+        // and lastlog answers that login.
+        assert_eq!(
+            call(&mut core, f::WTMPXNAME,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            1
+        );
+        let line = write_cstr(&mut core, "ttys002");
+        let host = write_cstr(&mut core, "host.example");
+        call(&mut core, f::LOGWTMP,
+             [line, mobile, host, 0, 0, 0, 0, 0, 0]);
+        let empty = write_cstr(&mut core, "");
+        call(&mut core, f::LOGWTMP,
+             [line, empty, empty, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::SETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ent
+        );
+        assert_eq!(i32_at(&core, ent, 296) & 0xffff, 8);
+        call(&mut core, f::GETUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(field(&core, ent, 0, 256), "mobile");
+        assert_eq!(field(&core, ent, 260, 32), "ttys002");
+        assert_eq!(
+            call(&mut core, f::GETUTXENT_WTMP,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            0
+        );
+        call(&mut core, f::ENDUTXENT_WTMP,
+             [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            call(&mut core, f::GETLASTLOGXBYNAME,
+                 [mobile, ll, 0, 0, 0, 0, 0, 0, 0]),
+            ll
+        );
+        assert_eq!(field(&core, ll, 16, 32), "ttys002");
+        assert_eq!(field(&core, ll, 48, 256), "host.example");
+        assert!(core.read_u64(ll).unwrap() > 0);
+        // login_tty: no fd is a terminal here.
+        assert_eq!(
+            call(&mut core, f::LOGIN_TTY,
+                 [9999, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            EBADF
+        );
+        assert_eq!(
+            call(&mut core, f::LOGIN_TTY,
+                 [0, 0, 0, 0, 0, 0, 0, 0, 0]) as i64,
+            -1
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOTTY
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
