@@ -10346,6 +10346,171 @@ fn focus_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, arg
     Some(Ok(result))
 }
 
+fn focus_movement_hint_state(args: &[DispatchArg]) -> Result<FocusMovementHintState, UIKitError> {
+    let err = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: UIFocusMovementHint {what}"
+    ));
+    let vector = |i: usize| match args.get(i) {
+        Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => Some(*p),
+        _ => None,
+    };
+    let transform = |i: usize| match args.get(i) {
+        Some(DispatchArg::Transform3D(t)) if t.iter().all(|v| v.is_finite()) => Some(*t),
+        _ => None,
+    };
+    Ok(FocusMovementHintState {
+        movement_direction: vector(0).ok_or_else(|| err("movementDirection must be a finite vector"))?,
+        translation: vector(1).ok_or_else(|| err("translation must be a finite vector"))?,
+        rotation: vector(2).ok_or_else(|| err("rotation must be a finite vector"))?,
+        interaction_transform: transform(3).ok_or_else(|| err("interactionTransform must be finite"))?,
+        perspective_transform: transform(4).ok_or_else(|| err("perspectiveTransform must be finite"))?,
+    })
+}
+
+fn focus_movement_hint_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 260.
+    // Vectors and transforms
+    // held real; non-finite or
+    // wrong-typed parts raise
+    // NSInvalidArgumentException,
+    // old values stay. No focus
+    // move is performed.
+    let state = rt.wave2.focus_movement_hints.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIFocusMovementHint {what}"
+        ))))
+    };
+    if selector == "initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:" {
+        let fresh = match focus_movement_hint_state(args) {
+            Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        rt.wave2.focus_movement_hints.insert(handle, fresh);
+        return Some(Ok(DispatchValue::Object(handle)));
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.focus_movement_hints.insert(handle, FocusMovementHintState::default());
+            DispatchValue::Object(handle)
+        }
+        "movementDirection" => DispatchValue::Point(state.movement_direction),
+        "translation" => DispatchValue::Point(state.translation),
+        "rotation" => DispatchValue::Point(state.rotation),
+        "interactionTransform" => DispatchValue::Transform3D(state.interaction_transform),
+        "perspectiveTransform" => DispatchValue::Transform3D(state.perspective_transform),
+        "setMovementDirection:" | "setTranslation:" | "setRotation:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("vector must be finite"),
+            };
+            let entry = rt.wave2.focus_movement_hints.entry(handle).or_default();
+            match selector {
+                "setMovementDirection:" => entry.movement_direction = v,
+                "setTranslation:" => entry.translation = v,
+                _ => entry.rotation = v,
+            }
+            DispatchValue::Void
+        }
+        "setInteractionTransform:" | "setPerspectiveTransform:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Transform3D(t)) if t.iter().all(|x| x.is_finite()) => *t,
+                _ => return invalid("transform must be finite"),
+            };
+            let entry = rt.wave2.focus_movement_hints.entry(handle).or_default();
+            if selector == "setInteractionTransform:" {
+                entry.interaction_transform = v;
+            } else {
+                entry.perspective_transform = v;
+            }
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIFocusMovementHint");
+            rt.wave2.focus_movement_hints.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFocusMovementHint: direction=({}, {}) translation=({}, {}) rotation=({}, {})>",
+            state.movement_direction.x, state.movement_direction.y,
+            state.translation.x, state.translation.y,
+            state.rotation.x, state.rotation.y
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn hinge_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 261.
+    // Angle (radians) and
+    // status held real;
+    // negative/non-finite angle
+    // or out-of-range status
+    // raise NSInvalidArgument-
+    // Exception, old values
+    // stay. No hinge hardware
+    // is read or faked.
+    let state = rt.wave2.hinges.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIHinge {what}"
+        ))))
+    };
+    let angle = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => Some(*v),
+        Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v as f64),
+        _ => None,
+    };
+    let status = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) if (0..=3).contains(v) => Some(*v),
+        Some(DispatchArg::Number(v)) if *v == 0.0 || *v == 1.0 || *v == 2.0 || *v == 3.0 => Some(*v as i64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.hinges.insert(handle, HingeState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAngle:status:" => {
+            let a = match angle(0) { Some(v) => v, None => return invalid("angle must be finite and non-negative") };
+            let s = match status(1) { Some(v) => v, None => return invalid("status is out of range") };
+            rt.wave2.hinges.insert(handle, HingeState { angle: a, status: s });
+            DispatchValue::Object(handle)
+        }
+        "initWithRawValue:" => {
+            let s = match status(0) { Some(v) => v, None => return invalid("status raw value is out of range") };
+            rt.wave2.hinges.entry(handle).or_default().status = s;
+            DispatchValue::Object(handle)
+        }
+        "angle" => DispatchValue::Double(state.angle),
+        "setAngle:" => {
+            let a = match angle(0) { Some(v) => v, None => return invalid("angle must be finite and non-negative") };
+            rt.wave2.hinges.entry(handle).or_default().angle = a;
+            DispatchValue::Void
+        }
+        "status" => dv_int(state.status),
+        "setStatus:" => {
+            let s = match status(0) { Some(v) => v, None => return invalid("status is out of range") };
+            rt.wave2.hinges.entry(handle).or_default().status = s;
+            DispatchValue::Void
+        }
+        "unknown" => dv_int(0),
+        "closed" => dv_int(1),
+        "partiallyOpen" => dv_int(2),
+        "fullyOpen" => dv_int(3),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIHinge: angle={} status={}>", state.angle, state.status
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12212,6 +12377,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(FocusEffectState::default);
     }
+    if rt.class_inherits(class_name, "UIFocusMovementHint") {
+        rt.wave2
+            .focus_movement_hints
+            .entry(handle)
+            .or_insert_with(FocusMovementHintState::default);
+    }
+    if rt.class_inherits(class_name, "UIHinge") {
+        rt.wave2
+            .hinges
+            .entry(handle)
+            .or_insert_with(HingeState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -13634,6 +13811,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.focus_movement_hints.contains_key(&object) {
+        if let Some(result) = focus_movement_hint_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.hinges.contains_key(&object) {
+        if let Some(result) = hinge_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -13848,6 +14035,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.focus_effects.contains_key(&object) {
         return focus_effect_dispatch(rt, object, selector, args, false);
+    }
+    if rt.wave2.focus_movement_hints.contains_key(&object) {
+        return focus_movement_hint_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.hinges.contains_key(&object) {
+        return hinge_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16150,6 +16343,43 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("automatic", "q@:"),
             ("outside", "q@:"),
             ("inside", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusMovementHint" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:", "@@:{CGVector=dd}{CGVector=dd}{CGVector=dd}{CATransform3D=dddddddddddddddd}{CATransform3D=dddddddddddddddd}"),
+            ("movementDirection", "{CGVector=dd}@:"),
+            ("setMovementDirection:", "v@:{CGVector=dd}"),
+            ("translation", "{CGVector=dd}@:"),
+            ("setTranslation:", "v@:{CGVector=dd}"),
+            ("rotation", "{CGVector=dd}@:"),
+            ("setRotation:", "v@:{CGVector=dd}"),
+            ("interactionTransform", "{CATransform3D=dddddddddddddddd}@:"),
+            ("setInteractionTransform:", "v@:{CATransform3D=dddddddddddddddd}"),
+            ("perspectiveTransform", "{CATransform3D=dddddddddddddddd}@:"),
+            ("setPerspectiveTransform:", "v@:{CATransform3D=dddddddddddddddd}"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIHinge" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAngle:status:", "@@:dq"),
+            ("initWithRawValue:", "@@:q"),
+            ("angle", "d@:"),
+            ("setAngle:", "v@:d"),
+            ("status", "q@:"),
+            ("setStatus:", "v@:q"),
+            ("unknown", "q@:"),
+            ("closed", "q@:"),
+            ("partiallyOpen", "q@:"),
+            ("fullyOpen", "q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

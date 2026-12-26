@@ -317,6 +317,8 @@ pub struct Wave2State {
     pub field_behaviors: HashMap<u64, FieldBehaviorState>,
     pub focus_effects: HashMap<u64, FocusEffectState>,
     pub focus_halo_effects: HashMap<u64, FocusEffectState>,
+    pub focus_movement_hints: HashMap<u64, FocusMovementHintState>,
+    pub hinges: HashMap<u64, HingeState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3276,6 +3278,59 @@ impl Default for FocusEffectState {
             reference_view: 0,
             position: 0,
         }
+    }
+}
+
+/// A UIFocusMovementHint
+/// (gate widening 260).
+/// Movement direction,
+/// translation and rotation
+/// vectors plus interaction
+/// and perspective transforms
+/// held real (zero vectors,
+/// identity transforms by
+/// default). No focus move
+/// is performed or faked.
+#[derive(Debug, Clone)]
+pub struct FocusMovementHintState {
+    pub movement_direction: CGPoint,
+    pub translation: CGPoint,
+    pub rotation: CGPoint,
+    pub interaction_transform: [f64; 16],
+    pub perspective_transform: [f64; 16],
+}
+
+impl Default for FocusMovementHintState {
+    fn default() -> Self {
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        Self {
+            movement_direction: CGPoint { x: 0.0, y: 0.0 },
+            translation: CGPoint { x: 0.0, y: 0.0 },
+            rotation: CGPoint { x: 0.0, y: 0.0 },
+            interaction_transform: identity,
+            perspective_transform: identity,
+        }
+    }
+}
+
+/// A UIHinge (gate widening
+/// 261). Angle in radians
+/// and status (0 unknown,
+/// 1 closed, 2 partiallyOpen,
+/// 3 fullyOpen) held real.
+/// No hinge hardware is
+/// read or faked; plain
+/// init is angle 0, unknown.
+#[derive(Debug, Clone)]
+pub struct HingeState {
+    pub angle: f64,
+    pub status: i64,
+}
+
+impl Default for HingeState {
+    fn default() -> Self {
+        Self { angle: 0.0, status: 0 }
     }
 }
 
@@ -8899,6 +8954,10 @@ impl UIKitRuntime {
             Some("UIFocusHaloEffect")
         } else if w.focus_effects.contains_key(&handle) {
             Some("UIFocusEffect")
+        } else if w.focus_movement_hints.contains_key(&handle) {
+            Some("UIFocusMovementHint")
+        } else if w.hinges.contains_key(&handle) {
+            Some("UIHinge")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

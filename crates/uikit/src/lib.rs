@@ -3821,6 +3821,8 @@ impl UIKitRuntime {
             ("UIFieldBehavior", Some("NSObject")),
             ("UIFocusEffect", Some("NSObject")),
             ("UIFocusHaloEffect", Some("UIFocusEffect")),
+            ("UIFocusMovementHint", Some("NSObject")),
+            ("UIHinge", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16658,6 +16660,136 @@ mod tests {
         assert_eq!(send(&mut rt, fx, "isEqual:", e, &[DispatchArg::Object(e)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, halo, "hash", h, &[]), DispatchValue::Int(h));
+    }
+
+    #[test]
+    fn focus_movement_hint_and_hinge_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let hint = "UIFocusMovementHint";
+        let hinge = "UIHinge";
+        let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let mut moved = identity;
+        moved[12] = 30.0;
+        moved[13] = -4.0;
+        let mut persp = identity;
+        persp[11] = -0.001;
+
+        let m = alloc(&mut rt, hint);
+        send(&mut rt, hint, "init", m, &[]);
+        assert_eq!(send(&mut rt, hint, "movementDirection", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(identity));
+        send(&mut rt, hint,
+            "initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+            m, &[DispatchArg::Point(CGPoint::new(1.0, 0.0)),
+                DispatchArg::Point(CGPoint::new(12.0, -3.0)),
+                DispatchArg::Point(CGPoint::new(0.1, -0.2)),
+                DispatchArg::Transform3D(moved),
+                DispatchArg::Transform3D(persp)]);
+        assert_eq!(send(&mut rt, hint, "movementDirection", m, &[]),
+            DispatchValue::Point(CGPoint::new(1.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(12.0, -3.0)));
+        assert_eq!(send(&mut rt, hint, "rotation", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.1, -0.2)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(moved));
+        assert_eq!(send(&mut rt, hint, "perspectiveTransform", m, &[]),
+            DispatchValue::Transform3D(persp));
+        send(&mut rt, hint, "setTranslation:", m,
+            &[DispatchArg::Point(CGPoint::new(5.0, 6.0))]);
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+        let copy = match send(&mut rt, hint, "copy", m, &[]) {
+            DispatchValue::Object(h) => h,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(copy, m);
+        assert_eq!(send(&mut rt, hint, "translation", copy, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+
+        let mut bad = identity;
+        bad[0] = f64::NAN;
+        for (sel, args) in [
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+                vec![DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Transform3D(identity),
+                    DispatchArg::Transform3D(identity)]),
+            ("initWithMovementDirection:translation:rotation:interactionTransform:perspectiveTransform:",
+                vec![DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Point(CGPoint::new(0.0, 0.0)),
+                    DispatchArg::Text("x".into()),
+                    DispatchArg::Transform3D(identity),
+                    DispatchArg::Transform3D(identity)]),
+            ("setMovementDirection:", vec![DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]),
+            ("setRotation:", vec![DispatchArg::Object(1)]),
+            ("setInteractionTransform:", vec![DispatchArg::Transform3D(bad)]),
+            ("setPerspectiveTransform:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(hint, sel, m, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(5.0, 6.0)));
+        assert_eq!(send(&mut rt, hint, "interactionTransform", m, &[]),
+            DispatchValue::Transform3D(moved));
+
+        let h = alloc(&mut rt, hinge);
+        send(&mut rt, hinge, "init", h, &[]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, hinge, "unknown", h, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, hinge, "closed", h, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, hinge, "partiallyOpen", h, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, hinge, "fullyOpen", h, &[]), DispatchValue::Int(3));
+        send(&mut rt, hinge, "initWithAngle:status:", h,
+            &[DispatchArg::Number(1.57), DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(1.57));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(2));
+        send(&mut rt, hinge, "setAngle:", h, &[DispatchArg::Number(3.14)]);
+        send(&mut rt, hinge, "setStatus:", h, &[DispatchArg::Int(3)]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(3.14));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(3));
+
+        for (sel, args) in [
+            ("initWithAngle:status:", vec![DispatchArg::Number(-1.0), DispatchArg::Int(1)]),
+            ("initWithAngle:status:", vec![DispatchArg::Number(1.0), DispatchArg::Int(9)]),
+            ("initWithAngle:status:", vec![DispatchArg::Text("x".into()), DispatchArg::Int(1)]),
+            ("initWithRawValue:", vec![DispatchArg::Int(-1)]),
+            ("setAngle:", vec![DispatchArg::Number(f64::INFINITY)]),
+            ("setStatus:", vec![DispatchArg::Text("x".into())]),
+        ] {
+            let err = rt.dispatch_value(hinge, sel, h, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(3.14));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(3));
+
+        // Re-init clears, identity, no selector leak between classes.
+        send(&mut rt, hint, "init", m, &[]);
+        assert_eq!(send(&mut rt, hint, "translation", m, &[]),
+            DispatchValue::Point(CGPoint::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, hint, "perspectiveTransform", m, &[]),
+            DispatchValue::Transform3D(identity));
+        send(&mut rt, hinge, "init", h, &[]);
+        assert_eq!(send(&mut rt, hinge, "angle", h, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, hinge, "status", h, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(hint, "angle", m, &[]).is_err());
+        assert!(rt.dispatch_value(hinge, "translation", h, &[]).is_err());
+        assert_eq!(send(&mut rt, hint, "isEqual:", m, &[DispatchArg::Object(m)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, hinge, "hash", h, &[]), DispatchValue::Int(h));
     }
 
 }
