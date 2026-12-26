@@ -21024,3 +21024,83 @@ static BOOL guestPopoverFinite(double v) {
         _contentViewController, _delegate];
 }
 @end
+
+@implementation UIPressesEvent
+- (id)init {
+    self = [super init];
+    if (self) {
+        _presses = nil;
+        _timestamp = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)type { return 3; }
+- (NSInteger)subtype { return 0; }
+- (double)timestamp { return _timestamp; }
+- (id)allPresses { return _presses; }
+- (id)pressesForGestureRecognizer:(id)recognizer {
+    if (!recognizer) return nil;
+    return _presses;
+}
+- (id)pressesFor:(id)recognizer {
+    return [self pressesForGestureRecognizer:recognizer];
+}
+- (id)copyWithZone:(void *)zone {
+    UIPressesEvent *copy = [[UIPressesEvent alloc] init];
+    copy->_presses = _presses;
+    copy->_timestamp = _timestamp;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPressesEvent: type=3 subtype=0 timestamp=%g allPresses=%@>",
+        _timestamp, _presses];
+}
+@end
+
+@implementation UIPreviewAction
++ (id)actionWithTitle:(id)title style:(NSInteger)style handler:(id)handler {
+    return [[UIPreviewAction alloc] initWithTitle:title style:style handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _style = 0;
+        _handler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(id)title style:(NSInteger)style handler:(id)handler {
+    if (!title || [title length] == 0) return nil;
+    if (style < 0 || style > 2) return nil;
+    if (!handler) return nil;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _style = style;
+        _handler = handler;
+    }
+    return self;
+}
+- (id)title { return _title; }
+- (NSInteger)style { return _style; }
+- (id)handler { return _handler; }
+- (id)copyWithZone:(void *)zone {
+    UIPreviewAction *copy = [[UIPreviewAction alloc] init];
+    copy->_title = _title;
+    copy->_style = _style;
+    copy->_handler = _handler;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIPreviewAction: title=%@ style=%ld handler=%@>",
+        _title, (long)_style, _handler];
+}
+@end
+

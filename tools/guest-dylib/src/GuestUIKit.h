@@ -6245,6 +6245,42 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIPressesEvent : NSObject {
+@public
+    id _presses;
+    double _timestamp;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)type;
+- (NSInteger)subtype;
+- (double)timestamp;
+- (id)allPresses;
+- (id)pressesForGestureRecognizer:(id)recognizer;
+- (id)pressesFor:(id)recognizer;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIPreviewAction : NSObject {
+@public
+    id _title;
+    NSInteger _style;
+    id _handler;
+}
++ (id)actionWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(id)title style:(NSInteger)style handler:(id)handler;
+- (id)title;
+- (NSInteger)style;
+- (id)handler;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
