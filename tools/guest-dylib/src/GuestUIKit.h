@@ -5653,4 +5653,52 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UICornerRadius : NSObject {
+@public
+    NSInteger _kind;
+    double _radius;
+    double _minimumRadius;
+}
++ (id)fixedRadius:(double)radius;
++ (id)fixed:(double)radius;
++ (id)containerConcentricRadius;
++ (id)containerConcentricRadiusWithMinimum:(double)minimum;
++ (id)containerConcentricMinimum:(double)minimum;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)kind;
+- (double)radius;
+- (double)minimumRadius;
+- (BOOL)isContainerConcentric;
+- (NSString *)description;
+@end
+
+@interface UIDocumentProperties : NSObject {
+@public
+    id _url;
+    id _metadata;
+    BOOL _wantsIconRepresentation;
+    id _activityViewControllerProvider;
+    id _dragItemsProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithURL:(id)url;
+- (id)initWithUrl:(id)url;
+- (id)initWithMetadata:(id)metadata;
+- (id)url;
+- (id)URL;
+- (void)setUrl:(id)url;
+- (void)setURL:(id)url;
+- (id)metadata;
+- (void)setMetadata:(id)metadata;
+- (BOOL)wantsIconRepresentation;
+- (void)setWantsIconRepresentation:(BOOL)wants;
+- (id)activityViewControllerProvider;
+- (void)setActivityViewControllerProvider:(id)provider;
+- (id)dragItemsProvider;
+- (void)setDragItemsProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif

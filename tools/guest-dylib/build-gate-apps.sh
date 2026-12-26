@@ -586,3 +586,5 @@ build_one contextmenusystem GateContextMenuSystemApp com.example.gate.contextmen
 build_one contextualaction GateContextualActionApp com.example.gate.contextualaction
 build_one conversationcontext GateConversationContextApp com.example.gate.conversationcontext
 build_one cornerconfiguration GateCornerConfigurationApp com.example.gate.cornerconfiguration
+build_one cornerradius GateCornerRadiusApp com.example.gate.cornerradius
+build_one documentproperties GateDocumentPropertiesApp com.example.gate.documentproperties

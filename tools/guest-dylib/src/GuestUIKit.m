@@ -19015,3 +19015,129 @@ static double gu_atan2(double y, double x) {
         _maximumRadius];
 }
 @end
+
+@implementation UICornerRadius
++ (BOOL)gu_radiusRefused:(double)radius {
+    return !(radius >= 0.0) || radius != radius ||
+        radius > 1.0e308;
+}
++ (id)gu_makeKind:(NSInteger)kind radius:(double)radius
+    minimum:(double)minimum {
+    if ([self gu_radiusRefused:radius] ||
+        (minimum >= 0.0 &&
+         [self gu_radiusRefused:minimum]))
+        return nil;
+    UICornerRadius *value =
+        [[UICornerRadius alloc] init];
+    value->_kind = kind;
+    value->_radius = radius;
+    value->_minimumRadius = minimum;
+    return value;
+}
++ (id)fixedRadius:(double)radius {
+    return [self gu_makeKind:0 radius:radius minimum:-1];
+}
++ (id)fixed:(double)radius {
+    return [self fixedRadius:radius];
+}
++ (id)containerConcentricRadius {
+    return [self gu_makeKind:1 radius:0 minimum:-1];
+}
++ (id)containerConcentricRadiusWithMinimum:(double)minimum {
+    if ([self gu_radiusRefused:minimum]) return nil;
+    return [self gu_makeKind:1 radius:0 minimum:minimum];
+}
++ (id)containerConcentricMinimum:(double)minimum {
+    return [self containerConcentricRadiusWithMinimum:minimum];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _radius = 0;
+        _minimumRadius = -1;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)kind { return _kind; }
+- (double)radius { return _radius; }
+- (double)minimumRadius { return _minimumRadius; }
+- (BOOL)isContainerConcentric { return _kind == 1; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UICornerRadius: kind=%ld radius=%g minimum=%g>",
+        (long)_kind, _radius, _minimumRadius];
+}
+@end
+
+@implementation UIDocumentProperties
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_documentReset {
+    _url = nil;
+    _metadata = nil;
+    _wantsIconRepresentation = NO;
+    _activityViewControllerProvider = nil;
+    _dragItemsProvider = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_documentReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithURL:(id)url {
+    if ([self gu_handleRefused:url]) return nil;
+    self = [self init];
+    if (self) _url = url;
+    return self;
+}
+- (id)initWithUrl:(id)url {
+    return [self initWithURL:url];
+}
+- (id)initWithMetadata:(id)metadata {
+    if ([self gu_handleRefused:metadata]) return nil;
+    self = [self init];
+    if (self) _metadata = metadata;
+    return self;
+}
+- (id)url { return _url; }
+- (id)URL { return _url; }
+- (void)setUrl:(id)url {
+    if ([self gu_handleRefused:url]) return;
+    _url = url;
+}
+- (void)setURL:(id)url { [self setUrl:url]; }
+- (id)metadata { return _metadata; }
+- (void)setMetadata:(id)metadata {
+    if ([self gu_handleRefused:metadata]) return;
+    _metadata = metadata;
+}
+- (BOOL)wantsIconRepresentation {
+    return _wantsIconRepresentation;
+}
+- (void)setWantsIconRepresentation:(BOOL)wants {
+    _wantsIconRepresentation = wants;
+}
+- (id)activityViewControllerProvider {
+    return _activityViewControllerProvider;
+}
+- (void)setActivityViewControllerProvider:(id)provider {
+    if ([self gu_handleRefused:provider]) return;
+    _activityViewControllerProvider = provider;
+}
+- (id)dragItemsProvider { return _dragItemsProvider; }
+- (void)setDragItemsProvider:(id)provider {
+    if ([self gu_handleRefused:provider]) return;
+    _dragItemsProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDocumentProperties: url=%@ icon=%d>",
+        _url, (int)_wantsIconRepresentation];
+}
+@end
