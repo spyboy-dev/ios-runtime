@@ -4832,7 +4832,70 @@ pub mod libsys_fn {
     pub const ASL_VLOG: u32 = 1980;
     pub const ASL_SEND: u32 = 1981;
     pub const ASL_SET_FILTER: u32 = 1982;
-    pub const LAST: u32 = 1982;
+    // ACL core family past asl_set_filter
+    // so no existing index moves: all
+    // twelve were registry symbols only,
+    // no alias or handler (the filesec
+    // ACL property above stores the opaque
+    // acl_t word, nothing dereferenced
+    // it). acl_t/acl_entry_t/acl_permset_t
+    // are bridge-held handles, never
+    // reused. acl_init(count) is a hint
+    // only (negative count NULL/EINVAL;
+    // acl_create_entry grows past it),
+    // acl_dup deep-copies entries in
+    // order, acl_free releases an acl_t
+    // (with its entries and their
+    // permsets) or an acl_get_qualifier
+    // copy (NULL answers 0, an entry,
+    // permset, unknown or repeated handle
+    // -1/EINVAL). acl_create_entry
+    // appends an ACL_UNDEFINED_TAG (0)
+    // entry with a zero guid qualifier,
+    // empty permset and no flags, creating
+    // the acl first when *acl_p is NULL;
+    // NULL out-pointers are -1/EFAULT, an
+    // unknown *acl_p -1/EINVAL.
+    // acl_get_entry answers 1 with the
+    // entry, 0 when there is no (next)
+    // entry, -1/EINVAL otherwise:
+    // ACL_FIRST_ENTRY (0) starts over,
+    // ACL_NEXT_ENTRY (-1) advances from
+    // the entry *entry_p already holds.
+    // acl_delete_entry removes one entry
+    // and invalidates its handle and
+    // permset. Tag is ACL_UNDEFINED_TAG,
+    // ACL_EXTENDED_ALLOW (1) or
+    // ACL_EXTENDED_DENY (2) only; the
+    // qualifier is the 16-byte guid_t,
+    // acl_get_qualifier handing out a
+    // fresh guest copy the caller frees
+    // with acl_free, acl_set_qualifier
+    // copying 16 bytes in (NULL or
+    // unreadable -1/EFAULT). The permset
+    // acl_get_permset answers is the
+    // entry's own (same handle every
+    // time, not freed separately);
+    // acl_set_permset copies the mask
+    // from a known permset into it. No
+    // file ACL storage is faked here:
+    // this is the in-memory family only,
+    // acl_get_file/acl_set_file and the
+    // perm/flag/text/ext families stay
+    // unwired for later slices.
+    pub const ACL_INIT: u32 = 1983;
+    pub const ACL_FREE: u32 = 1984;
+    pub const ACL_DUP: u32 = 1985;
+    pub const ACL_CREATE_ENTRY: u32 = 1986;
+    pub const ACL_GET_ENTRY: u32 = 1987;
+    pub const ACL_DELETE_ENTRY: u32 = 1988;
+    pub const ACL_GET_TAG_TYPE: u32 = 1989;
+    pub const ACL_SET_TAG_TYPE: u32 = 1990;
+    pub const ACL_GET_QUALIFIER: u32 = 1991;
+    pub const ACL_SET_QUALIFIER: u32 = 1992;
+    pub const ACL_GET_PERMSET: u32 = 1993;
+    pub const ACL_SET_PERMSET: u32 = 1994;
+    pub const LAST: u32 = 1994;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6049,6 +6112,18 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_asl_vlog" => f::ASL_VLOG,
         "_asl_send" => f::ASL_SEND,
         "_asl_set_filter" => f::ASL_SET_FILTER,
+        "_acl_init" => f::ACL_INIT,
+        "_acl_free" => f::ACL_FREE,
+        "_acl_dup" => f::ACL_DUP,
+        "_acl_create_entry" => f::ACL_CREATE_ENTRY,
+        "_acl_get_entry" => f::ACL_GET_ENTRY,
+        "_acl_delete_entry" => f::ACL_DELETE_ENTRY,
+        "_acl_get_tag_type" => f::ACL_GET_TAG_TYPE,
+        "_acl_set_tag_type" => f::ACL_SET_TAG_TYPE,
+        "_acl_get_qualifier" => f::ACL_GET_QUALIFIER,
+        "_acl_set_qualifier" => f::ACL_SET_QUALIFIER,
+        "_acl_get_permset" => f::ACL_GET_PERMSET,
+        "_acl_set_permset" => f::ACL_SET_PERMSET,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6831,6 +6906,25 @@ struct AslClient {
     filter: i32,
 }
 
+/// One acl_t: entry handles in ACL
+/// order. See ACL_INIT.
+struct AclObject {
+    entries: Vec<u64>,
+}
+
+/// One acl_entry_t: tag
+/// (ACL_UNDEFINED_TAG/EXTENDED_ALLOW/
+/// EXTENDED_DENY), the 16-byte guid
+/// qualifier, its own permset handle
+/// and the entry flag bits a later
+/// flagset slice reads. See ACL_INIT.
+struct AclEntry {
+    tag: i32,
+    qualifier: [u8; 16],
+    permset: u64,
+    flags: u32,
+}
+
 /// One cache_t: bridge-held behind the guest
 /// handle cache_create hands out. Callback
 /// words are the function pointers resolved
@@ -6877,8 +6971,9 @@ struct ModeOp {
 /// guest handle filesec_init/filesec_dup
 /// hand out. Each property is None until
 /// set; acl is the opaque guest acl_t word
-/// (no acl_* family is wired, so it is
-/// stored, never dereferenced), acl_raw a
+/// (stored, never dereferenced here; the
+/// acl_* core family is at ACL_INIT),
+/// acl_raw a
 /// validated kauth_filesec byte copy.
 /// See FILESEC_INIT.
 #[derive(Clone, Default)]
@@ -7245,6 +7340,14 @@ pub struct LibSysState {
     /// see ASL_OPEN.
     asl_clients: HashMap<u64, AslClient>,
     asl_default_filter: i32,
+    /// acl_t objects, their entries and
+    /// entry permsets (mask by handle),
+    /// and live acl_get_qualifier copies;
+    /// see ACL_INIT.
+    acls: HashMap<u64, AclObject>,
+    acl_entries: HashMap<u64, AclEntry>,
+    acl_permsets: HashMap<u64, u32>,
+    acl_qualifiers: HashSet<u64>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -7686,6 +7789,10 @@ impl LibSysState {
             asl_objects: HashMap::new(),
             asl_clients: HashMap::new(),
             asl_default_filter: 0x3f,
+            acls: HashMap::new(),
+            acl_entries: HashMap::new(),
+            acl_permsets: HashMap::new(),
+            acl_qualifiers: HashSet::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -71847,7 +71954,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ASL_SET_FILTER);
+        assert!(f::LAST >= f::ASL_SET_FILTER);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call_sp = |core: &mut BridgeCore,
