@@ -7145,6 +7145,291 @@ struct AclEntry {
     flags: u32,
 }
 
+/// One serialized acl entry:
+/// (tag, guid qualifier, perm mask,
+/// flags). See ACL_COPY_EXT.
+type AclEntryState = (i32, [u8; 16], u32, u32);
+
+const ACL_PERM_NAMES: &[(u32, &str)] = &[
+    (1 << 1, "read"),
+    (1 << 2, "write"),
+    (1 << 3, "execute"),
+    (1 << 4, "delete"),
+    (1 << 5, "append"),
+    (1 << 6, "delete_child"),
+    (1 << 7, "readattr"),
+    (1 << 8, "writeattr"),
+    (1 << 9, "readextattr"),
+    (1 << 10, "writeextattr"),
+    (1 << 11, "readsecurity"),
+    (1 << 12, "writesecurity"),
+    (1 << 13, "chown"),
+    (1 << 20, "synchronize"),
+];
+
+const ACL_FLAG_NAMES: &[(u32, &str)] = &[
+    (1 << 0, "defer_inherit"),
+    (1 << 4, "inherited"),
+    (1 << 5, "file_inherit"),
+    (1 << 6, "directory_inherit"),
+    (1 << 7, "limit_inherit"),
+    (1 << 8, "only_inherit"),
+    (1 << 17, "no_inherit"),
+];
+
+/// Bridge external form: 16-byte header
+/// (magic ACL1, version, entry count,
+/// reserved) plus one 32-byte record
+/// per entry (tag, perm mask, flags,
+/// reserved, 16-byte guid), all little
+/// endian. Round-tripped through
+/// acl_copy_ext/acl_copy_int only; not
+/// claimed byte-identical to the
+/// Darwin kernel form. See
+/// ACL_COPY_EXT.
+fn acl_ext_encode(
+    entries: &[AclEntryState],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(
+        16 + entries.len() * 32,
+    );
+    out.extend_from_slice(b"ACL1");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(
+        &(entries.len() as u32).to_le_bytes(),
+    );
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for (tag, guid, perms, flags) in entries {
+        out.extend_from_slice(
+            &tag.to_le_bytes(),
+        );
+        out.extend_from_slice(
+            &perms.to_le_bytes(),
+        );
+        out.extend_from_slice(
+            &flags.to_le_bytes(),
+        );
+        out.extend_from_slice(
+            &0u32.to_le_bytes(),
+        );
+        out.extend_from_slice(guid);
+    }
+    out
+}
+
+fn acl_ext_decode(
+    bytes: &[u8],
+) -> Option<Vec<AclEntryState>> {
+    if bytes.len() < 16
+        || &bytes[0..4] != b"ACL1"
+        || u32::from_le_bytes(
+            bytes[4..8].try_into().ok()?,
+        ) != 1
+    {
+        return None;
+    }
+    let count = u32::from_le_bytes(
+        bytes[8..12].try_into().ok()?,
+    ) as usize;
+    if count > 4096
+        || bytes.len() != 16 + count * 32
+    {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        let r = &bytes[16 + i * 32..16 + (i + 1) * 32];
+        let tag = i32::from_le_bytes(
+            r[0..4].try_into().ok()?,
+        );
+        let perms = u32::from_le_bytes(
+            r[4..8].try_into().ok()?,
+        );
+        let flags = u32::from_le_bytes(
+            r[8..12].try_into().ok()?,
+        );
+        if !(0..=2).contains(&tag)
+            || perms & !ACL_PERM_MAXIMAL_MASK != 0
+            || flags & !ACL_FLAG_MAXIMAL_MASK != 0
+        {
+            return None;
+        }
+        let mut guid = [0u8; 16];
+        guid.copy_from_slice(&r[16..32]);
+        entries.push((tag, guid, perms, flags));
+    }
+    Some(entries)
+}
+
+fn acl_guid_text(guid: &[u8; 16]) -> String {
+    let h: Vec<String> = guid
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        h[0..4].join(""),
+        h[4..6].join(""),
+        h[6..8].join(""),
+        h[8..10].join(""),
+        h[10..16].join("")
+    )
+}
+
+fn acl_parse_guid(text: &str) -> Option<[u8; 16]> {
+    if text.is_empty() {
+        return Some([0; 16]);
+    }
+    let hex: String = text
+        .chars()
+        .filter(|c| *c != '-')
+        .collect();
+    if hex.len() != 32
+        || !hex.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut guid = [0u8; 16];
+    for i in 0..16 {
+        guid[i] = u8::from_str_radix(
+            &hex[i * 2..i * 2 + 2],
+            16,
+        )
+        .ok()?;
+    }
+    Some(guid)
+}
+
+fn acl_names_text(
+    mask: u32,
+    table: &[(u32, &str)],
+) -> String {
+    table
+        .iter()
+        .filter(|(bit, _)| mask & bit != 0)
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn acl_parse_names(
+    text: &str,
+    table: &[(u32, &str)],
+) -> Option<u32> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    let mut mask = 0u32;
+    for name in text.split(',') {
+        let name = name.trim();
+        // Darwin long aliases.
+        let name = match name {
+            "read_data" => "read",
+            "write_data" => "write",
+            "append_data" => "append",
+            "read_attributes" => "readattr",
+            "write_attributes" => "writeattr",
+            "read_extattributes" => "readextattr",
+            "write_extattributes" => {
+                "writeextattr"
+            }
+            "read_security" => "readsecurity",
+            "write_security" => "writesecurity",
+            "change_owner" => "chown",
+            other => other,
+        };
+        let bit = table
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(bit, _)| *bit)?;
+        mask |= bit;
+    }
+    Some(mask)
+}
+
+/// Darwin acl text syntax: an
+/// "!#acl 1" header, then one
+/// "user:<guid>:allow|deny|undefined:
+/// <perms>:<flags>" line per entry,
+/// perm/flag names comma separated
+/// (empty when none). See ACL_TO_TEXT.
+fn acl_text_encode(
+    entries: &[AclEntryState],
+) -> String {
+    let mut out = String::from("!#acl 1\n");
+    for (tag, guid, perms, flags) in entries {
+        let tag = match tag {
+            1 => "allow",
+            2 => "deny",
+            _ => "undefined",
+        };
+        out.push_str(&format!(
+            "user:{}:{}:{}:{}\n",
+            acl_guid_text(guid),
+            tag,
+            acl_names_text(*perms, ACL_PERM_NAMES),
+            acl_names_text(*flags, ACL_FLAG_NAMES),
+        ));
+    }
+    out
+}
+
+fn acl_text_parse(
+    text: &str,
+) -> Option<Vec<AclEntryState>> {
+    let mut lines = text.lines().peekable();
+    match lines.peek() {
+        Some(first) if first.trim() == "!#acl 1" => {
+            lines.next();
+        }
+        _ => {}
+    }
+    let mut entries = Vec::new();
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> =
+            line.split(':').collect();
+        if fields.len() != 5
+            || !matches!(
+                fields[0],
+                "user" | "group" | "undefined"
+            )
+        {
+            return None;
+        }
+        let guid = acl_parse_guid(fields[1].trim())?;
+        let tag = match fields[2].trim() {
+            "allow" => 1,
+            "deny" => 2,
+            "undefined" => 0,
+            _ => return None,
+        };
+        let perms = acl_parse_names(
+            fields[3].trim(),
+            ACL_PERM_NAMES,
+        )?;
+        let flags = acl_parse_names(
+            fields[4].trim(),
+            ACL_FLAG_NAMES,
+        )?;
+        entries.push((tag, guid, perms, flags));
+        if entries.len() > 4096 {
+            return None;
+        }
+    }
+    // Empty input is not an acl; the
+    // bare header is the empty acl.
+    if entries.is_empty()
+        && text.trim() != "!#acl 1"
+    {
+        return None;
+    }
+    Some(entries)
+}
+
 /// One cache_t: bridge-held behind the guest
 /// handle cache_create hands out. Callback
 /// words are the function pointers resolved
@@ -7572,6 +7857,9 @@ pub struct LibSysState {
     /// on the entry. See ACL_ADD_FLAG_NP.
     acl_flagsets: HashMap<u64, u64>,
     acl_qualifiers: HashSet<u64>,
+    /// Live acl_to_text strings, freed
+    /// by acl_free; see ACL_TO_TEXT.
+    acl_texts: HashSet<u64>,
     /// cache_t objects by guest handle and
     /// the seven callback struct data
     /// symbol addresses; see CACHE_CREATE.
@@ -8018,6 +8306,7 @@ impl LibSysState {
             acl_permsets: HashMap::new(),
             acl_flagsets: HashMap::new(),
             acl_qualifiers: HashSet::new(),
+            acl_texts: HashSet::new(),
             caches: HashMap::new(),
             cache_cb_addrs: [0; 7],
             fsent_entries: None,
@@ -28605,7 +28894,14 @@ pub fn call_libsys_fn(
         | f::ACL_CALC_MASK
         | f::ACL_COPY_ENTRY
         | f::ACL_CREATE_ENTRY_NP
-        | f::ACL_VALID => {
+        | f::ACL_VALID
+        | f::ACL_COPY_EXT
+        | f::ACL_COPY_EXT_NATIVE
+        | f::ACL_COPY_INT
+        | f::ACL_COPY_INT_NATIVE
+        | f::ACL_FROM_TEXT
+        | f::ACL_SIZE
+        | f::ACL_TO_TEXT => {
             // ACL core, perm, flag and
             // entry families; see ACL_INIT,
             // ACL_ADD_PERM, ACL_ADD_FLAG_NP
@@ -28667,6 +28963,10 @@ pub fn call_libsys_fn(
                         .libsys
                         .acl_qualifiers
                         .remove(&x[0])
+                        || state
+                            .libsys
+                            .acl_texts
+                            .remove(&x[0])
                     {
                         ret(gate, 0);
                     } else {
@@ -29491,6 +29791,223 @@ pub fn call_libsys_fn(
                             EINVAL,
                         ),
                     }
+                }
+                f::ACL_SIZE
+                | f::ACL_COPY_EXT
+                | f::ACL_COPY_EXT_NATIVE
+                | f::ACL_TO_TEXT => {
+                    // Serialize stored state;
+                    // see ACL_COPY_EXT.
+                    if (index == f::ACL_COPY_EXT
+                        || index
+                            == f::ACL_COPY_EXT_NATIVE)
+                        && x[0] == 0
+                    {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                        return Ok(());
+                    }
+                    let acl = if index == f::ACL_SIZE
+                        || index == f::ACL_TO_TEXT
+                    {
+                        x[0]
+                    } else {
+                        x[1]
+                    };
+                    let entries = state
+                        .libsys
+                        .acls
+                        .get(&acl)
+                        .map(|o| o.entries.clone())
+                        .and_then(|handles| {
+                            handles
+                                .iter()
+                                .map(|h| {
+                                    let e = state
+                                        .libsys
+                                        .acl_entries
+                                        .get(h)?;
+                                    let perms = *state
+                                        .libsys
+                                        .acl_permsets
+                                        .get(&e.permset)?;
+                                    Some((
+                                        e.tag,
+                                        e.qualifier,
+                                        perms,
+                                        e.flags,
+                                    ))
+                                })
+                                .collect::<Option<
+                                    Vec<AclEntryState>,
+                                >>()
+                        });
+                    let Some(entries) = entries
+                    else {
+                        // acl_to_text answers
+                        // NULL, the rest -1;
+                        // fail() gives -1, so
+                        // fix the pointer case.
+                        fail(core, &mut state, gate,
+                             EINVAL);
+                        if index == f::ACL_TO_TEXT {
+                            ret(gate, 0);
+                        }
+                        return Ok(());
+                    };
+                    if index == f::ACL_SIZE {
+                        ret(
+                            gate,
+                            (16 + entries.len() * 32)
+                                as u64,
+                        );
+                    } else if index
+                        == f::ACL_TO_TEXT
+                    {
+                        let text =
+                            acl_text_encode(&entries);
+                        let addr = core.data_alloc(
+                            text.len() + 1,
+                            1,
+                        );
+                        write_cstr(
+                            core,
+                            addr,
+                            &text,
+                            text.len() + 1,
+                        );
+                        if x[1] != 0 {
+                            core.write_u64(
+                                x[1],
+                                text.len() as u64,
+                            );
+                        }
+                        state
+                            .libsys
+                            .acl_texts
+                            .insert(addr);
+                        ret(gate, addr);
+                    } else if x[0] == 0 {
+                        fail(core, &mut state, gate,
+                             EFAULT);
+                    } else {
+                        let bytes =
+                            acl_ext_encode(&entries);
+                        if (x[2] as usize)
+                            < bytes.len()
+                        {
+                            fail(
+                                core, &mut state,
+                                gate, ENOMEM,
+                            );
+                        } else if core
+                            .write_bytes(x[0], &bytes)
+                            .is_err()
+                        {
+                            fail(
+                                core, &mut state,
+                                gate, EFAULT,
+                            );
+                        } else {
+                            ret(
+                                gate,
+                                bytes.len() as u64,
+                            );
+                        }
+                    }
+                }
+                f::ACL_COPY_INT
+                | f::ACL_COPY_INT_NATIVE
+                | f::ACL_FROM_TEXT => {
+                    // Rebuild a stored acl;
+                    // see ACL_COPY_EXT.
+                    if x[0] == 0 {
+                        state.libsys.set_errno(
+                            core, EFAULT,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                    let parsed = if index
+                        == f::ACL_FROM_TEXT
+                    {
+                        core.read_cstr(x[0])
+                            .ok()
+                            .and_then(|t| {
+                                acl_text_parse(&t)
+                            })
+                    } else {
+                        core.read_bytes(x[0], 16)
+                            .ok()
+                            .and_then(|head| {
+                                let count =
+                                    u32::from_le_bytes(
+                                        head[8..12]
+                                            .try_into()
+                                            .ok()?,
+                                    )
+                                        as usize;
+                                if count > 4096 {
+                                    return None;
+                                }
+                                core.read_bytes(
+                                    x[0],
+                                    16 + count * 32,
+                                )
+                                .ok()
+                            })
+                            .and_then(|bytes| {
+                                acl_ext_decode(&bytes)
+                            })
+                    };
+                    let Some(parsed) = parsed else {
+                        state.libsys.set_errno(
+                            core, EINVAL,
+                        );
+                        ret(gate, 0);
+                        return Ok(());
+                    };
+                    let acl = core.data_alloc(16, 8);
+                    let mut handles = Vec::new();
+                    for (tag, guid, perms, flags)
+                        in parsed
+                    {
+                        let permset =
+                            core.data_alloc(16, 8);
+                        state
+                            .libsys
+                            .acl_permsets
+                            .insert(permset, perms);
+                        let flagset =
+                            core.data_alloc(16, 8);
+                        let entry =
+                            core.data_alloc(16, 8);
+                        state
+                            .libsys
+                            .acl_flagsets
+                            .insert(flagset, entry);
+                        state
+                            .libsys
+                            .acl_entries
+                            .insert(
+                                entry,
+                                AclEntry {
+                                    tag,
+                                    qualifier: guid,
+                                    permset,
+                                    flagset,
+                                    flags,
+                                },
+                            );
+                        handles.push(entry);
+                    }
+                    state.libsys.acls.insert(
+                        acl,
+                        AclObject {
+                            entries: handles,
+                        },
+                    );
+                    ret(gate, acl);
                 }
                 _ => {
                     // acl_maximal_permset_mask_np
@@ -74618,5 +75135,367 @@ mod tests {
                   0, 0, 0, 0]),
             -1);
         assert_eq!(errno(&mut core), EINVAL);
+    }
+
+    #[test]
+    fn acl_text_ext_family_guest_round_trip() {
+        // Bridge external serialization
+        // round-tripped through
+        // copy_ext/copy_int (not claimed
+        // byte-identical to Darwin kernel
+        // form), native pair identical,
+        // Darwin acl text syntax, no file
+        // ACL enforcement faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_acl_copy_ext", f::ACL_COPY_EXT),
+            ("_acl_copy_ext_native",
+             f::ACL_COPY_EXT_NATIVE),
+            ("_acl_copy_int", f::ACL_COPY_INT),
+            ("_acl_copy_int_native",
+             f::ACL_COPY_INT_NATIVE),
+            ("_acl_from_text", f::ACL_FROM_TEXT),
+            ("_acl_size", f::ACL_SIZE),
+            ("_acl_to_text", f::ACL_TO_TEXT),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::ACL_TO_TEXT);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let mut errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let word_cell = |core: &mut BridgeCore,
+                         value: u64|
+         -> u64 {
+            let addr = core.data_alloc(8, 8);
+            core.write_u64(addr, value);
+            addr
+        };
+        let read_word = |core: &BridgeCore,
+                         addr: u64|
+         -> u64 {
+            u64::from_le_bytes(
+                core.read_bytes(addr, 8)
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        // Build a two-entry acl: allow
+        // read+execute file_inherit, deny
+        // write, distinct guids.
+        let acl = call(&mut core, f::ACL_INIT,
+                       [2, 0, 0, 0, 0, 0, 0, 0, 0])
+            as u64;
+        assert!(acl > 0);
+        let acl_cell = word_cell(&mut core, acl);
+        let entry_cell = word_cell(&mut core, 0);
+        let mut entries = Vec::new();
+        for (tag, guid_byte, perms, flag) in [
+            (1u64, 7u8, (1 << 1) | (1 << 3), 1 << 5),
+            (2, 9, 1 << 2, 0),
+        ] {
+            assert_eq!(call(&mut core,
+                            f::ACL_CREATE_ENTRY,
+                            [acl_cell, entry_cell, 0,
+                             0, 0, 0, 0, 0, 0]),
+                       0);
+            let entry = read_word(&core, entry_cell);
+            entries.push(entry);
+            assert_eq!(call(&mut core,
+                            f::ACL_SET_TAG_TYPE,
+                            [entry, tag, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+            let guid = core.data_alloc(16, 8);
+            put_bytes(&mut core, guid,
+                      &[guid_byte; 16]);
+            assert_eq!(call(&mut core,
+                            f::ACL_SET_QUALIFIER,
+                            [entry, guid, 0, 0, 0,
+                             0, 0, 0, 0]),
+                       0);
+            let perm_cell = word_cell(&mut core, 0);
+            assert_eq!(call(&mut core,
+                            f::ACL_GET_PERMSET,
+                            [entry, perm_cell, 0, 0,
+                             0, 0, 0, 0, 0]),
+                       0);
+            let permset = read_word(&core, perm_cell);
+            assert_eq!(
+                call(&mut core,
+                     f::ACL_SET_PERMSET_MASK_NP,
+                     [permset, perms, 0, 0, 0, 0,
+                      0, 0, 0]),
+                0);
+            if flag != 0 {
+                let flag_cell =
+                    word_cell(&mut core, 0);
+                assert_eq!(call(&mut core,
+                                f::ACL_GET_FLAGSET_NP,
+                                [entry, flag_cell, 0,
+                                 0, 0, 0, 0, 0, 0]),
+                           0);
+                let flagset =
+                    read_word(&core, flag_cell);
+                assert_eq!(call(&mut core,
+                                f::ACL_ADD_FLAG_NP,
+                                [flagset, flag, 0, 0,
+                                 0, 0, 0, 0, 0]),
+                           0);
+            }
+        }
+        // acl_size consistent: header plus
+        // one record per entry; unknown
+        // acl -1/EINVAL.
+        let size = call(&mut core, f::ACL_SIZE,
+                        [acl, 0, 0, 0, 0, 0, 0, 0,
+                         0]);
+        assert_eq!(size, 16 + 2 * 32);
+        for bad in [0, 0xdead] {
+            assert_eq!(call(&mut core, f::ACL_SIZE,
+                            [bad, 0, 0, 0, 0, 0, 0,
+                             0, 0]),
+                       -1);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // copy_ext: NULL buf EFAULT,
+        // unknown acl EINVAL, too small
+        // ENOMEM with nothing written.
+        let buf = core.data_alloc(256, 8);
+        put_bytes(&mut core, buf, &[0xaa; 80]);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [0, acl, 256, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EFAULT);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [buf, 0xdead, 256, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [buf, acl, (size - 1) as u64,
+                         0, 0, 0, 0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), ENOMEM);
+        assert_eq!(core.read_bytes(buf, 80).unwrap(),
+                   [0xaa; 80]);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [buf, acl, size as u64, 0,
+                         0, 0, 0, 0, 0]),
+                   size);
+        let ext = core.read_bytes(buf, size as usize)
+            .unwrap();
+        // Native pair identical bytes.
+        let buf2 = core.data_alloc(256, 8);
+        assert_eq!(
+            call(&mut core, f::ACL_COPY_EXT_NATIVE,
+                 [buf2, acl, 256, 0, 0, 0, 0, 0,
+                  0]),
+            size);
+        assert_eq!(core.read_bytes(buf2, size as usize)
+                       .unwrap(),
+                   ext);
+        // copy_int rebuilds; validate via
+        // acl_valid, size, and re-export
+        // byte-identical to the source.
+        let rebuilt = call(&mut core, f::ACL_COPY_INT,
+                           [buf, 0, 0, 0, 0, 0, 0,
+                            0, 0]) as u64;
+        assert!(rebuilt > 0 && rebuilt != acl);
+        assert_eq!(call(&mut core, f::ACL_VALID,
+                        [rebuilt, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SIZE,
+                        [rebuilt, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   size);
+        let buf3 = core.data_alloc(256, 8);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [buf3, rebuilt, 256, 0, 0,
+                         0, 0, 0, 0]),
+                   size);
+        assert_eq!(core.read_bytes(buf3, size as usize)
+                       .unwrap(),
+                   ext);
+        let rebuilt_native = call(
+            &mut core, f::ACL_COPY_INT_NATIVE,
+            [buf2, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(rebuilt_native > 0);
+        assert_eq!(call(&mut core, f::ACL_SIZE,
+                        [rebuilt_native, 0, 0, 0,
+                         0, 0, 0, 0, 0]),
+                   size);
+        // copy_int invalid: NULL EFAULT,
+        // bad magic / bad tag / bad mask
+        // NULL/EINVAL.
+        assert_eq!(call(&mut core, f::ACL_COPY_INT,
+                        [0, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   -1 + 1);
+        assert_eq!(errno(&mut core), EFAULT);
+        for (off, bytes) in [
+            (0usize, vec![b'X']),
+            (16, vec![9, 0, 0, 0]),
+            (20, vec![1, 0, 0, 0]),
+            (24, vec![2, 0, 0, 0]),
+        ] {
+            let bad = core.data_alloc(256, 8);
+            put_bytes(&mut core, bad, &ext);
+            put_bytes(&mut core,
+                      bad + off as u64, &bytes);
+            assert_eq!(call(&mut core,
+                            f::ACL_COPY_INT,
+                            [bad, 0, 0, 0, 0, 0, 0,
+                             0, 0]),
+                       0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // acl_to_text: Darwin syntax, len
+        // written, acl_free releases it
+        // once; unknown acl NULL/EINVAL.
+        let len_cell = word_cell(&mut core, 0);
+        let text_addr = call(&mut core,
+                             f::ACL_TO_TEXT,
+                             [acl, len_cell, 0, 0, 0,
+                              0, 0, 0, 0]) as u64;
+        assert!(text_addr > 0);
+        let text = core.read_cstr(text_addr).unwrap();
+        assert_eq!(read_word(&core, len_cell) as usize,
+                   text.len());
+        assert!(text.starts_with("!#acl 1\n"),
+                "{text}");
+        assert!(text.contains(
+            "07070707-0707-0707-0707-070707070707:allow:read,execute:file_inherit"),
+            "{text}");
+        assert!(text.contains(
+            "09090909-0909-0909-0909-090909090909:deny:write:"),
+            "{text}");
+        assert_eq!(call(&mut core, f::ACL_TO_TEXT,
+                        [0xdead, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // from_text parses it back: same
+        // size and same external bytes.
+        let parsed = call(&mut core,
+                          f::ACL_FROM_TEXT,
+                          [text_addr, 0, 0, 0, 0,
+                           0, 0, 0, 0]) as u64;
+        assert!(parsed > 0);
+        assert_eq!(call(&mut core, f::ACL_VALID,
+                        [parsed, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let buf4 = core.data_alloc(256, 8);
+        assert_eq!(call(&mut core, f::ACL_COPY_EXT,
+                        [buf4, parsed, 256, 0, 0,
+                         0, 0, 0, 0]),
+                   size);
+        assert_eq!(core.read_bytes(buf4, size as usize)
+                       .unwrap(),
+                   ext);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [text_addr, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [text_addr, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        // from_text invalid: NULL EFAULT,
+        // garbage / bad perm / bad tag /
+        // empty NULL/EINVAL; bare header
+        // is the empty acl.
+        assert_eq!(call(&mut core, f::ACL_FROM_TEXT,
+                        [0, 0, 0, 0, 0, 0, 0, 0,
+                         0]),
+                   0);
+        assert_eq!(errno(&mut core), EFAULT);
+        for bad_text in [
+            "garbage",
+            "",
+            "user::allow:bogusperm:\n",
+            "user::maybe:read:\n",
+            "user:not-a-guid:allow:read:\n",
+            "user::allow:read:bogusflag\n",
+        ] {
+            let addr = core
+                .data_alloc(bad_text.len() + 1, 1);
+            super::write_cstr(&mut core, addr, bad_text,
+                       bad_text.len() + 1);
+            assert_eq!(call(&mut core,
+                            f::ACL_FROM_TEXT,
+                            [addr, 0, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0, "{bad_text:?}");
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        let empty_addr = core.data_alloc(16, 1);
+        super::write_cstr(&mut core, empty_addr,
+                   "!#acl 1\n", 16);
+        let empty = call(&mut core,
+                         f::ACL_FROM_TEXT,
+                         [empty_addr, 0, 0, 0, 0,
+                          0, 0, 0, 0]) as u64;
+        assert!(empty > 0);
+        assert_eq!(call(&mut core, f::ACL_SIZE,
+                        [empty, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   16);
+        // Empty acl to_text is just the
+        // header and round-trips.
+        let empty_text = call(&mut core,
+                              f::ACL_TO_TEXT,
+                              [empty, 0, 0, 0, 0, 0,
+                               0, 0, 0]) as u64;
+        assert_eq!(core.read_cstr(empty_text).unwrap(),
+                   "!#acl 1\n");
+        for handle in [acl, rebuilt, rebuilt_native,
+                       parsed, empty] {
+            assert_eq!(call(&mut core, f::ACL_FREE,
+                            [handle, 0, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+        }
+        assert_eq!(call(&mut core, f::ACL_FREE,
+                        [empty_text, 0, 0, 0, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(call(&mut core, f::ACL_SIZE,
+                        [acl, 0, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   -1);
     }
 }
