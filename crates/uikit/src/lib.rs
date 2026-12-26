@@ -3829,6 +3829,7 @@ impl UIKitRuntime {
             ("UIHoverStyle", Some("NSObject")),
             ("UIHoverEffectLayer", Some("CALayer")),
             ("UIPencilHoverPose", Some("NSObject")),
+            ("UIPointerHoverEffect", Some("UIPointerEffect")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16927,6 +16928,82 @@ mod tests {
         assert_eq!(send(&mut rt, pose, "isEqual:", p, &[DispatchArg::Object(l)]),
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pose, "hash", p, &[]), DispatchValue::Int(p));
+    }
+
+#[test]
+    fn focus_guide_and_pointer_hover_effect_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let guide = "UIFocusGuide";
+        let effect = "UIPointerHoverEffect";
+
+        let g = alloc(&mut rt, guide);
+        send(&mut rt, guide, "init", g, &[]);
+        assert_eq!(send(&mut rt, guide, "isEnabled", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, guide, "setEnabled:", g, &[DispatchArg::Bool(false)]);
+        send(&mut rt, guide, "setPreferredFocusEnvironments:", g, &[DispatchArg::Object(111)]);
+        send(&mut rt, guide, "setPreferredFocusedView:", g, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, guide, "enabled", g, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, guide, "preferredFocusEnvironments", g, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(222));
+        let gcopy = match send(&mut rt, guide, "copy", g, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(gcopy, g);
+        assert_eq!(send(&mut rt, guide, "isEnabled", gcopy, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", gcopy, &[]), DispatchValue::Object(222));
+        match send(&mut rt, guide, "description", g, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIFocusGuide") && t.contains("preferredFocusedView=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Superclass UIPointerEffect is registry-only, so alloc
+        // goes through the aux path like the bridge.
+        let e = rt.alloc_aux(effect);
+        rt.setup_aux_state(e, effect);
+        send(&mut rt, effect, "init", e, &[]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(0));
+        send(&mut rt, effect, "setPreferredTintMode:", e, &[DispatchArg::Int(2)]);
+        send(&mut rt, effect, "setPrefersShadow:", e, &[DispatchArg::Bool(true)]);
+        send(&mut rt, effect, "setPrefersScaledContent:", e, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, effect, "prefersScaledContent", e, &[]), DispatchValue::Int(1));
+        let ecopy = match send(&mut rt, effect, "copy", e, &[]) {
+            DispatchValue::Object(c) => c,
+            other => panic!("copy: {other:?}"),
+        };
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", ecopy, &[]), DispatchValue::Int(2));
+        match send(&mut rt, effect, "description", e, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIPointerHoverEffect"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        // Re-init resets; identity equality/hash, no
+        // selector leak between classes.
+        send(&mut rt, guide, "init", g, &[]);
+        assert_eq!(send(&mut rt, guide, "isEnabled", g, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, guide, "preferredFocusedView", g, &[]), DispatchValue::Object(0));
+        send(&mut rt, effect, "initWithCoder:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, effect, "preferredTintMode", e, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "prefersShadow", e, &[]), DispatchValue::Int(0));
+        assert!(rt.dispatch_value(guide, "preferredTintMode", g, &[]).is_err());
+        assert!(rt.dispatch_value(effect, "preferredFocusedView", e, &[]).is_err());
+        assert_eq!(send(&mut rt, guide, "isEqual:", g, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, effect, "isEqual:", e, &[DispatchArg::Object(g)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, effect, "hash", e, &[]), DispatchValue::Int(e));
     }
 
     #[test]

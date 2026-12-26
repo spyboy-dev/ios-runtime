@@ -325,6 +325,8 @@ pub struct Wave2State {
     pub hover_styles: HashMap<u64, HoverStyleState>,
     pub hover_effect_layers: HashMap<u64, HoverEffectLayerState>,
     pub pencil_hover_poses: HashMap<u64, PencilHoverPoseState>,
+    pub focus_guides: HashMap<u64, FocusGuideState>,
+    pub pointer_hover_effects: HashMap<u64, PointerHoverEffectState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3407,6 +3409,36 @@ pub struct PencilHoverPoseState {
     pub azimuth_x: f64,
     pub azimuth_y: f64,
     pub roll_angle: f64,
+}
+
+/// A UIFocusGuide
+/// (gate widening 268).
+/// Enabled flag and preferred
+/// focus handles held as
+/// given. No focus moves.
+#[derive(Debug, Clone)]
+pub struct FocusGuideState {
+    pub enabled: bool,
+    pub preferred_focus_environments: u64,
+    pub preferred_focused_view: u64,
+}
+
+impl Default for FocusGuideState {
+    fn default() -> Self {
+        Self { enabled: true, preferred_focus_environments: 0, preferred_focused_view: 0 }
+    }
+}
+
+/// A UIPointerHoverEffect
+/// (gate widening 269).
+/// Tint mode and shadow/scale
+/// preferences held as given.
+/// No pointer is rendered.
+#[derive(Debug, Clone, Default)]
+pub struct PointerHoverEffectState {
+    pub preferred_tint_mode: i64,
+    pub prefers_shadow: bool,
+    pub prefers_scaled_content: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9045,6 +9077,10 @@ impl UIKitRuntime {
             Some("UIHoverEffectLayer")
         } else if w.pencil_hover_poses.contains_key(&handle) {
             Some("UIPencilHoverPose")
+        } else if w.focus_guides.contains_key(&handle) {
+            Some("UIFocusGuide")
+        } else if w.pointer_hover_effects.contains_key(&handle) {
+            Some("UIPointerHoverEffect")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

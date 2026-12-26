@@ -10685,6 +10685,92 @@ fn pencil_hover_pose_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str
     Some(Ok(result))
 }
 
+fn focus_guide_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 268.
+    // Enabled/preferred handles
+    // held real; copy keeps
+    // them, re-init resets.
+    // No focus is moved.
+    let state = rt.wave2.focus_guides.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.focus_guides.insert(handle, FocusGuideState::default());
+            DispatchValue::Object(handle)
+        }
+        "enabled" | "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().enabled = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "preferredFocusEnvironments" => DispatchValue::Object(state.preferred_focus_environments),
+        "setPreferredFocusEnvironments:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().preferred_focus_environments = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "preferredFocusedView" => DispatchValue::Object(state.preferred_focused_view),
+        "setPreferredFocusedView:" => {
+            rt.wave2.focus_guides.entry(handle).or_default().preferred_focused_view = object_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIFocusGuide");
+            rt.wave2.focus_guides.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIFocusGuide: enabled={} preferredFocusEnvironments={} preferredFocusedView={}>",
+            state.enabled, state.preferred_focus_environments, state.preferred_focused_view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn pointer_hover_effect_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 269.
+    // Tint/shadow/scale prefs
+    // held real; copy keeps
+    // them, re-init clears.
+    // No pointer is rendered.
+    let state = rt.wave2.pointer_hover_effects.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.pointer_hover_effects.insert(handle, PointerHoverEffectState::default());
+            DispatchValue::Object(handle)
+        }
+        "preferredTintMode" => dv_int(state.preferred_tint_mode),
+        "setPreferredTintMode:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().preferred_tint_mode = int_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersShadow" => dv_int(i64::from(state.prefers_shadow)),
+        "setPrefersShadow:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().prefers_shadow = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "prefersScaledContent" => dv_int(i64::from(state.prefers_scaled_content)),
+        "setPrefersScaledContent:" => {
+            rt.wave2.pointer_hover_effects.entry(handle).or_default().prefers_scaled_content = bool_arg(args, 0);
+            DispatchValue::Void
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIPointerHoverEffect");
+            rt.wave2.pointer_hover_effects.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIPointerHoverEffect: preferredTintMode={} prefersShadow={} prefersScaledContent={}>",
+            state.preferred_tint_mode, state.prefers_shadow, state.prefers_scaled_content
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -12599,6 +12685,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PencilHoverPoseState::default);
     }
+    if rt.class_inherits(class_name, "UIFocusGuide") {
+        rt.wave2
+            .focus_guides
+            .entry(handle)
+            .or_insert_with(FocusGuideState::default);
+    }
+    if rt.class_inherits(class_name, "UIPointerHoverEffect") {
+        rt.wave2
+            .pointer_hover_effects
+            .entry(handle)
+            .or_insert_with(PointerHoverEffectState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -14084,6 +14182,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.focus_guides.contains_key(&object) {
+        if let Some(result) = focus_guide_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.pointer_hover_effects.contains_key(&object) {
+        if let Some(result) = pointer_hover_effect_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -14322,6 +14430,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.pencil_hover_poses.contains_key(&object) {
         return pencil_hover_pose_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.focus_guides.contains_key(&object) {
+        return focus_guide_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.pointer_hover_effects.contains_key(&object) {
+        return pointer_hover_effect_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -16717,6 +16831,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("azimuthAngle", "d@:"),
             ("azimuthUnitVector", "{CGPoint=dd}@:"),
             ("rollAngle", "d@:"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIFocusGuide" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("enabled", "B@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("preferredFocusEnvironments", "@@:"),
+            ("setPreferredFocusEnvironments:", "v@:@"),
+            ("preferredFocusedView", "@@:"),
+            ("setPreferredFocusedView:", "v@:@"),
+            ("copyWithZone:", "@@:^v"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIPointerHoverEffect" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("preferredTintMode", "q@:"),
+            ("setPreferredTintMode:", "v@:q"),
+            ("prefersShadow", "B@:"),
+            ("setPrefersShadow:", "v@:B"),
+            ("prefersScaledContent", "B@:"),
+            ("setPrefersScaledContent:", "v@:B"),
             ("copyWithZone:", "@@:^v"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),
