@@ -596,3 +596,5 @@ build_one dynamicanimator GateDynamicAnimatorApp com.example.gate.dynamicanimato
 build_one dynamicitembehavior GateDynamicItemBehaviorApp com.example.gate.dynamicitembehavior
 build_one dynamicitemgroup GateDynamicItemGroupApp com.example.gate.dynamicitemgroup
 build_one editmenuconfiguration GateEditMenuConfigurationApp com.example.gate.editmenuconfiguration
+build_one eventattribution GateEventAttributionApp com.example.gate.eventattribution
+build_one fieldbehavior GateFieldBehaviorApp com.example.gate.fieldbehavior

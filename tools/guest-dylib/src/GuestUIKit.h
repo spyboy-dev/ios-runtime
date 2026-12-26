@@ -5962,4 +5962,93 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIEventAttribution : NSObject {
+@public
+    id _sourceIdentifier;
+    id _destinationURL;
+    id _sourceDescription;
+    id _purchaser;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSourceIdentifier:(id)sourceIdentifier
+    destinationURL:(id)destinationURL
+    sourceDescription:(id)sourceDescription
+    purchaser:(id)purchaser;
+- (id)sourceIdentifier;
+- (id)destinationURL;
+- (id)sourceDescription;
+- (id)purchaser;
+- (id)reportEndpoint;
+- (NSString *)description;
+@end
+
+@interface UIFieldBehavior : NSObject {
+@public
+    NSInteger _kind;
+    id _items;
+    double _positionX;
+    double _positionY;
+    id _region;
+    double _strength;
+    double _falloff;
+    double _minimumRadius;
+    double _directionX;
+    double _directionY;
+    double _smoothness;
+    double _animationSpeed;
+    id _evaluationBlock;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)dragField;
+- (id)electricField;
+- (id)magneticField;
+- (id)springField;
+- (id)vortexField;
+- (id)noiseFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
+- (id)turbulenceFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
+- (id)radialGravityFieldPosition:(CGPoint)position;
+- (id)linearGravityFieldDirection:(CGVector)direction;
+- (id)velocityFieldDirection:(CGVector)direction;
+- (id)fieldEvaluationBlock:(id)block;
++ (id)dragField;
++ (id)electricField;
++ (id)magneticField;
++ (id)springField;
++ (id)vortexField;
++ (id)noiseFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
++ (id)turbulenceFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed;
++ (id)radialGravityFieldWithPosition:(CGPoint)position;
++ (id)linearGravityFieldWithVector:(CGVector)direction;
++ (id)velocityFieldWithVector:(CGVector)direction;
++ (id)fieldWithEvaluationBlock:(id)block;
+- (id)items;
+- (void)addItem:(id)item;
+- (void)removeItem:(id)item;
+- (CGPoint)position;
+- (void)setPosition:(CGPoint)position;
+- (CGVector)direction;
+- (void)setDirection:(CGVector)direction;
+- (id)region;
+- (void)setRegion:(id)region;
+- (double)strength;
+- (void)setStrength:(double)value;
+- (double)falloff;
+- (void)setFalloff:(double)value;
+- (double)minimumRadius;
+- (void)setMinimumRadius:(double)value;
+- (double)smoothness;
+- (void)setSmoothness:(double)value;
+- (double)animationSpeed;
+- (void)setAnimationSpeed:(double)value;
+- (id)fieldEvaluationBlock;
+- (void)setFieldEvaluationBlock:(id)block;
+- (NSString *)description;
+@end
+
 #endif

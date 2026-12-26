@@ -19892,3 +19892,250 @@ static double gu_atan2(double y, double x) {
         (long)_preferredArrowDirection];
 }
 @end
+
+@implementation UIEventAttribution
+- (BOOL)gu_partRefused:(id)value {
+    return value == nil ||
+        [value isKindOfClass:[NSNumber class]];
+}
+- (void)gu_attributionReset {
+    _sourceIdentifier = nil;
+    _destinationURL = nil;
+    _sourceDescription = nil;
+    _purchaser = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_attributionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSourceIdentifier:(id)sourceIdentifier
+    destinationURL:(id)destinationURL
+    sourceDescription:(id)sourceDescription
+    purchaser:(id)purchaser {
+    if ([self gu_partRefused:sourceIdentifier] ||
+        [self gu_partRefused:destinationURL] ||
+        [self gu_partRefused:sourceDescription] ||
+        [self gu_partRefused:purchaser]) return nil;
+    self = [self init];
+    if (self) {
+        _sourceIdentifier = sourceIdentifier;
+        _destinationURL = destinationURL;
+        _sourceDescription = sourceDescription;
+        _purchaser = purchaser;
+    }
+    return self;
+}
+- (id)sourceIdentifier { return _sourceIdentifier; }
+- (id)destinationURL { return _destinationURL; }
+- (id)sourceDescription { return _sourceDescription; }
+- (id)purchaser { return _purchaser; }
+- (id)reportEndpoint { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIEventAttribution: sourceIdentifier=%@ purchaser=%@>",
+        _sourceIdentifier, _purchaser];
+}
+@end
+
+@implementation UIFieldBehavior
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (BOOL)gu_nonNegative:(double)value {
+    return [self gu_finite:value] && value >= 0;
+}
+- (void)gu_fieldReset {
+    _kind = 0;
+    _items = [NSMutableArray array];
+    _positionX = 0;
+    _positionY = 0;
+    _region = nil;
+    _strength = 1;
+    _falloff = 0;
+    _minimumRadius = 0;
+    _directionX = 0;
+    _directionY = 0;
+    _smoothness = 0;
+    _animationSpeed = 0;
+    _evaluationBlock = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_fieldReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)gu_fieldKind:(NSInteger)kind {
+    self = [self init];
+    if (self) _kind = kind;
+    return self;
+}
+- (id)dragField { return [self gu_fieldKind:1]; }
+- (id)electricField { return [self gu_fieldKind:2]; }
+- (id)magneticField { return [self gu_fieldKind:3]; }
+- (id)springField { return [self gu_fieldKind:7]; }
+- (id)vortexField { return [self gu_fieldKind:10]; }
+- (id)noiseFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    if (![self gu_nonNegative:smoothness] ||
+        ![self gu_nonNegative:speed]) return nil;
+    self = [self gu_fieldKind:4];
+    if (self) {
+        _smoothness = smoothness;
+        _animationSpeed = speed;
+    }
+    return self;
+}
+- (id)turbulenceFieldSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    if (![self gu_nonNegative:smoothness] ||
+        ![self gu_nonNegative:speed]) return nil;
+    self = [self gu_fieldKind:8];
+    if (self) {
+        _smoothness = smoothness;
+        _animationSpeed = speed;
+    }
+    return self;
+}
+- (id)radialGravityFieldPosition:(CGPoint)position {
+    if (![self gu_finite:position.x] ||
+        ![self gu_finite:position.y]) return nil;
+    self = [self gu_fieldKind:5];
+    if (self) {
+        _positionX = position.x;
+        _positionY = position.y;
+    }
+    return self;
+}
+- (id)linearGravityFieldDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return nil;
+    self = [self gu_fieldKind:6];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+    }
+    return self;
+}
+- (id)velocityFieldDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return nil;
+    self = [self gu_fieldKind:9];
+    if (self) {
+        _directionX = direction.dx;
+        _directionY = direction.dy;
+    }
+    return self;
+}
+- (id)fieldEvaluationBlock:(id)block {
+    if (block == nil) return nil;
+    self = [self gu_fieldKind:11];
+    if (self) _evaluationBlock = block;
+    return self;
+}
++ (id)dragField {
+    return [[UIFieldBehavior alloc] dragField];
+}
++ (id)electricField {
+    return [[UIFieldBehavior alloc] electricField];
+}
++ (id)magneticField {
+    return [[UIFieldBehavior alloc] magneticField];
+}
++ (id)springField {
+    return [[UIFieldBehavior alloc] springField];
+}
++ (id)vortexField {
+    return [[UIFieldBehavior alloc] vortexField];
+}
++ (id)noiseFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    return [[UIFieldBehavior alloc]
+        noiseFieldSmoothness:smoothness
+        animationSpeed:speed];
+}
++ (id)turbulenceFieldWithSmoothness:(double)smoothness
+    animationSpeed:(double)speed {
+    return [[UIFieldBehavior alloc]
+        turbulenceFieldSmoothness:smoothness
+        animationSpeed:speed];
+}
++ (id)radialGravityFieldWithPosition:(CGPoint)position {
+    return [[UIFieldBehavior alloc]
+        radialGravityFieldPosition:position];
+}
++ (id)linearGravityFieldWithVector:(CGVector)direction {
+    return [[UIFieldBehavior alloc]
+        linearGravityFieldDirection:direction];
+}
++ (id)velocityFieldWithVector:(CGVector)direction {
+    return [[UIFieldBehavior alloc]
+        velocityFieldDirection:direction];
+}
++ (id)fieldWithEvaluationBlock:(id)block {
+    return [[UIFieldBehavior alloc]
+        fieldEvaluationBlock:block];
+}
+- (id)items { return [_items count] ? _items : nil; }
+- (void)addItem:(id)item {
+    if (item == nil) return;
+    if (![_items containsObject:item])
+        [_items addObject:item];
+}
+- (void)removeItem:(id)item {
+    if (item == nil) return;
+    [_items removeObject:item];
+}
+- (CGPoint)position {
+    return CGPointMake(_positionX, _positionY);
+}
+- (void)setPosition:(CGPoint)position {
+    if (![self gu_finite:position.x] ||
+        ![self gu_finite:position.y]) return;
+    _positionX = position.x;
+    _positionY = position.y;
+}
+- (CGVector)direction {
+    return CGVectorMake(_directionX, _directionY);
+}
+- (void)setDirection:(CGVector)direction {
+    if (![self gu_finite:direction.dx] ||
+        ![self gu_finite:direction.dy]) return;
+    _directionX = direction.dx;
+    _directionY = direction.dy;
+}
+- (id)region { return _region; }
+- (void)setRegion:(id)region { _region = region; }
+- (double)strength { return _strength; }
+- (void)setStrength:(double)value {
+    if ([self gu_nonNegative:value]) _strength = value;
+}
+- (double)falloff { return _falloff; }
+- (void)setFalloff:(double)value {
+    if ([self gu_nonNegative:value]) _falloff = value;
+}
+- (double)minimumRadius { return _minimumRadius; }
+- (void)setMinimumRadius:(double)value {
+    if ([self gu_nonNegative:value]) _minimumRadius = value;
+}
+- (double)smoothness { return _smoothness; }
+- (void)setSmoothness:(double)value {
+    if ([self gu_nonNegative:value]) _smoothness = value;
+}
+- (double)animationSpeed { return _animationSpeed; }
+- (void)setAnimationSpeed:(double)value {
+    if ([self gu_nonNegative:value]) _animationSpeed = value;
+}
+- (id)fieldEvaluationBlock { return _evaluationBlock; }
+- (void)setFieldEvaluationBlock:(id)block {
+    _evaluationBlock = block;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIFieldBehavior: kind=%ld items=%lu strength=%g>",
+        (long)_kind, (unsigned long)[_items count],
+        _strength];
+}
+@end
