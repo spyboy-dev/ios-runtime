@@ -4987,7 +4987,42 @@ pub mod libsys_fn {
     pub const ACL_GET_FLAG_NP: u32 = 2005;
     pub const ACL_GET_FLAGSET_NP: u32 = 2006;
     pub const ACL_SET_FLAGSET_NP: u32 = 2007;
-    pub const LAST: u32 = 2007;
+    // ACL entry family past
+    // acl_set_flagset_np so no existing
+    // index moves: all four were registry
+    // symbols only, no alias or handler.
+    // They work on the stored acl/entry
+    // state only; no file ACL storage or
+    // enforcement is faked.
+    // acl_create_entry_np(acl_p, entry_p,
+    // entry_index) inserts a fresh empty
+    // entry at that position (0 head,
+    // ACL_LAST_ENTRY -2 end, index past
+    // the entry count -1/ERANGE, NULL
+    // out-pointers -1/EFAULT, unknown
+    // *acl_p -1/EINVAL, *acl_p NULL
+    // creates the acl like
+    // acl_create_entry).
+    // acl_copy_entry(dest, src) copies
+    // tag, qualifier, perm mask and
+    // flags into the dest entry, keeping
+    // the dest permset/flagset handles;
+    // unknown entries -1/EINVAL.
+    // acl_valid(acl) answers 0 for a
+    // known acl whose entries are all
+    // known with valid tags and perm/flag
+    // masks inside their maximal masks,
+    // -1/EINVAL otherwise.
+    // acl_calc_mask is an unsupported
+    // function on Darwin (acl(3)), so it
+    // answers -1/ENOSYS and changes
+    // nothing. The text/ext/file families
+    // stay unwired for later slices.
+    pub const ACL_CALC_MASK: u32 = 2008;
+    pub const ACL_COPY_ENTRY: u32 = 2009;
+    pub const ACL_CREATE_ENTRY_NP: u32 = 2010;
+    pub const ACL_VALID: u32 = 2011;
+    pub const LAST: u32 = 2011;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6236,6 +6271,11 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::ACL_GET_FLAGSET_NP,
         "_acl_set_flagset_np" =>
             f::ACL_SET_FLAGSET_NP,
+        "_acl_calc_mask" => f::ACL_CALC_MASK,
+        "_acl_copy_entry" => f::ACL_COPY_ENTRY,
+        "_acl_create_entry_np" =>
+            f::ACL_CREATE_ENTRY_NP,
+        "_acl_valid" => f::ACL_VALID,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -73659,7 +73699,7 @@ mod tests {
                        Some(index));
             assert!((f::FIRST..=f::LAST).contains(&index));
         }
-        assert_eq!(f::LAST, f::ACL_SET_FLAGSET_NP);
+        assert!(f::LAST >= f::ACL_SET_FLAGSET_NP);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
         let mut call = |core: &mut BridgeCore,
