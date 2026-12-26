@@ -4561,7 +4561,63 @@ pub mod libsys_fn {
     pub const ASL_COUNT: u32 = 1934;
     pub const ASL_KEY: u32 = 1935;
     pub const ASL_FREE: u32 = 1936;
-    pub const LAST: u32 = 1936;
+    // libcache family past asl_free so no
+    // existing index moves: all fifteen
+    // registry symbols were unwired. The
+    // eight functions map here; the seven
+    // callback structs (cache_key_hash_cb_*
+    // and friends) are data symbols whose
+    // function word is a stub into the
+    // CACHE_CB_* indices, so a guest that
+    // stores &cache_key_hash_cb_cstring in
+    // cache_attributes_t gets real cstring
+    // hashing/equality, integer identity, or
+    // free() release. cache_create(name,
+    // attrs, &cache) reads attrs version 1
+    // or 2, resolves each callback struct's
+    // function word, and hands out a bridge
+    // handle (EINVAL for NULL attrs/out or
+    // an unknown version). Keys match by
+    // the is_equal callback when present,
+    // else pointer identity; hash callbacks
+    // are recorded but lookup is a scan, so
+    // a mismatched hash cannot lose entries.
+    // set_and_retain retains key and value
+    // through their callbacks and releases
+    // a replaced pair; get_and_retain
+    // retains the value (ENOENT and NULL
+    // out on a miss); remove answers ENOENT
+    // when absent; remove_all and destroy
+    // release every pair; release_value
+    // fires the value release callback.
+    // Foreign guest callbacks run through
+    // call_guest_fn with no state borrow
+    // held. Purgeable callbacks are read
+    // but never fired: there is no memory
+    // pressure model, values are never
+    // purged, make_purgeable answers false
+    // and make_nonpurgeable answers
+    // VM_PURGEABLE_NONVOLATILE (0).
+    // cache_hash_byte_string is FNV-1a;
+    // the exact mixing is not contractual,
+    // consistency with the cstring hash
+    // callback is.
+    pub const CACHE_CREATE: u32 = 1937;
+    pub const CACHE_DESTROY: u32 = 1938;
+    pub const CACHE_GET_AND_RETAIN: u32 = 1939;
+    pub const CACHE_SET_AND_RETAIN: u32 = 1940;
+    pub const CACHE_REMOVE: u32 = 1941;
+    pub const CACHE_REMOVE_ALL: u32 = 1942;
+    pub const CACHE_RELEASE_VALUE: u32 = 1943;
+    pub const CACHE_HASH_BYTE_STRING: u32 = 1944;
+    pub const CACHE_CB_HASH_CSTRING: u32 = 1945;
+    pub const CACHE_CB_HASH_INTEGER: u32 = 1946;
+    pub const CACHE_CB_EQUAL_CSTRING: u32 = 1947;
+    pub const CACHE_CB_EQUAL_INTEGER: u32 = 1948;
+    pub const CACHE_CB_RELEASE_FREE: u32 = 1949;
+    pub const CACHE_CB_MAKE_PURGEABLE: u32 = 1950;
+    pub const CACHE_CB_MAKE_NONPURGEABLE: u32 = 1951;
+    pub const LAST: u32 = 1951;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5739,6 +5795,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_asl_count" => f::ASL_COUNT,
         "_asl_key" => f::ASL_KEY,
         "_asl_free" => f::ASL_FREE,
+        "_cache_create" => f::CACHE_CREATE,
+        "_cache_destroy" => f::CACHE_DESTROY,
+        "_cache_get_and_retain" => f::CACHE_GET_AND_RETAIN,
+        "_cache_set_and_retain" => f::CACHE_SET_AND_RETAIN,
+        "_cache_remove" => f::CACHE_REMOVE,
+        "_cache_remove_all" => f::CACHE_REMOVE_ALL,
+        "_cache_release_value" => f::CACHE_RELEASE_VALUE,
+        "_cache_hash_byte_string" => f::CACHE_HASH_BYTE_STRING,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6509,6 +6573,22 @@ struct AslObject {
     entries: Vec<(String, String, u64, u64)>,
 }
 
+/// One cache_t: bridge-held behind the guest
+/// handle cache_create hands out. Callback
+/// words are the function pointers resolved
+/// from the guest's cache_attributes_t
+/// callback structs (0 when absent); entries
+/// keep insertion order. See CACHE_CREATE.
+struct CacheObject {
+    key_equal: u64,
+    key_retain: u64,
+    key_release: u64,
+    value_retain: u64,
+    value_release: u64,
+    user_data: u64,
+    entries: Vec<(u64, u64, u64)>,
+}
+
 pub struct LibSysState {
     /// Live guest mmap regions by base address.
     mappings: HashMap<u64, GuestMapping>,
@@ -6843,6 +6923,11 @@ pub struct LibSysState {
     /// asl_object_t objects by guest handle;
     /// see ASL_NEW.
     asl_objects: HashMap<u64, AslObject>,
+    /// cache_t objects by guest handle and
+    /// the seven callback struct data
+    /// symbol addresses; see CACHE_CREATE.
+    caches: HashMap<u64, CacheObject>,
+    cache_cb_addrs: [u64; 7],
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7252,6 +7337,8 @@ impl LibSysState {
             wtmpx_cursor: 0,
             aio_done: HashMap::new(),
             asl_objects: HashMap::new(),
+            caches: HashMap::new(),
+            cache_cb_addrs: [0; 7],
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
@@ -12875,6 +12962,50 @@ pub fn data_symbol(core: &mut BridgeCore, state: &mut HleState, name: &str) -> O
             };
             libsys.source_types.insert(addr, kind_name);
             Some(addr)
+        }
+        "_cache_key_hash_cb_cstring"
+        | "_cache_key_hash_cb_integer"
+        | "_cache_key_is_equal_cb_cstring"
+        | "_cache_key_is_equal_cb_integer"
+        | "_cache_release_cb_free"
+        | "_cache_value_make_purgeable_cb"
+        | "_cache_value_make_nonpurgeable_cb" => {
+            // Callback structs {u32 version,
+            // pad, function}: one stable guest
+            // address per struct, function word
+            // a stub into the CACHE_CB_* index.
+            let (slot, index) = match name {
+                "_cache_key_hash_cb_cstring" => {
+                    (0, libsys_fn::CACHE_CB_HASH_CSTRING)
+                }
+                "_cache_key_hash_cb_integer" => {
+                    (1, libsys_fn::CACHE_CB_HASH_INTEGER)
+                }
+                "_cache_key_is_equal_cb_cstring" => {
+                    (2, libsys_fn::CACHE_CB_EQUAL_CSTRING)
+                }
+                "_cache_key_is_equal_cb_integer" => {
+                    (3, libsys_fn::CACHE_CB_EQUAL_INTEGER)
+                }
+                "_cache_release_cb_free" => {
+                    (4, libsys_fn::CACHE_CB_RELEASE_FREE)
+                }
+                "_cache_value_make_purgeable_cb" => {
+                    (5, libsys_fn::CACHE_CB_MAKE_PURGEABLE)
+                }
+                _ => (6, libsys_fn::CACHE_CB_MAKE_NONPURGEABLE),
+            };
+            if libsys.cache_cb_addrs[slot] == 0 {
+                let addr = core.data_alloc(16, 8);
+                core.write_u64(addr, 1);
+                let stub = core.stub_addr(
+                    objc_runtime::direct::kind::C_FN,
+                    index as u64,
+                );
+                core.write_u64(addr + 8, stub);
+                libsys.cache_cb_addrs[slot] = addr;
+            }
+            Some(libsys.cache_cb_addrs[slot])
         }
         "_in6addr_any" => Some(core.data_slot(&[0u8; 16])),
         "_in6addr_loopback" => {
