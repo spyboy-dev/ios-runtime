@@ -5022,7 +5022,56 @@ pub mod libsys_fn {
     pub const ACL_COPY_ENTRY: u32 = 2009;
     pub const ACL_CREATE_ENTRY_NP: u32 = 2010;
     pub const ACL_VALID: u32 = 2011;
-    pub const LAST: u32 = 2011;
+    // ACL text/ext family past acl_valid
+    // so no existing index moves: all
+    // seven were registry symbols only,
+    // no alias or handler (48 acl_*
+    // registry symbols, 29 wired, 19
+    // unwired before this checkpoint).
+    // They serialize the stored acl
+    // state only; no file ACL storage
+    // or enforcement is faked.
+    // acl_size(acl) answers the byte
+    // count of the external form
+    // (header plus one fixed record
+    // per entry: tag, guid qualifier,
+    // perm mask, flags), -1/EINVAL for
+    // an unknown acl. acl_copy_ext
+    // (buf, acl, size) writes that form
+    // and answers its size (NULL buf
+    // -1/EFAULT, unknown acl -1/EINVAL,
+    // size too small -1/ENOMEM, nothing
+    // written); acl_copy_int(buf)
+    // rebuilds an acl from it (NULL
+    // -1/EFAULT, bad magic/length/tags/
+    // masks NULL/EINVAL). The external
+    // form is this bridge's own
+    // serialization, round-tripped
+    // through these calls, not claimed
+    // byte-identical to the Darwin
+    // kernel form. The _native pair is
+    // the same form: one guest arch,
+    // native and external coincide.
+    // acl_to_text(acl, len_p) renders
+    // the stored entries in Darwin acl
+    // text syntax as a fresh guest
+    // string the caller acl_frees,
+    // writing its length when len_p is
+    // non-NULL (unknown acl NULL/EINVAL);
+    // acl_from_text(text) parses that
+    // syntax back into a stored acl
+    // (NULL NULL/EFAULT, unparseable
+    // NULL/EINVAL). The file/fd/link
+    // family stays unwired for a later
+    // slice.
+    pub const ACL_COPY_EXT: u32 = 2012;
+    pub const ACL_COPY_EXT_NATIVE: u32 = 2013;
+    pub const ACL_COPY_INT: u32 = 2014;
+    pub const ACL_COPY_INT_NATIVE: u32 = 2015;
+    pub const ACL_FROM_TEXT: u32 = 2016;
+    pub const ACL_SIZE: u32 = 2017;
+    pub const ACL_TO_TEXT: u32 = 2018;
+    pub const LAST: u32 = 2018;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6276,6 +6325,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_acl_create_entry_np" =>
             f::ACL_CREATE_ENTRY_NP,
         "_acl_valid" => f::ACL_VALID,
+        "_acl_copy_ext" => f::ACL_COPY_EXT,
+        "_acl_copy_ext_native" =>
+            f::ACL_COPY_EXT_NATIVE,
+        "_acl_copy_int" => f::ACL_COPY_INT,
+        "_acl_copy_int_native" =>
+            f::ACL_COPY_INT_NATIVE,
+        "_acl_from_text" => f::ACL_FROM_TEXT,
+        "_acl_size" => f::ACL_SIZE,
+        "_acl_to_text" => f::ACL_TO_TEXT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
