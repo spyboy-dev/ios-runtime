@@ -3850,6 +3850,8 @@ impl UIKitRuntime {
             ("UIResolvedShape", Some("NSObject")),
             ("UISceneAccessory", Some("NSObject")),
             ("UISceneAccessoryRegistration", Some("NSObject")),
+            ("UISceneActivationRequestOptions", Some("NSObject")),
+            ("UISceneClosureConfirmation", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18213,6 +18215,128 @@ mod tests {
             &[DispatchArg::Object(camera)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, sr, "hash", reg, &[]),
             DispatchValue::Int(reg));
+    }
+
+
+    #[test]
+    fn scene_activation_options_and_closure_confirmation_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let ao = "UISceneActivationRequestOptions";
+        let cc = "UISceneClosureConfirmation";
+
+        let opts = rt.alloc_aux(ao);
+        rt.setup_aux_state(opts, ao);
+        send(&mut rt, ao, "init", opts, &[]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, ao, "setRequestingScene:", opts, &[DispatchArg::Object(111)]);
+        send(&mut rt, ao, "setCollectionJoinBehavior:", opts, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, ao, "setRequestingScene:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        let err = rt.dispatch_value(ao, "setCollectionJoinBehavior:", opts,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ao, "setCollectionJoinBehavior:", opts,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(ao, "setRequestingScene:", opts,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, ao, "initWithRequestingScene:collectionJoinBehavior:", opts,
+            &[DispatchArg::Object(222), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(1));
+        assert!(rt.dispatch_value(ao,
+            "initWithRequestingScene:collectionJoinBehavior:", opts,
+            &[DispatchArg::Object(1), DispatchArg::Int(9)]).is_err());
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(222));
+        let ocopy = obj(send(&mut rt, ao, "copy", opts, &[]));
+        assert_ne!(ocopy, opts);
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", ocopy, &[]),
+            DispatchValue::Int(1));
+
+        let conf = rt.alloc_aux(cc);
+        rt.setup_aux_state(conf, cc);
+        send(&mut rt, cc, "init", conf, &[]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, cc, "actions", conf, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text("Close window?".into()),
+              DispatchArg::Text("Unsaved work".into()),
+              DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text("Close window?".into()));
+        assert_eq!(send(&mut rt, cc, "message", conf, &[]),
+            DispatchValue::Text("Unsaved work".into()));
+        assert_eq!(send(&mut rt, cc, "actions", conf, &[]),
+            DispatchValue::Object(333));
+        let err = rt.dispatch_value(cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text(String::new()),
+              DispatchArg::Text("m".into()),
+              DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text("t".into()),
+              DispatchArg::Text("m".into()),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(cc, "setTitle:", conf,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(cc, "setActions:", conf,
+            &[DispatchArg::Object(0)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text("Close window?".into()));
+        send(&mut rt, cc, "setMessage:", conf,
+            &[DispatchArg::Text("Changed".into())]);
+        assert_eq!(send(&mut rt, cc, "message", conf, &[]),
+            DispatchValue::Text("Changed".into()));
+        let ccopy = obj(send(&mut rt, cc, "copy", conf, &[]));
+        assert_ne!(ccopy, conf);
+        assert_eq!(send(&mut rt, cc, "actions", ccopy, &[]),
+            DispatchValue::Object(333));
+        match send(&mut rt, cc, "description", conf, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneClosureConfirmation")
+                && t.contains("Close window?"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, ao, "initWithCoder:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cc, "initWithCoder:", conf, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text(String::new()));
+        assert!(rt.dispatch_value(ao, "title", opts, &[]).is_err());
+        assert!(rt.dispatch_value(cc, "requestingScene", conf, &[]).is_err());
+        assert_eq!(send(&mut rt, ao, "isEqual:", opts,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "isEqual:", conf,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "hash", conf, &[]),
+            DispatchValue::Int(conf));
     }
 
     #[test]

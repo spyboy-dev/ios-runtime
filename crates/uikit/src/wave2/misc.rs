@@ -12390,6 +12390,183 @@ fn scene_accessory_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, sel
     Some(Ok(result))
 }
 
+fn scene_activation_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 290.
+    // Requesting scene and join
+    // behavior held real; out of
+    // range behavior and wrong
+    // types raise, old values
+    // stay. No scene activates.
+    let state = rt.wave2.scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneActivationRequestOptions {what}"
+        ))))
+    };
+    let scene_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let behavior_at = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if (0..=2).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_activation_request_options.insert(handle, SceneActivationRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRequestingScene:" => {
+            let Some(scene) = scene_at(0) else {
+                return invalid("requestingScene must be an object or nil");
+            };
+            let mut fresh = SceneActivationRequestOptionsState::default();
+            fresh.requesting_scene = scene;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithRequestingScene:collectionJoinBehavior:" => {
+            let (Some(scene), Some(behavior)) = (scene_at(0), behavior_at(1)) else {
+                return invalid("requestingScene must be an object or nil and collectionJoinBehavior must be 0...2");
+            };
+            rt.wave2.scene_activation_request_options.insert(handle,
+                SceneActivationRequestOptionsState { requesting_scene: scene, collection_join_behavior: behavior });
+            DispatchValue::Object(handle)
+        }
+        "requestingScene" => DispatchValue::Object(state.requesting_scene),
+        "setRequestingScene:" => {
+            let Some(scene) = scene_at(0) else {
+                return invalid("requestingScene must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.requesting_scene = scene;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "collectionJoinBehavior" => DispatchValue::Int(state.collection_join_behavior as u64),
+        "setCollectionJoinBehavior:" => {
+            let Some(behavior) = behavior_at(0) else {
+                return invalid("collectionJoinBehavior must be 0...2");
+            };
+            let mut fresh = state.clone();
+            fresh.collection_join_behavior = behavior;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneActivationRequestOptions");
+            rt.wave2.scene_activation_request_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneActivationRequestOptions: requestingScene={} collectionJoinBehavior={}>",
+            state.requesting_scene, state.collection_join_behavior
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_closure_confirmation_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 291. Title,
+    // message and actions held
+    // real; empty title, nil
+    // actions and wrong types
+    // raise, old values stay.
+    // Nothing is presented.
+    let state = rt.wave2.scene_closure_confirmations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneClosureConfirmation {what}"
+        ))))
+    };
+    let text_at = |i: usize| -> Option<String> {
+        match args.get(i) {
+            Some(DispatchArg::Text(s)) => Some(s.clone()),
+            _ => None,
+        }
+    };
+    let actions_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) if *o != 0 => Some(*o),
+            Some(DispatchArg::Guest(g)) if *g != 0 => Some(*g),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_closure_confirmations.insert(handle, SceneClosureConfirmationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:message:actions:" => {
+            let (Some(title), Some(message), Some(actions)) =
+                (text_at(0), text_at(1), actions_at(2)) else {
+                return invalid("title and message must be strings and actions must not be nil");
+            };
+            if title.is_empty() {
+                return invalid("title must not be empty");
+            }
+            rt.wave2.scene_closure_confirmations.insert(handle,
+                SceneClosureConfirmationState { title, message, actions });
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let Some(title) = text_at(0) else {
+                return invalid("title must be a string");
+            };
+            if title.is_empty() {
+                return invalid("title must not be empty");
+            }
+            let mut fresh = state.clone();
+            fresh.title = title;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "message" => DispatchValue::Text(state.message.clone()),
+        "setMessage:" => {
+            let Some(message) = text_at(0) else {
+                return invalid("message must be a string");
+            };
+            let mut fresh = state.clone();
+            fresh.message = message;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "actions" => DispatchValue::Object(state.actions),
+        "setActions:" => {
+            let Some(actions) = actions_at(0) else {
+                return invalid("actions must not be nil");
+            };
+            let mut fresh = state.clone();
+            fresh.actions = actions;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneClosureConfirmation");
+            rt.wave2.scene_closure_confirmations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneClosureConfirmation: title={} message={} actions={}>",
+            state.title, state.message, state.actions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -14436,6 +14613,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SceneAccessoryRegistrationState::default);
     }
+    if rt.class_inherits(class_name, "UISceneActivationRequestOptions") {
+        rt.wave2
+            .scene_activation_request_options
+            .entry(handle)
+            .or_insert_with(SceneActivationRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneClosureConfirmation") {
+        rt.wave2
+            .scene_closure_confirmations
+            .entry(handle)
+            .or_insert_with(SceneClosureConfirmationState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16188,6 +16377,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_closure_confirmations.contains_key(&object) {
+        if let Some(result) = scene_closure_confirmation_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -16492,6 +16691,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.scene_accessory_registrations.contains_key(&object) {
         return scene_accessory_registration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_activation_request_options.contains_key(&object) {
+        return scene_activation_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_closure_confirmations.contains_key(&object) {
+        return scene_closure_confirmation_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -19313,6 +19518,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isEnabled", "B@:"),
             ("enabled", "B@:"),
             ("setEnabled:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneActivationRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRequestingScene:", "@@:@"),
+            ("initWithRequestingScene:collectionJoinBehavior:", "@@:@q"),
+            ("requestingScene", "@@:"),
+            ("setRequestingScene:", "v@:@"),
+            ("collectionJoinBehavior", "q@:"),
+            ("setCollectionJoinBehavior:", "v@:q"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneClosureConfirmation" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:message:actions:", "@@:@@@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("message", "@@:"),
+            ("setMessage:", "v@:@"),
+            ("actions", "@@:"),
+            ("setActions:", "v@:@"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
             ("isEqual:", "B@:@"),

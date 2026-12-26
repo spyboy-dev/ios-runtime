@@ -347,6 +347,8 @@ pub struct Wave2State {
     pub resolved_shapes: HashMap<u64, ResolvedShapeState>,
     pub scene_accessories: HashMap<u64, SceneAccessoryState>,
     pub scene_accessory_registrations: HashMap<u64, SceneAccessoryRegistrationState>,
+    pub scene_activation_request_options: HashMap<u64, SceneActivationRequestOptionsState>,
+    pub scene_closure_confirmations: HashMap<u64, SceneClosureConfirmationState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3786,6 +3788,31 @@ pub struct SceneAccessoryState {
 pub struct SceneAccessoryRegistrationState {
     pub available: bool,
     pub enabled: bool,
+}
+
+/// A UISceneActivationRequestOptions
+/// (gate widening 290).
+/// Requesting scene handle and
+/// collection join behavior
+/// (0 default, 1 create only,
+/// 2 join only) held real; no
+/// scene activation is claimed.
+#[derive(Debug, Clone, Default)]
+pub struct SceneActivationRequestOptionsState {
+    pub requesting_scene: u64,
+    pub collection_join_behavior: i64,
+}
+
+/// A UISceneClosureConfirmation
+/// (gate widening 291). Title,
+/// message and actions handle
+/// held real; no confirmation
+/// is presented.
+#[derive(Debug, Clone, Default)]
+pub struct SceneClosureConfirmationState {
+    pub title: String,
+    pub message: String,
+    pub actions: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9468,6 +9495,10 @@ impl UIKitRuntime {
             Some("UISceneAccessory")
         } else if w.scene_accessory_registrations.contains_key(&handle) {
             Some("UISceneAccessoryRegistration")
+        } else if w.scene_activation_request_options.contains_key(&handle) {
+            Some("UISceneActivationRequestOptions")
+        } else if w.scene_closure_confirmations.contains_key(&handle) {
+            Some("UISceneClosureConfirmation")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
