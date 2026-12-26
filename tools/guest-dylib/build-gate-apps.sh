@@ -590,3 +590,5 @@ build_one cornerradius GateCornerRadiusApp com.example.gate.cornerradius
 build_one documentproperties GateDocumentPropertiesApp com.example.gate.documentproperties
 build_one documentviewcontroller GateDocumentViewControllerApp com.example.gate.documentviewcontroller
 build_one dragpreview GateDragPreviewApp com.example.gate.dragpreview
+build_one dragpreviewparameters GateDragPreviewParametersApp com.example.gate.dragpreviewparameters
+build_one dragpreviewtarget GateDragPreviewTargetApp com.example.gate.dragpreviewtarget

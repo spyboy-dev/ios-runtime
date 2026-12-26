@@ -19318,3 +19318,125 @@ static double gu_atan2(double y, double x) {
         @"<UIDragPreview: view=%@ url=%@>", _view, _url];
 }
 @end
+
+@implementation UIDragPreviewParameters
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_paramsReset {
+    _backgroundColor = nil;
+    _visiblePath = nil;
+    _shadowPath = nil;
+    _textLineRects = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_paramsReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTextLineRects:(id)rects {
+    if (rects == nil ||
+        [self gu_handleRefused:rects]) return nil;
+    self = [self init];
+    if (self) _textLineRects = rects;
+    return self;
+}
+- (id)textLineRects { return _textLineRects; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    if ([self gu_handleRefused:color]) return;
+    _backgroundColor = color;
+}
+- (id)visiblePath { return _visiblePath; }
+- (void)setVisiblePath:(id)path {
+    if ([self gu_handleRefused:path]) return;
+    _visiblePath = path;
+}
+- (id)shadowPath { return _shadowPath; }
+- (void)setShadowPath:(id)path {
+    if ([self gu_handleRefused:path]) return;
+    _shadowPath = path;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreviewParameters: backgroundColor=%@>",
+        _backgroundColor];
+}
+@end
+
+@implementation UIDragPreviewTarget
+- (BOOL)gu_handleRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (BOOL)gu_finite:(double)value {
+    return value - value == 0;
+}
+- (void)gu_targetReset {
+    _container = nil;
+    _centerX = 0;
+    _centerY = 0;
+    _transformA = 1;
+    _transformB = 0;
+    _transformC = 0;
+    _transformD = 1;
+    _transformTx = 0;
+    _transformTy = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_targetReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContainer:(id)container center:(CGPoint)center {
+    return [self initWithContainer:container center:center
+        transform:CGAffineTransformIdentity];
+}
+- (id)initWithContainer:(id)container center:(CGPoint)center
+    transform:(CGAffineTransform)transform {
+    if (container == nil ||
+        [self gu_handleRefused:container] ||
+        ![self gu_finite:center.x] ||
+        ![self gu_finite:center.y] ||
+        ![self gu_finite:transform.a] ||
+        ![self gu_finite:transform.b] ||
+        ![self gu_finite:transform.c] ||
+        ![self gu_finite:transform.d] ||
+        ![self gu_finite:transform.tx] ||
+        ![self gu_finite:transform.ty]) return nil;
+    self = [self init];
+    if (self) {
+        _container = container;
+        _centerX = center.x;
+        _centerY = center.y;
+        _transformA = transform.a;
+        _transformB = transform.b;
+        _transformC = transform.c;
+        _transformD = transform.d;
+        _transformTx = transform.tx;
+        _transformTy = transform.ty;
+    }
+    return self;
+}
+- (id)container { return _container; }
+- (CGPoint)center {
+    CGPoint point;
+    point.x = _centerX;
+    point.y = _centerY;
+    return point;
+}
+- (CGAffineTransform)transform {
+    return CGAffineTransformMake(_transformA, _transformB,
+        _transformC, _transformD, _transformTx, _transformTy);
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIDragPreviewTarget: container=%@ center=(%f, %f)>",
+        _container, _centerX, _centerY];
+}
+@end

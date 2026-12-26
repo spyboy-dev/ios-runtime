@@ -5769,4 +5769,47 @@ typedef double UIAccelerationValue;
 - (NSString *)description;
 @end
 
+@interface UIDragPreviewParameters : NSObject {
+@public
+    id _backgroundColor;
+    id _visiblePath;
+    id _shadowPath;
+    id _textLineRects;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTextLineRects:(id)rects;
+- (id)textLineRects;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)visiblePath;
+- (void)setVisiblePath:(id)path;
+- (id)shadowPath;
+- (void)setShadowPath:(id)path;
+- (NSString *)description;
+@end
+
+@interface UIDragPreviewTarget : NSObject {
+@public
+    id _container;
+    double _centerX;
+    double _centerY;
+    double _transformA;
+    double _transformB;
+    double _transformC;
+    double _transformD;
+    double _transformTx;
+    double _transformTy;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContainer:(id)container center:(CGPoint)center;
+- (id)initWithContainer:(id)container center:(CGPoint)center
+    transform:(CGAffineTransform)transform;
+- (id)container;
+- (CGPoint)center;
+- (CGAffineTransform)transform;
+- (NSString *)description;
+@end
+
 #endif
