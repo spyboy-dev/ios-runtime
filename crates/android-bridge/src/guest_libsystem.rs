@@ -4748,13 +4748,15 @@ pub mod libsys_fn {
     // moves: both were registry-only and
     // unwired. They read the openlog/
     // setlogmask control state above:
-    // level is priority & LOG_PRIMASK(7),
-    // facility is priority & LOG_FACMASK
-    // or the openlog facility when the
-    // priority carries none, and a level
+    // level is priority & LOG_PRIMASK(7)
+    // and a level
     // whose LOG_MASK bit is clear in the
     // mask is dropped before formatting,
     // the real setlogmask semantics.
+    // Facility bits in priority (or the
+    // openlog facility) select no route
+    // here: one sink, as one log file
+    // would show no facility either.
     // Delivery is honest: there is no
     // syslogd here, so a delivered line
     // lands in the runtime log sink
@@ -27730,6 +27732,127 @@ pub fn call_libsys_fn(
                     ret(gate, prev as u64);
                 }
             }
+        }
+        f::SYSLOG | f::VSYSLOG => {
+            // See SYSLOG: mask drop first,
+            // then format, then deliver to
+            // the log sink or guest fd 2
+            // under LOG_PERROR. Varargs are
+            // stack slots (gate.sp) or the
+            // va_list pointer for vsyslog.
+            let priority = x[0] as i32;
+            let level = priority & 0x07;
+            let (mask, ident, option, saved_errno) = {
+                let mut state = cell.borrow_mut();
+                let saved = state.libsys.errno_value(core);
+                let ident = state
+                    .libsys
+                    .syslog_ident
+                    .clone()
+                    .unwrap_or_else(|| {
+                        if state.libsys.progname.is_empty() {
+                            "GuestApp".to_string()
+                        } else {
+                            state.libsys.progname.clone()
+                        }
+                    });
+                (
+                    state.libsys.syslog_mask,
+                    ident,
+                    state.libsys.syslog_option,
+                    saved,
+                )
+            };
+            if x[1] == 0 || mask & (1 << level) == 0 {
+                ret(gate, 0);
+                return Ok(());
+            }
+            // Bare %m (not %%m) expands to
+            // strerror(errno); format_c has
+            // no %m, so rewrite the format
+            // into guest scratch first.
+            let fmt_text = read_cstr_lossy(core, x[1]);
+            let mut rewritten = String::new();
+            let bytes = fmt_text.as_bytes();
+            let mut i = 0usize;
+            let mut has_m = false;
+            while i < bytes.len() {
+                if bytes[i] == b'%'
+                    && bytes.get(i + 1) == Some(&b'%')
+                {
+                    rewritten.push_str("%%");
+                    i += 2;
+                } else if bytes[i] == b'%'
+                    && bytes.get(i + 1) == Some(&b'm')
+                {
+                    rewritten
+                        .push_str(strerror_text(saved_errno));
+                    has_m = true;
+                    i += 2;
+                } else {
+                    let ch_len = utf8_len(bytes[i]);
+                    let end = (i + ch_len).min(bytes.len());
+                    rewritten.push_str(
+                        &String::from_utf8_lossy(
+                            &bytes[i..end],
+                        ),
+                    );
+                    i = end;
+                }
+            }
+            let fmt_addr = if has_m {
+                let addr =
+                    core.data_alloc(rewritten.len() + 1, 1);
+                write_cstr(
+                    core,
+                    addr,
+                    &rewritten,
+                    rewritten.len() + 1,
+                );
+                addr
+            } else {
+                x[1]
+            };
+            let va = if index == f::VSYSLOG {
+                x[2]
+            } else {
+                gate.sp
+            };
+            let msg = format_c(core, fmt_addr, va);
+            let msg = msg.trim_end_matches('\n');
+            // LOG_PID 0x01, LOG_PERROR 0x20.
+            let line = if option & 0x01 != 0 {
+                format!(
+                    "{ident}[{}]: {msg}",
+                    std::process::id()
+                )
+            } else {
+                format!("{ident}: {msg}")
+            };
+            let mut state = cell.borrow_mut();
+            if option & 0x20 != 0 {
+                state.libsys.ensure_files(core);
+                let text = format!("{line}\n");
+                let HleState { libsys, log_lines, .. } =
+                    &mut *state;
+                // A closed fd 2 must not eat
+                // the line: fall back to the
+                // sink, the daemon copy a
+                // real LOG_PERROR also keeps.
+                if libsys.fd_write(
+                    log_lines,
+                    2,
+                    text.as_bytes(),
+                ) < 0
+                {
+                    log_lines.push(line);
+                }
+            } else {
+                state.log_lines.push(line);
+            }
+            // syslog preserves errno.
+            state.libsys.set_errno(core, saved_errno);
+            ret(gate, 0);
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
@@ -70856,5 +70979,133 @@ mod tests {
         assert_eq!(call(&mut core, f::SETLOGMASK,
                         [0xff, 0, 0, 0, 0, 0, 0, 0, 0]), 0x0f);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn syslog_vsyslog_guest_round_trip() {
+        // Both were registry-only and
+        // unwired: delivery lands in the
+        // runtime log sink (or guest fd 2
+        // under LOG_PERROR), mask drops
+        // before formatting, %m expands,
+        // errno survives. No syslogd faked.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_syslog", f::SYSLOG),
+            ("_vsyslog", f::VSYSLOG),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST).contains(&index));
+        }
+        assert_eq!(f::LAST, f::VSYSLOG);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(crate::hle_dispatch::StateCell::new(HleState::new()));
+        let mut call_sp = |core: &mut BridgeCore,
+                           index: u32, x: [u64; 9],
+                           sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let cstr = |core: &mut BridgeCore,
+                    text: &str|
+         -> u64 {
+            let addr = core.data_alloc(text.len() + 1, 1);
+            let mut raw = text.as_bytes().to_vec();
+            raw.push(0);
+            put_bytes(core, addr, &raw);
+            addr
+        };
+        let lines = |cell: &Rc<crate::hle_dispatch::StateCell<HleState>>|
+         -> Vec<String> {
+            cell.borrow().log_lines.clone()
+        };
+        // Before openlog: ident falls back
+        // to the program name slot default.
+        // LOG_INFO=6, varargs on the stack.
+        let fmt = cstr(&mut core, "boot %d %s\n");
+        let word = cstr(&mut core, "ok");
+        let sp = core.data_alloc(16, 8);
+        core.write_u64(sp, 42);
+        core.write_u64(sp + 8, word);
+        call_sp(&mut core, f::SYSLOG,
+                [6, fmt, 0, 0, 0, 0, 0, 0, 0], sp);
+        assert_eq!(lines(&cell),
+                   vec!["GuestApp: boot 42 ok"]);
+        // openlog ident + LOG_PID: pid tag.
+        // LOG_DAEMON=24 | LOG_ERR=3.
+        let ident = cstr(&mut core, "myapp");
+        call_sp(&mut core, f::OPENLOG,
+                [ident, 1, 24, 0, 0, 0, 0, 0, 0], 0);
+        let fmt = cstr(&mut core, "failed: %m (%%m)");
+        // Seed errno ENOENT via a failing
+        // catopen, then %m must read it and
+        // syslog must preserve it.
+        let nope = cstr(&mut core, "nope");
+        assert_eq!(call_sp(&mut core, f::CATOPEN,
+                           [nope, 0, 0, 0, 0, 0, 0, 0, 0], 0),
+                   -1);
+        call_sp(&mut core, f::SYSLOG,
+                [27, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(
+            lines(&cell)[1],
+            format!("myapp[{}]: failed: {} (%m)",
+                    std::process::id(),
+                    strerror_text(ENOENT))
+        );
+        assert_eq!(
+            cell.borrow_mut().libsys.errno_value(&mut core),
+            ENOENT
+        );
+        // Mask: only LOG_ERR and above
+        // (mask 0x0f = levels 0..=3);
+        // LOG_INFO drops, LOG_ERR lands.
+        call_sp(&mut core, f::SETLOGMASK,
+                [0x0f, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        let fmt = cstr(&mut core, "info dropped");
+        call_sp(&mut core, f::SYSLOG,
+                [6, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(lines(&cell).len(), 2);
+        let fmt = cstr(&mut core, "err kept");
+        call_sp(&mut core, f::SYSLOG,
+                [3, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(lines(&cell).len(), 3);
+        assert!(lines(&cell)[2].ends_with(": err kept"));
+        call_sp(&mut core, f::SETLOGMASK,
+                [0xff, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        // vsyslog: va_list pointer slots.
+        let fmt = cstr(&mut core, "v %d");
+        let ap = core.data_alloc(8, 8);
+        core.write_u64(ap, 7);
+        call_sp(&mut core, f::VSYSLOG,
+                [6, fmt, ap, 0, 0, 0, 0, 0, 0], 0);
+        assert!(lines(&cell)[3].ends_with(": v 7"));
+        // LOG_PERROR: one copy via fd 2,
+        // no double write to the sink.
+        call_sp(&mut core, f::OPENLOG,
+                [ident, 0x20, 8, 0, 0, 0, 0, 0, 0], 0);
+        let fmt = cstr(&mut core, "perror line");
+        call_sp(&mut core, f::SYSLOG,
+                [6, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(lines(&cell).len(), 5);
+        assert_eq!(lines(&cell)[4], "myapp: perror line");
+        // NULL format drops; closelog
+        // resets ident to the fallback.
+        call_sp(&mut core, f::SYSLOG,
+                [6, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(lines(&cell).len(), 5);
+        call_sp(&mut core, f::CLOSELOG, [0; 9], 0);
+        let fmt = cstr(&mut core, "after close");
+        call_sp(&mut core, f::SYSLOG,
+                [6, fmt, 0, 0, 0, 0, 0, 0, 0], 0);
+        assert_eq!(lines(&cell)[5],
+                   "GuestApp: after close");
     }
 }
