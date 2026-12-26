@@ -309,6 +309,8 @@ pub struct Wave2State {
     pub drag_previews: HashMap<u64, DragPreviewState>,
     pub drag_preview_parameters: HashMap<u64, DragPreviewParametersState>,
     pub drag_preview_targets: HashMap<u64, DragPreviewTargetState>,
+    pub dynamic_animators: HashMap<u64, DynamicAnimatorState>,
+    pub dynamic_item_behaviors: HashMap<u64, DynamicItemBehaviorState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -3044,6 +3046,75 @@ impl Default for DragPreviewTargetState {
             container: 0,
             center: CGPoint::new(0.0, 0.0),
             transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// A UIDynamicAnimator (gate
+/// widening 252). Real reference
+/// view / collection layout,
+/// delegate and behavior handles
+/// held as given; adding an item
+/// behavior links its animator.
+/// No physics runs here, so it
+/// never reports running and
+/// elapsed time stays zero.
+#[derive(Debug, Clone, Default)]
+pub struct DynamicAnimatorState {
+    pub reference_view: u64,
+    pub collection_layout: u64,
+    pub delegate: u64,
+    pub behaviors: Vec<u64>,
+}
+
+/// A UIDynamicItemBehavior (gate
+/// widening 253), a UIDynamicBehavior
+/// subclass flattened to NSObject
+/// like guest (superclass
+/// unregistered): inherited child
+/// behaviors, animator and action
+/// held real, plus items and the
+/// physical properties with Apple
+/// defaults (density 1, allows
+/// rotation, others zero/false).
+/// Added velocities accumulate
+/// per item as given. No physics
+/// is performed or faked here.
+#[derive(Debug, Clone)]
+pub struct DynamicItemBehaviorState {
+    pub items: Vec<u64>,
+    pub child_behaviors: Vec<u64>,
+    pub dynamic_animator: u64,
+    pub action: u64,
+    pub allows_rotation: bool,
+    pub anchored: bool,
+    pub density: f64,
+    pub elasticity: f64,
+    pub friction: f64,
+    pub resistance: f64,
+    pub angular_resistance: f64,
+    pub charge: f64,
+    pub linear_velocities: Vec<(u64, f64, f64)>,
+    pub angular_velocities: Vec<(u64, f64)>,
+}
+
+impl Default for DynamicItemBehaviorState {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            child_behaviors: Vec::new(),
+            dynamic_animator: 0,
+            action: 0,
+            allows_rotation: true,
+            anchored: false,
+            density: 1.0,
+            elasticity: 0.0,
+            friction: 0.0,
+            resistance: 0.0,
+            angular_resistance: 0.0,
+            charge: 0.0,
+            linear_velocities: Vec::new(),
+            angular_velocities: Vec::new(),
         }
     }
 }
@@ -8652,6 +8723,10 @@ impl UIKitRuntime {
             Some("UIDragPreviewParameters")
         } else if w.drag_preview_targets.contains_key(&handle) {
             Some("UIDragPreviewTarget")
+        } else if w.dynamic_animators.contains_key(&handle) {
+            Some("UIDynamicAnimator")
+        } else if w.dynamic_item_behaviors.contains_key(&handle) {
+            Some("UIDynamicItemBehavior")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

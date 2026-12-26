@@ -3813,6 +3813,8 @@ impl UIKitRuntime {
             ("UIDragPreview", Some("NSObject")),
             ("UIDragPreviewParameters", Some("NSObject")),
             ("UIDragPreviewTarget", Some("NSObject")),
+            ("UIDynamicAnimator", Some("NSObject")),
+            ("UIDynamicItemBehavior", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -16185,6 +16187,138 @@ mod tests {
         assert_eq!(send(&mut rt, params, "isEqual:", p, &[DispatchArg::Object(p)]),
             DispatchValue::Int(1));
         assert_eq!(send(&mut rt, target, "hash", tg, &[]), DispatchValue::Int(tg));
+    }
+
+    #[test]
+    fn dynamic_animator_and_item_behavior_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let alloc = |rt: &mut UIKitRuntime, class: &str| match rt.dispatch_class(class, "alloc", &[]).unwrap() {
+            DispatchValue::Object(h) => h,
+            other => panic!("alloc {class}: {other:?}"),
+        };
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let anim = "UIDynamicAnimator";
+        let beh = "UIDynamicItemBehavior";
+
+        let a = alloc(&mut rt, anim);
+        send(&mut rt, anim, "initWithReferenceView:", a, &[DispatchArg::Object(9001)]);
+        assert_eq!(send(&mut rt, anim, "referenceView", a, &[]), DispatchValue::Object(9001));
+        assert_eq!(send(&mut rt, anim, "isRunning", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, anim, "elapsedTime", a, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, anim, "setDelegate:", a, &[DispatchArg::Object(9002)]);
+        assert_eq!(send(&mut rt, anim, "delegate", a, &[]), DispatchValue::Object(9002));
+
+        let b = alloc(&mut rt, beh);
+        send(&mut rt, beh, "initWithItems:", b, &[DispatchArg::Objects(vec![9101, 9102])]);
+        assert_eq!(send(&mut rt, beh, "items", b, &[]), DispatchValue::Objects(vec![9101, 9102]));
+        assert_eq!(send(&mut rt, beh, "density", b, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, beh, "allowsRotation", b, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, beh, "isAnchored", b, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, beh, "dynamicAnimator", b, &[]), DispatchValue::Object(0));
+
+        send(&mut rt, anim, "addBehavior:", a, &[DispatchArg::Object(b)]);
+        send(&mut rt, anim, "addBehavior:", a, &[DispatchArg::Object(b)]);
+        assert_eq!(send(&mut rt, anim, "behaviors", a, &[]), DispatchValue::Objects(vec![b]));
+        assert_eq!(send(&mut rt, beh, "dynamicAnimator", b, &[]), DispatchValue::Object(a));
+
+        for (sel, v) in [
+            ("setDensity:", 2.5), ("setElasticity:", 0.5), ("setFriction:", 0.25),
+            ("setResistance:", 0.75), ("setAngularResistance:", 1.5), ("setCharge:", -2.0),
+        ] {
+            send(&mut rt, beh, sel, b, &[DispatchArg::Number(v)]);
+        }
+        assert_eq!(send(&mut rt, beh, "elasticity", b, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, beh, "charge", b, &[]), DispatchValue::Double(-2.0));
+        send(&mut rt, beh, "setAllowsRotation:", b, &[DispatchArg::Bool(false)]);
+        send(&mut rt, beh, "setAnchored:", b, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, beh, "allowsRotation", b, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, beh, "anchored", b, &[]), DispatchValue::Int(1));
+        send(&mut rt, beh, "addItem:", b, &[DispatchArg::Object(9103)]);
+        send(&mut rt, beh, "removeItem:", b, &[DispatchArg::Object(9101)]);
+        assert_eq!(send(&mut rt, beh, "items", b, &[]), DispatchValue::Objects(vec![9102, 9103]));
+        send(&mut rt, beh, "addChildBehavior:", b, &[DispatchArg::Object(9201)]);
+        assert_eq!(send(&mut rt, beh, "childBehaviors", b, &[]), DispatchValue::Objects(vec![9201]));
+        send(&mut rt, beh, "setAction:", b, &[DispatchArg::Object(9202)]);
+        assert_eq!(send(&mut rt, beh, "action", b, &[]), DispatchValue::Object(9202));
+        send(&mut rt, beh, "addLinearVelocity:forItem:", b,
+            &[DispatchArg::Point(CGPoint::new(3.0, 4.0)), DispatchArg::Object(9102)]);
+        send(&mut rt, beh, "addLinearVelocity:forItem:", b,
+            &[DispatchArg::Point(CGPoint::new(1.0, -1.0)), DispatchArg::Object(9102)]);
+        assert_eq!(send(&mut rt, beh, "linearVelocityForItem:", b, &[DispatchArg::Object(9102)]),
+            DispatchValue::Point(CGPoint::new(4.0, 3.0)));
+        send(&mut rt, beh, "addAngularVelocity:forItem:", b,
+            &[DispatchArg::Number(1.25), DispatchArg::Object(9102)]);
+        assert_eq!(send(&mut rt, beh, "angularVelocityForItem:", b, &[DispatchArg::Object(9102)]),
+            DispatchValue::Double(1.25));
+        assert_eq!(send(&mut rt, anim, "itemsInRect:", a,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 10.0, 10.0))]),
+            DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, anim, "layoutAttributesForCellAtIndexPath:", a,
+            &[DispatchArg::Object(9301)]), DispatchValue::Object(0));
+
+        let a2 = alloc(&mut rt, anim);
+        send(&mut rt, anim, "initWithCollectionViewLayout:", a2, &[DispatchArg::Object(9003)]);
+        assert_eq!(send(&mut rt, anim, "referenceView", a2, &[]), DispatchValue::Object(0));
+
+        for (sel, args) in [
+            ("initWithReferenceView:", vec![DispatchArg::Object(0)]),
+            ("initWithCollectionViewLayout:", vec![DispatchArg::Text("x".into())]),
+            ("setDelegate:", vec![DispatchArg::Number(1.0)]),
+            ("addBehavior:", vec![DispatchArg::Object(0)]),
+            ("removeBehavior:", vec![DispatchArg::Object(0)]),
+            ("updateItemUsingCurrentState:", vec![DispatchArg::Object(0)]),
+            ("itemsInRect:", vec![DispatchArg::Rect(CGRect::new(f32::NAN, 0.0, 1.0, 1.0))]),
+            ("layoutAttributesForCellAtIndexPath:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(anim, sel, a, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        for (sel, args) in [
+            ("initWithItems:", vec![DispatchArg::Object(0)]),
+            ("initWithItems:", vec![DispatchArg::Objects(vec![9101, 0])]),
+            ("addItem:", vec![DispatchArg::Object(0)]),
+            ("addChildBehavior:", vec![DispatchArg::Text("x".into())]),
+            ("setDensity:", vec![DispatchArg::Number(0.0)]),
+            ("setElasticity:", vec![DispatchArg::Number(1.5)]),
+            ("setFriction:", vec![DispatchArg::Number(-0.1)]),
+            ("setResistance:", vec![DispatchArg::Number(f64::NAN)]),
+            ("setAllowsRotation:", vec![DispatchArg::Text("x".into())]),
+            ("addLinearVelocity:forItem:", vec![DispatchArg::Point(CGPoint::new(f32::INFINITY, 0.0)), DispatchArg::Object(9102)]),
+            ("addAngularVelocity:forItem:", vec![DispatchArg::Number(1.0), DispatchArg::Object(0)]),
+            ("linearVelocityForItem:", vec![DispatchArg::Object(0)]),
+        ] {
+            let err = rt.dispatch_value(beh, sel, b, &args).unwrap_err();
+            assert!(format!("{err}").contains("NSInvalidArgumentException"), "{err}");
+        }
+        assert_eq!(send(&mut rt, anim, "referenceView", a, &[]), DispatchValue::Object(9001));
+        assert_eq!(send(&mut rt, anim, "delegate", a, &[]), DispatchValue::Object(9002));
+        assert_eq!(send(&mut rt, beh, "density", b, &[]), DispatchValue::Double(2.5));
+        assert_eq!(send(&mut rt, beh, "items", b, &[]), DispatchValue::Objects(vec![9102, 9103]));
+
+        send(&mut rt, anim, "setDelegate:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, anim, "delegate", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, beh, "setAction:", b, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, beh, "action", b, &[]), DispatchValue::Object(0));
+        send(&mut rt, anim, "removeBehavior:", a, &[DispatchArg::Object(b)]);
+        assert_eq!(send(&mut rt, beh, "dynamicAnimator", b, &[]), DispatchValue::Object(0));
+
+        // Re-init clears, identity, no leak between forms.
+        send(&mut rt, anim, "init", a, &[]);
+        assert_eq!(send(&mut rt, anim, "referenceView", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, anim, "behaviors", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, beh, "init", b, &[]);
+        assert_eq!(send(&mut rt, beh, "items", b, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, beh, "density", b, &[]), DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, beh, "allowsRotation", b, &[]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(anim, "density", a, &[]).is_err());
+        assert!(rt.dispatch_value(anim, "addItem:", a, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(beh, "referenceView", b, &[]).is_err());
+        assert!(rt.dispatch_value(beh, "addBehavior:", b, &[DispatchArg::Object(1)]).is_err());
+        assert_eq!(send(&mut rt, anim, "isEqual:", a, &[DispatchArg::Object(a)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, beh, "hash", b, &[]), DispatchValue::Int(b));
     }
 
 }
