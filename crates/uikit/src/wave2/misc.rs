@@ -11917,6 +11917,1151 @@ fn printer_picker_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+
+fn region_contains(rt: &UIKitRuntime, handle: u64, x: f64, y: f64, depth: u32) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let Some(state) = rt.wave2.regions.get(&handle) else {
+        return false;
+    };
+    match state.kind {
+        1 => true,
+        2 => x * x + y * y <= state.radius * state.radius,
+        3 => x.abs() <= state.width / 2.0 && y.abs() <= state.height / 2.0,
+        4 => !region_contains(rt, state.left, x, y, depth + 1),
+        5 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                || region_contains(rt, state.right, x, y, depth + 1)
+        }
+        6 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                && region_contains(rt, state.right, x, y, depth + 1)
+        }
+        7 => {
+            region_contains(rt, state.left, x, y, depth + 1)
+                && !region_contains(rt, state.right, x, y, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+fn region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 286. Empty,
+    // infinite, circle and rect
+    // regions plus inverse,
+    // union, intersection and
+    // difference held real;
+    // containsPoint evaluates
+    // the geometry. Negative or
+    // non-finite radius/size,
+    // wrong types and nil or
+    // unknown other regions
+    // raise, old values stay.
+    let state = rt.wave2.regions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIRegion {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.regions.insert(handle, RegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRadius:" => {
+            let radius = match args.first() {
+                Some(DispatchArg::Number(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("radius must be a number"),
+            };
+            if !radius.is_finite() || radius < 0.0 {
+                return invalid("radius must not be negative or non-finite");
+            }
+            let mut fresh = RegionState::default();
+            fresh.kind = 2;
+            fresh.radius = radius;
+            rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithSize:" => {
+            let size = match args.first() {
+                Some(DispatchArg::Size(s)) => *s,
+                _ => return invalid("size must be a CGSize"),
+            };
+            if !size.width.is_finite() || !size.height.is_finite()
+                || size.width < 0.0 || size.height < 0.0
+            {
+                return invalid("size must not be negative or non-finite");
+            }
+            let mut fresh = RegionState::default();
+            fresh.kind = 3;
+            fresh.width = size.width as f64;
+            fresh.height = size.height as f64;
+            rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "inverseRegion" | "inverse" => {
+            let copy = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = 4;
+            fresh.left = handle;
+            rt.wave2.regions.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "regionByUnionWithRegion:" | "byUnionWith:"
+        | "regionByIntersectionWithRegion:" | "byIntersectionWith:"
+        | "regionByDifferenceFromRegion:" | "byDifferenceFrom:" => {
+            let other = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                _ => return invalid("other region must be a UIRegion"),
+            };
+            if other == 0 || !rt.wave2.regions.contains_key(&other) {
+                return invalid("other region must be a UIRegion");
+            }
+            let copy = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = match selector {
+                "regionByUnionWithRegion:" | "byUnionWith:" => 5,
+                "regionByIntersectionWithRegion:" | "byIntersectionWith:" => 6,
+                _ => 7,
+            };
+            fresh.left = handle;
+            fresh.right = other;
+            rt.wave2.regions.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "containsPoint:" | "contains:" => {
+            let point = match args.first() {
+                Some(DispatchArg::Point(p)) => *p,
+                _ => return invalid("point must be a CGPoint"),
+            };
+            if !point.x.is_finite() || !point.y.is_finite() {
+                return invalid("point must not be non-finite");
+            }
+            dv_int(i64::from(region_contains(
+                rt, handle, point.x as f64, point.y as f64, 0,
+            )))
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIRegion");
+            rt.wave2.regions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIRegion: kind={} radius={} width={} height={}>",
+            state.kind, state.radius, state.width, state.height
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn resolved_shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 287. Shape
+    // and path handles and the
+    // bounding rect held real;
+    // applying an inset returns
+    // a new shape with the rect
+    // really inset. Negative or
+    // non-finite insets/rect
+    // sizes and wrong types
+    // raise, old values stay.
+    // No path is drawn here.
+    let state = rt.wave2.resolved_shapes.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIResolvedShape {what}"
+        ))))
+    };
+    let obj_at = |i: usize| -> Result<u64, UIKitError> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Ok(*o),
+            Some(DispatchArg::Guest(g)) => Ok(*g),
+            None => Ok(0),
+            _ => Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UIResolvedShape shape/path must be an object or nil".into(),
+            )),
+        }
+    };
+    let rect_at = |i: usize| -> Result<Option<CGRect>, UIKitError> {
+        match args.get(i) {
+            Some(DispatchArg::Rect(r)) => {
+                if !r.origin.x.is_finite() || !r.origin.y.is_finite()
+                    || !r.size.width.is_finite() || !r.size.height.is_finite()
+                    || r.size.width < 0.0 || r.size.height < 0.0
+                {
+                    Err(UIKitError::InvalidState(
+                        "NSInvalidArgumentException: UIResolvedShape boundingRect size must not be negative or non-finite".into(),
+                    ))
+                } else {
+                    Ok(Some(*r))
+                }
+            }
+            None => Ok(None),
+            _ => Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UIResolvedShape boundingRect must be a CGRect".into(),
+            )),
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.resolved_shapes.insert(handle, ResolvedShapeState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithShape:path:boundingRect:" => {
+            let shape = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let path = match obj_at(1) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let rect = match rect_at(2) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = ResolvedShapeState::default();
+            fresh.shape = shape;
+            fresh.path = path;
+            if let Some(r) = rect {
+                fresh.x = r.origin.x as f64;
+                fresh.y = r.origin.y as f64;
+                fresh.width = r.size.width as f64;
+                fresh.height = r.size.height as f64;
+            }
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "shape" => DispatchValue::Object(state.shape),
+        "setShape:" => {
+            let v = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = state.clone();
+            fresh.shape = v;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "path" => DispatchValue::Object(state.path),
+        "setPath:" => {
+            let v = match obj_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let mut fresh = state.clone();
+            fresh.path = v;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "boundingRect" => DispatchValue::Rect(CGRect::new(
+            state.x as f32, state.y as f32,
+            state.width as f32, state.height as f32,
+        )),
+        "setBoundingRect:" => {
+            let rect = match rect_at(0) { Ok(v) => v, Err(e) => return Some(Err(e)) };
+            let Some(r) = rect else {
+                return invalid("boundingRect must be a CGRect");
+            };
+            let mut fresh = state.clone();
+            fresh.x = r.origin.x as f64;
+            fresh.y = r.origin.y as f64;
+            fresh.width = r.size.width as f64;
+            fresh.height = r.size.height as f64;
+            rt.wave2.resolved_shapes.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "shapeByApplyingInset:" => {
+            let inset = match args.first() {
+                Some(DispatchArg::Number(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("inset must be a number"),
+            };
+            if !inset.is_finite() || inset < 0.0 {
+                return invalid("inset must not be negative or non-finite");
+            }
+            let copy = rt.alloc_aux("UIResolvedShape");
+            let mut fresh = state.clone();
+            fresh.x += inset;
+            fresh.y += inset;
+            fresh.width = (fresh.width - 2.0 * inset).max(0.0);
+            fresh.height = (fresh.height - 2.0 * inset).max(0.0);
+            rt.wave2.resolved_shapes.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "shapeByApplyingInsets:" => {
+            let (top, left, bottom, right) = match args.first() {
+                Some(DispatchArg::Insets(t, l, b, r)) => {
+                    (*t as f64, *l as f64, *b as f64, *r as f64)
+                }
+                _ => return invalid("insets must be edge insets"),
+            };
+            if ![top, left, bottom, right].iter().all(|v| v.is_finite() && *v >= 0.0) {
+                return invalid("insets must not be negative or non-finite");
+            }
+            let copy = rt.alloc_aux("UIResolvedShape");
+            let mut fresh = state.clone();
+            fresh.x += left;
+            fresh.y += top;
+            fresh.width = (fresh.width - left - right).max(0.0);
+            fresh.height = (fresh.height - top - bottom).max(0.0);
+            rt.wave2.resolved_shapes.insert(copy, fresh);
+            DispatchValue::Object(copy)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UIResolvedShape");
+            rt.wave2.resolved_shapes.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIResolvedShape: shape={} path={} boundingRect={},{},{},{}>",
+            state.shape, state.path, state.x, state.y, state.width, state.height
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+
+fn scene_accessory_parts(args: &[DispatchArg], with_user_info: bool) -> Result<(u64, u64), UIKitError> {
+    let invalid = |what: &str| UIKitError::InvalidState(format!(
+        "NSInvalidArgumentException: UISceneAccessory {what}"));
+    let config = match args.first() {
+        Some(DispatchArg::Object(o)) => *o,
+        Some(DispatchArg::Guest(g)) => *g,
+        _ => return Err(invalid("sceneConfiguration must be an object")),
+    };
+    if config == 0 {
+        return Err(invalid("sceneConfiguration must not be nil"));
+    }
+    let user_info = if with_user_info {
+        match args.get(1) {
+            Some(DispatchArg::Object(o)) => *o,
+            Some(DispatchArg::Guest(g)) => *g,
+            None => 0,
+            _ => return Err(invalid("userInfo must be an object or nil")),
+        }
+    } else { 0 };
+    Ok((config, user_info))
+}
+
+fn scene_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 288. Kind,
+    // scene configuration and
+    // userInfo held real. Nil
+    // configuration and wrong
+    // types raise, old values
+    // stay. No scene is created.
+    let state = rt.wave2.scene_accessories.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneAccessory {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_accessories.insert(handle, SceneAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithCameraCaptureSceneConfiguration:"
+        | "initWithCameraCaptureSceneConfiguration:userInfo:"
+        | "initWithExternalNonInteractiveSceneConfiguration:"
+        | "initWithExternalNonInteractiveSceneConfiguration:userInfo:" => {
+            let with_info = selector.ends_with("userInfo:");
+            let (config, user_info) = match scene_accessory_parts(args, with_info) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = SceneAccessoryState::default();
+            fresh.kind = if selector.contains("CameraCapture") { 1 } else { 2 };
+            fresh.scene_configuration = config;
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "kind" | "accessoryKind" => DispatchValue::Int(state.kind as u64),
+        "isCameraCapture" => dv_int(i64::from(state.kind == 1)),
+        "isExternalNonInteractive" => dv_int(i64::from(state.kind == 2)),
+        "sceneConfiguration" => DispatchValue::Object(state.scene_configuration),
+        "setSceneConfiguration:" => {
+            let (config, _) = match scene_accessory_parts(args, false) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut fresh = state.clone();
+            fresh.scene_configuration = config;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "userInfo" => DispatchValue::Object(state.user_info),
+        "setUserInfo:" => {
+            let user_info = match args.first() {
+                Some(DispatchArg::Object(o)) => *o,
+                Some(DispatchArg::Guest(g)) => *g,
+                None => 0,
+                _ => return invalid("userInfo must be an object or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneAccessory");
+            rt.wave2.scene_accessories.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneAccessory: kind={} sceneConfiguration={} userInfo={}>",
+            state.kind, state.scene_configuration, state.user_info
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_accessory_registration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 289.
+    // Available/enabled held
+    // real; enabling while
+    // unavailable raises and old
+    // values stay, losing
+    // availability clears enabled.
+    let state = rt.wave2.scene_accessory_registrations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneAccessoryRegistration {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_accessory_registrations.insert(handle, SceneAccessoryRegistrationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithAvailable:enabled:" => {
+            let (Some(available), Some(enabled)) = (bool_at(0), bool_at(1)) else {
+                return invalid("available and enabled must be BOOL");
+            };
+            if enabled && !available {
+                return invalid("cannot be enabled while unavailable");
+            }
+            rt.wave2.scene_accessory_registrations.insert(handle,
+                SceneAccessoryRegistrationState { available, enabled });
+            DispatchValue::Object(handle)
+        }
+        "isAvailable" | "available" => dv_int(i64::from(state.available)),
+        "setAvailable:" => {
+            let Some(available) = bool_at(0) else {
+                return invalid("available must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.available = available;
+            if !available { fresh.enabled = false; }
+            rt.wave2.scene_accessory_registrations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let Some(enabled) = bool_at(0) else {
+                return invalid("enabled must be BOOL");
+            };
+            if enabled && !state.available {
+                return invalid("cannot be enabled while unavailable");
+            }
+            let mut fresh = state.clone();
+            fresh.enabled = enabled;
+            rt.wave2.scene_accessory_registrations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneAccessoryRegistration");
+            rt.wave2.scene_accessory_registrations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneAccessoryRegistration: available={} enabled={}>",
+            state.available, state.enabled
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_activation_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 290.
+    // Requesting scene and join
+    // behavior held real; out of
+    // range behavior and wrong
+    // types raise, old values
+    // stay. No scene activates.
+    let state = rt.wave2.scene_activation_request_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneActivationRequestOptions {what}"
+        ))))
+    };
+    let scene_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let behavior_at = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if (0..=2).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_activation_request_options.insert(handle, SceneActivationRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRequestingScene:" => {
+            let Some(scene) = scene_at(0) else {
+                return invalid("requestingScene must be an object or nil");
+            };
+            let mut fresh = SceneActivationRequestOptionsState::default();
+            fresh.requesting_scene = scene;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "initWithRequestingScene:collectionJoinBehavior:" => {
+            let (Some(scene), Some(behavior)) = (scene_at(0), behavior_at(1)) else {
+                return invalid("requestingScene must be an object or nil and collectionJoinBehavior must be 0...2");
+            };
+            rt.wave2.scene_activation_request_options.insert(handle,
+                SceneActivationRequestOptionsState { requesting_scene: scene, collection_join_behavior: behavior });
+            DispatchValue::Object(handle)
+        }
+        "requestingScene" => DispatchValue::Object(state.requesting_scene),
+        "setRequestingScene:" => {
+            let Some(scene) = scene_at(0) else {
+                return invalid("requestingScene must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.requesting_scene = scene;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "collectionJoinBehavior" => DispatchValue::Int(state.collection_join_behavior as u64),
+        "setCollectionJoinBehavior:" => {
+            let Some(behavior) = behavior_at(0) else {
+                return invalid("collectionJoinBehavior must be 0...2");
+            };
+            let mut fresh = state.clone();
+            fresh.collection_join_behavior = behavior;
+            rt.wave2.scene_activation_request_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneActivationRequestOptions");
+            rt.wave2.scene_activation_request_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneActivationRequestOptions: requestingScene={} collectionJoinBehavior={}>",
+            state.requesting_scene, state.collection_join_behavior
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_closure_confirmation_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 291. Title,
+    // message and actions held
+    // real; empty title, nil
+    // actions and wrong types
+    // raise, old values stay.
+    // Nothing is presented.
+    let state = rt.wave2.scene_closure_confirmations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneClosureConfirmation {what}"
+        ))))
+    };
+    let text_at = |i: usize| -> Option<String> {
+        match args.get(i) {
+            Some(DispatchArg::Text(s)) => Some(s.clone()),
+            _ => None,
+        }
+    };
+    let actions_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) if *o != 0 => Some(*o),
+            Some(DispatchArg::Guest(g)) if *g != 0 => Some(*g),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_closure_confirmations.insert(handle, SceneClosureConfirmationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:message:actions:" => {
+            let (Some(title), Some(message), Some(actions)) =
+                (text_at(0), text_at(1), actions_at(2)) else {
+                return invalid("title and message must be strings and actions must not be nil");
+            };
+            if title.is_empty() {
+                return invalid("title must not be empty");
+            }
+            rt.wave2.scene_closure_confirmations.insert(handle,
+                SceneClosureConfirmationState { title, message, actions });
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let Some(title) = text_at(0) else {
+                return invalid("title must be a string");
+            };
+            if title.is_empty() {
+                return invalid("title must not be empty");
+            }
+            let mut fresh = state.clone();
+            fresh.title = title;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "message" => DispatchValue::Text(state.message.clone()),
+        "setMessage:" => {
+            let Some(message) = text_at(0) else {
+                return invalid("message must be a string");
+            };
+            let mut fresh = state.clone();
+            fresh.message = message;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "actions" => DispatchValue::Object(state.actions),
+        "setActions:" => {
+            let Some(actions) = actions_at(0) else {
+                return invalid("actions must not be nil");
+            };
+            let mut fresh = state.clone();
+            fresh.actions = actions;
+            rt.wave2.scene_closure_confirmations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneClosureConfirmation");
+            rt.wave2.scene_closure_confirmations.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneClosureConfirmation: title={} message={} actions={}>",
+            state.title, state.message, state.actions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_destruction_condition_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 292. Kind held
+    // real; equality and hash by
+    // kind. No scene is removed.
+    let state = rt.wave2.scene_destruction_conditions.get(&handle).cloned().unwrap_or_default();
+    let name = match state.kind {
+        1 => "systemDisconnection",
+        2 => "userInitiatedDismissal",
+        _ => "unspecified",
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_destruction_conditions.insert(handle, SceneDestructionConditionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneDestructionCondition");
+            rt.wave2.scene_destruction_conditions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => {
+            let other = object_arg(args, 0);
+            let equal = other == handle || rt.wave2.scene_destruction_conditions
+                .get(&other).map(|s| s.kind == state.kind).unwrap_or(false);
+            dv_int(i64::from(equal))
+        }
+        "hash" => DispatchValue::Int((2920 + state.kind) as u64),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneDestructionCondition: {name}>"
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_destruction_request_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 293. Conditions
+    // handle held real; nil and
+    // wrong types raise, old value
+    // stays. Nothing is destroyed.
+    let state = rt.wave2.scene_destruction_request_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneDestructionRequestOptions {what}"
+        ))))
+    };
+    let conditions_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) if *o != 0 => Some(*o),
+            Some(DispatchArg::Guest(g)) if *g != 0 => Some(*g),
+            Some(DispatchArg::Objects(v)) if !v.is_empty() => Some(v[0]),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_destruction_request_options.insert(handle, SceneDestructionRequestOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithConditions:" => {
+            let Some(conditions) = conditions_at(0) else {
+                return invalid("conditions must not be nil");
+            };
+            rt.wave2.scene_destruction_request_options.insert(handle,
+                SceneDestructionRequestOptionsState { conditions });
+            DispatchValue::Object(handle)
+        }
+        "conditions" => DispatchValue::Object(state.conditions),
+        "setConditions:" => {
+            let Some(conditions) = conditions_at(0) else {
+                return invalid("conditions must not be nil");
+            };
+            rt.wave2.scene_destruction_request_options.insert(handle,
+                SceneDestructionRequestOptionsState { conditions });
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneDestructionRequestOptions");
+            rt.wave2.scene_destruction_request_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneDestructionRequestOptions: conditions={}>",
+            state.conditions
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_open_external_url_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 294.
+    // universalLinksOnly and event
+    // attribution held real; wrong
+    // types raise, old values
+    // stay. No URL is opened.
+    let state = rt.wave2.scene_open_external_url_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneOpenExternalURLOptions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_open_external_url_options.insert(handle, SceneOpenExternalURLOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "universalLinksOnly" => dv_int(i64::from(state.universal_links_only)),
+        "setUniversalLinksOnly:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("universalLinksOnly must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.universal_links_only = value;
+            rt.wave2.scene_open_external_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "eventAttribution" => DispatchValue::Object(state.event_attribution),
+        "setEventAttribution:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("eventAttribution must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.event_attribution = value;
+            rt.wave2.scene_open_external_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneOpenExternalURLOptions");
+            rt.wave2.scene_open_external_url_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneOpenExternalURLOptions: universalLinksOnly={} eventAttribution={}>",
+            state.universal_links_only, state.event_attribution
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_open_url_options_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 295. Source
+    // application, annotation,
+    // openInPlace and event
+    // attribution held real; wrong
+    // types and empty source raise,
+    // old values stay. No URL
+    // opening is claimed.
+    let state = rt.wave2.scene_open_url_options.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneOpenURLOptions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(o)) => Some(*o),
+            Some(DispatchArg::Guest(g)) => Some(*g),
+            None => Some(0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_open_url_options.insert(handle, SceneOpenURLOptionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "sourceApplication" => DispatchValue::Text(state.source_application.clone()),
+        "setSourceApplication:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Text(s)) if !s.is_empty() => s.clone(),
+                Some(DispatchArg::Object(0)) | None => String::new(),
+                _ => return invalid("sourceApplication must be a non-empty string or nil"),
+            };
+            let mut fresh = state.clone();
+            fresh.source_application = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "annotation" => DispatchValue::Object(state.annotation),
+        "setAnnotation:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("annotation must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.annotation = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "openInPlace" => dv_int(i64::from(state.open_in_place)),
+        "setOpenInPlace:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("openInPlace must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.open_in_place = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "eventAttribution" => DispatchValue::Object(state.event_attribution),
+        "setEventAttribution:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("eventAttribution must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.event_attribution = value;
+            rt.wave2.scene_open_url_options.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneOpenURLOptions");
+            rt.wave2.scene_open_url_options.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneOpenURLOptions: sourceApplication={} annotation={} openInPlace={} eventAttribution={}>",
+            state.source_application, state.annotation,
+            state.open_in_place, state.event_attribution
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_size_restrictions_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 296. Minimum
+    // and maximum sizes and
+    // allowsFullScreen held real;
+    // negative, non-finite and
+    // wrong types raise, old
+    // values stay. No scene is
+    // resized.
+    let state = rt.wave2.scene_size_restrictions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneSizeRestrictions {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let size_at = |i: usize| -> Option<(f32, f32)> {
+        match args.get(i) {
+            Some(DispatchArg::Size(s))
+                if s.width.is_finite() && s.height.is_finite()
+                    && s.width >= 0.0 && s.height >= 0.0 =>
+            {
+                Some((s.width, s.height))
+            }
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_size_restrictions.insert(handle, SceneSizeRestrictionsState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimumSize" => DispatchValue::Size(CGSize::new(state.minimum_width, state.minimum_height)),
+        "setMinimumSize:" => {
+            let Some((width, height)) = size_at(0) else {
+                return invalid("minimumSize must be a finite non-negative CGSize");
+            };
+            let mut fresh = state.clone();
+            fresh.minimum_width = width;
+            fresh.minimum_height = height;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximumSize" => DispatchValue::Size(CGSize::new(state.maximum_width, state.maximum_height)),
+        "setMaximumSize:" => {
+            let Some((width, height)) = size_at(0) else {
+                return invalid("maximumSize must be a finite non-negative CGSize");
+            };
+            let mut fresh = state.clone();
+            fresh.maximum_width = width;
+            fresh.maximum_height = height;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsFullScreen" => dv_int(i64::from(state.allows_full_screen)),
+        "setAllowsFullScreen:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("allowsFullScreen must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.allows_full_screen = value;
+            rt.wave2.scene_size_restrictions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneSizeRestrictions");
+            rt.wave2.scene_size_restrictions.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneSizeRestrictions: minimumSize={}x{} maximumSize={}x{} allowsFullScreen={}>",
+            state.minimum_width, state.minimum_height,
+            state.maximum_width, state.maximum_height,
+            state.allows_full_screen
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scene_windowing_behaviors_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 297. Closable
+    // and miniaturizable held
+    // real; wrong types raise,
+    // old values stay. No window
+    // is closed or miniaturized.
+    let state = rt.wave2.scene_windowing_behaviors.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISceneWindowingBehaviors {what}"
+        ))))
+    };
+    let bool_at = |i: usize| -> Option<bool> {
+        match args.get(i) {
+            Some(DispatchArg::Bool(b)) => Some(*b),
+            Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => Some(*v != 0),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scene_windowing_behaviors.insert(handle, SceneWindowingBehaviorsState::default());
+            DispatchValue::Object(handle)
+        }
+        "isClosable" | "closable" => dv_int(i64::from(state.closable)),
+        "setClosable:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("closable must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.closable = value;
+            rt.wave2.scene_windowing_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isMiniaturizable" | "miniaturizable" => dv_int(i64::from(state.miniaturizable)),
+        "setMiniaturizable:" => {
+            let Some(value) = bool_at(0) else {
+                return invalid("miniaturizable must be BOOL");
+            };
+            let mut fresh = state.clone();
+            fresh.miniaturizable = value;
+            rt.wave2.scene_windowing_behaviors.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copyWithZone:" | "copy" => {
+            let copy = rt.alloc_aux("UISceneWindowingBehaviors");
+            rt.wave2.scene_windowing_behaviors.insert(copy, state.clone());
+            DispatchValue::Object(copy)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISceneWindowingBehaviors: closable={} miniaturizable={}>",
+            state.closable, state.miniaturizable
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn screenshot_service_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 298. Delegate
+    // held real, windowScene nil
+    // (no scene attached); wrong
+    // types raise, old delegate
+    // stays. No screenshot or PDF
+    // is captured or generated.
+    let state = rt.wave2.screenshot_services.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScreenshotService {what}"
+        ))))
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.screenshot_services.insert(handle, ScreenshotServiceState::default());
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("delegate must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.delegate = value;
+            rt.wave2.screenshot_services.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "windowScene" => DispatchValue::Object(state.window_scene),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScreenshotService: delegate={} windowScene={}>",
+            state.delegate, state.window_scene
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn scribble_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 299. Delegate
+    // held real from
+    // initWithDelegate:;
+    // handlingWriting and
+    // pencilInputExpected stay NO,
+    // wrong types raise, old
+    // delegate stays. No scribble
+    // recognition is faked.
+    let state = rt.wave2.scribble_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIScribbleInteraction {what}"
+        ))))
+    };
+    let object_at = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.scribble_interactions.insert(handle, ScribbleInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithDelegate:" => {
+            let Some(value) = object_at(0) else {
+                return invalid("delegate must be an object or nil");
+            };
+            let mut fresh = ScribbleInteractionState::default();
+            fresh.delegate = value;
+            rt.wave2.scribble_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "isHandlingWriting" | "handlingWriting" => dv_int(i64::from(state.handling_writing)),
+        "isPencilInputExpected" | "pencilInputExpected" => dv_int(i64::from(state.pencil_input_expected)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIScribbleInteraction: delegate={} handlingWriting={} pencilInputExpected={}>",
+            state.delegate, state.handling_writing, state.pencil_input_expected
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -13950,6 +15095,90 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(PrinterPickerControllerState::default);
     }
+    if rt.class_inherits(class_name, "UIRegion") {
+        rt.wave2
+            .regions
+            .entry(handle)
+            .or_insert_with(RegionState::default);
+    }
+    if rt.class_inherits(class_name, "UIResolvedShape") {
+        rt.wave2
+            .resolved_shapes
+            .entry(handle)
+            .or_insert_with(ResolvedShapeState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneAccessory") {
+        rt.wave2
+            .scene_accessories
+            .entry(handle)
+            .or_insert_with(SceneAccessoryState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneAccessoryRegistration") {
+        rt.wave2
+            .scene_accessory_registrations
+            .entry(handle)
+            .or_insert_with(SceneAccessoryRegistrationState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneActivationRequestOptions") {
+        rt.wave2
+            .scene_activation_request_options
+            .entry(handle)
+            .or_insert_with(SceneActivationRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneClosureConfirmation") {
+        rt.wave2
+            .scene_closure_confirmations
+            .entry(handle)
+            .or_insert_with(SceneClosureConfirmationState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneDestructionCondition") {
+        rt.wave2
+            .scene_destruction_conditions
+            .entry(handle)
+            .or_insert_with(SceneDestructionConditionState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneDestructionRequestOptions") {
+        rt.wave2
+            .scene_destruction_request_options
+            .entry(handle)
+            .or_insert_with(SceneDestructionRequestOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneOpenExternalURLOptions") {
+        rt.wave2
+            .scene_open_external_url_options
+            .entry(handle)
+            .or_insert_with(SceneOpenExternalURLOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneOpenURLOptions") {
+        rt.wave2
+            .scene_open_url_options
+            .entry(handle)
+            .or_insert_with(SceneOpenURLOptionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneSizeRestrictions") {
+        rt.wave2
+            .scene_size_restrictions
+            .entry(handle)
+            .or_insert_with(SceneSizeRestrictionsState::default);
+    }
+    if rt.class_inherits(class_name, "UISceneWindowingBehaviors") {
+        rt.wave2
+            .scene_windowing_behaviors
+            .entry(handle)
+            .or_insert_with(SceneWindowingBehaviorsState::default);
+    }
+    if rt.class_inherits(class_name, "UIScreenshotService") {
+        rt.wave2
+            .screenshot_services
+            .entry(handle)
+            .or_insert_with(ScreenshotServiceState::default);
+    }
+    if rt.class_inherits(class_name, "UIScribbleInteraction") {
+        rt.wave2
+            .scribble_interactions
+            .entry(handle)
+            .or_insert_with(ScribbleInteractionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -14109,6 +15338,38 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             let mut fresh = PrinterPickerControllerState::default();
             fresh.selected_printer = object_arg(args, 0);
             rt.wave2.printer_picker_controllers.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UIRegion", "infiniteRegion") | ("UIRegion", "infinite") => {
+            let handle = rt.alloc_aux("UIRegion");
+            let mut fresh = RegionState::default();
+            fresh.kind = 1;
+            rt.wave2.regions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UISceneAccessory", "cameraCaptureSceneConfiguration:")
+        | ("UISceneAccessory", "cameraCaptureSceneConfiguration:userInfo:")
+        | ("UISceneAccessory", "externalNonInteractiveSceneConfiguration:")
+        | ("UISceneAccessory", "externalNonInteractiveSceneConfiguration:userInfo:") => {
+            let with_info = selector.ends_with("userInfo:");
+            let (config, user_info) = match scene_accessory_parts(args, with_info) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+            let handle = rt.alloc_aux("UISceneAccessory");
+            let mut fresh = SceneAccessoryState::default();
+            fresh.kind = if selector.starts_with("cameraCapture") { 1 } else { 2 };
+            fresh.scene_configuration = config;
+            fresh.user_info = user_info;
+            rt.wave2.scene_accessories.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        ("UISceneDestructionCondition", "systemDisconnection")
+        | ("UISceneDestructionCondition", "userInitiatedDismissal") => {
+            let handle = rt.alloc_aux("UISceneDestructionCondition");
+            let kind = if selector == "systemDisconnection" { 1 } else { 2 };
+            rt.wave2.scene_destruction_conditions.insert(handle,
+                SceneDestructionConditionState { kind });
             DispatchValue::Object(handle)
         }
         ("UIContextMenuSystem", "shared") => {
@@ -15658,6 +16919,76 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.regions.contains_key(&object) {
+        if let Some(result) = region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.resolved_shapes.contains_key(&object) {
+        if let Some(result) = resolved_shape_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_accessories.contains_key(&object) {
+        if let Some(result) = scene_accessory_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_accessory_registrations.contains_key(&object) {
+        if let Some(result) = scene_accessory_registration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_activation_request_options.contains_key(&object) {
+        if let Some(result) = scene_activation_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_closure_confirmations.contains_key(&object) {
+        if let Some(result) = scene_closure_confirmation_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_destruction_conditions.contains_key(&object) {
+        if let Some(result) = scene_destruction_condition_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_destruction_request_options.contains_key(&object) {
+        if let Some(result) = scene_destruction_request_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_open_external_url_options.contains_key(&object) {
+        if let Some(result) = scene_open_external_url_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_open_url_options.contains_key(&object) {
+        if let Some(result) = scene_open_url_options_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_size_restrictions.contains_key(&object) {
+        if let Some(result) = scene_size_restrictions_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scene_windowing_behaviors.contains_key(&object) {
+        if let Some(result) = scene_windowing_behaviors_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.screenshot_services.contains_key(&object) {
+        if let Some(result) = screenshot_service_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.scribble_interactions.contains_key(&object) {
+        if let Some(result) = scribble_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -15950,6 +17281,48 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.printer_picker_controllers.contains_key(&object) {
         return printer_picker_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.regions.contains_key(&object) {
+        return region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.resolved_shapes.contains_key(&object) {
+        return resolved_shape_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_accessories.contains_key(&object) {
+        return scene_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_accessory_registrations.contains_key(&object) {
+        return scene_accessory_registration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_activation_request_options.contains_key(&object) {
+        return scene_activation_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_closure_confirmations.contains_key(&object) {
+        return scene_closure_confirmation_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_destruction_conditions.contains_key(&object) {
+        return scene_destruction_condition_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_destruction_request_options.contains_key(&object) {
+        return scene_destruction_request_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_open_external_url_options.contains_key(&object) {
+        return scene_open_external_url_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_open_url_options.contains_key(&object) {
+        return scene_open_url_options_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_size_restrictions.contains_key(&object) {
+        return scene_size_restrictions_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scene_windowing_behaviors.contains_key(&object) {
+        return scene_windowing_behaviors_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.screenshot_services.contains_key(&object) {
+        return screenshot_service_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.scribble_interactions.contains_key(&object) {
+        return scribble_interaction_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -18691,6 +20064,225 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("dismissAnimated:", "v@:B"),
             ("copyWithZone:", "@@:"),
             ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIRegion" => vec![
+            ("infiniteRegion", "@@:"),
+            ("infinite", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRadius:", "@@:d"),
+            ("initWithSize:", "@@:{CGSize=dd}"),
+            ("inverseRegion", "@@:"),
+            ("inverse", "@@:"),
+            ("regionByUnionWithRegion:", "@@:@"),
+            ("byUnionWith:", "@@:@"),
+            ("regionByIntersectionWithRegion:", "@@:@"),
+            ("byIntersectionWith:", "@@:@"),
+            ("regionByDifferenceFromRegion:", "@@:@"),
+            ("byDifferenceFrom:", "@@:@"),
+            ("containsPoint:", "B@:{CGPoint=dd}"),
+            ("contains:", "B@:{CGPoint=dd}"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIResolvedShape" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithShape:path:boundingRect:", "@@:@@{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("shape", "@@:"),
+            ("setShape:", "v@:@"),
+            ("path", "@@:"),
+            ("setPath:", "v@:@"),
+            ("boundingRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("setBoundingRect:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("shapeByApplyingInset:", "@@:d"),
+            ("shapeByApplyingInsets:", "@@:{NSDirectionalEdgeInsets=dddd}"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneAccessory" => vec![
+            ("cameraCaptureSceneConfiguration:", "@@:@"),
+            ("cameraCaptureSceneConfiguration:userInfo:", "@@:@@"),
+            ("externalNonInteractiveSceneConfiguration:", "@@:@"),
+            ("externalNonInteractiveSceneConfiguration:userInfo:", "@@:@@"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithCameraCaptureSceneConfiguration:", "@@:@"),
+            ("initWithCameraCaptureSceneConfiguration:userInfo:", "@@:@@"),
+            ("initWithExternalNonInteractiveSceneConfiguration:", "@@:@"),
+            ("initWithExternalNonInteractiveSceneConfiguration:userInfo:", "@@:@@"),
+            ("kind", "q@:"),
+            ("accessoryKind", "q@:"),
+            ("isCameraCapture", "B@:"),
+            ("isExternalNonInteractive", "B@:"),
+            ("sceneConfiguration", "@@:"),
+            ("setSceneConfiguration:", "v@:@"),
+            ("userInfo", "@@:"),
+            ("setUserInfo:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneAccessoryRegistration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithAvailable:enabled:", "@@:BB"),
+            ("isAvailable", "B@:"),
+            ("available", "B@:"),
+            ("setAvailable:", "v@:B"),
+            ("isEnabled", "B@:"),
+            ("enabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneActivationRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRequestingScene:", "@@:@"),
+            ("initWithRequestingScene:collectionJoinBehavior:", "@@:@q"),
+            ("requestingScene", "@@:"),
+            ("setRequestingScene:", "v@:@"),
+            ("collectionJoinBehavior", "q@:"),
+            ("setCollectionJoinBehavior:", "v@:q"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneClosureConfirmation" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:message:actions:", "@@:@@@"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("message", "@@:"),
+            ("setMessage:", "v@:@"),
+            ("actions", "@@:"),
+            ("setActions:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneDestructionCondition" => vec![
+            ("systemDisconnection", "@@:"),
+            ("userInitiatedDismissal", "@@:"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneDestructionRequestOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithConditions:", "@@:@"),
+            ("conditions", "@@:"),
+            ("setConditions:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneOpenExternalURLOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("universalLinksOnly", "B@:"),
+            ("setUniversalLinksOnly:", "v@:B"),
+            ("eventAttribution", "@@:"),
+            ("setEventAttribution:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneOpenURLOptions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("sourceApplication", "@@:"),
+            ("setSourceApplication:", "v@:@"),
+            ("annotation", "@@:"),
+            ("setAnnotation:", "v@:@"),
+            ("openInPlace", "B@:"),
+            ("setOpenInPlace:", "v@:B"),
+            ("eventAttribution", "@@:"),
+            ("setEventAttribution:", "v@:@"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneSizeRestrictions" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimumSize", "{CGSize=dd}@:"),
+            ("setMinimumSize:", "v@:{CGSize=dd}"),
+            ("maximumSize", "{CGSize=dd}@:"),
+            ("setMaximumSize:", "v@:{CGSize=dd}"),
+            ("allowsFullScreen", "B@:"),
+            ("setAllowsFullScreen:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISceneWindowingBehaviors" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isClosable", "B@:"),
+            ("closable", "B@:"),
+            ("setClosable:", "v@:B"),
+            ("isMiniaturizable", "B@:"),
+            ("miniaturizable", "B@:"),
+            ("setMiniaturizable:", "v@:B"),
+            ("copyWithZone:", "@@:"),
+            ("copy", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScreenshotService" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("windowScene", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIScribbleInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDelegate:", "@@:@"),
+            ("delegate", "@@:"),
+            ("isHandlingWriting", "B@:"),
+            ("handlingWriting", "B@:"),
+            ("isPencilInputExpected", "B@:"),
+            ("pencilInputExpected", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

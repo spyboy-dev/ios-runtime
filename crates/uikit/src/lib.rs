@@ -3843,6 +3843,19 @@ impl UIKitRuntime {
             ("UIPrinter", Some("NSObject")),
             ("UIPrinterDestination", Some("NSObject")),
             ("UIPrinterPickerController", Some("NSObject")),
+            ("UIRegion", Some("NSObject")),
+            ("UIResolvedShape", Some("NSObject")),
+            ("UISceneAccessory", Some("NSObject")),
+            ("UISceneAccessoryRegistration", Some("NSObject")),
+            ("UISceneActivationRequestOptions", Some("NSObject")),
+            ("UISceneClosureConfirmation", Some("NSObject")),
+            ("UISceneDestructionCondition", Some("NSObject")),
+            ("UISceneDestructionRequestOptions", Some("NSObject")),
+            ("UISceneOpenExternalURLOptions", Some("NSObject")),
+            ("UISceneSizeRestrictions", Some("NSObject")),
+            ("UISceneWindowingBehaviors", Some("NSObject")),
+            ("UIScreenshotService", Some("NSObject")),
+            ("UIScribbleInteraction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -17914,6 +17927,819 @@ mod tests {
             DispatchValue::Int(0));
         assert_eq!(send(&mut rt, pc, "hash", picker, &[]),
             DispatchValue::Int(picker));
+    }
+
+    #[test]
+    fn region_and_resolved_shape_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let rg = "UIRegion";
+        let rs = "UIResolvedShape";
+        let pt = |x: f32, y: f32| DispatchArg::Point(CGPoint::new(x, y));
+
+        let empty = rt.alloc_aux(rg);
+        rt.setup_aux_state(empty, rg);
+        send(&mut rt, rg, "init", empty, &[]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", empty, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let circle = rt.alloc_aux(rg);
+        rt.setup_aux_state(circle, rg);
+        send(&mut rt, rg, "initWithRadius:", circle,
+            &[DispatchArg::Number(10.0)]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(6.0, 8.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "contains:", circle, &[pt(11.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let rect = rt.alloc_aux(rg);
+        rt.setup_aux_state(rect, rg);
+        send(&mut rt, rg, "initWithSize:", rect,
+            &[DispatchArg::Size(CGSize::new(20.0, 10.0))]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rect, &[pt(10.0, 5.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rect, &[pt(0.0, 6.0)]),
+            DispatchValue::Int(0));
+
+        let infinite = obj(rt.dispatch_class(rg, "infiniteRegion", &[]).unwrap());
+        assert_eq!(send(&mut rt, rg, "containsPoint:", infinite, &[pt(9999.0, -9999.0)]),
+            DispatchValue::Int(1));
+        let inverse = obj(send(&mut rt, rg, "inverseRegion", circle, &[]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inverse, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inverse, &[pt(20.0, 0.0)]),
+            DispatchValue::Int(1));
+        let union = obj(send(&mut rt, rg, "regionByUnionWithRegion:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(9.0, 4.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", union, &[pt(9.0, 9.0)]),
+            DispatchValue::Int(0));
+        let inter = obj(send(&mut rt, rg, "byIntersectionWith:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inter, &[pt(0.0, 4.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", inter, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(0));
+        let diff = obj(send(&mut rt, rg, "regionByDifferenceFromRegion:", circle,
+            &[DispatchArg::Object(rect)]));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", diff, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rg, "containsPoint:", diff, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+
+        let err = rt.dispatch_value(rg, "initWithRadius:", circle,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(rg, "initWithSize:", rect,
+            &[DispatchArg::Size(CGSize::new(-1.0, 10.0))]).is_err());
+        assert!(rt.dispatch_value(rg, "regionByUnionWithRegion:", circle,
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(rg, "containsPoint:", circle,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused inits.
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+        let rcopy = obj(send(&mut rt, rg, "copy", circle, &[]));
+        assert_ne!(rcopy, circle);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", rcopy, &[pt(0.0, 9.0)]),
+            DispatchValue::Int(1));
+
+        let shape = rt.alloc_aux(rs);
+        rt.setup_aux_state(shape, rs);
+        send(&mut rt, rs, "init", shape, &[]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, rs, "initWithShape:path:boundingRect:", shape,
+            &[DispatchArg::Object(111), DispatchArg::Object(222),
+              DispatchArg::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0))]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0)));
+        let inset = obj(send(&mut rt, rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(5.0)]));
+        assert_ne!(inset, shape);
+        assert_eq!(send(&mut rt, rs, "boundingRect", inset, &[]),
+            DispatchValue::Rect(CGRect::new(15.0, 25.0, 90.0, 70.0)));
+        assert_eq!(send(&mut rt, rs, "shape", inset, &[]),
+            DispatchValue::Object(111));
+        // Original unchanged.
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(10.0, 20.0, 100.0, 80.0)));
+        let insets = obj(send(&mut rt, rs, "shapeByApplyingInsets:", shape,
+            &[DispatchArg::Insets(1.0, 2.0, 3.0, 4.0)]));
+        assert_eq!(send(&mut rt, rs, "boundingRect", insets, &[]),
+            DispatchValue::Rect(CGRect::new(12.0, 21.0, 94.0, 76.0)));
+        let clamped = obj(send(&mut rt, rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(1000.0)]));
+        assert_eq!(send(&mut rt, rs, "boundingRect", clamped, &[]),
+            DispatchValue::Rect(CGRect::new(1010.0, 1020.0, 0.0, 0.0)));
+        send(&mut rt, rs, "setShape:", shape, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rs, "shape", shape, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, rs, "setBoundingRect:", shape,
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0))]);
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)));
+        let err = rt.dispatch_value(rs, "shapeByApplyingInset:", shape,
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(rs, "setBoundingRect:", shape,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 4.0))]).is_err());
+        assert!(rt.dispatch_value(rs, "setShape:", shape,
+            &[DispatchArg::Int(3)]).is_err());
+        assert_eq!(send(&mut rt, rs, "boundingRect", shape, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 3.0, 4.0)));
+        let scopy = obj(send(&mut rt, rs, "copy", shape, &[]));
+        assert_ne!(scopy, shape);
+        assert_eq!(send(&mut rt, rs, "path", scopy, &[]),
+            DispatchValue::Object(222));
+        match send(&mut rt, rs, "description", shape, &[]) {
+            DispatchValue::Text(t) => assert!(t.contains("UIResolvedShape")
+                && t.contains("path=222"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, rg, "initWithCoder:", circle, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rg, "containsPoint:", circle, &[pt(0.0, 0.0)]),
+            DispatchValue::Int(0));
+        send(&mut rt, rs, "initWithCoder:", shape, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, rs, "path", shape, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(rg, "boundingRect", circle, &[]).is_err());
+        assert!(rt.dispatch_value(rs, "containsPoint:", shape, &[pt(0.0, 0.0)]).is_err());
+        assert_eq!(send(&mut rt, rg, "isEqual:", circle, &[DispatchArg::Object(circle)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, rs, "isEqual:", shape, &[DispatchArg::Object(circle)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, rs, "hash", shape, &[]),
+            DispatchValue::Int(shape));
+    }
+
+
+    #[test]
+    fn scene_accessory_and_registration_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let sa = "UISceneAccessory";
+        let sr = "UISceneAccessoryRegistration";
+
+        let empty = rt.alloc_aux(sa);
+        rt.setup_aux_state(empty, sa);
+        send(&mut rt, sa, "init", empty, &[]);
+        assert_eq!(send(&mut rt, sa, "kind", empty, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", empty, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sa, "userInfo", empty, &[]),
+            DispatchValue::Object(0));
+
+        let camera = obj(rt.dispatch_class(sa,
+            "cameraCaptureSceneConfiguration:userInfo:",
+            &[DispatchArg::Object(111), DispatchArg::Object(222)]).unwrap());
+        assert_eq!(send(&mut rt, sa, "kind", camera, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isCameraCapture", camera, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "isExternalNonInteractive", camera, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, sa, "userInfo", camera, &[]),
+            DispatchValue::Object(222));
+
+        let external = obj(rt.dispatch_class(sa,
+            "externalNonInteractiveSceneConfiguration:",
+            &[DispatchArg::Object(333)]).unwrap());
+        assert_eq!(send(&mut rt, sa, "kind", external, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, sa, "isExternalNonInteractive", external, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "userInfo", external, &[]),
+            DispatchValue::Object(0));
+
+        send(&mut rt, sa, "setSceneConfiguration:", camera,
+            &[DispatchArg::Object(444)]);
+        send(&mut rt, sa, "setUserInfo:", camera, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, sa, "userInfo", camera, &[]),
+            DispatchValue::Object(0));
+
+        let err = rt.dispatch_class(sa, "cameraCaptureSceneConfiguration:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sa,
+            "externalNonInteractiveSceneConfiguration:userInfo:",
+            &[DispatchArg::Object(1), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sa, "setSceneConfiguration:", camera,
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(sa, "setUserInfo:", camera,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(444));
+        let acopy = obj(send(&mut rt, sa, "copy", camera, &[]));
+        assert_ne!(acopy, camera);
+        assert_eq!(send(&mut rt, sa, "kind", acopy, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", acopy, &[]),
+            DispatchValue::Object(444));
+
+        let reg = rt.alloc_aux(sr);
+        rt.setup_aux_state(reg, sr);
+        send(&mut rt, sr, "init", reg, &[]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        let err = rt.dispatch_value(sr, "setEnabled:", reg,
+            &[DispatchArg::Bool(true)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sr, "setAvailable:", reg, &[DispatchArg::Bool(true)]);
+        send(&mut rt, sr, "setEnabled:", reg, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(1));
+        // Losing availability clears enabled.
+        send(&mut rt, sr, "setAvailable:", reg, &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sr, "setAvailable:", reg,
+            &[DispatchArg::Int(7)]).is_err());
+        assert!(rt.dispatch_value(sr, "initWithAvailable:enabled:", reg,
+            &[DispatchArg::Bool(false), DispatchArg::Bool(true)]).is_err());
+        send(&mut rt, sr, "initWithAvailable:enabled:", reg,
+            &[DispatchArg::Bool(true), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "isEnabled", reg, &[]),
+            DispatchValue::Int(1));
+        let rcopy = obj(send(&mut rt, sr, "copy", reg, &[]));
+        assert_ne!(rcopy, reg);
+        assert_eq!(send(&mut rt, sr, "isAvailable", rcopy, &[]),
+            DispatchValue::Int(1));
+        match send(&mut rt, sr, "description", reg, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneAccessoryRegistration")
+                && t.contains("enabled=true"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, sa, "initWithCoder:", camera, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sa, "kind", camera, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sa, "sceneConfiguration", camera, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sr, "initWithCoder:", reg, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sr, "isAvailable", reg, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sa, "isAvailable", camera, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "sceneConfiguration", reg, &[]).is_err());
+        assert_eq!(send(&mut rt, sa, "isEqual:", camera,
+            &[DispatchArg::Object(camera)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", reg,
+            &[DispatchArg::Object(camera)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", reg, &[]),
+            DispatchValue::Int(reg));
+    }
+
+
+    #[test]
+    fn screenshot_service_and_scribble_interaction_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ss = "UIScreenshotService";
+        let sc = "UIScribbleInteraction";
+
+        let s = rt.alloc_aux(ss);
+        rt.setup_aux_state(s, ss);
+        send(&mut rt, ss, "init", s, &[]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ss, "windowScene", s, &[]),
+            DispatchValue::Object(0));
+        let delegate = rt.alloc_aux("NSObject");
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(delegate)]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(delegate));
+        let err = rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(ss, "setDelegate:", s,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old delegate stays after refused sets.
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(delegate));
+        assert_eq!(send(&mut rt, ss, "windowScene", s, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ss, "setDelegate:", s,
+            &[DispatchArg::Object(delegate)]);
+        send(&mut rt, ss, "init", s, &[]);
+        assert_eq!(send(&mut rt, ss, "delegate", s, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(sc);
+        rt.setup_aux_state(w, sc);
+        send(&mut rt, sc, "init", w, &[]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sc, "isHandlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "handlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "isPencilInputExpected", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "pencilInputExpected", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sc, "initWithDelegate:", w,
+            &[DispatchArg::Object(delegate)]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(delegate));
+        let err = rt.dispatch_value(sc, "initWithDelegate:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sc, "initWithDelegate:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old delegate stays after refused re-init.
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(delegate));
+        assert_eq!(send(&mut rt, sc, "isHandlingWriting", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sc, "init", w, &[]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sc, "delegate", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(ss, "isHandlingWriting", s, &[]).is_err());
+        assert!(rt.dispatch_value(ss, "initWithDelegate:", s,
+            &[DispatchArg::Object(delegate)]).is_err());
+        assert!(rt.dispatch_value(sc, "windowScene", w, &[]).is_err());
+        assert!(rt.dispatch_value(sc, "setDelegate:", w,
+            &[DispatchArg::Object(delegate)]).is_err());
+        assert_eq!(send(&mut rt, ss, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ss, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ss, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, sc, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sc, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sc, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn scene_size_restrictions_and_windowing_behaviors_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let sr = "UISceneSizeRestrictions";
+        let wb = "UISceneWindowingBehaviors";
+
+        let s = rt.alloc_aux(sr);
+        rt.setup_aux_state(s, sr);
+        send(&mut rt, sr, "init", s, &[]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, sr, "setMinimumSize:", s,
+            &[DispatchArg::Size(CGSize::new(320.0, 480.0))]);
+        send(&mut rt, sr, "setMaximumSize:", s,
+            &[DispatchArg::Size(CGSize::new(1024.0, 1366.0))]);
+        send(&mut rt, sr, "setAllowsFullScreen:", s, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(1024.0, 1366.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(sr, "setMinimumSize:", s,
+            &[DispatchArg::Size(CGSize::new(-1.0, 480.0))]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sr, "setMaximumSize:", s,
+            &[DispatchArg::Size(CGSize::new(f32::NAN, 10.0))]).is_err());
+        assert!(rt.dispatch_value(sr, "setAllowsFullScreen:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sr, "setMinimumSize:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        assert_eq!(send(&mut rt, sr, "maximumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(1024.0, 1366.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(1));
+        let scopy = obj(send(&mut rt, sr, "copy", s, &[]));
+        assert_ne!(scopy, s);
+        assert_eq!(send(&mut rt, sr, "minimumSize", scopy, &[]),
+            DispatchValue::Size(CGSize::new(320.0, 480.0)));
+        send(&mut rt, sr, "init", s, &[]);
+        assert_eq!(send(&mut rt, sr, "minimumSize", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sr, "allowsFullScreen", s, &[]),
+            DispatchValue::Int(0));
+
+        let w = rt.alloc_aux(wb);
+        rt.setup_aux_state(w, wb);
+        send(&mut rt, wb, "init", w, &[]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, wb, "setClosable:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, wb, "setMiniaturizable:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "closable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "miniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        let err = rt.dispatch_value(wb, "setClosable:", w,
+            &[DispatchArg::Text("yes".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(wb, "setMiniaturizable:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(1));
+        let wcopy = obj(send(&mut rt, wb, "copy", w, &[]));
+        assert_ne!(wcopy, w);
+        assert_eq!(send(&mut rt, wb, "isClosable", wcopy, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, wb, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, wb, "isClosable", w, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, wb, "isMiniaturizable", w, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(sr, "isClosable", s, &[]).is_err());
+        assert!(rt.dispatch_value(wb, "minimumSize", w, &[]).is_err());
+        assert_eq!(send(&mut rt, sr, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", s,
+            &[DispatchArg::Object(scopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, wb, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, wb, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn scene_open_external_and_open_url_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let ext = "UISceneOpenExternalURLOptions";
+        let open = "UISceneOpenURLOptions";
+
+        let e = rt.alloc_aux(ext);
+        rt.setup_aux_state(e, ext);
+        send(&mut rt, ext, "init", e, &[]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ext, "setUniversalLinksOnly:", e, &[DispatchArg::Bool(true)]);
+        let attr = rt.alloc_aux("NSObject");
+        send(&mut rt, ext, "setEventAttribution:", e, &[DispatchArg::Object(attr)]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(attr));
+        let err = rt.dispatch_value(ext, "setUniversalLinksOnly:", e,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ext, "setEventAttribution:", e,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(attr));
+        let ecopy = obj(send(&mut rt, ext, "copy", e, &[]));
+        assert_ne!(ecopy, e);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", ecopy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "eventAttribution", ecopy, &[]),
+            DispatchValue::Object(attr));
+        send(&mut rt, ext, "setEventAttribution:", e, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ext, "eventAttribution", e, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ext, "init", e, &[]);
+        assert_eq!(send(&mut rt, ext, "universalLinksOnly", e, &[]),
+            DispatchValue::Int(0));
+
+        let o = rt.alloc_aux(open);
+        rt.setup_aux_state(o, open);
+        send(&mut rt, open, "init", o, &[]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, open, "eventAttribution", o, &[]),
+            DispatchValue::Object(0));
+        let note = rt.alloc_aux("NSObject");
+        send(&mut rt, open, "setSourceApplication:", o,
+            &[DispatchArg::Text("com.example.sender".into())]);
+        send(&mut rt, open, "setAnnotation:", o, &[DispatchArg::Object(note)]);
+        send(&mut rt, open, "setOpenInPlace:", o, &[DispatchArg::Bool(true)]);
+        send(&mut rt, open, "setEventAttribution:", o, &[DispatchArg::Object(attr)]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(note));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, open, "eventAttribution", o, &[]),
+            DispatchValue::Object(attr));
+        let err = rt.dispatch_value(open, "setSourceApplication:", o,
+            &[DispatchArg::Text(String::new())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(open, "setAnnotation:", o,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(open, "setOpenInPlace:", o,
+            &[DispatchArg::Text("yes".into())]).is_err());
+        assert!(rt.dispatch_value(open, "setEventAttribution:", o,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(note));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(1));
+        let ocopy = obj(send(&mut rt, open, "copy", o, &[]));
+        assert_ne!(ocopy, o);
+        assert_eq!(send(&mut rt, open, "sourceApplication", ocopy, &[]),
+            DispatchValue::Text("com.example.sender".into()));
+        assert_eq!(send(&mut rt, open, "annotation", ocopy, &[]),
+            DispatchValue::Object(note));
+        send(&mut rt, open, "initWithCoder:", o, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, open, "sourceApplication", o, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, open, "annotation", o, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, open, "openInPlace", o, &[]),
+            DispatchValue::Int(0));
+        assert!(rt.dispatch_value(ext, "sourceApplication", e, &[]).is_err());
+        assert!(rt.dispatch_value(open, "universalLinksOnly", o, &[]).is_err());
+        assert_eq!(send(&mut rt, ext, "isEqual:", e,
+            &[DispatchArg::Object(e)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ext, "isEqual:", e,
+            &[DispatchArg::Object(ecopy)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ext, "hash", e, &[]),
+            DispatchValue::Int(e));
+        assert_eq!(send(&mut rt, open, "isEqual:", o,
+            &[DispatchArg::Object(o)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, open, "hash", o, &[]),
+            DispatchValue::Int(o));
+    }
+
+    #[test]
+    fn scene_destruction_condition_and_request_options_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let dc = "UISceneDestructionCondition";
+        let dro = "UISceneDestructionRequestOptions";
+
+        let sys = obj(rt.dispatch_class(dc, "systemDisconnection", &[]).unwrap());
+        let sys2 = obj(rt.dispatch_class(dc, "systemDisconnection", &[]).unwrap());
+        let user = obj(rt.dispatch_class(dc, "userInitiatedDismissal", &[]).unwrap());
+        assert_ne!(sys, user);
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(sys2)]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(user)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dc, "isEqual:", sys, &[DispatchArg::Object(0)]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dc, "hash", sys, &[]),
+            send(&mut rt, dc, "hash", sys2, &[]));
+        assert_ne!(send(&mut rt, dc, "hash", sys, &[]),
+            send(&mut rt, dc, "hash", user, &[]));
+        match send(&mut rt, dc, "description", user, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneDestructionCondition")
+                && t.contains("userInitiatedDismissal"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+        let ccopy = obj(send(&mut rt, dc, "copy", sys, &[]));
+        assert_ne!(ccopy, sys);
+        assert_eq!(send(&mut rt, dc, "isEqual:", ccopy, &[DispatchArg::Object(sys)]),
+            DispatchValue::Int(1));
+        send(&mut rt, dc, "init", ccopy, &[]);
+        assert_eq!(send(&mut rt, dc, "isEqual:", ccopy, &[DispatchArg::Object(sys)]),
+            DispatchValue::Int(0));
+
+        let opts = rt.alloc_aux(dro);
+        rt.setup_aux_state(opts, dro);
+        send(&mut rt, dro, "init", opts, &[]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, dro, "initWithConditions:", opts, &[DispatchArg::Object(sys)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(sys));
+        let err = rt.dispatch_value(dro, "setConditions:", opts,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dro, "initWithConditions:", opts,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(sys));
+        send(&mut rt, dro, "setConditions:", opts, &[DispatchArg::Object(user)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(user));
+        let ocopy = obj(send(&mut rt, dro, "copy", opts, &[]));
+        assert_ne!(ocopy, opts);
+        assert_eq!(send(&mut rt, dro, "conditions", ocopy, &[]),
+            DispatchValue::Object(user));
+        send(&mut rt, dro, "initWithCoder:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dro, "conditions", opts, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(dc, "conditions", sys, &[]).is_err());
+        assert!(rt.dispatch_value(dro, "systemDisconnection", opts, &[]).is_err());
+        assert_eq!(send(&mut rt, dro, "isEqual:", opts,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dro, "hash", opts, &[]),
+            DispatchValue::Int(opts));
+    }
+
+    #[test]
+    fn scene_activation_options_and_closure_confirmation_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let ao = "UISceneActivationRequestOptions";
+        let cc = "UISceneClosureConfirmation";
+
+        let opts = rt.alloc_aux(ao);
+        rt.setup_aux_state(opts, ao);
+        send(&mut rt, ao, "init", opts, &[]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, ao, "setRequestingScene:", opts, &[DispatchArg::Object(111)]);
+        send(&mut rt, ao, "setCollectionJoinBehavior:", opts, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, ao, "setRequestingScene:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        let err = rt.dispatch_value(ao, "setCollectionJoinBehavior:", opts,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ao, "setCollectionJoinBehavior:", opts,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(ao, "setRequestingScene:", opts,
+            &[DispatchArg::Int(3)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(2));
+        send(&mut rt, ao, "initWithRequestingScene:collectionJoinBehavior:", opts,
+            &[DispatchArg::Object(222), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(1));
+        assert!(rt.dispatch_value(ao,
+            "initWithRequestingScene:collectionJoinBehavior:", opts,
+            &[DispatchArg::Object(1), DispatchArg::Int(9)]).is_err());
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(222));
+        let ocopy = obj(send(&mut rt, ao, "copy", opts, &[]));
+        assert_ne!(ocopy, opts);
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", ocopy, &[]),
+            DispatchValue::Int(1));
+
+        let conf = rt.alloc_aux(cc);
+        rt.setup_aux_state(conf, cc);
+        send(&mut rt, cc, "init", conf, &[]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, cc, "actions", conf, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text("Close window?".into()),
+              DispatchArg::Text("Unsaved work".into()),
+              DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text("Close window?".into()));
+        assert_eq!(send(&mut rt, cc, "message", conf, &[]),
+            DispatchValue::Text("Unsaved work".into()));
+        assert_eq!(send(&mut rt, cc, "actions", conf, &[]),
+            DispatchValue::Object(333));
+        let err = rt.dispatch_value(cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text(String::new()),
+              DispatchArg::Text("m".into()),
+              DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(cc, "initWithTitle:message:actions:", conf,
+            &[DispatchArg::Text("t".into()),
+              DispatchArg::Text("m".into()),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(cc, "setTitle:", conf,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(cc, "setActions:", conf,
+            &[DispatchArg::Object(0)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text("Close window?".into()));
+        send(&mut rt, cc, "setMessage:", conf,
+            &[DispatchArg::Text("Changed".into())]);
+        assert_eq!(send(&mut rt, cc, "message", conf, &[]),
+            DispatchValue::Text("Changed".into()));
+        let ccopy = obj(send(&mut rt, cc, "copy", conf, &[]));
+        assert_ne!(ccopy, conf);
+        assert_eq!(send(&mut rt, cc, "actions", ccopy, &[]),
+            DispatchValue::Object(333));
+        match send(&mut rt, cc, "description", conf, &[]) {
+            DispatchValue::Text(t) => assert!(
+                t.contains("UISceneClosureConfirmation")
+                && t.contains("Close window?"), "{t}"),
+            other => panic!("description: {other:?}"),
+        }
+
+        send(&mut rt, ao, "initWithCoder:", opts, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ao, "collectionJoinBehavior", opts, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ao, "requestingScene", opts, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, cc, "initWithCoder:", conf, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cc, "title", conf, &[]),
+            DispatchValue::Text(String::new()));
+        assert!(rt.dispatch_value(ao, "title", opts, &[]).is_err());
+        assert!(rt.dispatch_value(cc, "requestingScene", conf, &[]).is_err());
+        assert_eq!(send(&mut rt, ao, "isEqual:", opts,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cc, "isEqual:", conf,
+            &[DispatchArg::Object(opts)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cc, "hash", conf, &[]),
+            DispatchValue::Int(conf));
     }
 
     #[test]

@@ -6513,6 +6513,285 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UIRegion : NSObject {
+@public
+    NSInteger _kind;
+    double _radius;
+    double _width;
+    double _height;
+    id _left;
+    id _right;
+}
++ (id)infiniteRegion;
++ (id)infinite;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRadius:(double)radius;
+- (id)initWithSize:(CGSize)size;
+- (id)inverseRegion;
+- (id)inverse;
+- (id)regionByUnionWithRegion:(id)other;
+- (id)byUnionWith:(id)other;
+- (id)regionByIntersectionWithRegion:(id)other;
+- (id)byIntersectionWith:(id)other;
+- (id)regionByDifferenceFromRegion:(id)other;
+- (id)byDifferenceFrom:(id)other;
+- (BOOL)containsPoint:(CGPoint)point;
+- (BOOL)contains:(CGPoint)point;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIResolvedShape : NSObject {
+@public
+    id _shape;
+    id _path;
+    CGRect _boundingRect;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithShape:(id)shape path:(id)path
+    boundingRect:(CGRect)rect;
+- (id)shape;
+- (void)setShape:(id)shape;
+- (id)path;
+- (void)setPath:(id)path;
+- (CGRect)boundingRect;
+- (void)setBoundingRect:(CGRect)rect;
+- (id)shapeByApplyingInset:(double)inset;
+- (id)shapeByApplyingInsets:(NSDirectionalEdgeInsets)insets;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneAccessory : NSObject {
+@public
+    NSInteger _kind;
+    id _sceneConfiguration;
+    id _userInfo;
+}
++ (id)cameraCaptureSceneConfiguration:(id)configuration;
++ (id)cameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration;
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration;
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration;
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo;
+- (NSInteger)kind;
+- (NSInteger)accessoryKind;
+- (BOOL)isCameraCapture;
+- (BOOL)isExternalNonInteractive;
+- (id)sceneConfiguration;
+- (void)setSceneConfiguration:(id)configuration;
+- (id)userInfo;
+- (void)setUserInfo:(id)userInfo;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneAccessoryRegistration : NSObject {
+@public
+    BOOL _available;
+    BOOL _enabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithAvailable:(BOOL)available enabled:(BOOL)enabled;
+- (BOOL)isAvailable;
+- (BOOL)available;
+- (void)setAvailable:(BOOL)available;
+- (BOOL)isEnabled;
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneActivationRequestOptions : NSObject {
+@public
+    id _requestingScene;
+    NSInteger _collectionJoinBehavior;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRequestingScene:(id)scene;
+- (id)initWithRequestingScene:(id)scene
+    collectionJoinBehavior:(NSInteger)behavior;
+- (id)requestingScene;
+- (void)setRequestingScene:(id)scene;
+- (NSInteger)collectionJoinBehavior;
+- (void)setCollectionJoinBehavior:(NSInteger)behavior;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneClosureConfirmation : NSObject {
+@public
+    NSString *_title;
+    NSString *_message;
+    id _actions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(NSString *)title
+    message:(NSString *)message actions:(id)actions;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (NSString *)message;
+- (void)setMessage:(NSString *)message;
+- (id)actions;
+- (void)setActions:(id)actions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneDestructionCondition : NSObject {
+@public
+    NSInteger _kind;
+}
++ (id)systemDisconnection;
++ (id)userInitiatedDismissal;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (BOOL)isEqual:(id)other;
+- (NSUInteger)hash;
+- (NSString *)description;
+@end
+
+@interface UISceneDestructionRequestOptions : NSObject {
+@public
+    id _conditions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithConditions:(id)conditions;
+- (id)conditions;
+- (void)setConditions:(id)conditions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneOpenExternalURLOptions : NSObject {
+@public
+    BOOL _universalLinksOnly;
+    id _eventAttribution;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)universalLinksOnly;
+- (void)setUniversalLinksOnly:(BOOL)value;
+- (id)eventAttribution;
+- (void)setEventAttribution:(id)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneOpenURLOptions : NSObject {
+@public
+    NSString *_sourceApplication;
+    id _annotation;
+    BOOL _openInPlace;
+    id _eventAttribution;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)sourceApplication;
+- (void)setSourceApplication:(NSString *)value;
+- (id)annotation;
+- (void)setAnnotation:(id)value;
+- (BOOL)openInPlace;
+- (void)setOpenInPlace:(BOOL)value;
+- (id)eventAttribution;
+- (void)setEventAttribution:(id)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneSizeRestrictions : NSObject {
+@public
+    CGSize _minimumSize;
+    CGSize _maximumSize;
+    BOOL _allowsFullScreen;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (CGSize)minimumSize;
+- (void)setMinimumSize:(CGSize)value;
+- (CGSize)maximumSize;
+- (void)setMaximumSize:(CGSize)value;
+- (BOOL)allowsFullScreen;
+- (void)setAllowsFullScreen:(BOOL)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneWindowingBehaviors : NSObject {
+@public
+    BOOL _closable;
+    BOOL _miniaturizable;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isClosable;
+- (BOOL)closable;
+- (void)setClosable:(BOOL)value;
+- (BOOL)isMiniaturizable;
+- (BOOL)miniaturizable;
+- (void)setMiniaturizable:(BOOL)value;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UIScreenshotService : NSObject {
+@public
+    id _delegate;
+    id _windowScene;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (id)windowScene;
+- (NSString *)description;
+@end
+
+@interface UIScribbleInteraction : NSObject {
+@public
+    id _delegate;
+    BOOL _handlingWriting;
+    BOOL _pencilInputExpected;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDelegate:(id)delegate;
+- (id)delegate;
+- (BOOL)isHandlingWriting;
+- (BOOL)handlingWriting;
+- (BOOL)isPencilInputExpected;
+- (BOOL)pencilInputExpected;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

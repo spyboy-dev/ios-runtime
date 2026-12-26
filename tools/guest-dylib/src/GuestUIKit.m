@@ -21762,3 +21762,728 @@ static BOOL guestPopoverFinite(double v) {
         (long)_presentations, (long)_dismissals];
 }
 @end
+
+static BOOL guestWidenFinite(double v) {
+    return v == v && (v - v) == 0;
+}
+
+@implementation UIRegion
++ (id)infiniteRegion {
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = 1;
+    return region;
+}
++ (id)infinite { return [self infiniteRegion]; }
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _radius = 0;
+        _width = 0;
+        _height = 0;
+        _left = nil;
+        _right = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRadius:(double)radius {
+    if (!guestWidenFinite(radius) || radius < 0) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 2;
+        _radius = radius;
+    }
+    return self;
+}
+- (id)initWithSize:(CGSize)size {
+    if (!guestWidenFinite(size.width)
+        || !guestWidenFinite(size.height)
+        || size.width < 0 || size.height < 0) return nil;
+    self = [self init];
+    if (self) {
+        _kind = 3;
+        _width = size.width;
+        _height = size.height;
+    }
+    return self;
+}
+- (id)inverseRegion {
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = 4;
+    region->_left = self;
+    return region;
+}
+- (id)inverse { return [self inverseRegion]; }
+- (id)combineWith:(id)other kind:(NSInteger)kind {
+    if (!other
+        || ![other isKindOfClass:[UIRegion class]]) return nil;
+    UIRegion *region = [[UIRegion alloc] init];
+    region->_kind = kind;
+    region->_left = self;
+    region->_right = other;
+    return region;
+}
+- (id)regionByUnionWithRegion:(id)other {
+    return [self combineWith:other kind:5];
+}
+- (id)byUnionWith:(id)other {
+    return [self regionByUnionWithRegion:other];
+}
+- (id)regionByIntersectionWithRegion:(id)other {
+    return [self combineWith:other kind:6];
+}
+- (id)byIntersectionWith:(id)other {
+    return [self regionByIntersectionWithRegion:other];
+}
+- (id)regionByDifferenceFromRegion:(id)other {
+    return [self combineWith:other kind:7];
+}
+- (id)byDifferenceFrom:(id)other {
+    return [self regionByDifferenceFromRegion:other];
+}
+- (BOOL)containsPoint:(CGPoint)point {
+    if (!guestWidenFinite(point.x)
+        || !guestWidenFinite(point.y)) return NO;
+    switch (_kind) {
+        case 1: return YES;
+        case 2:
+            return point.x * point.x + point.y * point.y
+                <= _radius * _radius;
+        case 3: {
+            double ax = point.x < 0 ? -point.x : point.x;
+            double ay = point.y < 0 ? -point.y : point.y;
+            return ax <= _width / 2 && ay <= _height / 2;
+        }
+        case 4: return ![_left containsPoint:point];
+        case 5:
+            return [_left containsPoint:point]
+                || [_right containsPoint:point];
+        case 6:
+            return [_left containsPoint:point]
+                && [_right containsPoint:point];
+        case 7:
+            return [_left containsPoint:point]
+                && ![_right containsPoint:point];
+        default: return NO;
+    }
+}
+- (BOOL)contains:(CGPoint)point {
+    return [self containsPoint:point];
+}
+- (id)copyWithZone:(void *)zone {
+    UIRegion *copy = [[UIRegion alloc] init];
+    copy->_kind = _kind;
+    copy->_radius = _radius;
+    copy->_width = _width;
+    copy->_height = _height;
+    copy->_left = _left;
+    copy->_right = _right;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIRegion: kind=%ld radius=%f width=%f height=%f>",
+        (long)_kind, _radius, _width, _height];
+}
+@end
+
+@implementation UIResolvedShape
+- (id)init {
+    self = [super init];
+    if (self) {
+        _shape = nil;
+        _path = nil;
+        _boundingRect = CGRectMake(0, 0, 0, 0);
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithShape:(id)shape path:(id)path
+    boundingRect:(CGRect)rect {
+    if (!guestWidenFinite(rect.origin.x)
+        || !guestWidenFinite(rect.origin.y)
+        || !guestWidenFinite(rect.size.width)
+        || !guestWidenFinite(rect.size.height)
+        || rect.size.width < 0
+        || rect.size.height < 0) return nil;
+    self = [self init];
+    if (self) {
+        _shape = shape;
+        _path = path;
+        _boundingRect = rect;
+    }
+    return self;
+}
+- (id)shape { return _shape; }
+- (void)setShape:(id)shape { _shape = shape; }
+- (id)path { return _path; }
+- (void)setPath:(id)path { _path = path; }
+- (CGRect)boundingRect { return _boundingRect; }
+- (void)setBoundingRect:(CGRect)rect {
+    if (!guestWidenFinite(rect.origin.x)
+        || !guestWidenFinite(rect.origin.y)
+        || !guestWidenFinite(rect.size.width)
+        || !guestWidenFinite(rect.size.height)
+        || rect.size.width < 0
+        || rect.size.height < 0) return;
+    _boundingRect = rect;
+}
+- (id)shapeByApplyingInset:(double)inset {
+    if (!guestWidenFinite(inset) || inset < 0) return nil;
+    double w = _boundingRect.size.width - 2 * inset;
+    double h = _boundingRect.size.height - 2 * inset;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    return [[UIResolvedShape alloc]
+        initWithShape:_shape path:_path
+        boundingRect:CGRectMake(
+            _boundingRect.origin.x + inset,
+            _boundingRect.origin.y + inset, w, h)];
+}
+- (id)shapeByApplyingInsets:(NSDirectionalEdgeInsets)insets {
+    if (!guestWidenFinite(insets.top)
+        || !guestWidenFinite(insets.leading)
+        || !guestWidenFinite(insets.bottom)
+        || !guestWidenFinite(insets.trailing)
+        || insets.top < 0 || insets.leading < 0
+        || insets.bottom < 0
+        || insets.trailing < 0) return nil;
+    double w = _boundingRect.size.width
+        - insets.leading - insets.trailing;
+    double h = _boundingRect.size.height
+        - insets.top - insets.bottom;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    return [[UIResolvedShape alloc]
+        initWithShape:_shape path:_path
+        boundingRect:CGRectMake(
+            _boundingRect.origin.x + insets.leading,
+            _boundingRect.origin.y + insets.top, w, h)];
+}
+- (id)copyWithZone:(void *)zone {
+    UIResolvedShape *copy =
+        [[UIResolvedShape alloc] init];
+    copy->_shape = _shape;
+    copy->_path = _path;
+    copy->_boundingRect = _boundingRect;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIResolvedShape: boundingRect=%f,%f,%f,%f>",
+        _boundingRect.origin.x, _boundingRect.origin.y,
+        _boundingRect.size.width,
+        _boundingRect.size.height];
+}
+@end
+
+@implementation UISceneAccessory
++ (id)cameraCaptureSceneConfiguration:(id)configuration {
+    return [[UISceneAccessory alloc]
+        initWithCameraCaptureSceneConfiguration:configuration];
+}
++ (id)cameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [[UISceneAccessory alloc]
+        initWithCameraCaptureSceneConfiguration:configuration
+        userInfo:userInfo];
+}
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration {
+    return [[UISceneAccessory alloc]
+        initWithExternalNonInteractiveSceneConfiguration:configuration];
+}
++ (id)externalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [[UISceneAccessory alloc]
+        initWithExternalNonInteractiveSceneConfiguration:configuration
+        userInfo:userInfo];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _sceneConfiguration = nil;
+        _userInfo = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithKind:(NSInteger)kind
+    sceneConfiguration:(id)configuration userInfo:(id)userInfo {
+    if (!configuration) return nil;
+    self = [self init];
+    if (self) {
+        _kind = kind;
+        _sceneConfiguration = configuration;
+        _userInfo = userInfo;
+    }
+    return self;
+}
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration {
+    return [self initWithKind:1
+        sceneConfiguration:configuration userInfo:nil];
+}
+- (id)initWithCameraCaptureSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [self initWithKind:1
+        sceneConfiguration:configuration userInfo:userInfo];
+}
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration {
+    return [self initWithKind:2
+        sceneConfiguration:configuration userInfo:nil];
+}
+- (id)initWithExternalNonInteractiveSceneConfiguration:(id)configuration
+    userInfo:(id)userInfo {
+    return [self initWithKind:2
+        sceneConfiguration:configuration userInfo:userInfo];
+}
+- (NSInteger)kind { return _kind; }
+- (NSInteger)accessoryKind { return _kind; }
+- (BOOL)isCameraCapture { return _kind == 1; }
+- (BOOL)isExternalNonInteractive { return _kind == 2; }
+- (id)sceneConfiguration { return _sceneConfiguration; }
+- (void)setSceneConfiguration:(id)configuration {
+    if (!configuration) return;
+    _sceneConfiguration = configuration;
+}
+- (id)userInfo { return _userInfo; }
+- (void)setUserInfo:(id)userInfo { _userInfo = userInfo; }
+- (id)copyWithZone:(void *)zone {
+    UISceneAccessory *copy = [[UISceneAccessory alloc] init];
+    copy->_kind = _kind;
+    copy->_sceneConfiguration = _sceneConfiguration;
+    copy->_userInfo = _userInfo;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneAccessory: kind=%ld>",
+        (long)_kind];
+}
+@end
+
+@implementation UISceneAccessoryRegistration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _available = NO;
+        _enabled = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithAvailable:(BOOL)available enabled:(BOOL)enabled {
+    if (enabled && !available) return nil;
+    self = [self init];
+    if (self) {
+        _available = available;
+        _enabled = enabled;
+    }
+    return self;
+}
+- (BOOL)isAvailable { return _available; }
+- (BOOL)available { return _available; }
+- (void)setAvailable:(BOOL)available {
+    _available = available;
+    if (!available) _enabled = NO;
+}
+- (BOOL)isEnabled { return _enabled; }
+- (BOOL)enabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled {
+    if (enabled && !_available) return;
+    _enabled = enabled;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneAccessoryRegistration *copy =
+        [[UISceneAccessoryRegistration alloc] init];
+    copy->_available = _available;
+    copy->_enabled = _enabled;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneAccessoryRegistration: available=%d enabled=%d>",
+        (int)_available, (int)_enabled];
+}
+@end
+
+@implementation UISceneActivationRequestOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _requestingScene = nil;
+        _collectionJoinBehavior = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRequestingScene:(id)scene {
+    return [self initWithRequestingScene:scene
+        collectionJoinBehavior:0];
+}
+- (id)initWithRequestingScene:(id)scene
+    collectionJoinBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 2) return nil;
+    self = [self init];
+    if (self) {
+        _requestingScene = scene;
+        _collectionJoinBehavior = behavior;
+    }
+    return self;
+}
+- (id)requestingScene { return _requestingScene; }
+- (void)setRequestingScene:(id)scene {
+    _requestingScene = scene;
+}
+- (NSInteger)collectionJoinBehavior {
+    return _collectionJoinBehavior;
+}
+- (void)setCollectionJoinBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 2) return;
+    _collectionJoinBehavior = behavior;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneActivationRequestOptions *copy =
+        [[UISceneActivationRequestOptions alloc] init];
+    copy->_requestingScene = _requestingScene;
+    copy->_collectionJoinBehavior = _collectionJoinBehavior;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneActivationRequestOptions: collectionJoinBehavior=%ld>",
+        (long)_collectionJoinBehavior];
+}
+@end
+
+@implementation UISceneClosureConfirmation
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _message = nil;
+        _actions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(NSString *)title
+    message:(NSString *)message actions:(id)actions {
+    if (!title || [title length] == 0 || !actions) return nil;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _message = message;
+        _actions = actions;
+    }
+    return self;
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title {
+    if (!title || [title length] == 0) return;
+    _title = title;
+}
+- (NSString *)message { return _message; }
+- (void)setMessage:(NSString *)message { _message = message; }
+- (id)actions { return _actions; }
+- (void)setActions:(id)actions {
+    if (!actions) return;
+    _actions = actions;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneClosureConfirmation *copy =
+        [[UISceneClosureConfirmation alloc] init];
+    copy->_title = _title;
+    copy->_message = _message;
+    copy->_actions = _actions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneClosureConfirmation: title=%@>", _title];
+}
+@end
+
+@implementation UISceneDestructionCondition
++ (id)systemDisconnection {
+    UISceneDestructionCondition *condition =
+        [[UISceneDestructionCondition alloc] init];
+    condition->_kind = 1;
+    return condition;
+}
++ (id)userInitiatedDismissal {
+    UISceneDestructionCondition *condition =
+        [[UISceneDestructionCondition alloc] init];
+    condition->_kind = 2;
+    return condition;
+}
+- (id)init {
+    self = [super init];
+    if (self) _kind = 0;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)copyWithZone:(void *)zone {
+    UISceneDestructionCondition *copy =
+        [[UISceneDestructionCondition alloc] init];
+    copy->_kind = _kind;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (BOOL)isEqual:(id)other {
+    if (other == self) return YES;
+    if (!other || [other class] != [self class]) return NO;
+    return ((UISceneDestructionCondition *)other)->_kind == _kind;
+}
+- (NSUInteger)hash { return (NSUInteger)(2920 + _kind); }
+- (NSString *)description {
+    NSString *name = _kind == 1 ? @"systemDisconnection"
+        : (_kind == 2 ? @"userInitiatedDismissal" : @"unspecified");
+    return [NSString stringWithFormat:
+        @"<UISceneDestructionCondition: %@>", name];
+}
+@end
+
+@implementation UISceneDestructionRequestOptions
+- (id)init {
+    self = [super init];
+    if (self) _conditions = nil;
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithConditions:(id)conditions {
+    if (!conditions) return nil;
+    self = [self init];
+    if (self) _conditions = conditions;
+    return self;
+}
+- (id)conditions { return _conditions; }
+- (void)setConditions:(id)conditions {
+    if (!conditions) return;
+    _conditions = conditions;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneDestructionRequestOptions *copy =
+        [[UISceneDestructionRequestOptions alloc] init];
+    copy->_conditions = _conditions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneDestructionRequestOptions: conditions=%@>",
+        _conditions];
+}
+@end
+
+@implementation UISceneOpenExternalURLOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _universalLinksOnly = NO;
+        _eventAttribution = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)universalLinksOnly { return _universalLinksOnly; }
+- (void)setUniversalLinksOnly:(BOOL)value {
+    _universalLinksOnly = value;
+}
+- (id)eventAttribution { return _eventAttribution; }
+- (void)setEventAttribution:(id)value {
+    _eventAttribution = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneOpenExternalURLOptions *copy =
+        [[UISceneOpenExternalURLOptions alloc] init];
+    copy->_universalLinksOnly = _universalLinksOnly;
+    copy->_eventAttribution = _eventAttribution;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneOpenExternalURLOptions: universalLinksOnly=%d eventAttribution=%@>",
+        (int)_universalLinksOnly, _eventAttribution];
+}
+@end
+
+@implementation UISceneOpenURLOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _sourceApplication = nil;
+        _annotation = nil;
+        _openInPlace = NO;
+        _eventAttribution = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSString *)sourceApplication { return _sourceApplication; }
+- (void)setSourceApplication:(NSString *)value {
+    if (value && [value length] == 0) return;
+    _sourceApplication = value;
+}
+- (id)annotation { return _annotation; }
+- (void)setAnnotation:(id)value { _annotation = value; }
+- (BOOL)openInPlace { return _openInPlace; }
+- (void)setOpenInPlace:(BOOL)value { _openInPlace = value; }
+- (id)eventAttribution { return _eventAttribution; }
+- (void)setEventAttribution:(id)value {
+    _eventAttribution = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneOpenURLOptions *copy =
+        [[UISceneOpenURLOptions alloc] init];
+    copy->_sourceApplication = _sourceApplication;
+    copy->_annotation = _annotation;
+    copy->_openInPlace = _openInPlace;
+    copy->_eventAttribution = _eventAttribution;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneOpenURLOptions: sourceApplication=%@ annotation=%@ openInPlace=%d eventAttribution=%@>",
+        _sourceApplication, _annotation,
+        (int)_openInPlace, _eventAttribution];
+}
+@end
+
+@implementation UISceneSizeRestrictions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimumSize = CGSizeMake(0, 0);
+        _maximumSize = CGSizeMake(0, 0);
+        _allowsFullScreen = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (CGSize)minimumSize { return _minimumSize; }
+- (void)setMinimumSize:(CGSize)value {
+    if (!guestWidenFinite(value.width)
+        || !guestWidenFinite(value.height)
+        || value.width < 0 || value.height < 0) return;
+    _minimumSize = value;
+}
+- (CGSize)maximumSize { return _maximumSize; }
+- (void)setMaximumSize:(CGSize)value {
+    if (!guestWidenFinite(value.width)
+        || !guestWidenFinite(value.height)
+        || value.width < 0 || value.height < 0) return;
+    _maximumSize = value;
+}
+- (BOOL)allowsFullScreen { return _allowsFullScreen; }
+- (void)setAllowsFullScreen:(BOOL)value {
+    _allowsFullScreen = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneSizeRestrictions *copy =
+        [[UISceneSizeRestrictions alloc] init];
+    copy->_minimumSize = _minimumSize;
+    copy->_maximumSize = _maximumSize;
+    copy->_allowsFullScreen = _allowsFullScreen;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneSizeRestrictions: minimumSize=%gx%g maximumSize=%gx%g allowsFullScreen=%d>",
+        _minimumSize.width, _minimumSize.height,
+        _maximumSize.width, _maximumSize.height,
+        (int)_allowsFullScreen];
+}
+@end
+
+@implementation UISceneWindowingBehaviors
+- (id)init {
+    self = [super init];
+    if (self) {
+        _closable = NO;
+        _miniaturizable = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isClosable { return _closable; }
+- (BOOL)closable { return _closable; }
+- (void)setClosable:(BOOL)value { _closable = value; }
+- (BOOL)isMiniaturizable { return _miniaturizable; }
+- (BOOL)miniaturizable { return _miniaturizable; }
+- (void)setMiniaturizable:(BOOL)value {
+    _miniaturizable = value;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneWindowingBehaviors *copy =
+        [[UISceneWindowingBehaviors alloc] init];
+    copy->_closable = _closable;
+    copy->_miniaturizable = _miniaturizable;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneWindowingBehaviors: closable=%d miniaturizable=%d>",
+        (int)_closable, (int)_miniaturizable];
+}
+@end
+
+@implementation UIScreenshotService
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _windowScene = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (id)windowScene { return _windowScene; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScreenshotService: delegate=%@ windowScene=%@>",
+        _delegate, _windowScene];
+}
+@end
+
+@implementation UIScribbleInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _delegate = nil;
+        _handlingWriting = NO;
+        _pencilInputExpected = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDelegate:(id)delegate {
+    self = [self init];
+    if (self) _delegate = delegate;
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (BOOL)isHandlingWriting { return _handlingWriting; }
+- (BOOL)handlingWriting { return _handlingWriting; }
+- (BOOL)isPencilInputExpected { return _pencilInputExpected; }
+- (BOOL)pencilInputExpected { return _pencilInputExpected; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIScribbleInteraction: delegate=%@ handlingWriting=%d pencilInputExpected=%d>",
+        _delegate, (int)_handlingWriting,
+        (int)_pencilInputExpected];
+}
+@end
