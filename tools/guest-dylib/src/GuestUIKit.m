@@ -22005,3 +22005,103 @@ static BOOL guestWidenFinite(double v) {
         (int)_available, (int)_enabled];
 }
 @end
+
+@implementation UISceneActivationRequestOptions
+- (id)init {
+    self = [super init];
+    if (self) {
+        _requestingScene = nil;
+        _collectionJoinBehavior = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithRequestingScene:(id)scene {
+    return [self initWithRequestingScene:scene
+        collectionJoinBehavior:0];
+}
+- (id)initWithRequestingScene:(id)scene
+    collectionJoinBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 2) return nil;
+    self = [self init];
+    if (self) {
+        _requestingScene = scene;
+        _collectionJoinBehavior = behavior;
+    }
+    return self;
+}
+- (id)requestingScene { return _requestingScene; }
+- (void)setRequestingScene:(id)scene {
+    _requestingScene = scene;
+}
+- (NSInteger)collectionJoinBehavior {
+    return _collectionJoinBehavior;
+}
+- (void)setCollectionJoinBehavior:(NSInteger)behavior {
+    if (behavior < 0 || behavior > 2) return;
+    _collectionJoinBehavior = behavior;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneActivationRequestOptions *copy =
+        [[UISceneActivationRequestOptions alloc] init];
+    copy->_requestingScene = _requestingScene;
+    copy->_collectionJoinBehavior = _collectionJoinBehavior;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneActivationRequestOptions: collectionJoinBehavior=%ld>",
+        (long)_collectionJoinBehavior];
+}
+@end
+
+@implementation UISceneClosureConfirmation
+- (id)init {
+    self = [super init];
+    if (self) {
+        _title = nil;
+        _message = nil;
+        _actions = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTitle:(NSString *)title
+    message:(NSString *)message actions:(id)actions {
+    if (!title || [title length] == 0 || !actions) return nil;
+    self = [self init];
+    if (self) {
+        _title = title;
+        _message = message;
+        _actions = actions;
+    }
+    return self;
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title {
+    if (!title || [title length] == 0) return;
+    _title = title;
+}
+- (NSString *)message { return _message; }
+- (void)setMessage:(NSString *)message { _message = message; }
+- (id)actions { return _actions; }
+- (void)setActions:(id)actions {
+    if (!actions) return;
+    _actions = actions;
+}
+- (id)copyWithZone:(void *)zone {
+    UISceneClosureConfirmation *copy =
+        [[UISceneClosureConfirmation alloc] init];
+    copy->_title = _title;
+    copy->_message = _message;
+    copy->_actions = _actions;
+    return copy;
+}
+- (id)copy { return [self copyWithZone:0]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISceneClosureConfirmation: title=%@>", _title];
+}
+@end
+

@@ -6581,6 +6581,46 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISceneActivationRequestOptions : NSObject {
+@public
+    id _requestingScene;
+    NSInteger _collectionJoinBehavior;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithRequestingScene:(id)scene;
+- (id)initWithRequestingScene:(id)scene
+    collectionJoinBehavior:(NSInteger)behavior;
+- (id)requestingScene;
+- (void)setRequestingScene:(id)scene;
+- (NSInteger)collectionJoinBehavior;
+- (void)setCollectionJoinBehavior:(NSInteger)behavior;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
+@interface UISceneClosureConfirmation : NSObject {
+@public
+    NSString *_title;
+    NSString *_message;
+    id _actions;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTitle:(NSString *)title
+    message:(NSString *)message actions:(id)actions;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (NSString *)message;
+- (void)setMessage:(NSString *)message;
+- (id)actions;
+- (void)setActions:(id)actions;
+- (id)copyWithZone:(void *)zone;
+- (id)copy;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

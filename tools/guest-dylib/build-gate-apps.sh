@@ -630,3 +630,5 @@ build_one region GateRegionApp com.example.gate.region
 build_one resolvedshape GateResolvedShapeApp com.example.gate.resolvedshape
 build_one sceneaccessory GateSceneAccessoryApp com.example.gate.sceneaccessory
 build_one sceneaccessoryregistration GateSceneAccessoryRegistrationApp com.example.gate.sceneaccessoryregistration
+build_one sceneactivationrequestoptions GateSceneActivationRequestOptionsApp com.example.gate.sceneactivationrequestoptions
+build_one sceneclosureconfirmation GateSceneClosureConfirmationApp com.example.gate.sceneclosureconfirmation
