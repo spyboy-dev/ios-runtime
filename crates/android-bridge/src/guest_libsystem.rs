@@ -4659,7 +4659,45 @@ pub mod libsys_fn {
     pub const SETFSENT: u32 = 1955;
     pub const ENDFSENT: u32 = 1956;
     pub const CHROOT: u32 = 1957;
-    pub const LAST: u32 = 1957;
+    // filesec family and chmodx_np/fchmodx_np
+    // past chroot so no existing index moves:
+    // all nine registry symbols were unwired.
+    // filesec_t is a bridge-held property bag
+    // (sys/acl.h filesec_property_t: OWNER 1,
+    // GROUP 2, UUID 3, GRPUUID 4, MODE 5, ACL
+    // 6, ACL_RAW 7, ACL_ALLOCSIZE 8); init/dup
+    // hand out guest handles, free drops one
+    // (NULL or unknown is a no-op), set/get/
+    // query/unset move one property through
+    // the caller's buffer (uid/gid/mode u32,
+    // UUIDs 16 bytes, ACL the opaque acl_t
+    // word, ACL_RAW a validated kauth_filesec
+    // copy: magic 0x012cc16d, entry count -1
+    // or 0..=128, 40-byte header plus 24-byte
+    // entries; ACL_ALLOCSIZE its byte size).
+    // Unknown handle/property and getting an
+    // unset property are -1/EINVAL, a NULL
+    // buffer EFAULT; query writes the present
+    // int and answers 0. chmodx_np(path, fsec)
+    // and fchmodx_np(fd, fsec) apply what this
+    // model can really apply: MODE goes to the
+    // host file, OWNER/GROUP matching the
+    // guest identity (501/20 and its groups)
+    // are no-ops, a foreign owner is EPERM,
+    // and UUID/GRPUUID/ACL/ACL_RAW answer
+    // ENOTSUP because no ACL storage exists
+    // (the setattrlist rule); nothing is
+    // silently dropped behind a success.
+    pub const FILESEC_INIT: u32 = 1958;
+    pub const FILESEC_FREE: u32 = 1959;
+    pub const FILESEC_DUP: u32 = 1960;
+    pub const FILESEC_SET_PROPERTY: u32 = 1961;
+    pub const FILESEC_GET_PROPERTY: u32 = 1962;
+    pub const FILESEC_QUERY_PROPERTY: u32 = 1963;
+    pub const FILESEC_UNSET_PROPERTY: u32 = 1964;
+    pub const CHMODX_NP: u32 = 1965;
+    pub const FCHMODX_NP: u32 = 1966;
+    pub const LAST: u32 = 1966;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -5851,6 +5889,15 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_setfsent" => f::SETFSENT,
         "_endfsent" => f::ENDFSENT,
         "_chroot" => f::CHROOT,
+        "_filesec_init" => f::FILESEC_INIT,
+        "_filesec_free" => f::FILESEC_FREE,
+        "_filesec_dup" => f::FILESEC_DUP,
+        "_filesec_set_property" => f::FILESEC_SET_PROPERTY,
+        "_filesec_get_property" => f::FILESEC_GET_PROPERTY,
+        "_filesec_query_property" => f::FILESEC_QUERY_PROPERTY,
+        "_filesec_unset_property" => f::FILESEC_UNSET_PROPERTY,
+        "_chmodx_np" => f::CHMODX_NP,
+        "_fchmodx_np" => f::FCHMODX_NP,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -6637,6 +6684,26 @@ struct CacheObject {
     entries: Vec<(u64, u64, u64)>,
 }
 
+/// One filesec_t: bridge-held behind the
+/// guest handle filesec_init/filesec_dup
+/// hand out. Each property is None until
+/// set; acl is the opaque guest acl_t word
+/// (no acl_* family is wired, so it is
+/// stored, never dereferenced), acl_raw a
+/// validated kauth_filesec byte copy.
+/// See FILESEC_INIT.
+#[derive(Clone, Default)]
+struct FilesecObject {
+    owner: Option<u32>,
+    group: Option<u32>,
+    uuid: Option<[u8; 16]>,
+    grpuuid: Option<[u8; 16]>,
+    mode: Option<u32>,
+    acl: Option<u64>,
+    acl_raw: Option<Vec<u8>>,
+    acl_allocsize: Option<u64>,
+}
+
 pub struct LibSysState {
     /// Live guest mmap regions by base address.
     mappings: HashMap<u64, GuestMapping>,
@@ -6983,6 +7050,9 @@ pub struct LibSysState {
     fsent_entries: Option<Vec<FsEnt>>,
     fsent_cursor: usize,
     fsent_addr: u64,
+    /// filesec_t objects by guest handle;
+    /// see FILESEC_INIT.
+    filesecs: HashMap<u64, FilesecObject>,
     /// asctime/ctime static result buffer,
     /// allocated once; 0 until first use.
     asctime_addr: u64,
@@ -7397,6 +7467,7 @@ impl LibSysState {
             fsent_entries: None,
             fsent_cursor: 0,
             fsent_addr: 0,
+            filesecs: HashMap::new(),
             asctime_addr: 0,
             h_errno_slot: 0,
             glob_allocs: HashMap::new(),
