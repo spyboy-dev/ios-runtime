@@ -3867,6 +3867,8 @@ impl UIKitRuntime {
             ("UISearchTab", Some("UITab")),
             ("UISearchTextField", Some("UITextField")),
             ("UISearchToken", Some("NSObject")),
+            ("UIShadowProperties", Some("NSObject")),
+            ("UIShape", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18233,6 +18235,170 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn shadow_properties_and_shape_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let sp = "UIShadowProperties";
+        let sh = "UIShape";
+
+        let s = rt.alloc_aux(sp);
+        rt.setup_aux_state(s, sp);
+        send(&mut rt, sp, "init", s, &[]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sp, "offset", s, &[]),
+            DispatchValue::Size(CGSize::new(0.0, 0.0)));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, sp, "path", s, &[]), DispatchValue::Object(0));
+        let color = rt.alloc_aux("NSObject");
+        let path = rt.alloc_aux("NSObject");
+        send(&mut rt, sp, "setColor:", s, &[DispatchArg::Object(color)]);
+        send(&mut rt, sp, "setOffset:", s,
+            &[DispatchArg::Size(CGSize::new(2.0, -3.0))]);
+        send(&mut rt, sp, "setOpacity:", s, &[DispatchArg::Number(0.5)]);
+        send(&mut rt, sp, "setRadius:", s, &[DispatchArg::Number(8.0)]);
+        send(&mut rt, sp, "setPath:", s, &[DispatchArg::Object(path)]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(color));
+        assert_eq!(send(&mut rt, sp, "offset", s, &[]),
+            DispatchValue::Size(CGSize::new(2.0, -3.0)));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(8.0));
+        assert_eq!(send(&mut rt, sp, "path", s, &[]), DispatchValue::Object(path));
+        match send(&mut rt, sp, "description", s, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("opacity=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sp, "setOpacity:", s,
+            &[DispatchArg::Number(2.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(sp, "setRadius:", s,
+            &[DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(sp, "setColor:", s,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(sp, "setOffset:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sp, "setPath:", s,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(color));
+        send(&mut rt, sp, "init", s, &[]);
+        assert_eq!(send(&mut rt, sp, "color", s, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, sp, "opacity", s, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, sp, "initWithCoder:", s, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, sp, "radius", s, &[]), DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(sh);
+        rt.setup_aux_state(w, sh);
+        send(&mut rt, sh, "init", w, &[]);
+        match send(&mut rt, sh, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=rect"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let capsule = match rt.dispatch_class(sh, "capsuleShape", &[]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(capsule != 0 && capsule != w);
+        match send(&mut rt, sh, "description", capsule, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=capsule"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let rounded = match rt.dispatch_class(sh,
+            "rectShapeWithCornerRadius:cornerCurve:maskedCorners:",
+            &[DispatchArg::Number(12.0), DispatchArg::Int(1),
+              DispatchArg::Int(5)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", rounded, &[]) {
+            DispatchValue::Text(d) => {
+                assert!(d.contains("kind=rect"), "{d}");
+                assert!(d.contains("cornerRadius=12"), "{d}");
+                assert!(d.contains("maskedCorners=5"), "{d}");
+            }
+            other => panic!("description {other:?}"),
+        }
+        let fixed = match rt.dispatch_class(sh,
+            "fixedRectShapeWithRect:cornerRadius:",
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)),
+              DispatchArg::Number(4.0)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", fixed, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=fixedRect"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bezier = rt.alloc_aux("NSObject");
+        let path_shape = match rt.dispatch_class(sh, "shapeWithBezierPath:",
+            &[DispatchArg::Object(bezier)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        match send(&mut rt, sh, "description", path_shape, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=bezierPath"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let inset = match send(&mut rt, sh, "shapeByApplyingInset:", rounded,
+            &[DispatchArg::Number(3.0)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("inset {other:?}"),
+        };
+        assert!(inset != rounded);
+        match send(&mut rt, sh, "description", inset, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("inset=3"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let resolved = match send(&mut rt, sh, "resolvedShapeInContext:", rounded,
+            &[DispatchArg::Object(0)]) {
+            DispatchValue::Object(v) => v,
+            other => panic!("resolved {other:?}"),
+        };
+        assert!(resolved != 0);
+        let err = rt.dispatch_class(sh, "rectShapeWithCornerRadius:",
+            &[DispatchArg::Number(-2.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sh, "shapeWithBezierPath:",
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_class(sh, "shapeWithProvider:",
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_class(sh,
+            "rectShapeWithCornerRadius:cornerCurve:maskedCorners:",
+            &[DispatchArg::Number(4.0), DispatchArg::Int(9),
+              DispatchArg::Int(5)]).is_err());
+        assert!(rt.dispatch_value(sh, "shapeByApplyingInset:", rounded,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused calls.
+        match send(&mut rt, sh, "description", rounded, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("cornerRadius=12"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, sh, "init", w, &[]);
+        send(&mut rt, sh, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(sp, "capsuleShape", s, &[]).is_err());
+        assert!(rt.dispatch_value(sp, "shapeByApplyingInset:", s,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert!(rt.dispatch_value(sh, "opacity", w, &[]).is_err());
+        assert!(rt.dispatch_value(sh, "setColor:", w,
+            &[DispatchArg::Object(color)]).is_err());
+        assert_eq!(send(&mut rt, sp, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sp, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sp, "hash", s, &[]), DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, sh, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sh, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sh, "hash", w, &[]), DispatchValue::Int(w));
+    }
 
     #[test]
     fn search_text_field_and_search_token_hold_real_values() {

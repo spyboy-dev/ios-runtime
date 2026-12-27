@@ -13817,6 +13817,308 @@ fn search_token_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, arg
     Some(Ok(result))
 }
 
+fn shadow_properties_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 308.
+    // Color, offset, opacity,
+    // radius and path held real;
+    // wrong types and out-of-range
+    // opacity/radius raise, old
+    // values stay. No shadow shown.
+    let state = rt.wave2.shadow_properties.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShadowProperties {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shadow_properties.insert(handle, ShadowPropertiesState::default());
+            DispatchValue::Object(handle)
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let Some(v) = object(0) else {
+                return invalid("color must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.color = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "offset" => DispatchValue::Size(CGSize::new(
+            state.offset_width as f32, state.offset_height as f32)),
+        "setOffset:" => {
+            let (w, h) = match args.get(0) {
+                Some(DispatchArg::Size(v)) => (v.width as f64, v.height as f64),
+                Some(DispatchArg::Point(v)) => (v.x as f64, v.y as f64),
+                _ => return invalid("offset must be a size"),
+            };
+            if !w.is_finite() || !h.is_finite() {
+                return invalid("offset must be finite");
+            }
+            let mut fresh = state.clone();
+            fresh.offset_width = w; fresh.offset_height = h;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "opacity" => DispatchValue::Double(state.opacity),
+        "setOpacity:" => {
+            let Some(v) = number(0) else {
+                return invalid("opacity must be a number");
+            };
+            if !(0.0..=1.0).contains(&v) {
+                return invalid("opacity must be within 0 to 1");
+            }
+            let mut fresh = state.clone(); fresh.opacity = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "radius" => DispatchValue::Double(state.radius),
+        "setRadius:" => {
+            let Some(v) = number(0) else {
+                return invalid("radius must be a number");
+            };
+            if v < 0.0 {
+                return invalid("radius must not be negative");
+            }
+            let mut fresh = state.clone(); fresh.radius = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "path" => DispatchValue::Object(state.path),
+        "setPath:" => {
+            let Some(v) = object(0) else {
+                return invalid("path must be an object or nil");
+            };
+            let mut fresh = state.clone(); fresh.path = v;
+            rt.wave2.shadow_properties.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShadowProperties: color={} offset={}x{} opacity={} radius={} path={}>",
+            state.color, state.offset_width, state.offset_height,
+            state.opacity, state.radius, state.path
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn shape_state(selector: &str, args: &[DispatchArg]) -> Option<Result<ShapeState, String>> {
+    // Shared factory parsing
+    // for gate widening 309.
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UIShape {what}"
+    )));
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let integer = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let mut state = ShapeState::default();
+    match selector {
+        "capsuleShape" => state.kind = "capsule".to_string(),
+        "circleShape" => state.kind = "circle".to_string(),
+        "rectShape" => {}
+        "rectShapeWithCornerRadius:"
+        | "rectShapeWithCornerRadius:cornerCurve:"
+        | "rectShapeWithCornerRadius:cornerCurve:maskedCorners:" => {
+            let Some(radius) = number(0) else {
+                return bad("cornerRadius must be a number");
+            };
+            if radius < 0.0 {
+                return bad("cornerRadius must not be negative");
+            }
+            state.corner_radius = radius;
+            if selector.contains("cornerCurve:") {
+                let Some(curve) = integer(1) else {
+                    return bad("cornerCurve must be an integer");
+                };
+                if curve != 0 && curve != 1 {
+                    return bad("cornerCurve must be 0 or 1");
+                }
+                state.corner_curve = curve;
+            }
+            if selector.contains("maskedCorners:") {
+                let Some(masked) = integer(2) else {
+                    return bad("maskedCorners must be an integer");
+                };
+                if !(0..=15).contains(&masked) {
+                    return bad("maskedCorners must be within 0 to 15");
+                }
+                state.masked_corners = masked;
+            }
+        }
+        "fixedRectShapeWithRect:"
+        | "fixedRectShapeWithRect:cornerRadius:"
+        | "fixedRectShapeWithRect:cornerRadius:cornerCurve:maskedCorners:" => {
+            let rect = match args.get(0) {
+                Some(DispatchArg::Rect(v)) => *v,
+                _ => return bad("rect must be a rect"),
+            };
+            state.kind = "fixedRect".to_string();
+            state.rect_x = rect.origin.x as f64;
+            state.rect_y = rect.origin.y as f64;
+            state.rect_width = rect.size.width as f64;
+            state.rect_height = rect.size.height as f64;
+            if selector.contains("cornerRadius:") {
+                let Some(radius) = number(1) else {
+                    return bad("cornerRadius must be a number");
+                };
+                if radius < 0.0 {
+                    return bad("cornerRadius must not be negative");
+                }
+                state.corner_radius = radius;
+            }
+            if selector.contains("cornerCurve:") {
+                let Some(curve) = integer(2) else {
+                    return bad("cornerCurve must be an integer");
+                };
+                if curve != 0 && curve != 1 {
+                    return bad("cornerCurve must be 0 or 1");
+                }
+                state.corner_curve = curve;
+            }
+            if selector.contains("maskedCorners:") {
+                let Some(masked) = integer(3) else {
+                    return bad("maskedCorners must be an integer");
+                };
+                if !(0..=15).contains(&masked) {
+                    return bad("maskedCorners must be within 0 to 15");
+                }
+                state.masked_corners = masked;
+            }
+        }
+        "shapeWithBezierPath:" => {
+            let Some(path) = object(0) else {
+                return bad("bezierPath must be an object");
+            };
+            if path == 0 {
+                return bad("bezierPath must be non-nil");
+            }
+            state.kind = "bezierPath".to_string();
+            state.bezier_path = path;
+        }
+        "shapeWithProvider:" => {
+            let Some(provider) = object(0) else {
+                return bad("provider must be an object");
+            };
+            if provider == 0 {
+                return bad("provider must be non-nil");
+            }
+            state.kind = "provider".to_string();
+            state.provider = provider;
+        }
+        _ => return None,
+    }
+    Some(Ok(state))
+}
+
+fn shape_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 309.
+    // Kind, corner values, fixed
+    // rect, inset and path/provider
+    // held real; wrong types raise,
+    // old values stay. No shape shown.
+    let state = rt.wave2.shapes.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIShape {what}"
+        ))))
+    };
+    if let Some(parsed) = shape_state(selector, args) {
+        return match parsed {
+            Ok(fresh) => {
+                let item = rt.alloc_aux("UIShape");
+                rt.wave2.shapes.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Err(message) => Some(Err(UIKitError::InvalidState(message))),
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.shapes.insert(handle, ShapeState::default());
+            DispatchValue::Object(handle)
+        }
+        "shapeByApplyingInset:" => {
+            let inset = match args.get(0) {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("inset must be a number"),
+            };
+            let mut fresh = state.clone();
+            fresh.inset += inset;
+            fresh.inset_top += inset;
+            fresh.inset_left += inset;
+            fresh.inset_bottom += inset;
+            fresh.inset_right += inset;
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, fresh);
+            DispatchValue::Object(item)
+        }
+        "shapeByApplyingInsets:" => {
+            let (top, left, bottom, right) = match args.get(0) {
+                Some(DispatchArg::Insets(t, l, b, r)) =>
+                    (*t as f64, *l as f64, *b as f64, *r as f64),
+                _ => return invalid("insets must be edge insets"),
+            };
+            let mut fresh = state.clone();
+            fresh.inset_top += top;
+            fresh.inset_left += left;
+            fresh.inset_bottom += bottom;
+            fresh.inset_right += right;
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, fresh);
+            DispatchValue::Object(item)
+        }
+        "resolvedShapeInContext:" => {
+            match args.get(0) {
+                Some(DispatchArg::Object(_)) | Some(DispatchArg::Guest(_)) => {}
+                _ => return invalid("context must be an object or nil"),
+            }
+            // No layout context exists,
+            // so the stored shape is
+            // returned as a copy, not
+            // a faked resolved path.
+            let item = rt.alloc_aux("UIShape");
+            rt.wave2.shapes.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIShape: kind={} cornerRadius={} cornerCurve={} maskedCorners={} rect={},{},{}x{} inset={} bezierPath={} provider={}>",
+            state.kind, state.corner_radius, state.corner_curve,
+            state.masked_corners, state.rect_x, state.rect_y,
+            state.rect_width, state.rect_height, state.inset,
+            state.bezier_path, state.provider
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15971,6 +16273,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SearchTokenState::default);
     }
+    if rt.class_inherits(class_name, "UIShadowProperties") {
+        rt.wave2
+            .shadow_properties
+            .entry(handle)
+            .or_insert_with(ShadowPropertiesState::default);
+    }
+    if rt.class_inherits(class_name, "UIShape") {
+        rt.wave2
+            .shapes
+            .entry(handle)
+            .or_insert_with(ShapeState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16066,6 +16380,18 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
             None => None,
         };
+    }
+    if class_name == "UIShape" {
+        if let Some(parsed) = shape_state(selector, args) {
+            return match parsed {
+                Ok(fresh) => {
+                    let item = rt.alloc_aux("UIShape");
+                    rt.wave2.shapes.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                }
+                Err(message) => Some(Err(UIKitError::InvalidState(message))),
+            };
+        }
     }
     let result = match (class_name, selector) {
         ("UIHoverStyle", "automaticStyle") => {
@@ -17845,6 +18171,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.shadow_properties.contains_key(&object) {
+        if let Some(result) = shadow_properties_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.shapes.contains_key(&object) {
+        if let Some(result) = shape_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -18203,6 +18539,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.search_tokens.contains_key(&object) {
         return search_token_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shadow_properties.contains_key(&object) {
+        return shadow_properties_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.shapes.contains_key(&object) {
+        return shape_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -21300,6 +21642,44 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("tokenWithIcon:text:", "@@:@@"),
             ("representedObject", "@@:"),
             ("setRepresentedObject:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShadowProperties" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("offset", "{CGSize=dd}@:"),
+            ("setOffset:", "v@:{CGSize=dd}"),
+            ("opacity", "d@:"),
+            ("setOpacity:", "v@:d"),
+            ("radius", "d@:"),
+            ("setRadius:", "v@:d"),
+            ("path", "@@:"),
+            ("setPath:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIShape" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("capsuleShape", "@@:"),
+            ("circleShape", "@@:"),
+            ("rectShape", "@@:"),
+            ("rectShapeWithCornerRadius:", "@@:d"),
+            ("rectShapeWithCornerRadius:cornerCurve:", "@@:dq"),
+            ("rectShapeWithCornerRadius:cornerCurve:maskedCorners:", "@@:dqq"),
+            ("fixedRectShapeWithRect:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"),
+            ("fixedRectShapeWithRect:cornerRadius:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}d"),
+            ("fixedRectShapeWithRect:cornerRadius:cornerCurve:maskedCorners:", "@@:{CGRect={CGPoint=dd}{CGSize=dd}}dqq"),
+            ("shapeWithBezierPath:", "@@:@"),
+            ("shapeWithProvider:", "@@:@"),
+            ("shapeByApplyingInset:", "@@:d"),
+            ("shapeByApplyingInsets:", "@@:{UIEdgeInsets=dddd}"),
+            ("resolvedShapeInContext:", "@@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

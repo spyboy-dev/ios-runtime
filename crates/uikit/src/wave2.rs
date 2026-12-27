@@ -365,6 +365,8 @@ pub struct Wave2State {
     pub search_tabs: HashMap<u64, SearchTabState>,
     pub search_text_fields: HashMap<u64, SearchTextFieldState>,
     pub search_tokens: HashMap<u64, SearchTokenState>,
+    pub shadow_properties: HashMap<u64, ShadowPropertiesState>,
+    pub shapes: HashMap<u64, ShapeState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4060,6 +4062,71 @@ pub struct SearchTokenState {
     pub icon: u64,
     pub text: String,
     pub represented_object: u64,
+}
+
+
+/// A UIShadowProperties
+/// (gate widening 308).
+/// Color, offset, opacity,
+/// radius and path held real;
+/// no shadow is rendered
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct ShadowPropertiesState {
+    pub color: u64,
+    pub offset_width: f64,
+    pub offset_height: f64,
+    pub opacity: f64,
+    pub radius: f64,
+    pub path: u64,
+}
+
+/// A UIShape
+/// (gate widening 309).
+/// Kind, corner radius/curve,
+/// masked corners, fixed rect,
+/// inset and path/provider
+/// held real; no shape is
+/// rendered or faked.
+#[derive(Debug, Clone)]
+pub struct ShapeState {
+    pub kind: String,
+    pub corner_radius: f64,
+    pub corner_curve: i64,
+    pub masked_corners: i64,
+    pub rect_x: f64,
+    pub rect_y: f64,
+    pub rect_width: f64,
+    pub rect_height: f64,
+    pub inset: f64,
+    pub inset_top: f64,
+    pub inset_left: f64,
+    pub inset_bottom: f64,
+    pub inset_right: f64,
+    pub bezier_path: u64,
+    pub provider: u64,
+}
+
+impl Default for ShapeState {
+    fn default() -> Self {
+        Self {
+            kind: "rect".to_string(),
+            corner_radius: 0.0,
+            corner_curve: 0,
+            masked_corners: 15,
+            rect_x: 0.0,
+            rect_y: 0.0,
+            rect_width: 0.0,
+            rect_height: 0.0,
+            inset: 0.0,
+            inset_top: 0.0,
+            inset_left: 0.0,
+            inset_bottom: 0.0,
+            inset_right: 0.0,
+            bezier_path: 0,
+            provider: 0,
+        }
+    }
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9778,6 +9845,10 @@ impl UIKitRuntime {
             Some("UISearchTextField")
         } else if w.search_tokens.contains_key(&handle) {
             Some("UISearchToken")
+        } else if w.shadow_properties.contains_key(&handle) {
+            Some("UIShadowProperties")
+        } else if w.shapes.contains_key(&handle) {
+            Some("UIShape")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
