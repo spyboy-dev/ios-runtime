@@ -426,6 +426,8 @@ pub struct Wave2State {
     pub tracking_layout_guides: HashMap<u64, TrackingLayoutGuideState>,
     pub update_action_phases: HashMap<u64, UpdateActionPhaseState>,
     pub update_infos: HashMap<u64, UpdateInfoState>,
+    pub update_links: HashMap<u64, UpdateLinkState>,
+    pub user_notification_actions: HashMap<u64, UserNotificationActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5002,6 +5004,66 @@ pub struct UpdateInfoState {
     pub immediate_presentation_expected: bool,
     pub low_latency_event_dispatch_confirmed: bool,
     pub performing_low_latency_phases: bool,
+}
+
+/// A UIUpdateLink
+/// (gate widening 368).
+/// View/scene, enabled and
+/// wants flags, frame rate
+/// range and registered
+/// actions held real; no
+/// update scheduling faked.
+#[derive(Debug, Clone)]
+pub struct UpdateLinkState {
+    pub view: u64,
+    pub window_scene: u64,
+    pub enabled: bool,
+    pub requires_continuous_updates: bool,
+    pub wants_immediate_presentation: bool,
+    pub wants_low_latency_event_dispatch: bool,
+    pub frame_rate_minimum: f32,
+    pub frame_rate_maximum: f32,
+    pub frame_rate_preferred: f32,
+    pub action_count: u64,
+    pub last_phase: u64,
+    pub last_target: u64,
+}
+
+impl Default for UpdateLinkState {
+    fn default() -> Self {
+        Self {
+            view: 0,
+            window_scene: 0,
+            enabled: true,
+            requires_continuous_updates: false,
+            wants_immediate_presentation: false,
+            wants_low_latency_event_dispatch: false,
+            frame_rate_minimum: 0.0,
+            frame_rate_maximum: 0.0,
+            frame_rate_preferred: 0.0,
+            action_count: 0,
+            last_phase: 0,
+            last_target: 0,
+        }
+    }
+}
+
+/// A UIUserNotificationAction
+/// (gate widening 369).
+/// Identifier/title/mode/
+/// flags/behavior/parameters
+/// held real at immutable
+/// defaults; no notification
+/// action faked.
+#[derive(Debug, Clone, Default)]
+pub struct UserNotificationActionState {
+    pub identifier: String,
+    pub title: String,
+    pub activation_mode: i64,
+    pub authentication_required: bool,
+    pub destructive: bool,
+    pub behavior: i64,
+    pub parameters: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10840,6 +10902,10 @@ impl UIKitRuntime {
             Some("UIUpdateActionPhase")
         } else if w.update_infos.contains_key(&handle) {
             Some("UIUpdateInfo")
+        } else if w.update_links.contains_key(&handle) {
+            Some("UIUpdateLink")
+        } else if w.user_notification_actions.contains_key(&handle) {
+            Some("UIUserNotificationAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

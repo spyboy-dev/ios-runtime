@@ -25632,3 +25632,158 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _completionDeadlineTime];
 }
 @end
+
+@implementation UIUpdateLink
+// View/scene, flags, frame rate
+// range and registered actions
+// held real; no update
+// scheduling faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _view = nil;
+        _windowScene = nil;
+        _enabled = YES;
+        _requiresContinuousUpdates = NO;
+        _wantsImmediatePresentation = NO;
+        _wantsLowLatencyEventDispatch = NO;
+        _preferredFrameRateRange.minimum = 0;
+        _preferredFrameRateRange.maximum = 0;
+        _preferredFrameRateRange.preferred = 0;
+        _actionCount = 0;
+        _lastPhase = nil;
+        _lastTarget = nil;
+    }
+    return self;
+}
+- (id)initWithView:(id)view {
+    self = [self init];
+    if (self) _view = view;
+    return self;
+}
+- (id)initWithView:(id)view actionHandler:(id)handler {
+    self = [self initWithView:view];
+    if (self) [self addActionHandler:handler];
+    return self;
+}
+- (id)initWithView:(id)view actionTarget:(id)target
+    selector:(SEL)selector {
+    self = [self initWithView:view];
+    if (self) [self addActionTarget:target selector:selector];
+    return self;
+}
+- (id)initWithWindowScene:(id)scene {
+    self = [self init];
+    if (self) _windowScene = scene;
+    return self;
+}
+- (id)initWithWindowScene:(id)scene actionHandler:(id)handler {
+    self = [self initWithWindowScene:scene];
+    if (self) [self addActionHandler:handler];
+    return self;
+}
+- (id)initWithWindowScene:(id)scene actionTarget:(id)target
+    selector:(SEL)selector {
+    self = [self initWithWindowScene:scene];
+    if (self) [self addActionTarget:target selector:selector];
+    return self;
+}
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)enabled { _enabled = enabled; }
+- (BOOL)requiresContinuousUpdates {
+    return _requiresContinuousUpdates;
+}
+- (void)setRequiresContinuousUpdates:(BOOL)value {
+    _requiresContinuousUpdates = value;
+}
+- (BOOL)wantsImmediatePresentation {
+    return _wantsImmediatePresentation;
+}
+- (void)setWantsImmediatePresentation:(BOOL)value {
+    _wantsImmediatePresentation = value;
+}
+- (BOOL)wantsLowLatencyEventDispatch {
+    return _wantsLowLatencyEventDispatch;
+}
+- (void)setWantsLowLatencyEventDispatch:(BOOL)value {
+    _wantsLowLatencyEventDispatch = value;
+}
+- (CAFrameRateRange)preferredFrameRateRange {
+    return _preferredFrameRateRange;
+}
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range {
+    _preferredFrameRateRange = range;
+}
+// No update is running in the
+// guest, so there is no current
+// info; no timing faked.
+- (id)currentUpdateInfo { return nil; }
+- (void)addActionHandler:(id)handler {
+    (void)handler;
+    _actionCount++;
+}
+- (void)addActionTarget:(id)target selector:(SEL)selector {
+    (void)selector;
+    _lastTarget = target;
+    _actionCount++;
+}
+- (void)addActionTo:(id)phase handler:(id)handler {
+    (void)handler;
+    _lastPhase = phase;
+    _actionCount++;
+}
+- (void)addActionTo:(id)phase target:(id)target
+    selector:(SEL)selector {
+    (void)selector;
+    _lastPhase = phase;
+    _lastTarget = target;
+    _actionCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUpdateLink: enabled=%d actions=%ld>",
+        (int)_enabled, (long)_actionCount];
+}
+@end
+
+@implementation UIUserNotificationAction
+// Immutable values held real at
+// defaults; no notification
+// action faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _title = nil;
+        _activationMode = 0;
+        _authenticationRequired = NO;
+        _destructive = NO;
+        _behavior = 0;
+        _parameters = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (NSInteger)activationMode { return _activationMode; }
+- (BOOL)isAuthenticationRequired {
+    return _authenticationRequired;
+}
+- (BOOL)authenticationRequired {
+    return _authenticationRequired;
+}
+- (BOOL)isDestructive { return _destructive; }
+- (BOOL)destructive { return _destructive; }
+- (NSInteger)behavior { return _behavior; }
+- (id)parameters { return _parameters; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIUserNotificationAction: identifier=%@ "
+        @"title=%@ activationMode=%ld>",
+        _identifier, _title, (long)_activationMode];
+}
+@end

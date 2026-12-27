@@ -3927,6 +3927,8 @@ impl UIKitRuntime {
             ("UITrackingLayoutGuide", Some("UILayoutGuide")),
             ("UIUpdateActionPhase", Some("NSObject")),
             ("UIUpdateInfo", Some("NSObject")),
+            ("UIUpdateLink", Some("NSObject")),
+            ("UIUserNotificationAction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19258,6 +19260,118 @@ mod tests {
 
 
 
+
+    #[test]
+    fn update_link_and_user_notification_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let link = "UIUpdateLink";
+        let action = "UIUserNotificationAction";
+
+        let a = rt.alloc_aux(link);
+        rt.setup_aux_state(a, link);
+        send(&mut rt, link, "initWithView:", a, &[DispatchArg::Object(777)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "requiresContinuousUpdates", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "wantsImmediatePresentation", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "wantsLowLatencyEventDispatch", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", a, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(send(&mut rt, link, "currentUpdateInfo", a, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, link, "setEnabled:", a, &[DispatchArg::Bool(false)]);
+        send(&mut rt, link, "setRequiresContinuousUpdates:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setWantsImmediatePresentation:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setWantsLowLatencyEventDispatch:", a,
+            &[DispatchArg::Bool(true)]);
+        send(&mut rt, link, "setPreferredFrameRateRange:", a,
+            &[DispatchArg::Insets(30.0, 120.0, 60.0, 0.0)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "requiresContinuousUpdates", a, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", a, &[]),
+            DispatchValue::Insets(30.0, 120.0, 60.0, 0.0));
+        send(&mut rt, link, "addActionHandler:", a,
+            &[DispatchArg::Object(555)]);
+        send(&mut rt, link, "addActionTarget:selector:", a,
+            &[DispatchArg::Object(777), DispatchArg::Text("tick:".into())]);
+        send(&mut rt, link, "addActionTo:handler:", a,
+            &[DispatchArg::Object(888), DispatchArg::Object(555)]);
+        send(&mut rt, link, "addActionTo:target:selector:", a,
+            &[DispatchArg::Object(888), DispatchArg::Object(777),
+             DispatchArg::Text("tick:".into())]);
+        match send(&mut rt, link, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUpdateLink") && d.contains("actions=4"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let lcopy = obj(send(&mut rt, link, "copy", a, &[]));
+        assert_ne!(lcopy, a);
+        assert_eq!(send(&mut rt, link, "isEnabled", lcopy, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", lcopy, &[]),
+            DispatchValue::Insets(30.0, 120.0, 60.0, 0.0));
+        send(&mut rt, link, "initWithWindowScene:", lcopy,
+            &[DispatchArg::Object(999)]);
+        assert_eq!(send(&mut rt, link, "isEnabled", lcopy, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, link, "preferredFrameRateRange", lcopy, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+
+        let b = rt.alloc_aux(action);
+        rt.setup_aux_state(b, action);
+        send(&mut rt, action, "init", b, &[]);
+        assert_eq!(send(&mut rt, action, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "title", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, action, "activationMode", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "isAuthenticationRequired", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "authenticationRequired", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "isDestructive", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "destructive", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "behavior", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, action, "parameters", b, &[]),
+            DispatchValue::Object(0));
+        match send(&mut rt, action, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIUserNotificationAction"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, action, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, action, "activationMode", bcopy, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, action, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, action, "identifier", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(link, "identifier", a, &[]).is_err());
+        assert!(rt.dispatch_value(action, "isEnabled", b, &[]).is_err());
+        assert_eq!(send(&mut rt, action, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, action, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
 
     #[test]
     fn update_action_phase_and_update_info_hold_real_values() {

@@ -708,3 +708,5 @@ build_one tooltipinteraction GateToolTipInteractionApp com.example.gate.tooltipi
 build_one trackinglayoutguide GateTrackingLayoutGuideApp com.example.gate.trackinglayoutguide
 build_one updateactionphase GateUpdateActionPhaseApp com.example.gate.updateactionphase
 build_one updateinfo GateUpdateInfoApp com.example.gate.updateinfo
+build_one updatelink GateUpdateLinkApp com.example.gate.updatelink
+build_one uiusernotificationaction GateUIUserNotificationActionApp com.example.gate.uiusernotificationaction

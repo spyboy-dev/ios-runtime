@@ -18017,6 +18017,171 @@ fn update_info_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args
     Some(Ok(result))
 }
 
+fn update_link_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 368.
+    // View/scene, flags, frame
+    // rate range and registered
+    // actions held real; no
+    // update scheduling faked.
+    let state = rt.wave2.update_links.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithView:" | "initWithWindowScene:"
+        | "initWithView:actionHandler:"
+        | "initWithView:actionTarget:selector:"
+        | "initWithWindowScene:actionHandler:"
+        | "initWithWindowScene:actionTarget:selector:" => {
+            let mut fresh = UpdateLinkState::default();
+            if selector.contains("WindowScene") {
+                fresh.window_scene = object_arg(args, 0);
+            } else if selector.contains("View") {
+                fresh.view = object_arg(args, 0);
+            }
+            if selector.contains("actionHandler:") {
+                fresh.action_count = 1;
+            }
+            if selector.contains("actionTarget:") {
+                fresh.action_count = 1;
+                fresh.last_target = object_arg(args, 1);
+            }
+            rt.wave2.update_links.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUpdateLink");
+            rt.wave2.update_links.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "isEnabled" => dv_int(i64::from(state.enabled)),
+        "setEnabled:" => {
+            let mut s = state.clone();
+            s.enabled = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "requiresContinuousUpdates" => {
+            dv_int(i64::from(state.requires_continuous_updates))
+        }
+        "setRequiresContinuousUpdates:" => {
+            let mut s = state.clone();
+            s.requires_continuous_updates = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "wantsImmediatePresentation" => {
+            dv_int(i64::from(state.wants_immediate_presentation))
+        }
+        "setWantsImmediatePresentation:" => {
+            let mut s = state.clone();
+            s.wants_immediate_presentation = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "wantsLowLatencyEventDispatch" => {
+            dv_int(i64::from(state.wants_low_latency_event_dispatch))
+        }
+        "setWantsLowLatencyEventDispatch:" => {
+            let mut s = state.clone();
+            s.wants_low_latency_event_dispatch = bool_arg(args, 0);
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "preferredFrameRateRange" => DispatchValue::Insets(
+            state.frame_rate_minimum, state.frame_rate_maximum,
+            state.frame_rate_preferred, 0.0),
+        "setPreferredFrameRateRange:" => {
+            let mut s = state.clone();
+            if let Some(DispatchArg::Insets(min, max, pref, _)) = args.get(0) {
+                if min.is_finite() && max.is_finite() && pref.is_finite() {
+                    s.frame_rate_minimum = *min;
+                    s.frame_rate_maximum = *max;
+                    s.frame_rate_preferred = *pref;
+                }
+            }
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "currentUpdateInfo" => {
+            // No update is running, so
+            // there is no current info;
+            // no timing faked.
+            DispatchValue::Object(0)
+        }
+        "addActionHandler:" | "addActionTarget:selector:"
+        | "addActionTo:handler:" | "addActionTo:target:selector:" => {
+            let mut s = state.clone();
+            s.action_count += 1;
+            if selector.starts_with("addActionTo:") {
+                s.last_phase = object_arg(args, 0);
+            }
+            if selector.contains("Target:") || selector.contains("target:") {
+                s.last_target = object_arg(args, 1);
+                if selector == "addActionTarget:selector:" {
+                    s.last_target = object_arg(args, 0);
+                }
+            }
+            rt.wave2.update_links.insert(handle, s);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUpdateLink: enabled={} actions={}>",
+            state.enabled, state.action_count)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn user_notification_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 369.
+    // Immutable values held
+    // real at defaults; no
+    // notification action faked.
+    let state = rt.wave2.user_notification_actions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.user_notification_actions.insert(handle,
+                UserNotificationActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIUserNotificationAction");
+            rt.wave2.user_notification_actions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => {
+            if state.identifier.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.identifier.clone())
+            }
+        }
+        "title" => {
+            if state.title.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.title.clone())
+            }
+        }
+        "activationMode" => dv_int(state.activation_mode),
+        "isAuthenticationRequired" | "authenticationRequired" => {
+            dv_int(i64::from(state.authentication_required))
+        }
+        "isDestructive" | "destructive" => {
+            dv_int(i64::from(state.destructive))
+        }
+        "behavior" => dv_int(state.behavior),
+        "parameters" => DispatchValue::Object(state.parameters),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIUserNotificationAction: identifier={:?} title={:?} activationMode={}>",
+            state.identifier, state.title, state.activation_mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20531,6 +20696,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(UpdateInfoState::default);
     }
+    if rt.class_inherits(class_name, "UIUpdateLink") {
+        rt.wave2
+            .update_links
+            .entry(handle)
+            .or_insert_with(UpdateLinkState::default);
+    }
+    if rt.class_inherits(class_name, "UIUserNotificationAction") {
+        rt.wave2
+            .user_notification_actions
+            .entry(handle)
+            .or_insert_with(UserNotificationActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -22874,6 +23051,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.update_links.contains_key(&object) {
+        if let Some(result) = update_link_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.user_notification_actions.contains_key(&object) {
+        if let Some(result) = user_notification_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23409,6 +23596,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.update_infos.contains_key(&object) {
         return update_info_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.update_links.contains_key(&object) {
+        return update_link_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.user_notification_actions.contains_key(&object) {
+        return user_notification_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27369,6 +27562,51 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isImmediatePresentationExpected", "B@:"),
             ("isLowLatencyEventDispatchConfirmed", "B@:"),
             ("isPerformingLowLatencyPhases", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUpdateLink" => vec![
+            ("init", "@@:"),
+            ("initWithView:", "@@:@"),
+            ("initWithView:actionHandler:", "@@:@@"),
+            ("initWithView:actionTarget:selector:", "@@:@:@"),
+            ("initWithWindowScene:", "@@:@"),
+            ("initWithWindowScene:actionHandler:", "@@:@@"),
+            ("initWithWindowScene:actionTarget:selector:", "@@:@:@"),
+            ("copy", "@@:"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("requiresContinuousUpdates", "B@:"),
+            ("setRequiresContinuousUpdates:", "v@:B"),
+            ("wantsImmediatePresentation", "B@:"),
+            ("setWantsImmediatePresentation:", "v@:B"),
+            ("wantsLowLatencyEventDispatch", "B@:"),
+            ("setWantsLowLatencyEventDispatch:", "v@:B"),
+            ("preferredFrameRateRange", "{CAFrameRateRange=fff}@:"),
+            ("setPreferredFrameRateRange:", "v@:{CAFrameRateRange=fff}"),
+            ("currentUpdateInfo", "@@:"),
+            ("addActionHandler:", "v@:@"),
+            ("addActionTarget:selector:", "v@:@:"),
+            ("addActionTo:handler:", "v@:@@"),
+            ("addActionTo:target:selector:", "v@:@:@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIUserNotificationAction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("title", "@@:"),
+            ("activationMode", "q@:"),
+            ("isAuthenticationRequired", "B@:"),
+            ("authenticationRequired", "B@:"),
+            ("isDestructive", "B@:"),
+            ("destructive", "B@:"),
+            ("behavior", "q@:"),
+            ("parameters", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -8161,6 +8161,77 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+typedef struct {
+    float minimum;
+    float maximum;
+    float preferred;
+} CAFrameRateRange;
+
+@interface UIUpdateLink : NSObject {
+@public
+    id _view;
+    id _windowScene;
+    BOOL _enabled;
+    BOOL _requiresContinuousUpdates;
+    BOOL _wantsImmediatePresentation;
+    BOOL _wantsLowLatencyEventDispatch;
+    CAFrameRateRange _preferredFrameRateRange;
+    NSInteger _actionCount;
+    id _lastPhase;
+    id _lastTarget;
+}
+- (id)init;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view actionHandler:(id)handler;
+- (id)initWithView:(id)view actionTarget:(id)target
+    selector:(SEL)selector;
+- (id)initWithWindowScene:(id)scene;
+- (id)initWithWindowScene:(id)scene actionHandler:(id)handler;
+- (id)initWithWindowScene:(id)scene actionTarget:(id)target
+    selector:(SEL)selector;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)enabled;
+- (BOOL)requiresContinuousUpdates;
+- (void)setRequiresContinuousUpdates:(BOOL)value;
+- (BOOL)wantsImmediatePresentation;
+- (void)setWantsImmediatePresentation:(BOOL)value;
+- (BOOL)wantsLowLatencyEventDispatch;
+- (void)setWantsLowLatencyEventDispatch:(BOOL)value;
+- (CAFrameRateRange)preferredFrameRateRange;
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range;
+- (id)currentUpdateInfo;
+- (void)addActionHandler:(id)handler;
+- (void)addActionTarget:(id)target selector:(SEL)selector;
+- (void)addActionTo:(id)phase handler:(id)handler;
+- (void)addActionTo:(id)phase target:(id)target
+    selector:(SEL)selector;
+- (NSString *)description;
+@end
+
+@interface UIUserNotificationAction : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_title;
+    NSInteger _activationMode;
+    BOOL _authenticationRequired;
+    BOOL _destructive;
+    NSInteger _behavior;
+    id _parameters;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSString *)identifier;
+- (NSString *)title;
+- (NSInteger)activationMode;
+- (BOOL)isAuthenticationRequired;
+- (BOOL)authenticationRequired;
+- (BOOL)isDestructive;
+- (BOOL)destructive;
+- (NSInteger)behavior;
+- (id)parameters;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
