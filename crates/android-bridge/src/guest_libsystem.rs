@@ -8118,6 +8118,9 @@ pub struct LibSysState {
     /// buffers, allocated once; 0 until first use.
     user_from_uid_addr: u64,
     group_from_gid_addr: u64,
+    /// devname static result buffer,
+    /// allocated once; 0 until first use.
+    devname_addr: u64,
     /// getcap cgetset entry (searched first) and
     /// cgetfirst/cgetnext sequential snapshot:
     /// per-file records plus the next (file,
@@ -8612,6 +8615,7 @@ impl LibSysState {
             group_addr: 0,
             user_from_uid_addr: 0,
             group_from_gid_addr: 0,
+            devname_addr: 0,
             cget_set_entry: None,
             cget_seq_files: None,
             cget_seq_cursor: (0, 0),
@@ -20786,6 +20790,31 @@ fn getlogin_guest(
     state.libsys.login_name_addr
 }
 
+/// devname/devname_r name lookup: the only
+/// device this bridge really presents is
+/// the /dev/null backing the stdio fds
+/// (fd_meta), whose guest-visible st_rdev
+/// is the host rdev truncated to u32 by
+/// fill_stat, so that exact (dev, S_IFCHR)
+/// pair answers "null" (BSD names carry no
+/// /dev/ prefix). There is no guest tty,
+/// console, or block device and no host
+/// /dev scan, so every other pair,
+/// including a type that is neither
+/// S_IFCHR nor S_IFBLK, is unknown.
+fn devname_guest(dev: u32, kind: u32) -> Option<&'static str> {
+    use std::os::unix::fs::MetadataExt;
+    // S_IFMT mask, S_IFCHR; mode bits past
+    // the file type do not take part.
+    if kind & 0o170000 != 0o020000 {
+        return None;
+    }
+    let null_rdev = std::fs::metadata("/dev/null")
+        .ok()
+        .map(|meta| meta.rdev() as u32)?;
+    (dev == null_rdev).then_some("null")
+}
+
 /// getlogin_r(buf, size): returns the errno
 /// itself, 0 on success, never -1. NULL buffer
 /// is EFAULT; a buffer too small for the name
@@ -24536,7 +24565,12 @@ pub fn call_libsys_fn(
             }
         }
         f::FSTAT => {
-            let state = cell.borrow();
+            let mut state = cell.borrow_mut();
+            // Standard fds exist from process
+            // start (the WRITE rule), so
+            // fstat(1) before any stdio call
+            // stats the /dev/null backing.
+            state.libsys.ensure_files(core);
             match fd_meta(&state, x[0] as i32) {
                 Some(meta) => {
                     fill_stat(core, x[1], &meta);
@@ -31118,6 +31152,78 @@ pub fn call_libsys_fn(
                                     ret_i64(gate, -1);
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        f::DEVNAME | f::DEVNAME_R => {
+            // devname(dev, type) returns a
+            // static name or NULL/ENOENT;
+            // devname_r(dev, type, buf, len)
+            // returns 0 or the error number
+            // itself (errno untouched, the
+            // ttyname_r shape): NULL buffer
+            // EFAULT, unknown device ENOENT,
+            // buffer too small for the name
+            // plus NUL ERANGE with nothing
+            // written, unmapped buffer
+            // EFAULT. See devname_guest for
+            // the one device really known.
+            let mut state = cell.borrow_mut();
+            let name = devname_guest(
+                x[0] as u32, x[1] as u32,
+            );
+            if index == f::DEVNAME {
+                match name {
+                    None => {
+                        state.libsys.set_errno(
+                            core, ENOENT,
+                        );
+                        ret(gate, 0);
+                    }
+                    Some(name) => {
+                        if state.libsys.devname_addr
+                            == 0
+                        {
+                            state.libsys.devname_addr =
+                                core.data_alloc(64, 1);
+                        }
+                        let buf =
+                            state.libsys.devname_addr;
+                        write_cstr(
+                            core, buf, name, 64,
+                        );
+                        ret(gate, buf);
+                    }
+                }
+            } else if x[2] == 0 {
+                ret_i64(gate, i64::from(EFAULT));
+            } else {
+                match name {
+                    None => ret_i64(
+                        gate, i64::from(ENOENT),
+                    ),
+                    Some(name)
+                        if (x[3] as i32 as i64)
+                            < name.len() as i64 + 1 =>
+                    {
+                        ret_i64(
+                            gate, i64::from(ERANGE),
+                        );
+                    }
+                    Some(name) => {
+                        let mut out =
+                            name.as_bytes().to_vec();
+                        out.push(0);
+                        match core
+                            .write_bytes(x[2], &out)
+                        {
+                            Ok(()) => ret(gate, 0),
+                            Err(_) => ret_i64(
+                                gate,
+                                i64::from(EFAULT),
+                            ),
                         }
                     }
                 }
@@ -76266,7 +76372,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DBM_STORE);
+        assert_eq!(f::LAST, f::DEVNAME_R);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -76628,7 +76734,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DBM_STORE);
+        assert_eq!(f::LAST, f::DEVNAME_R);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -77015,7 +77121,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DBM_STORE);
+        assert_eq!(f::LAST, f::DEVNAME_R);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -77354,5 +77460,147 @@ mod tests {
                          0]).0,
                    0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn devname_family_guest_round_trip() {
+        // Only the stdio /dev/null backing
+        // is a device this bridge presents;
+        // its guest st_rdev/st_mode from
+        // fstat(1) round-trip to "null",
+        // everything else is unknown.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_devname", f::DEVNAME),
+            ("_devname_r", f::DEVNAME_R),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST, f::DEVNAME_R);
+        const CHR: u64 = 0o020000;
+        const BLK: u64 = 0o060000;
+        const REG: u64 = 0o100000;
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // Guest round trip: fstat(1) hands
+        // out the /dev/null st_rdev (offset
+        // 24) and S_IFCHR st_mode (offset
+        // 4); devname names that pair.
+        let stat = core.data_alloc(144, 8);
+        assert_eq!(call(&mut core, f::FSTAT,
+                        [1, stat, 0, 0, 0, 0, 0,
+                         0, 0]),
+                   0);
+        let raw = core.read_bytes(stat, 28).unwrap();
+        let mode = u64::from(u16::from_le_bytes(
+            raw[4..6].try_into().unwrap(),
+        ));
+        let rdev = u64::from(u32::from_le_bytes(
+            raw[24..28].try_into().unwrap(),
+        ));
+        assert_eq!(mode & 0o170000, CHR);
+        let name = call(&mut core, f::DEVNAME,
+                        [rdev, mode, 0, 0, 0, 0,
+                         0, 0, 0]) as u64;
+        assert!(name > 0);
+        assert_eq!(core.read_cstr(name).unwrap(),
+                   "null");
+        // Static buffer: a second call
+        // answers the same address.
+        assert_eq!(call(&mut core, f::DEVNAME,
+                        [rdev, CHR, 0, 0, 0, 0,
+                         0, 0, 0]) as u64,
+                   name);
+        // Unknown pairs: wrong dev, block
+        // type, regular type, zero dev and
+        // type all NULL/ENOENT.
+        for (dev, kind) in [
+            (rdev ^ 1, CHR),
+            (rdev, BLK),
+            (rdev, REG),
+            (0, 0),
+            (0x0300_0002, CHR),
+        ] {
+            assert_eq!(call(&mut core, f::DEVNAME,
+                            [dev, kind, 0, 0, 0, 0,
+                             0, 0, 0]),
+                       0);
+            assert_eq!(errno(&mut core), ENOENT);
+        }
+        // devname_r: exact fit and roomy
+        // buffers copy name plus NUL and
+        // leave the tail untouched.
+        let buf = core.data_alloc(16, 8);
+        put_bytes(&mut core, buf, b"0123456789abcdef");
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, buf, 5, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "null");
+        assert_eq!(core.read_bytes(buf + 5, 3)
+                       .unwrap(),
+                   b"567".to_vec());
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, buf, 16, 0, 0,
+                         0, 0, 0]),
+                   0);
+        assert_eq!(core.read_cstr(buf).unwrap(),
+                   "null");
+        // Short, zero and negative lengths
+        // are ERANGE with nothing written;
+        // NULL buffer is EFAULT; unknown
+        // device is ENOENT. The error is
+        // the return value itself.
+        put_bytes(&mut core, buf, b"0123456789abcdef");
+        for len in [4u64, 1, 0, u64::MAX] {
+            assert_eq!(call(&mut core, f::DEVNAME_R,
+                            [rdev, CHR, buf, len, 0,
+                             0, 0, 0, 0]),
+                       i64::from(ERANGE));
+        }
+        assert_eq!(core.read_bytes(buf, 16).unwrap(),
+                   b"0123456789abcdef".to_vec());
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, CHR, 0, 16, 0, 0,
+                         0, 0, 0]),
+                   i64::from(EFAULT));
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev ^ 1, CHR, buf, 16, 0,
+                         0, 0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(call(&mut core, f::DEVNAME_R,
+                        [rdev, BLK, buf, 16, 0, 0,
+                         0, 0, 0]),
+                   i64::from(ENOENT));
+        assert_eq!(core.read_bytes(buf, 16).unwrap(),
+                   b"0123456789abcdef".to_vec());
     }
 }
