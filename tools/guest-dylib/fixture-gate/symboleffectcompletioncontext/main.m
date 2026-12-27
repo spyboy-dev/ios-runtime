@@ -95,10 +95,10 @@ static BOOL doubleEq(double a, double b) {
 
 - (void)runTapped:(UIButton *)sender {
     id effect = [NSArray arrayWithObject:@"effect"];
-    id sender = [NSArray arrayWithObject:@"sender"];
-    [_subject initWithEffect:effect sender:sender isFinished:YES];
+    id senderObj = [NSArray arrayWithObject:@"sender"];
+    [_subject initWithEffect:effect sender:senderObj isFinished:YES];
     check([_subject effect] == effect);
-    check([_subject sender] == sender);
+    check([_subject sender] == senderObj);
     check([_subject isFinished]);
     UISymbolEffectCompletionContext *made =
         [UISymbolEffectCompletionContext
