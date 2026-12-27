@@ -5482,7 +5482,23 @@ pub mod libsys_fn {
     pub const FSGETPATH: u32 = 2124;
     pub const FTELLO: u32 = 2125;
     pub const FTIME: u32 = 2126;
-    pub const LAST: u32 = 2126;
+    // Next named family in registry
+    // order past ftime, re-verified
+    // registry-only and unwired
+    // (ftruncate/ftrylockfile/
+    // fts_*/ftw/funlockfile/
+    // futimens/futimes/fwrite
+    // already wired): ftok,
+    // funopen, fwide, fwprintf,
+    // fwscanf, fxprintf. Handler
+    // follow next; nothing faked.
+    pub const FTOK: u32 = 2127;
+    pub const FUNOPEN: u32 = 2128;
+    pub const FWIDE: u32 = 2129;
+    pub const FWPRINTF: u32 = 2130;
+    pub const FWSCANF: u32 = 2131;
+    pub const FXPRINTF: u32 = 2132;
+    pub const LAST: u32 = 2132;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6873,6 +6889,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_fsgetpath" => f::FSGETPATH,
         "_ftello" => f::FTELLO,
         "_ftime" => f::FTIME,
+        "_ftok" => f::FTOK,
+        "_funopen" => f::FUNOPEN,
+        "_fwide" => f::FWIDE,
+        "_fwprintf" => f::FWPRINTF,
+        "_fwscanf" => f::FWSCANF,
+        "_fxprintf" => f::FXPRINTF,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
