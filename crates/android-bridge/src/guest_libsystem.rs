@@ -5446,7 +5446,26 @@ pub mod libsys_fn {
     pub const FREEIFMADDRS: u32 = 2112;
     pub const FREOPEN: u32 = 2113;
     pub const FREXPL: u32 = 2114;
-    pub const LAST: u32 = 2114;
+    // Next named family in registry
+    // order past frexpl, re-verified
+    // registry-only and unwired
+    // (fsctl/fseek/fsetattrlist/
+    // fsetxattr already wired):
+    // the fs_snapshot_* APFS
+    // snapshot calls. The guest
+    // sandbox is not APFS and no
+    // snapshot can exist, so the
+    // handler follow validates
+    // and fails honestly rather
+    // than fake a snapshot.
+    // Nothing faked.
+    pub const FS_SNAPSHOT_CREATE: u32 = 2115;
+    pub const FS_SNAPSHOT_DELETE: u32 = 2116;
+    pub const FS_SNAPSHOT_LIST: u32 = 2117;
+    pub const FS_SNAPSHOT_MOUNT: u32 = 2118;
+    pub const FS_SNAPSHOT_RENAME: u32 = 2119;
+    pub const FS_SNAPSHOT_REVERT: u32 = 2120;
+    pub const LAST: u32 = 2120;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6825,6 +6844,12 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_freeifmaddrs" => f::FREEIFMADDRS,
         "_freopen" => f::FREOPEN,
         "_frexpl" => f::FREXPL,
+        "_fs_snapshot_create" => f::FS_SNAPSHOT_CREATE,
+        "_fs_snapshot_delete" => f::FS_SNAPSHOT_DELETE,
+        "_fs_snapshot_list" => f::FS_SNAPSHOT_LIST,
+        "_fs_snapshot_mount" => f::FS_SNAPSHOT_MOUNT,
+        "_fs_snapshot_rename" => f::FS_SNAPSHOT_RENAME,
+        "_fs_snapshot_revert" => f::FS_SNAPSHOT_REVERT,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -80495,7 +80520,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80857,7 +80882,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -81244,7 +81269,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -81601,7 +81626,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -81748,7 +81773,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81956,7 +81981,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FREXPL);
+                   f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82254,7 +82279,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FREXPL);
+                   f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82666,7 +82691,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FREXPL);
+                   f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -82959,7 +82984,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -83203,7 +83228,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FREXPL);
+                   f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83352,7 +83377,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83573,7 +83598,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::FREXPL);
+                   f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -83843,7 +83868,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84116,7 +84141,7 @@ mod tests {
         assert_eq!(libsys_fn_for_symbol("_fgetc"),
                    Some(f::FGETC));
         assert_eq!(f::FGETC, 563);
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84393,7 +84418,7 @@ mod tests {
                    Some(f::FMTCHECK));
         assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
                    Some(f::FMTMSG));
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -84681,7 +84706,7 @@ mod tests {
                    Some(f::FREAD));
         assert_eq!(libsys_fn_for_symbol("_free"),
                    Some(f::FREE));
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -85032,7 +85057,7 @@ mod tests {
                    Some(f::FREE));
         assert_eq!(libsys_fn_for_symbol("_fopen"),
                    Some(f::FOPEN));
-        assert_eq!(f::LAST, f::FREXPL);
+        assert_eq!(f::LAST, f::FS_SNAPSHOT_REVERT);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
