@@ -24039,3 +24039,98 @@ viewControllerProvider:(id)provider {
         (long)_focusHeading];
 }
 @end
+
+
+@implementation UITableViewPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _rowHeight = 0;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    rowHeight:(double)rowHeight {
+    if (indexPath == nil) return nil;
+    if (reuseIdentifier == nil ||
+        [reuseIdentifier length] == 0) return nil;
+    if (!(rowHeight >= 0)) return nil;
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _rowHeight = rowHeight;
+        _cellUpdateHandler = nil;
+    }
+    return self;
+}
+- (id)insertionIndexPath { return _insertionIndexPath; }
+- (NSString *)reuseIdentifier { return _reuseIdentifier; }
+- (double)rowHeight { return _rowHeight; }
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@ rowHeight=%f cellUpdateHandler=%@>",
+        _insertionIndexPath, _reuseIdentifier,
+        _rowHeight, _cellUpdateHandler];
+}
+@end
+
+@implementation UITableViewRowAction
++ (id)rowActionWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler {
+    return [[UITableViewRowAction alloc]
+        initWithStyle:style title:title handler:handler];
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _style = 0;
+        _title = nil;
+        _handler = nil;
+        _backgroundColor = nil;
+        _backgroundEffect = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler {
+    if (style < 0 || style > 2) return nil;
+    if (handler == nil) return nil;
+    self = [super init];
+    if (self) {
+        _style = style;
+        _title = title;
+        _handler = handler;
+        _backgroundColor = nil;
+        _backgroundEffect = nil;
+    }
+    return self;
+}
+- (NSInteger)style { return _style; }
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)backgroundColor { return _backgroundColor; }
+- (void)setBackgroundColor:(id)color {
+    _backgroundColor = color;
+}
+- (id)backgroundEffect { return _backgroundEffect; }
+- (void)setBackgroundEffect:(id)effect {
+    _backgroundEffect = effect;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewRowAction: style=%ld title=%@ handler=%@ backgroundColor=%@ backgroundEffect=%@>",
+        (long)_style, _title, _handler,
+        _backgroundColor, _backgroundEffect];
+}
+@end

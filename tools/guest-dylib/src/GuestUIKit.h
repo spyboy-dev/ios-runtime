@@ -7515,6 +7515,50 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITableViewPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    NSString *_reuseIdentifier;
+    double _rowHeight;
+    id _cellUpdateHandler;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    rowHeight:(double)rowHeight;
+- (id)insertionIndexPath;
+- (NSString *)reuseIdentifier;
+- (double)rowHeight;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UITableViewRowAction : NSObject {
+@public
+    NSInteger _style;
+    NSString *_title;
+    id _handler;
+    id _backgroundColor;
+    id _backgroundEffect;
+}
++ (id)rowActionWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithStyle:(NSInteger)style
+    title:(NSString *)title handler:(id)handler;
+- (NSInteger)style;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)backgroundColor;
+- (void)setBackgroundColor:(id)color;
+- (id)backgroundEffect;
+- (void)setBackgroundEffect:(id)effect;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
