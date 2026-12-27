@@ -37700,11 +37700,17 @@ fn call_libsys_fn_rest(
         f::FGETC => {
             let mut one = [0u8; 1];
             let mut state = cell.borrow_mut();
-            let n = read_file_bytes(&mut state, x[0], &mut one);
-            if n <= 0 {
-                ret_i64(gate, -1);
-            } else {
-                ret_i64(gate, one[0] as i64);
+            match read_file_bytes_errno(
+                &mut state, x[0], &mut one,
+            ) {
+                Ok(1) => {
+                    ret_i64(gate, one[0] as i64);
+                }
+                Ok(_) => ret_i64(gate, -1),
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret_i64(gate, -1);
+                }
             }
         }
         f::UNGETC => {
@@ -39073,6 +39079,262 @@ fn call_libsys_fn_rest(
                 state.libsys.set_errno(core, EINVAL);
             }
             ret(gate, 0);
+        }
+        f::FREEHOSTENT | f::FREEIFADDRS
+        | f::FREEIFMADDRS => {
+            // freehostent(hostent) /
+            // freeifaddrs(ifa) /
+            // freeifmaddrs(ifma): void.
+            // NULL is a no-op, as
+            // free(NULL) is, and errno is
+            // left alone. No heap object
+            // of any of these kinds can
+            // exist yet: gethostbyname
+            // and friends return the one
+            // static hostent buffer (not
+            // a heap allocation, so it
+            // must not be freed), and
+            // getifaddrs/getifmaddrs are
+            // unwired, so no interface
+            // list was ever minted. A
+            // non-NULL pointer therefore
+            // names nothing this bridge
+            // allocated: EINVAL in errno,
+            // nothing freed, no success
+            // faked.
+            if x[0] != 0 {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, EINVAL);
+            }
+            ret(gate, 0);
+        }
+        f::FREOPEN => {
+            // freopen(path, mode, stream):
+            // close the stream's old file
+            // and reopen the same FILE
+            // (same guest fd number) on
+            // path in mode. Mode is
+            // validated first, as fdopen
+            // does: NULL/empty, a first
+            // character past r/w/a, a
+            // trailing character past
+            // +bex, a second +, or x
+            // without w is EINVAL and the
+            // stream stays open; an
+            // unknown stream is EBADF.
+            // Past validation the old
+            // file really closes (an
+            // fmemopen buffer syncs and
+            // frees as fclose does), so
+            // a failed open returns NULL
+            // with the stream closed.
+            // A NULL path changes the
+            // mode of the file already
+            // open: an fmemopen stream
+            // retunes in place, a regular
+            // file reopens through its
+            // host descriptor; anything
+            // else (the standard streams
+            // before redirection, pipes,
+            // sockets) is ENOTSUP with
+            // the stream untouched.
+            let mode = read_cstr_lossy(core, x[1]);
+            let path = if x[0] == 0 {
+                None
+            } else {
+                Some(read_cstr_lossy(core, x[0]))
+            };
+            let mut chars = mode.chars();
+            let first = chars.next();
+            let rest_ok = chars
+                .all(|c| matches!(c, '+' | 'b' | 'e' | 'x'));
+            let plus = mode.contains('+');
+            let excl = mode.contains('x');
+            let mut state = cell.borrow_mut();
+            if !matches!(first, Some('r' | 'w' | 'a'))
+                || !rest_ok
+                || mode.matches('+').count() > 1
+                || (excl && first != Some('w'))
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let Some(old_fd) = file_fd(&state, x[2])
+            else {
+                state.libsys.set_errno(core, EBADF);
+                ret(gate, 0);
+                return Ok(());
+            };
+            let mut flags: u32 = match first {
+                Some('w') => 1 | 0x200 | 0x400,
+                Some('a') => 1 | 0x200 | 0x8,
+                _ => 0,
+            };
+            if plus {
+                flags = (flags & !0x3) | 2;
+            }
+            if excl {
+                flags |= 0x800;
+            }
+            if path.is_none() {
+                match state.libsys.fds.get(&old_fd) {
+                    Some(Fd::Mem(mem)) => {
+                        let mem = Rc::clone(mem);
+                        {
+                            let mut mem =
+                                mem.borrow_mut();
+                            mem.readable =
+                                first == Some('r') || plus;
+                            mem.writable =
+                                first != Some('r') || plus;
+                            mem.append =
+                                first == Some('a');
+                            if first == Some('w') {
+                                mem.len = 0;
+                                mem.pos = 0;
+                            } else if mem.append {
+                                mem.pos = mem.len;
+                            } else {
+                                mem.pos = 0;
+                            }
+                        }
+                        mem.borrow().sync(core);
+                        state.libsys.file_pushback
+                            .remove(&x[2]);
+                        state.libsys.file_eof
+                            .remove(&x[2]);
+                        ret(gate, x[2]);
+                    }
+                    Some(Fd::File(file)) => {
+                        use std::os::fd::AsRawFd as _;
+                        let cloned = file.try_clone();
+                        let reopened = cloned.and_then(
+                            |keep| {
+                                let mut opts =
+                                    std::fs::OpenOptions::new();
+                                match flags & 0x3 {
+                                    1 => {
+                                        opts.write(true);
+                                    }
+                                    2 => {
+                                        opts.read(true)
+                                            .write(true);
+                                    }
+                                    _ => {
+                                        opts.read(true);
+                                    }
+                                }
+                                if flags & 0x400 != 0 {
+                                    opts.truncate(true);
+                                }
+                                if flags & 0x8 != 0 {
+                                    opts.append(true);
+                                }
+                                let proc = format!(
+                                    "/proc/self/fd/{}",
+                                    keep.as_raw_fd()
+                                );
+                                opts.open(proc)
+                            },
+                        );
+                        match reopened {
+                            Ok(file) => {
+                                state.libsys.fds.insert(
+                                    old_fd,
+                                    Fd::File(file),
+                                );
+                                state.libsys.file_pushback
+                                    .remove(&x[2]);
+                                state.libsys.file_eof
+                                    .remove(&x[2]);
+                                ret(gate, x[2]);
+                            }
+                            Err(e) => {
+                                let errno = errno_of(&e);
+                                state.libsys
+                                    .set_errno(core, errno);
+                                ret(gate, 0);
+                            }
+                        }
+                    }
+                    _ => {
+                        state.libsys
+                            .set_errno(core, ENOTSUP);
+                        ret(gate, 0);
+                    }
+                }
+                return Ok(());
+            }
+            let path = path.unwrap();
+            // Close the old file exactly
+            // as fclose does, then open
+            // the new one onto the same
+            // guest fd number.
+            state.libsys.files.remove(&x[2]);
+            state.libsys.file_lock_counts.remove(&x[2]);
+            state.libsys.file_pushback.remove(&x[2]);
+            state.libsys.file_eof.remove(&x[2]);
+            if let Some((buf, _)) =
+                state.libsys.fgetln_buffers.remove(&x[2])
+            {
+                state.libsys.heap_free_block(buf);
+            }
+            let mem = match state.libsys.fds.get(&old_fd) {
+                Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                _ => None,
+            };
+            if let Some(mem) = mem {
+                let mem = mem.borrow();
+                mem.sync(core);
+                if mem.owned {
+                    state.libsys
+                        .heap_free_block(mem.buf_addr);
+                }
+            }
+            state.libsys.fds.remove(&old_fd);
+            match open_guest_path(&mut state, &path, flags) {
+                Ok(fd) => {
+                    let fd = if fd == old_fd {
+                        fd
+                    } else if let Some(kind) =
+                        state.libsys.fds.remove(&fd)
+                    {
+                        state.libsys.fds.insert(old_fd, kind);
+                        old_fd
+                    } else {
+                        fd
+                    };
+                    state.libsys.files.insert(x[2], fd);
+                    core.write_bytes(
+                        x[2], &fd.to_le_bytes(),
+                    )
+                    .ok();
+                    ret(gate, x[2]);
+                }
+                Err(e) => {
+                    state.libsys.set_errno(core, e);
+                    ret(gate, 0);
+                }
+            }
+        }
+        f::FREXPL => {
+            // frexpl(value, exp): arm64
+            // long double is the 64-bit
+            // double, so this is frexp
+            // exactly: fraction in
+            // [0.5, 1) with the sign of
+            // value, *exp the power of
+            // two; zero, NaN and the
+            // infinities return
+            // themselves with *exp 0.
+            let (mantissa, exp) =
+                frexp(arg_f64(gate, 0));
+            if x[0] != 0 {
+                put_bytes(core, x[0],
+                          &exp.to_le_bytes());
+            }
+            ret_f64(gate, mantissa);
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
@@ -49245,6 +49507,14 @@ fn eval_math(core: &mut BridgeCore, kind: u32, gate: &mut DirectGate) -> Result<
 fn frexp(x: f64) -> (f64, i32) {
     if x == 0.0 || !x.is_finite() {
         return (x, 0);
+    }
+    if x.abs() < f64::MIN_POSITIVE {
+        // Subnormal: scale into the
+        // normal range first, then
+        // take the 2^64 back out of
+        // the exponent.
+        let (mantissa, exp) = frexp(x * 18446744073709551616.0);
+        return (mantissa, exp - 64);
     }
     let bits = x.to_bits();
     let exp = ((bits >> 52) & 0x7ff) as i32 - 1022;
@@ -84732,6 +85002,437 @@ mod tests {
                  0]), 0);
             assert_eq!(errno(&mut core), EINVAL);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn freehostent_freeifaddrs_freeifmaddrs_freopen_frexpl_guest_round_trip() {
+        // The free* trio frees nothing
+        // that was never minted,
+        // freopen really closes and
+        // reopens a FILE, and frexpl
+        // splits a long double (the
+        // arm64 double) like frexp.
+        // _free/_fopen/_frexp stay at
+        // their existing indices.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_freehostent", f::FREEHOSTENT),
+            ("_freeifaddrs", f::FREEIFADDRS),
+            ("_freeifmaddrs", f::FREEIFMADDRS),
+            ("_freopen", f::FREOPEN),
+            ("_frexpl", f::FREXPL),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn_for_symbol("_free"),
+                   Some(f::FREE));
+        assert_eq!(libsys_fn_for_symbol("_fopen"),
+                   Some(f::FOPEN));
+        assert_eq!(f::LAST, f::FREXPL);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // free* trio: NULL is a no-op
+        // leaving errno alone; a
+        // non-NULL pointer names no
+        // object this bridge minted
+        // (the hostent is the static
+        // gethostbyname buffer,
+        // getifaddrs/getifmaddrs are
+        // unwired), so EINVAL and
+        // nothing freed.
+        let localhost = write_cstr(&mut core,
+                                   "localhost");
+        let hostent = call(
+            &mut core, f::GETHOSTBYNAME,
+            [localhost, 0, 0, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(hostent, 0);
+        for index in [f::FREEHOSTENT,
+                      f::FREEIFADDRS,
+                      f::FREEIFMADDRS] {
+            assert_eq!(call(
+                &mut core, index,
+                [0xdead, 0, 0, 0, 0, 0, 0,
+                 0, 0]), 0);
+            assert_eq!(errno(&mut core), EINVAL);
+            assert_eq!(call(
+                &mut core, index,
+                [0, 0, 0, 0, 0, 0, 0, 0, 0]),
+                0);
+            assert_eq!(errno(&mut core), EINVAL);
+        }
+        // The static hostent itself is
+        // not heap: freehostent on it
+        // is EINVAL and it still
+        // serves the next lookup.
+        assert_eq!(call(
+            &mut core, f::FREEHOSTENT,
+            [hostent as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::GETHOSTBYNAME,
+            [localhost, 0, 0, 0, 0, 0, 0,
+             0, 0]), hostent);
+        // Real guest sandbox tree.
+        let root = std::env::temp_dir().join(format!(
+            "ios-runtime-freopen-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("in.txt"),
+                       b"abcdef").unwrap();
+        std::fs::write(root.join("out.txt"),
+                       b"oldcontent").unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(root.clone());
+        let mode_r = write_cstr(&mut core, "r");
+        let in_path = write_cstr(&mut core,
+                                 "/in.txt");
+        let out_path = write_cstr(&mut core,
+                                  "/out.txt");
+        let stream = call(
+            &mut core, f::FOPEN,
+            [in_path, mode_r, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert_ne!(stream, 0);
+        let fd_before = call(
+            &mut core, f::FILENO,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert!(fd_before > 2, "{fd_before}");
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'a' as i64);
+        assert_eq!(call(
+            &mut core, f::UNGETC,
+            [b'Z' as u64, stream as u64, 0,
+             0, 0, 0, 0, 0, 0]),
+            b'Z' as i64);
+        // freopen onto out.txt in w:
+        // same FILE, same fd number,
+        // old content truncated, the
+        // pushback gone with the old
+        // file, writes land on disk,
+        // reads on the write-only
+        // stream fail.
+        let mode_w = write_cstr(&mut core, "w");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [out_path, mode_w, stream as u64,
+             0, 0, 0, 0, 0, 0]), stream);
+        assert_eq!(call(
+            &mut core, f::FILENO,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), fd_before);
+        let hi = write_cstr(&mut core, "hi");
+        assert_eq!(call(
+            &mut core, f::FPUTS,
+            [hi, stream as u64, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(
+            std::fs::read(root.join("out.txt"))
+                .unwrap(),
+            b"hi");
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        // Back to in.txt in r: reads
+        // from the start.
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [in_path, mode_r, stream as u64,
+             0, 0, 0, 0, 0, 0]), stream);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'a' as i64);
+        // Invalid modes are EINVAL and
+        // leave the stream open at
+        // its position.
+        for bad in ["q", "", "rw", "r++",
+                    "rx"] {
+            let bad_mode =
+                write_cstr(&mut core, bad);
+            assert_eq!(call(
+                &mut core, f::FREOPEN,
+                [in_path, bad_mode,
+                 stream as u64, 0, 0, 0, 0,
+                 0, 0]), 0, "{bad}");
+            assert_eq!(errno(&mut core),
+                       EINVAL, "{bad}");
+        }
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'b' as i64);
+        // Unknown and NULL streams are
+        // EBADF.
+        for bad in [0xdeadu64, 0] {
+            assert_eq!(call(
+                &mut core, f::FREOPEN,
+                [in_path, mode_r, bad, 0, 0,
+                 0, 0, 0, 0]), 0);
+            assert_eq!(errno(&mut core), EBADF);
+        }
+        // NULL path changes mode only:
+        // r rewinds the same file,
+        // then w+ truncates it and
+        // reads back what was written.
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [0, mode_r, stream as u64, 0, 0,
+             0, 0, 0, 0]), stream);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'a' as i64);
+        let mode_wp = write_cstr(&mut core, "w+");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [0, mode_wp, stream as u64, 0,
+             0, 0, 0, 0, 0]), stream);
+        assert_eq!(
+            std::fs::read(root.join("in.txt"))
+                .unwrap(),
+            b"");
+        let xy = write_cstr(&mut core, "xy");
+        assert_eq!(call(
+            &mut core, f::FPUTS,
+            [xy, stream as u64, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'x' as i64);
+        // Append really appends; wx on
+        // an existing file is EEXIST
+        // and, the old file already
+        // closed, leaves the stream
+        // closed.
+        let mode_a = write_cstr(&mut core, "a");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [out_path, mode_a, stream as u64,
+             0, 0, 0, 0, 0, 0]), stream);
+        let bang = write_cstr(&mut core, "!");
+        assert_eq!(call(
+            &mut core, f::FPUTS,
+            [bang, stream as u64, 0, 0, 0,
+             0, 0, 0, 0]), 0);
+        assert_eq!(
+            std::fs::read(root.join("out.txt"))
+                .unwrap(),
+            b"hi!");
+        let mode_wx = write_cstr(&mut core, "wx");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [out_path, mode_wx,
+             stream as u64, 0, 0, 0, 0, 0,
+             0]), 0);
+        assert_eq!(errno(&mut core), EEXIST);
+        assert_eq!(call(
+            &mut core, f::FILENO,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EBADF);
+        // A missing file in r is ENOENT
+        // with the stream closed.
+        let stream = call(
+            &mut core, f::FOPEN,
+            [out_path, mode_r, 0, 0, 0, 0,
+             0, 0, 0]);
+        assert_ne!(stream, 0);
+        let missing = write_cstr(&mut core,
+                                 "/nope.txt");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [missing, mode_r, stream as u64,
+             0, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOENT);
+        assert_eq!(call(
+            &mut core, f::FILENO,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        // NULL path on an fmemopen
+        // stream retunes it in place:
+        // w+ empties it, writes sync
+        // to the guest buffer.
+        let buf = core.data_alloc(64, 8);
+        put_bytes(&mut core, buf, b"hello\0");
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [buf, 64, mode_r, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(stream, 0);
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), b'h' as i64);
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [0, mode_wp, stream as u64, 0,
+             0, 0, 0, 0, 0]), stream);
+        assert_eq!(call(
+            &mut core, f::FPUTS,
+            [xy, stream as u64, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FFLUSH,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 3),
+                   b"xy\0");
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        // Redirecting stdout: the same
+        // FILE and fd 1, writes land
+        // in the file. A NULL path on
+        // the still-unredirected
+        // stderr is ENOTSUP and
+        // leaves it alone.
+        cell.borrow_mut().libsys
+            .ensure_files(&mut core);
+        let stdout = cell.borrow().libsys
+            .stdout_file;
+        let stderr = cell.borrow().libsys
+            .stderr_file;
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [0, mode_w, stderr, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), ENOTSUP);
+        let redir = write_cstr(&mut core,
+                               "/redir.txt");
+        assert_eq!(call(
+            &mut core, f::FREOPEN,
+            [redir, mode_w, stdout, 0, 0,
+             0, 0, 0, 0]),
+            stdout as i64);
+        assert_eq!(call(
+            &mut core, f::FILENO,
+            [stdout, 0, 0, 0, 0, 0, 0, 0,
+             0]), 1);
+        let yo = write_cstr(&mut core, "yo\n");
+        assert_eq!(call(
+            &mut core, f::FPUTS,
+            [yo, stdout, 0, 0, 0, 0, 0, 0,
+             0]), 0);
+        assert_eq!(
+            std::fs::read(root.join("redir.txt"))
+                .unwrap(),
+            b"yo\n");
+        // frexpl: fraction in [0.5, 1)
+        // and the power of two, zero
+        // and the infinities returning
+        // themselves with exp 0, the
+        // smallest subnormal split
+        // exactly.
+        let exp_cell = core.data_alloc(8, 8);
+        let frexpl = |core: &mut BridgeCore,
+                      value: f64,
+                      exp_ptr: u64|
+         -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::FREXPL as u64,
+                x: [exp_ptr, 0, 0, 0, 0, 0,
+                    0, 0, 0],
+                _pad: 0,
+                v: [value.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           f::FREXPL, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        for (value, want_frac, want_exp) in [
+            (12.0, 0.75, 4),
+            (1.0, 0.5, 1),
+            (-0.5, -0.5, 0),
+            (0.1, 0.8, -3),
+            (0.0, 0.0, 0),
+            (-0.0, -0.0, 0),
+            (f64::INFINITY, f64::INFINITY, 0),
+            (f64::NEG_INFINITY,
+             f64::NEG_INFINITY, 0),
+            (f64::from_bits(1), 0.5, -1073),
+            (f64::MIN_POSITIVE, 0.5, -1021),
+        ] {
+            put_bytes(&mut core, exp_cell,
+                      &99i32.to_le_bytes());
+            let frac = frexpl(&mut core, value,
+                              exp_cell);
+            assert_eq!(frac, want_frac,
+                       "{value}");
+            let exp = i32::from_le_bytes(
+                guest_bytes(&core, exp_cell, 4)
+                    .try_into().unwrap());
+            assert_eq!(exp, want_exp, "{value}");
+            if value.is_finite()
+                && value.abs() >= f64::MIN_POSITIVE
+            {
+                assert_eq!(
+                    frac * 2f64.powi(exp), value);
+            }
+        }
+        assert!(frexpl(&mut core, f64::NAN,
+                       exp_cell).is_nan());
+        assert_eq!(
+            i32::from_le_bytes(
+                guest_bytes(&core, exp_cell, 4)
+                    .try_into().unwrap()),
+            0);
+        // A NULL exp pointer still
+        // returns the fraction, as
+        // frexp does in this bridge.
+        assert_eq!(frexpl(&mut core, 12.0, 0),
+                   0.75);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
