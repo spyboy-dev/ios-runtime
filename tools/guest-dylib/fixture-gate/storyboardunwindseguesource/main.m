@@ -95,12 +95,12 @@ static BOOL doubleEq(double a, double b) {
 
 - (void)runTapped:(UIButton *)sender {
     id source = [NSArray arrayWithObject:@"source"];
-    id sender = [NSArray arrayWithObject:@"sender"];
-    [_subject initWithSource:source sender:sender
+    id senderObj = [NSArray arrayWithObject:@"sender"];
+    [_subject initWithSource:source sender:senderObj
         unwindAction:@selector(unwindToHome:)];
     check([_subject source] == source);
     check([_subject sourceViewController] == source);
-    check([_subject sender] == sender);
+    check([_subject sender] == senderObj);
     check([_subject unwindAction] ==
         @selector(unwindToHome:));
     check([[_subject description] length] > 0);
