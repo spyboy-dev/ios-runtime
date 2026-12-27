@@ -7596,6 +7596,153 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITargetedPreview : NSObject {
+@public
+    id _view;
+    id _parameters;
+    id _target;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithView:(id)view;
+- (id)initWithView:(id)view parameters:(id)parameters;
+- (id)initWithView:(id)view parameters:(id)parameters
+    target:(id)target;
+- (id)view;
+- (id)parameters;
+- (id)target;
+- (CGSize)size;
+- (id)retargetedPreviewWith:(id)target;
+- (id)retargetedPreviewWithTarget:(id)target;
+- (NSString *)description;
+@end
+
+@interface UITargetedDragPreview : UITargetedPreview {
+@public
+    id _url;
+    id _title;
+}
++ (id)previewForURL:(id)url target:(id)target;
++ (id)previewForURL:(id)url title:(id)title
+    target:(id)target;
+- (id)initWithFor:(id)url target:(id)target;
+- (id)initWithFor:(id)url title:(id)title
+    target:(id)target;
+- (id)initWithForURL:(id)url target:(id)target;
+- (id)initWithForURL:(id)url title:(id)title
+    target:(id)target;
+- (id)url;
+- (id)URL;
+- (id)title;
+- (NSString *)description;
+@end
+
+@interface UITextChecker : NSObject {
+@public
+    NSMutableArray *_ignoredWords;
+    NSMutableArray *_grammarIgnored;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)availableLanguages;
+- (NSArray *)ignoredWords;
+- (void)setIgnoredWords:(NSArray *)words;
+- (void)ignoreWord:(NSString *)word;
+- (void)learnWord:(NSString *)word;
+- (void)unlearnWord:(NSString *)word;
+- (BOOL)hasLearnedWord:(NSString *)word;
++ (void)learnWord:(NSString *)word;
++ (void)unlearnWord:(NSString *)word;
++ (BOOL)hasLearnedWord:(NSString *)word;
+- (NSRange)rangeOfMisspelledWordInString:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language;
+- (NSRange)rangeOfMisspelledWordIn:(NSString *)string
+    range:(NSRange)range startingAt:(NSInteger)startingAt
+    wrap:(BOOL)wrap language:(NSString *)language;
+- (NSArray *)guessesForWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language;
+- (NSArray *)guessesForWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language;
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    inString:(NSString *)string language:(NSString *)language;
+- (NSArray *)completionsForPartialWordRange:(NSRange)range
+    in:(NSString *)string language:(NSString *)language;
+- (void)ignoreGrammarRange:(NSRange)range
+    inSentence:(NSString *)sentence;
+- (void)requestGrammarCheckingOf:(NSString *)string
+    range:(NSRange)range waitForAllResults:(BOOL)wait
+    completionHandler:(id)handler;
+- (NSString *)description;
+@end
+
+@interface UITextCursorDropPositionAnimator : NSObject {
+@public
+    id _cursorView;
+    id _textInput;
+    double _lastX;
+    double _lastY;
+    NSInteger _placedCount;
+    BOOL _lastAnimated;
+    BOOL _cursorVisible;
+    NSInteger _visibleSetCount;
+    NSInteger _animateCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTextCursorView:(id)cursorView
+    textInput:(id)textInput;
+- (id)cursorView;
+- (id)textInput;
+- (void)placeCursorAt:(CGPoint)point animated:(BOOL)animated;
+- (void)setCursorVisible:(BOOL)visible animated:(BOOL)animated;
+- (void)animateAlongsideChanges:(id)changes
+    completion:(id)completion;
+- (NSString *)description;
+@end
+
+@interface UITextCursorView : NSObject {
+@public
+    BOOL _blinking;
+    NSInteger _blinkResets;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isBlinking;
+- (void)setBlinking:(BOOL)blinking;
+- (void)resetBlinkAnimation;
+- (NSString *)description;
+@end
+
+@interface UITextDragPreviewRenderer : NSObject {
+@public
+    id _layoutManager;
+    NSRange _range;
+    BOOL _unifyRects;
+    CGRect _firstLineRect;
+    CGRect _bodyRect;
+    CGRect _lastLineRect;
+    CGPoint _textOrigin;
+    NSInteger _adjustCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range;
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range unifyRects:(BOOL)unifyRects;
+- (id)layoutManager;
+- (CGRect)firstLineRect;
+- (CGRect)bodyRect;
+- (CGRect)lastLineRect;
+- (id)image;
+- (void)adjustFirstLineRect:(CGRect *)firstLineRect
+    bodyRect:(CGRect *)bodyRect
+    lastLineRect:(CGRect *)lastLineRect
+    textOrigin:(CGPoint *)textOrigin;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
