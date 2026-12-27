@@ -3875,6 +3875,8 @@ impl UIKitRuntime {
             ("UISmartReplySuggestion", Some("UIInputSuggestion")),
             ("UISnapBehavior", Some("UIDynamicBehavior")),
             ("UISplitArrangement", Some("UIArrangement")),
+            ("UISplitArrangementDimension", Some("NSObject")),
+            ("UISplitArrangementDimensionRange", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18851,6 +18853,114 @@ mod tests {
         assert_eq!(send(&mut rt, sa, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, sa, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn split_arrangement_dimension_and_range_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dim = "UISplitArrangementDimension";
+        let range = "UISplitArrangementDimensionRange";
+        let obj_of = |v: DispatchValue| match v {
+            DispatchValue::Object(v) => v,
+            other => panic!("object {other:?}"),
+        };
+
+        let auto = obj_of(rt.dispatch_class(dim, "automaticDimension", &[]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", auto, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dim, "value", auto, &[]), DispatchValue::Double(0.0));
+        let abs = obj_of(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Number(320.0)]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", abs, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(320.0));
+        let frac = obj_of(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Number(0.6)]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", frac, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dim, "value", frac, &[]), DispatchValue::Double(0.6));
+        let intr = obj_of(rt.dispatch_class(dim, "intrinsicDimension", &[]).unwrap());
+        assert_eq!(send(&mut rt, dim, "kind", intr, &[]), DispatchValue::Int(3));
+        match send(&mut rt, dim, "description", abs, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("kind=1 value=320"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Number(-1.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Number(1.5)]).is_err());
+        assert!(rt.dispatch_class(dim, "fractionalDimension:",
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_class(dim, "absoluteDimension:",
+            &[DispatchArg::Object(0)]).is_err());
+        // Instance factory refuses too, receiver stays.
+        assert!(rt.dispatch_value(dim, "absoluteDimension:", abs,
+            &[DispatchArg::Number(-5.0)]).is_err());
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(320.0));
+        let copied = obj_of(send(&mut rt, dim, "copy", abs, &[]));
+        assert!(copied != 0 && copied != abs);
+        assert_eq!(send(&mut rt, dim, "value", copied, &[]), DispatchValue::Double(320.0));
+        send(&mut rt, dim, "init", abs, &[]);
+        assert_eq!(send(&mut rt, dim, "kind", abs, &[]), DispatchValue::Int(0));
+        send(&mut rt, dim, "initWithCoder:", abs, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dim, "value", abs, &[]), DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(range);
+        rt.setup_aux_state(w, range);
+        send(&mut rt, range, "init", w, &[]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, range, "preferred", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, range, "setMinimum:", w, &[DispatchArg::Object(frac)]);
+        send(&mut rt, range, "setPreferred:", w, &[DispatchArg::Object(copied)]);
+        send(&mut rt, range, "setMaximum:", w, &[DispatchArg::Object(intr)]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(frac));
+        assert_eq!(send(&mut rt, range, "preferred", w, &[]), DispatchValue::Object(copied));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(intr));
+        match send(&mut rt, range, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains(&format!("preferred={copied}")), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(range, "setMinimum:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(range, "setPreferred:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(range, "setMaximum:", w,
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(range, "setMaximum:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(frac));
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(intr));
+        let range_copy = obj_of(send(&mut rt, range, "copy", w, &[]));
+        assert!(range_copy != 0 && range_copy != w);
+        assert_eq!(send(&mut rt, range, "preferred", range_copy, &[]),
+            DispatchValue::Object(copied));
+        send(&mut rt, range, "init", w, &[]);
+        assert_eq!(send(&mut rt, range, "minimum", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, range, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, range, "maximum", w, &[]), DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(dim, "minimum", frac, &[]).is_err());
+        assert!(rt.dispatch_value(dim, "setPreferred:", frac,
+            &[DispatchArg::Object(copied)]).is_err());
+        assert!(rt.dispatch_value(range, "kind", w, &[]).is_err());
+        assert!(rt.dispatch_value(range, "absoluteDimension:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        assert_eq!(send(&mut rt, dim, "isEqual:", frac,
+            &[DispatchArg::Object(frac)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dim, "isEqual:", frac,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dim, "hash", frac, &[]), DispatchValue::Int(frac));
+        assert_eq!(send(&mut rt, range, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, range, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]

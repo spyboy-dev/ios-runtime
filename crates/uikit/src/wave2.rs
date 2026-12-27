@@ -373,6 +373,8 @@ pub struct Wave2State {
     pub smart_reply_suggestions: HashMap<u64, SmartReplySuggestionState>,
     pub snap_behaviors: HashMap<u64, SnapBehaviorState>,
     pub split_arrangements: HashMap<u64, SplitArrangementState>,
+    pub split_arrangement_dimensions: HashMap<u64, SplitArrangementDimensionState>,
+    pub split_arrangement_dimension_ranges: HashMap<u64, SplitArrangementDimensionRangeState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4227,6 +4229,36 @@ impl Default for SplitArrangementState {
     fn default() -> Self {
         Self { axes: 3, minimum: 0, preferred: 0, maximum: 0 }
     }
+}
+
+/// A UISplitArrangementDimension
+/// (gate widening 316).
+/// Kind (0 automatic, 1 absolute,
+/// 2 fractional, 3 intrinsic) and
+/// value held real; no split
+/// layout is performed or faked.
+#[derive(Debug, Clone)]
+pub struct SplitArrangementDimensionState {
+    pub kind: i64,
+    pub value: f64,
+}
+
+impl Default for SplitArrangementDimensionState {
+    fn default() -> Self {
+        Self { kind: 0, value: 0.0 }
+    }
+}
+
+/// A UISplitArrangementDimensionRange
+/// (gate widening 317).
+/// Minimum, preferred and maximum
+/// dimension objects held real;
+/// no split layout is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SplitArrangementDimensionRangeState {
+    pub minimum: u64,
+    pub preferred: u64,
+    pub maximum: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9961,6 +9993,10 @@ impl UIKitRuntime {
             Some("UISnapBehavior")
         } else if w.split_arrangements.contains_key(&handle) {
             Some("UISplitArrangement")
+        } else if w.split_arrangement_dimensions.contains_key(&handle) {
+            Some("UISplitArrangementDimension")
+        } else if w.split_arrangement_dimension_ranges.contains_key(&handle) {
+            Some("UISplitArrangementDimensionRange")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

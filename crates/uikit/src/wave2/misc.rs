@@ -14601,6 +14601,134 @@ fn split_arrangement_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str
     Some(Ok(result))
 }
 
+fn split_arrangement_dimension_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SplitArrangementDimensionState, String>> {
+    // Gate widening 316 factory parse.
+    let invalid = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISplitArrangementDimension {what}")));
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    match selector {
+        "automaticDimension" => Some(Ok(SplitArrangementDimensionState { kind: 0, value: 0.0 })),
+        "intrinsicDimension" => Some(Ok(SplitArrangementDimensionState { kind: 3, value: 0.0 })),
+        "absoluteDimension:" => match number(0) {
+            Some(v) if v >= 0.0 => Some(Ok(SplitArrangementDimensionState { kind: 1, value: v })),
+            _ => invalid("absolute value must be a non-negative number"),
+        },
+        "fractionalDimension:" => match number(0) {
+            Some(v) if (0.0..=1.0).contains(&v) => Some(Ok(SplitArrangementDimensionState { kind: 2, value: v })),
+            _ => invalid("fractional value must be a number within 0 to 1"),
+        },
+        _ => None,
+    }
+}
+
+fn split_arrangement_dimension_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 316.
+    // Kind and value held real;
+    // wrong types and out-of-range
+    // values raise, old values stay.
+    // No layout is performed.
+    if let Some(parsed) = split_arrangement_dimension_state(selector, args) {
+        return match parsed {
+            Ok(fresh) => {
+                let item = rt.alloc_aux("UISplitArrangementDimension");
+                rt.wave2.split_arrangement_dimensions.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Err(message) => Some(Err(UIKitError::InvalidState(message))),
+        };
+    }
+    let state = rt.wave2.split_arrangement_dimensions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_dimensions.insert(handle, SplitArrangementDimensionState::default());
+            DispatchValue::Object(handle)
+        }
+        "kind" => DispatchValue::Int(state.kind as u64),
+        "value" => DispatchValue::Double(state.value),
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementDimension");
+            rt.wave2.split_arrangement_dimensions.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementDimension: kind={} value={}>",
+            state.kind, state.value
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn split_arrangement_dimension_range_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 317.
+    // Dimension objects held real;
+    // nil and wrong types raise,
+    // old values stay. No layout.
+    let state = rt.wave2.split_arrangement_dimension_ranges.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISplitArrangementDimensionRange {what}"
+        ))))
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, SplitArrangementDimensionRangeState::default());
+            DispatchValue::Object(handle)
+        }
+        "minimum" => DispatchValue::Object(state.minimum),
+        "setMinimum:" => {
+            let Some(v) = object(0) else {
+                return invalid("minimum must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.minimum = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "preferred" => DispatchValue::Object(state.preferred),
+        "setPreferred:" => {
+            let Some(v) = object(0) else {
+                return invalid("preferred must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.preferred = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximum" => DispatchValue::Object(state.maximum),
+        "setMaximum:" => {
+            let Some(v) = object(0) else {
+                return invalid("maximum must be a non-nil object");
+            };
+            let mut fresh = state.clone(); fresh.maximum = v;
+            rt.wave2.split_arrangement_dimension_ranges.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "copy" | "copyWithZone:" => {
+            let item = rt.alloc_aux("UISplitArrangementDimensionRange");
+            rt.wave2.split_arrangement_dimension_ranges.insert(item, state.clone());
+            DispatchValue::Object(item)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISplitArrangementDimensionRange: minimum={} preferred={} maximum={}>",
+            state.minimum, state.preferred, state.maximum
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -16803,6 +16931,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SplitArrangementState::default);
     }
+    if rt.class_inherits(class_name, "UISplitArrangementDimension") {
+        rt.wave2
+            .split_arrangement_dimensions
+            .entry(handle)
+            .or_insert_with(SplitArrangementDimensionState::default);
+    }
+    if rt.class_inherits(class_name, "UISplitArrangementDimensionRange") {
+        rt.wave2
+            .split_arrangement_dimension_ranges
+            .entry(handle)
+            .or_insert_with(SplitArrangementDimensionRangeState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16976,6 +17116,18 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
                 "NSInvalidArgumentException: UISmartReplySuggestion smartReply must be a string or nil".into(),
             ))),
         };
+    }
+    if class_name == "UISplitArrangementDimension" {
+        if let Some(parsed) = split_arrangement_dimension_state(selector, args) {
+            return match parsed {
+                Ok(fresh) => {
+                    let item = rt.alloc_aux("UISplitArrangementDimension");
+                    rt.wave2.split_arrangement_dimensions.insert(item, fresh);
+                    Some(Ok(DispatchValue::Object(item)))
+                }
+                Err(message) => Some(Err(UIKitError::InvalidState(message))),
+            };
+        }
     }
     let result = match (class_name, selector) {
         ("UIHoverStyle", "automaticStyle") => {
@@ -18795,6 +18947,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.split_arrangement_dimensions.contains_key(&object) {
+        if let Some(result) = split_arrangement_dimension_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.split_arrangement_dimension_ranges.contains_key(&object) {
+        if let Some(result) = split_arrangement_dimension_range_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19177,6 +19339,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.split_arrangements.contains_key(&object) {
         return split_arrangement_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_dimensions.contains_key(&object) {
+        return split_arrangement_dimension_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.split_arrangement_dimension_ranges.contains_key(&object) {
+        return split_arrangement_dimension_range_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -22398,6 +22566,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setPreferred:", "v@:@"),
             ("maximum", "@@:"),
             ("setMaximum:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementDimension" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("automaticDimension", "@@:"),
+            ("intrinsicDimension", "@@:"),
+            ("absoluteDimension:", "@@:d"),
+            ("fractionalDimension:", "@@:d"),
+            ("kind", "q@:"),
+            ("value", "d@:"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISplitArrangementDimensionRange" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("minimum", "@@:"),
+            ("setMinimum:", "v@:@"),
+            ("preferred", "@@:"),
+            ("setPreferred:", "v@:@"),
+            ("maximum", "@@:"),
+            ("setMaximum:", "v@:@"),
+            ("copy", "@@:"),
+            ("copyWithZone:", "@@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
