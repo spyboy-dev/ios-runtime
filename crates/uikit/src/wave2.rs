@@ -387,6 +387,8 @@ pub struct Wave2State {
     pub tab_accessories: HashMap<u64, TabAccessoryState>,
     pub tab_groups: HashMap<u64, TabGroupState>,
     pub tab_sidebar_items: HashMap<u64, TabSidebarItemState>,
+    pub tab_sidebar_scroll_targets: HashMap<u64, TabSidebarScrollTargetState>,
+    pub table_view_diffable_data_sources: HashMap<u64, TableViewDiffableDataSourceState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4422,6 +4424,31 @@ pub struct TabGroupState {
 #[derive(Debug, Clone, Default)]
 pub struct TabSidebarItemState {
     pub request: u64,
+}
+
+/// A UITabSidebarScrollTarget
+/// (gate widening 330).
+/// Kind (0 unspecified, 1 header,
+/// 2 footer, 3 tab) and tab held
+/// real; no scrolling is
+/// performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabSidebarScrollTargetState {
+    pub kind: i64,
+    pub tab: u64,
+}
+
+/// A UITableViewDiffableDataSource
+/// (gate widening 331).
+/// Table view, cell provider and
+/// default row animation held
+/// real; no snapshot is applied
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDiffableDataSourceState {
+    pub table_view: u64,
+    pub cell_provider: u64,
+    pub default_row_animation: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10184,6 +10211,10 @@ impl UIKitRuntime {
             Some("UITabGroup")
         } else if w.tab_sidebar_items.contains_key(&handle) {
             Some("UITabSidebarItem")
+        } else if w.tab_sidebar_scroll_targets.contains_key(&handle) {
+            Some("UITabSidebarScrollTarget")
+        } else if w.table_view_diffable_data_sources.contains_key(&handle) {
+            Some("UITableViewDiffableDataSource")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
