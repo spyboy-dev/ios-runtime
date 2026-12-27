@@ -15198,6 +15198,100 @@ fn symbol_content_transition_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn symbol_effect_completion_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 326.
+    // Effect, sender and finished
+    // flag held real; nil effect
+    // and wrong types raise, old
+    // values stay. No symbol
+    // effect is performed/faked.
+    let state = rt.wave2.symbol_effect_completion_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISymbolEffectCompletionContext {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.symbol_effect_completion_contexts.insert(handle, SymbolEffectCompletionContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithEffect:sender:isFinished:" | "contextWithEffect:sender:isFinished:" => {
+            let effect = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("effect must be a non-nil object"),
+            };
+            let sender = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("sender must be an object or nil"),
+            };
+            let is_finished = match args.get(2) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("isFinished must be a bool"),
+            };
+            rt.wave2.symbol_effect_completion_contexts.insert(handle,
+                SymbolEffectCompletionContextState { effect, sender, is_finished });
+            DispatchValue::Object(handle)
+        }
+        "effect" => DispatchValue::Object(state.effect),
+        "sender" => DispatchValue::Object(state.sender),
+        "isFinished" => dv_int(i64::from(state.is_finished)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISymbolEffectCompletionContext: effect={} sender={} finished={}>",
+            state.effect, state.sender, state.is_finished
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tab_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 327.
+    // Content view held real; nil
+    // content view and wrong types
+    // raise, old value stays.
+    // unspecified is the
+    // Environment.unspecified value
+    // 0. No accessory is presented.
+    let state = rt.wave2.tab_accessories.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabAccessory {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_accessories.insert(handle, TabAccessoryState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentView:" | "accessoryWithContentView:" => {
+            let content_view = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("contentView must be a non-nil object"),
+            };
+            rt.wave2.tab_accessories.insert(handle, TabAccessoryState { content_view });
+            DispatchValue::Object(handle)
+        }
+        "contentView" => DispatchValue::Object(state.content_view),
+        "unspecified" => dv_int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabAccessory: contentView={}>", state.content_view
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17460,6 +17554,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SymbolContentTransitionState::default);
     }
+    if rt.class_inherits(class_name, "UISymbolEffectCompletionContext") {
+        rt.wave2
+            .symbol_effect_completion_contexts
+            .entry(handle)
+            .or_insert_with(SymbolEffectCompletionContextState::default);
+    }
+    if rt.class_inherits(class_name, "UITabAccessory") {
+        rt.wave2
+            .tab_accessories
+            .entry(handle)
+            .or_insert_with(TabAccessoryState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19514,6 +19620,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.symbol_effect_completion_contexts.contains_key(&object) {
+        if let Some(result) = symbol_effect_completion_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tab_accessories.contains_key(&object) {
+        if let Some(result) = tab_accessory_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19926,6 +20042,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.symbol_content_transitions.contains_key(&object) {
         return symbol_content_transition_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.symbol_effect_completion_contexts.contains_key(&object) {
+        return symbol_effect_completion_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_accessories.contains_key(&object) {
+        return tab_accessory_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23283,6 +23405,29 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("transitionWithContentTransition:options:", "@@:@@"),
             ("contentTransition", "@@:"),
             ("options", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISymbolEffectCompletionContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithEffect:sender:isFinished:", "@@:@@B"),
+            ("contextWithEffect:sender:isFinished:", "@@:@@B"),
+            ("effect", "@@:"),
+            ("sender", "@@:"),
+            ("isFinished", "B@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabAccessory" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentView:", "@@:@"),
+            ("accessoryWithContentView:", "@@:@"),
+            ("contentView", "@@:"),
+            ("unspecified", "q@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

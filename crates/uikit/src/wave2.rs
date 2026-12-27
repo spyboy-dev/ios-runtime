@@ -383,6 +383,8 @@ pub struct Wave2State {
     pub storyboard_unwind_segue_sources: HashMap<u64, StoryboardUnwindSegueSourceState>,
     pub swipe_actions_configurations: HashMap<u64, SwipeActionsConfigurationState>,
     pub symbol_content_transitions: HashMap<u64, SymbolContentTransitionState>,
+    pub symbol_effect_completion_contexts: HashMap<u64, SymbolEffectCompletionContextState>,
+    pub tab_accessories: HashMap<u64, TabAccessoryState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4370,6 +4372,28 @@ impl Default for SwipeActionsConfigurationState {
 pub struct SymbolContentTransitionState {
     pub content_transition: u64,
     pub options: u64,
+}
+
+/// A UISymbolEffectCompletionContext
+/// (gate widening 326).
+/// Effect, sender and finished
+/// flag held real; no symbol
+/// effect is performed or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SymbolEffectCompletionContextState {
+    pub effect: u64,
+    pub sender: u64,
+    pub is_finished: bool,
+}
+
+/// A UITabAccessory
+/// (gate widening 327).
+/// Content view held real; no
+/// tab accessory is presented
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabAccessoryState {
+    pub content_view: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10124,6 +10148,10 @@ impl UIKitRuntime {
             Some("UISwipeActionsConfiguration")
         } else if w.symbol_content_transitions.contains_key(&handle) {
             Some("UISymbolContentTransition")
+        } else if w.symbol_effect_completion_contexts.contains_key(&handle) {
+            Some("UISymbolEffectCompletionContext")
+        } else if w.tab_accessories.contains_key(&handle) {
+            Some("UITabAccessory")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

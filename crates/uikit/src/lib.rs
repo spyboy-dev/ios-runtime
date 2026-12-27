@@ -3885,6 +3885,8 @@ impl UIKitRuntime {
             ("UIStoryboardUnwindSegueSource", Some("NSObject")),
             ("UISwipeActionsConfiguration", Some("NSObject")),
             ("UISymbolContentTransition", Some("NSObject")),
+            ("UISymbolEffectCompletionContext", Some("NSObject")),
+            ("UITabAccessory", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18969,6 +18971,93 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn symbol_effect_context_and_tab_accessory_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ctx = "UISymbolEffectCompletionContext";
+        let acc = "UITabAccessory";
+
+        let c = rt.alloc_aux(ctx);
+        rt.setup_aux_state(c, ctx);
+        send(&mut rt, ctx, "init", c, &[]);
+        assert_eq!(send(&mut rt, ctx, "effect", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ctx, "sender", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ctx, "isFinished", c, &[]), DispatchValue::Int(0));
+        send(&mut rt, ctx, "initWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Object(111), DispatchArg::Object(222), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, ctx, "effect", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ctx, "sender", c, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ctx, "isFinished", c, &[]), DispatchValue::Int(1));
+        match send(&mut rt, ctx, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("effect=111") && d.contains("finished=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ctx, "initWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Object(0), DispatchArg::Object(222), DispatchArg::Bool(true)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ctx, "initWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(222), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(ctx, "initWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Object(111), DispatchArg::Int(3), DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(ctx, "contextWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Object(111), DispatchArg::Object(0), DispatchArg::Int(2)]).is_err());
+        assert_eq!(send(&mut rt, ctx, "effect", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ctx, "isFinished", c, &[]), DispatchValue::Int(1));
+        // Read-only: no setters leak in.
+        assert!(rt.dispatch_value(ctx, "setEffect:", c, &[DispatchArg::Object(333)]).is_err());
+        assert!(rt.dispatch_value(ctx, "setSender:", c, &[DispatchArg::Object(333)]).is_err());
+        assert!(rt.dispatch_value(ctx, "setIsFinished:", c, &[DispatchArg::Bool(false)]).is_err());
+        send(&mut rt, ctx, "contextWithEffect:sender:isFinished:", c,
+            &[DispatchArg::Object(333), DispatchArg::Object(0), DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, ctx, "effect", c, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, ctx, "sender", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ctx, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ctx, "effect", c, &[]), DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(acc);
+        rt.setup_aux_state(w, acc);
+        send(&mut rt, acc, "init", w, &[]);
+        assert_eq!(send(&mut rt, acc, "contentView", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, acc, "unspecified", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, acc, "initWithContentView:", w, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, acc, "contentView", w, &[]), DispatchValue::Object(444));
+        match send(&mut rt, acc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("contentView=444"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(acc, "initWithContentView:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(acc, "accessoryWithContentView:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, acc, "contentView", w, &[]), DispatchValue::Object(444));
+        assert!(rt.dispatch_value(acc, "setContentView:", w,
+            &[DispatchArg::Object(555)]).is_err());
+        send(&mut rt, acc, "accessoryWithContentView:", w, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, acc, "contentView", w, &[]), DispatchValue::Object(555));
+        send(&mut rt, acc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, acc, "contentView", w, &[]), DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(ctx, "contentView", c, &[]).is_err());
+        assert!(rt.dispatch_value(ctx, "unspecified", c, &[]).is_err());
+        assert!(rt.dispatch_value(acc, "effect", w, &[]).is_err());
+        assert!(rt.dispatch_value(acc, "isFinished", w, &[]).is_err());
+        assert_eq!(send(&mut rt, ctx, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ctx, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ctx, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, acc, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, acc, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, acc, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]
