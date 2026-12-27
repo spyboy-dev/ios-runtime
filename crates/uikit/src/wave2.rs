@@ -412,6 +412,8 @@ pub struct Wave2State {
     pub text_input_contexts: HashMap<u64, TextInputContextState>,
     pub text_input_modes: HashMap<u64, TextInputModeState>,
     pub text_input_password_rules: HashMap<u64, TextInputPasswordRulesState>,
+    pub text_interactions: HashMap<u64, TextInteractionState>,
+    pub text_items: HashMap<u64, TextItemState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4817,6 +4819,29 @@ pub struct TextInputModeState {
 pub struct TextInputPasswordRulesState {
     pub descriptor: String,
     pub descriptor_object: u64,
+}
+
+/// A UITextInteraction (gate
+/// widening 354). Delegate,
+/// text input and mode held
+/// real; no gestures installed
+/// or selection faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextInteractionState {
+    pub delegate: u64,
+    pub text_input: u64,
+    pub mode: i64,
+}
+
+/// A UITextItem (gate widening
+/// 355). Preview and menu held
+/// real; content/link/range/
+/// attachment stay empty, no
+/// item content faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextItemState {
+    pub preview: u64,
+    pub menu: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10627,6 +10652,10 @@ impl UIKitRuntime {
             Some("UITextInputMode")
         } else if w.text_input_password_rules.contains_key(&handle) {
             Some("UITextInputPasswordRules")
+        } else if w.text_interactions.contains_key(&handle) {
+            Some("UITextInteraction")
+        } else if w.text_items.contains_key(&handle) {
+            Some("UITextItem")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

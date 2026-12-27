@@ -17161,6 +17161,136 @@ fn text_input_password_rules_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn text_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 354.
+    // Delegate, text input and
+    // mode held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No
+    // gestures/selection faked.
+    let state = rt.wave2.text_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextInteraction {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let mode = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) if (0..=1).contains(v) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_interactions.insert(handle, TextInteractionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithFor:" => {
+            let Some(v) = object(0) else {
+                return invalid("textInput must be an object")
+            };
+            rt.wave2.text_interactions.insert(handle, TextInteractionState {
+                delegate: 0, text_input: v, mode: 0 });
+            DispatchValue::Object(handle)
+        }
+        "initWithForMode:" => {
+            let (Some(v), Some(m)) = (object(0), mode(1)) else {
+                return invalid("textInput/mode invalid")
+            };
+            rt.wave2.text_interactions.insert(handle, TextInteractionState {
+                delegate: 0, text_input: v, mode: m });
+            DispatchValue::Object(handle)
+        }
+        "textInteractionForMode:" => {
+            let Some(m) = mode(0) else {
+                return invalid("mode invalid")
+            };
+            let mut fresh = state.clone(); fresh.mode = m;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else {
+                return invalid("delegate must be an object")
+            };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textInput" => DispatchValue::Object(state.text_input),
+        "setTextInput:" => {
+            let Some(v) = object(0) else {
+                return invalid("textInput must be an object")
+            };
+            let mut fresh = state.clone(); fresh.text_input = v;
+            rt.wave2.text_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textInteractionMode" => DispatchValue::Int(state.mode),
+        "gesturesForFailureRequirements" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextInteraction: delegate={} textInput={} mode={}>",
+            state.delegate, state.text_input, state.mode)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 355.
+    // Preview and menu held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Content
+    // stays empty, not faked.
+    let state = rt.wave2.text_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextItem {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_items.insert(handle, TextItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithPreview:menu:" => {
+            let (Some(p), Some(m)) = (object(0), object(1)) else {
+                return invalid("preview/menu must be objects")
+            };
+            rt.wave2.text_items.insert(handle, TextItemState { preview: p, menu: m });
+            DispatchValue::Object(handle)
+        }
+        "content" | "link" | "range" | "tagIdentifier" | "textAttachment" =>
+            DispatchValue::Object(0),
+        "contentType" => DispatchValue::Int(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextItem: preview={} menu={}>", state.preview, state.menu)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19591,6 +19721,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextInputPasswordRulesState::default);
     }
+    if rt.class_inherits(class_name, "UITextInteraction") {
+        rt.wave2
+            .text_interactions
+            .entry(handle)
+            .or_insert_with(TextInteractionState::default);
+    }
+    if rt.class_inherits(class_name, "UITextItem") {
+        rt.wave2
+            .text_items
+            .entry(handle)
+            .or_insert_with(TextItemState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21826,6 +21968,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_interactions.contains_key(&object) {
+        if let Some(result) = text_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_items.contains_key(&object) {
+        if let Some(result) = text_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -22319,6 +22471,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_input_password_rules.contains_key(&object) {
         return text_input_password_rules_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_interactions.contains_key(&object) {
+        return text_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_items.contains_key(&object) {
+        return text_item_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26085,6 +26243,36 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("passwordRulesWithDescriptor:", "@@:@"),
             ("new", "@@:"),
             ("passwordRulesDescriptor", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithFor:", "@@:@"),
+            ("initWithForMode:", "@@:@q"),
+            ("textInteractionForMode:", "@@:q"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("textInput", "@@:"),
+            ("setTextInput:", "v@:@"),
+            ("textInteractionMode", "q@:"),
+            ("gesturesForFailureRequirements", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithPreview:menu:", "@@:@@"),
+            ("content", "@@:"),
+            ("contentType", "q@:"),
+            ("link", "@@:"),
+            ("range", "@@:"),
+            ("tagIdentifier", "@@:"),
+            ("textAttachment", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

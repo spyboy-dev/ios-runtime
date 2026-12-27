@@ -7906,6 +7906,43 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextInteraction : NSObject {
+@public
+    id _delegate;
+    id _textInput;
+    NSInteger _textInteractionMode;
+}
++ (id)textInteractionForMode:(NSInteger)mode;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithFor:(id)textInput;
+- (id)initWithForMode:(id)textInput mode:(NSInteger)mode;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)textInput;
+- (void)setTextInput:(id)textInput;
+- (NSInteger)textInteractionMode;
+- (id)gesturesForFailureRequirements;
+- (NSString *)description;
+@end
+
+@interface UITextItem : NSObject {
+@public
+    id _preview;
+    id _menu;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPreview:(id)preview menu:(id)menu;
+- (id)content;
+- (NSInteger)contentType;
+- (id)link;
+- (id)range;
+- (id)tagIdentifier;
+- (id)textAttachment;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -3913,6 +3913,8 @@ impl UIKitRuntime {
             ("UITextInputContext", Some("NSObject")),
             ("UITextInputMode", Some("NSObject")),
             ("UITextInputPasswordRules", Some("NSObject")),
+            ("UITextInteraction", Some("NSObject")),
+            ("UITextItem", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19240,6 +19242,93 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn text_interaction_and_item_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ti = "UITextInteraction";
+        let it = "UITextItem";
+
+        let w = rt.alloc_aux(ti);
+        rt.setup_aux_state(w, ti);
+        send(&mut rt, ti, "init", w, &[]);
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ti, "gesturesForFailureRequirements", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, ti, "initWithForMode:", w,
+            &[DispatchArg::Object(111), DispatchArg::Int(1)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "setDelegate:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, ti, "setTextInput:", w, &[DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, ti, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("delegate=222") && d.contains("textInput=333")
+                    && d.contains("mode=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ti, "initWithForMode:", w,
+            &[DispatchArg::Object(1), DispatchArg::Int(9)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ti, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ti, "setTextInteractionMode:", w,
+            &[DispatchArg::Int(0)]).is_err());
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "textInteractionForMode:", w, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, ti, "textInteractionMode", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, ti, "initWithFor:", w, &[DispatchArg::Object(444)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ti, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ti, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ti, "textInput", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(it);
+        rt.setup_aux_state(a, it);
+        send(&mut rt, it, "init", a, &[]);
+        assert_eq!(send(&mut rt, it, "content", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "contentType", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, it, "link", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "range", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "tagIdentifier", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, it, "textAttachment", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, it, "initWithPreview:menu:", a,
+            &[DispatchArg::Object(555), DispatchArg::Object(666)]);
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("preview=555") && d.contains("menu=666"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(it, "initWithPreview:menu:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(it, "setContent:", a,
+            &[DispatchArg::Object(9)]).is_err());
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("preview=555"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert_eq!(send(&mut rt, it, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, it, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, it, "init", a, &[]);
+        match send(&mut rt, it, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("preview=0"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        send(&mut rt, it, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, it, "content", a, &[]), DispatchValue::Object(0));
+    }
 
     #[test]
     fn text_input_mode_and_password_rules_hold_real_values() {

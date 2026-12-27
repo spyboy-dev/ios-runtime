@@ -25039,3 +25039,85 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _passwordRulesDescriptor];
 }
 @end
+
+@implementation UITextInteraction
++ (id)textInteractionForMode:(NSInteger)mode {
+    UITextInteraction *item =
+        [[UITextInteraction alloc] init];
+    item->_textInteractionMode = mode;
+    return item;
+}
+- (void)gu_interactionReset {
+    _delegate = nil;
+    _textInput = nil;
+    _textInteractionMode = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_interactionReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithFor:(id)textInput {
+    self = [self init];
+    if (self) _textInput = textInput;
+    return self;
+}
+- (id)initWithForMode:(id)textInput mode:(NSInteger)mode {
+    self = [self init];
+    if (self) {
+        _textInput = textInput;
+        _textInteractionMode = mode;
+    }
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+- (id)textInput { return _textInput; }
+- (void)setTextInput:(id)textInput { _textInput = textInput; }
+- (NSInteger)textInteractionMode {
+    return _textInteractionMode;
+}
+// No gestures installed/faked.
+- (id)gesturesForFailureRequirements {
+    return [NSArray array];
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextInteraction: delegate=%@ textInput=%@ mode=%ld>",
+        _delegate, _textInput, (long)_textInteractionMode];
+}
+@end
+
+@implementation UITextItem
+- (void)gu_itemReset {
+    _preview = nil;
+    _menu = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_itemReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPreview:(id)preview menu:(id)menu {
+    self = [self init];
+    if (self) {
+        _preview = preview;
+        _menu = menu;
+    }
+    return self;
+}
+// Content stays empty, not faked.
+- (id)content { return nil; }
+- (NSInteger)contentType { return 0; }
+- (id)link { return nil; }
+- (id)range { return nil; }
+- (id)tagIdentifier { return nil; }
+- (id)textAttachment { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextItem: preview=%@ menu=%@>",
+        _preview, _menu];
+}
+@end
