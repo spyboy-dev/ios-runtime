@@ -24704,3 +24704,101 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (int)_isMultiple, (long)_toggleCount];
 }
 @end
+
+@implementation UITextFormattingViewController
+- (BOOL)gu_formattingVCRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_formattingVCReset {
+    _configuration = nil;
+    _delegate = nil;
+    _formattingDescriptor = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_formattingVCReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithConfiguration:(id)configuration {
+    if (configuration == nil ||
+        [self gu_formattingVCRefused:configuration]) return nil;
+    self = [self init];
+    if (self) _configuration = configuration;
+    return self;
+}
+- (id)configuration { return _configuration; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate {
+    if ([self gu_formattingVCRefused:delegate]) return;
+    _delegate = delegate;
+}
+- (id)formattingDescriptor { return _formattingDescriptor; }
+- (void)setFormattingDescriptor:(id)descriptor {
+    if ([self gu_formattingVCRefused:descriptor]) return;
+    _formattingDescriptor = descriptor;
+}
+// No formatting UI presented or faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewController: configuration=%@ delegate=%@ formattingDescriptor=%@>",
+        _configuration, _delegate, _formattingDescriptor];
+}
+@end
+
+@implementation UITextFormattingViewControllerChangeValue
+- (void)gu_changeValueReset {
+    _changeType = 0;
+    _color = nil;
+    _font = nil;
+    _formattingStyleKey = nil;
+    _highlight = nil;
+    _numberValue = 0;
+    _textAlignment = 0;
+    _textList = nil;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_changeValueReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)changeType { return _changeType; }
+// Negative type refused, old value stays;
+// no change is applied or faked.
+- (void)setChangeType:(NSInteger)changeType {
+    if (changeType < 0) return;
+    _changeType = changeType;
+}
+- (id)color { return _color; }
+- (void)setColor:(id)color { _color = color; }
+- (id)font { return _font; }
+- (void)setFont:(id)font { _font = font; }
+- (id)formattingStyleKey { return _formattingStyleKey; }
+- (void)setFormattingStyleKey:(id)key {
+    _formattingStyleKey = key;
+}
+- (id)highlight { return _highlight; }
+- (void)setHighlight:(id)highlight { _highlight = highlight; }
+- (double)numberValue { return _numberValue; }
+- (void)setNumberValue:(double)numberValue {
+    if (numberValue != numberValue) return;
+    if (numberValue > 1e308 || numberValue < -1e308) return;
+    _numberValue = numberValue;
+}
+- (NSInteger)textAlignment { return _textAlignment; }
+- (void)setTextAlignment:(NSInteger)alignment {
+    _textAlignment = alignment;
+}
+- (id)textList { return _textList; }
+- (void)setTextList:(id)textList { _textList = textList; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextFormattingViewControllerChangeValue: changeType=%ld color=%@ font=%@ formattingStyleKey=%@ highlight=%@ numberValue=%f textAlignment=%ld textList=%@>",
+        (long)_changeType, _color, _font,
+        _formattingStyleKey, _highlight, _numberValue,
+        (long)_textAlignment, _textList];
+}
+@end

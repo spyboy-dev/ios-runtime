@@ -16645,6 +16645,184 @@ fn text_formatting_coordinator_dispatch(rt: &mut UIKitRuntime, handle: u64, sele
     Some(Ok(result))
 }
 
+
+fn text_formatting_view_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 346.
+    // Configuration, delegate and
+    // formatting descriptor held
+    // real; nil configuration or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // configuration: no
+    // setConfiguration: leak. No
+    // formatting UI presented or
+    // faked, delegate not called.
+    let state = rt.wave2.text_formatting_view_controllers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewController {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_view_controllers.insert(handle, TextFormattingViewControllerState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithConfiguration:" => {
+            let Some(config) = object(0).filter(|v| *v != 0) else {
+                return invalid("configuration must be a non-nil object")
+            };
+            rt.wave2.text_formatting_view_controllers.insert(handle,
+                TextFormattingViewControllerState { configuration: config, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "configuration" => DispatchValue::Object(state.configuration),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "setDelegate:" => {
+            let Some(v) = object(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.text_formatting_view_controllers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "formattingDescriptor" => DispatchValue::Object(state.formatting_descriptor),
+        "setFormattingDescriptor:" => {
+            let Some(v) = object(0) else { return invalid("formattingDescriptor must be an object") };
+            let mut fresh = state.clone(); fresh.formatting_descriptor = v;
+            rt.wave2.text_formatting_view_controllers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewController: configuration={} delegate={} formattingDescriptor={}>",
+            state.configuration, state.delegate, state.formatting_descriptor
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_formatting_change_value_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 347. Change
+    // type, color, font, style
+    // key, highlight, number
+    // value, alignment and text
+    // list held real; negative
+    // type, non-finite number or
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No change
+    // is applied or faked.
+    let state = rt.wave2.text_formatting_change_values.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextFormattingViewControllerChangeValue {what}"
+        ))))
+    };
+    let object = |i: usize| -> Option<u64> {
+        match args.get(i) {
+            Some(DispatchArg::Object(v)) => Some(*v),
+            Some(DispatchArg::Guest(v)) => Some(*v),
+            _ => None,
+        }
+    };
+    let int_value = |i: usize| -> Option<i64> {
+        match args.get(i) {
+            Some(DispatchArg::Int(v)) => Some(*v as i64),
+            Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v as i64),
+            _ => None,
+        }
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_formatting_change_values.insert(handle, TextFormattingChangeValueState::default());
+            DispatchValue::Object(handle)
+        }
+        "changeType" => DispatchValue::Int(state.change_type as u64),
+        "setChangeType:" => {
+            let Some(v) = int_value(0).filter(|v| *v >= 0) else {
+                return invalid("changeType must be a non-negative integer")
+            };
+            let mut fresh = state.clone(); fresh.change_type = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "color" => DispatchValue::Object(state.color),
+        "setColor:" => {
+            let Some(v) = object(0) else { return invalid("color must be an object") };
+            let mut fresh = state.clone(); fresh.color = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "font" => DispatchValue::Object(state.font),
+        "setFont:" => {
+            let Some(v) = object(0) else { return invalid("font must be an object") };
+            let mut fresh = state.clone(); fresh.font = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "formattingStyleKey" => DispatchValue::Object(state.formatting_style_key),
+        "setFormattingStyleKey:" => {
+            let Some(v) = object(0) else { return invalid("formattingStyleKey must be an object") };
+            let mut fresh = state.clone(); fresh.formatting_style_key = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "highlight" => DispatchValue::Object(state.highlight),
+        "setHighlight:" => {
+            let Some(v) = object(0) else { return invalid("highlight must be an object") };
+            let mut fresh = state.clone(); fresh.highlight = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "numberValue" => DispatchValue::Double(state.number_value),
+        "setNumberValue:" => {
+            let v = match args.first() {
+                Some(DispatchArg::Number(v)) if v.is_finite() => *v,
+                Some(DispatchArg::Int(v)) => *v as f64,
+                _ => return invalid("numberValue must be a finite number"),
+            };
+            let mut fresh = state.clone(); fresh.number_value = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textAlignment" => DispatchValue::Int(state.text_alignment as u64),
+        "setTextAlignment:" => {
+            let Some(v) = int_value(0) else {
+                return invalid("textAlignment must be an integer")
+            };
+            let mut fresh = state.clone(); fresh.text_alignment = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "textList" => DispatchValue::Object(state.text_list),
+        "setTextList:" => {
+            let Some(v) = object(0) else { return invalid("textList must be an object") };
+            let mut fresh = state.clone(); fresh.text_list = v;
+            rt.wave2.text_formatting_change_values.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextFormattingViewControllerChangeValue: changeType={} color={} font={} formattingStyleKey={} highlight={} numberValue={} textAlignment={} textList={}>",
+            state.change_type, state.color, state.font,
+            state.formatting_style_key, state.highlight,
+            state.number_value, state.text_alignment, state.text_list
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -19027,6 +19205,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextFormattingCoordinatorState::default);
     }
+    if rt.class_inherits(class_name, "UITextFormattingViewController") {
+        rt.wave2
+            .text_formatting_view_controllers
+            .entry(handle)
+            .or_insert_with(TextFormattingViewControllerState::default);
+    }
+    if rt.class_inherits(class_name, "UITextFormattingViewControllerChangeValue") {
+        rt.wave2
+            .text_formatting_change_values
+            .entry(handle)
+            .or_insert_with(TextFormattingChangeValueState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21222,6 +21412,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_formatting_view_controllers.contains_key(&object) {
+        if let Some(result) = text_formatting_view_controller_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_formatting_change_values.contains_key(&object) {
+        if let Some(result) = text_formatting_change_value_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21691,6 +21891,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_formatting_coordinators.contains_key(&object) {
         return text_formatting_coordinator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_view_controllers.contains_key(&object) {
+        return text_formatting_view_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_formatting_change_values.contains_key(&object) {
+        return text_formatting_change_value_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -25339,6 +25545,42 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isFontPanelVisible", "B@:"),
             ("setSelectedAttributes:isMultiple:", "v@:@B"),
             ("toggleFontPanel:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewController" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithConfiguration:", "@@:@"),
+            ("configuration", "@@:"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("formattingDescriptor", "@@:"),
+            ("setFormattingDescriptor:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextFormattingViewControllerChangeValue" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("changeType", "q@:"),
+            ("setChangeType:", "v@:q"),
+            ("color", "@@:"),
+            ("setColor:", "v@:@"),
+            ("font", "@@:"),
+            ("setFont:", "v@:@"),
+            ("formattingStyleKey", "@@:"),
+            ("setFormattingStyleKey:", "v@:@"),
+            ("highlight", "@@:"),
+            ("setHighlight:", "v@:@"),
+            ("numberValue", "d@:"),
+            ("setNumberValue:", "v@:d"),
+            ("textAlignment", "q@:"),
+            ("setTextAlignment:", "v@:q"),
+            ("textList", "@@:"),
+            ("setTextList:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

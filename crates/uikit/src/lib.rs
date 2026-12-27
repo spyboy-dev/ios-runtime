@@ -3905,6 +3905,8 @@ impl UIKitRuntime {
             ("UITextDragPreviewRenderer", Some("NSObject")),
             ("UITextDropProposal", Some("NSObject")),
             ("UITextFormattingCoordinator", Some("NSObject")),
+            ("UITextFormattingViewController", Some("UIViewController")),
+            ("UITextFormattingViewControllerChangeValue", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19228,6 +19230,98 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn text_formatting_view_controller_and_change_value_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let vc = "UITextFormattingViewController";
+        let cv = "UITextFormattingViewControllerChangeValue";
+
+        let w = rt.alloc_aux(vc);
+        rt.setup_aux_state(w, vc);
+        send(&mut rt, vc, "init", w, &[]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, vc, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, vc, "formattingDescriptor", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, vc, "initWithConfiguration:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, vc, "setDelegate:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, vc, "setFormattingDescriptor:", w, &[DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, vc, "delegate", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, vc, "formattingDescriptor", w, &[]), DispatchValue::Object(333));
+        match send(&mut rt, vc, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("configuration=111") && d.contains("delegate=222")
+                    && d.contains("formattingDescriptor=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(vc, "initWithConfiguration:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(vc, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(vc, "setFormattingDescriptor:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(vc, "setConfiguration:", w,
+            &[DispatchArg::Object(9)]).is_err());
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, vc, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, vc, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, vc, "init", w, &[]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, vc, "initWithConfiguration:", w, &[DispatchArg::Object(444)]);
+        send(&mut rt, vc, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, vc, "configuration", w, &[]), DispatchValue::Object(0));
+
+        let a = rt.alloc_aux(cv);
+        rt.setup_aux_state(a, cv);
+        send(&mut rt, cv, "init", a, &[]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cv, "color", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, cv, "numberValue", a, &[]), DispatchValue::Double(0.0));
+        send(&mut rt, cv, "setChangeType:", a, &[DispatchArg::Int(3)]);
+        send(&mut rt, cv, "setColor:", a, &[DispatchArg::Object(11)]);
+        send(&mut rt, cv, "setFont:", a, &[DispatchArg::Object(22)]);
+        send(&mut rt, cv, "setFormattingStyleKey:", a, &[DispatchArg::Object(33)]);
+        send(&mut rt, cv, "setHighlight:", a, &[DispatchArg::Object(44)]);
+        send(&mut rt, cv, "setNumberValue:", a, &[DispatchArg::Number(12.5)]);
+        send(&mut rt, cv, "setTextAlignment:", a, &[DispatchArg::Int(2)]);
+        send(&mut rt, cv, "setTextList:", a, &[DispatchArg::Object(55)]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cv, "color", a, &[]), DispatchValue::Object(11));
+        assert_eq!(send(&mut rt, cv, "font", a, &[]), DispatchValue::Object(22));
+        assert_eq!(send(&mut rt, cv, "formattingStyleKey", a, &[]), DispatchValue::Object(33));
+        assert_eq!(send(&mut rt, cv, "highlight", a, &[]), DispatchValue::Object(44));
+        assert_eq!(send(&mut rt, cv, "numberValue", a, &[]), DispatchValue::Double(12.5));
+        assert_eq!(send(&mut rt, cv, "textAlignment", a, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, cv, "textList", a, &[]), DispatchValue::Object(55));
+        match send(&mut rt, cv, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("changeType=3") && d.contains("numberValue=12.5")
+                    && d.contains("textAlignment=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        assert!(rt.dispatch_value(cv, "setChangeType:", a,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(cv, "setTextAlignment:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(cv, "setNumberValue:", a,
+            &[DispatchArg::Number(f64::NAN)]).is_err());
+        assert!(rt.dispatch_value(cv, "setColor:", a,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, cv, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cv, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, cv, "init", a, &[]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setChangeType:", a, &[DispatchArg::Int(1)]);
+        send(&mut rt, cv, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cv, "changeType", a, &[]), DispatchValue::Int(0));
+    }
 
     #[test]
     fn text_drop_proposal_and_formatting_coordinator_hold_real_values() {

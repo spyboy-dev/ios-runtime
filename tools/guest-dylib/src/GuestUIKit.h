@@ -7748,6 +7748,57 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextFormattingViewController
+    : UIViewController {
+@public
+    id _configuration;
+    id _delegate;
+    id _formattingDescriptor;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithConfiguration:(id)configuration;
+- (id)configuration;
+- (id)delegate;
+- (void)setDelegate:(id)delegate;
+- (id)formattingDescriptor;
+- (void)setFormattingDescriptor:(id)descriptor;
+- (NSString *)description;
+@end
+
+@interface UITextFormattingViewControllerChangeValue
+    : NSObject {
+@public
+    NSInteger _changeType;
+    id _color;
+    id _font;
+    id _formattingStyleKey;
+    id _highlight;
+    double _numberValue;
+    NSInteger _textAlignment;
+    id _textList;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)changeType;
+- (void)setChangeType:(NSInteger)changeType;
+- (id)color;
+- (void)setColor:(id)color;
+- (id)font;
+- (void)setFont:(id)font;
+- (id)formattingStyleKey;
+- (void)setFormattingStyleKey:(id)key;
+- (id)highlight;
+- (void)setHighlight:(id)highlight;
+- (double)numberValue;
+- (void)setNumberValue:(double)numberValue;
+- (NSInteger)textAlignment;
+- (void)setTextAlignment:(NSInteger)alignment;
+- (id)textList;
+- (void)setTextList:(id)textList;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

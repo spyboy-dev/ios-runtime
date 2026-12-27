@@ -404,6 +404,8 @@ pub struct Wave2State {
     pub text_drag_preview_renderers: HashMap<u64, TextDragPreviewRendererState>,
     pub text_drop_proposals: HashMap<u64, TextDropProposalState>,
     pub text_formatting_coordinators: HashMap<u64, TextFormattingCoordinatorState>,
+    pub text_formatting_view_controllers: HashMap<u64, TextFormattingViewControllerState>,
+    pub text_formatting_change_values: HashMap<u64, TextFormattingChangeValueState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4701,6 +4703,39 @@ pub struct TextFormattingCoordinatorState {
     pub selected_attributes: u64,
     pub is_multiple: bool,
     pub toggle_count: u64,
+}
+
+/// A UITextFormattingViewController
+/// (gate widening 346).
+/// Configuration, delegate and
+/// formatting descriptor held
+/// real; no formatting UI is
+/// presented or faked and the
+/// delegate is never called.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingViewControllerState {
+    pub configuration: u64,
+    pub delegate: u64,
+    pub formatting_descriptor: u64,
+}
+
+/// A UITextFormattingViewController
+/// ChangeValue (gate widening
+/// 347). Change type, color,
+/// font, style key, highlight,
+/// number value, alignment and
+/// text list held real; no
+/// change is applied or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextFormattingChangeValueState {
+    pub change_type: i64,
+    pub color: u64,
+    pub font: u64,
+    pub formatting_style_key: u64,
+    pub highlight: u64,
+    pub number_value: f64,
+    pub text_alignment: i64,
+    pub text_list: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10495,6 +10530,10 @@ impl UIKitRuntime {
             Some("UITextDropProposal")
         } else if w.text_formatting_coordinators.contains_key(&handle) {
             Some("UITextFormattingCoordinator")
+        } else if w.text_formatting_view_controllers.contains_key(&handle) {
+            Some("UITextFormattingViewController")
+        } else if w.text_formatting_change_values.contains_key(&handle) {
+            Some("UITextFormattingViewControllerChangeValue")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
