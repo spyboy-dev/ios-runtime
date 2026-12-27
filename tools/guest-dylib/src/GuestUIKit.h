@@ -6954,6 +6954,315 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISearchTextField : UITextField {
+@public
+    NSMutableArray *_tokens;
+    NSArray *_searchSuggestions;
+    id _tokenBackgroundColor;
+    BOOL _allowsCopyingTokens;
+    BOOL _allowsDeletingTokens;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)tokens;
+- (void)setTokens:(NSArray *)tokens;
+- (NSArray *)searchSuggestions;
+- (void)setSearchSuggestions:(NSArray *)suggestions;
+- (id)tokenBackgroundColor;
+- (void)setTokenBackgroundColor:(id)color;
+- (BOOL)allowsCopyingTokens;
+- (void)setAllowsCopyingTokens:(BOOL)allows;
+- (BOOL)allowsDeletingTokens;
+- (void)setAllowsDeletingTokens:(BOOL)allows;
+- (void)insertToken:(id)token atIndex:(NSInteger)index;
+- (void)removeTokenAtIndex:(NSInteger)index;
+- (id)positionOfTokenAtIndex:(NSInteger)index;
+- (void)replaceTextualPortionOfRange:(id)range
+                           withToken:(id)token
+                             atIndex:(NSInteger)index;
+- (NSArray *)tokensInRange:(id)range;
+- (id)textualRange;
+- (NSString *)description;
+@end
+
+@interface UISearchToken : NSObject {
+@public
+    id _icon;
+    NSString *_text;
+    id _representedObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithIcon:(id)icon text:(NSString *)text;
++ (id)tokenWithIcon:(id)icon text:(NSString *)text;
+- (id)representedObject;
+- (void)setRepresentedObject:(id)representedObject;
+- (NSString *)description;
+@end
+
+@interface UIShadowProperties : NSObject {
+@public
+    id _color;
+    CGSize _offset;
+    double _opacity;
+    double _radius;
+    id _path;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)color;
+- (void)setColor:(id)color;
+- (CGSize)offset;
+- (void)setOffset:(CGSize)offset;
+- (double)opacity;
+- (void)setOpacity:(double)opacity;
+- (double)radius;
+- (void)setRadius:(double)radius;
+- (id)path;
+- (void)setPath:(id)path;
+- (NSString *)description;
+@end
+
+@interface UIShape : NSObject {
+@public
+    NSString *_kind;
+    double _cornerRadius;
+    NSInteger _cornerCurve;
+    NSInteger _maskedCorners;
+    CGRect _fixedRect;
+    double _inset;
+    UIEdgeInsets _insets;
+    id _bezierPath;
+    id _provider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)capsuleShape;
++ (id)circleShape;
++ (id)rectShape;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve;
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve
+                  maskedCorners:(NSInteger)maskedCorners;
++ (id)fixedRectShapeWithRect:(CGRect)rect;
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius;
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius
+                 cornerCurve:(NSInteger)cornerCurve
+               maskedCorners:(NSInteger)maskedCorners;
++ (id)shapeWithBezierPath:(id)bezierPath;
++ (id)shapeWithProvider:(id)provider;
+- (id)shapeByApplyingInset:(double)inset;
+- (id)shapeByApplyingInsets:(UIEdgeInsets)insets;
+- (id)resolvedShapeInContext:(id)context;
+- (NSString *)kind;
+- (double)cornerRadius;
+- (NSInteger)cornerCurve;
+- (NSInteger)maskedCorners;
+- (CGRect)fixedRect;
+- (double)inset;
+- (id)bezierPath;
+- (id)provider;
+- (NSString *)description;
+@end
+
+@interface UIShapeResolutionContext : NSObject {
+@public
+    id _contentShape;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithContentShape:(id)contentShape;
+- (id)contentShape;
+- (void)setContentShape:(id)contentShape;
+- (NSString *)description;
+@end
+
+@interface UISliderTick : NSObject {
+@public
+    double _position;
+    NSString *_title;
+    id _image;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image;
++ (id)tickWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image;
+- (double)position;
+- (void)setPosition:(double)position;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (NSString *)description;
+@end
+
+
+@interface UISliderTrackConfiguration : NSObject {
+@public
+    NSArray *_ticks;
+    BOOL _allowsTickValuesOnly;
+    double _minimumEnabledValue;
+    double _maximumEnabledValue;
+    double _neutralValue;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTicks:(NSArray *)ticks;
++ (id)configurationWithTicks:(NSArray *)ticks;
++ (id)configurationWithNumberOfTicks:(NSInteger)numberOfTicks;
+- (NSArray *)ticks;
+- (void)setTicks:(NSArray *)ticks;
+- (BOOL)allowsTickValuesOnly;
+- (void)setAllowsTickValuesOnly:(BOOL)value;
+- (double)minimumEnabledValue;
+- (void)setMinimumEnabledValue:(double)value;
+- (double)maximumEnabledValue;
+- (void)setMaximumEnabledValue:(double)value;
+- (double)neutralValue;
+- (void)setNeutralValue:(double)value;
+- (NSString *)description;
+@end
+
+@interface UISmartReplySuggestion : NSObject {
+@public
+    NSString *_smartReply;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithSmartReply:(NSString *)smartReply;
++ (id)suggestionWithSmartReply:(NSString *)smartReply;
+- (NSString *)smartReply;
+- (void)setSmartReply:(NSString *)smartReply;
+- (NSString *)description;
+@end
+
+
+@interface UISnapBehavior : NSObject {
+@public
+    id _item;
+    double _snapX;
+    double _snapY;
+    double _damping;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithItem:(id)item snapTo:(CGPoint)point;
+- (id)initWithItem:(id)item snapToPoint:(CGPoint)point;
+- (id)item;
+- (CGPoint)snapPoint;
+- (void)setSnapPoint:(CGPoint)point;
+- (double)damping;
+- (void)setDamping:(double)damping;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangement : NSObject {
+@public
+    NSInteger _axes;
+    id _minimum;
+    id _preferred;
+    id _maximum;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSInteger)axes;
+- (id)axes:(NSInteger)axes;
+- (void)setAxes:(NSInteger)axes;
+- (id)minimum;
+- (void)setMinimum:(id)minimum;
+- (id)preferred;
+- (void)setPreferred:(id)preferred;
+- (id)maximum;
+- (void)setMaximum:(id)maximum;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangementDimension : NSObject {
+@public
+    NSInteger _kind;
+    double _value;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)automaticDimension;
++ (id)intrinsicDimension;
++ (id)absoluteDimension:(double)value;
++ (id)fractionalDimension:(double)value;
+- (NSInteger)kind;
+- (double)value;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangementDimensionRange : NSObject {
+@public
+    id _minimum;
+    id _preferred;
+    id _maximum;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)minimum;
+- (void)setMinimum:(id)minimum;
+- (id)preferred;
+- (void)setPreferred:(id)preferred;
+- (id)maximum;
+- (void)setMaximum:(id)maximum;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
+@interface UISplitArrangementViewProperties : NSObject {
+@public
+    id _width;
+    id _height;
+    double _layoutPriority;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)width;
+- (void)setWidth:(id)width;
+- (id)height;
+- (void)setHeight:(id)height;
+- (double)layoutPriority;
+- (void)setLayoutPriority:(double)priority;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
+@interface UISpringLoadedInteraction : NSObject {
+@public
+    id _behavior;
+    id _effect;
+    id _handler;
+    id _view;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithActivationHandler:(id)handler;
+- (id)initWithInteractionBehavior:(id)behavior
+    interactionEffect:(id)effect
+    activationHandler:(id)handler;
+- (id)interactionBehavior;
+- (id)interactionEffect;
+- (id)activationHandler;
+- (id)view;
+- (void)willMoveToView:(id)view;
+- (void)didMoveToView;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

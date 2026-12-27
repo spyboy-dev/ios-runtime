@@ -22816,3 +22816,717 @@ viewControllerProvider:(id)provider {
         (int)_automaticallyActivatesSearch];
 }
 @end
+
+@implementation UISearchTextField
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tokens = [[NSMutableArray alloc] init];
+        _searchSuggestions = nil;
+        _tokenBackgroundColor = nil;
+        _allowsCopyingTokens = YES;
+        _allowsDeletingTokens = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSArray *)tokens { return _tokens; }
+- (void)setTokens:(NSArray *)tokens {
+    _tokens = tokens == nil
+        ? [[NSMutableArray alloc] init]
+        : [NSMutableArray arrayWithArray:tokens];
+}
+- (NSArray *)searchSuggestions { return _searchSuggestions; }
+- (void)setSearchSuggestions:(NSArray *)suggestions {
+    _searchSuggestions = suggestions;
+}
+- (id)tokenBackgroundColor { return _tokenBackgroundColor; }
+- (void)setTokenBackgroundColor:(id)color {
+    _tokenBackgroundColor = color;
+}
+- (BOOL)allowsCopyingTokens { return _allowsCopyingTokens; }
+- (void)setAllowsCopyingTokens:(BOOL)allows {
+    _allowsCopyingTokens = allows;
+}
+- (BOOL)allowsDeletingTokens { return _allowsDeletingTokens; }
+- (void)setAllowsDeletingTokens:(BOOL)allows {
+    _allowsDeletingTokens = allows;
+}
+- (void)insertToken:(id)token atIndex:(NSInteger)index {
+    if (token == nil || index < 0 ||
+        (NSUInteger)index > [_tokens count]) {
+        return;
+    }
+    [_tokens insertObject:token atIndex:(NSUInteger)index];
+}
+- (void)removeTokenAtIndex:(NSInteger)index {
+    if (index < 0 ||
+        (NSUInteger)index >= [_tokens count]) {
+        return;
+    }
+    [_tokens removeObjectAtIndex:(NSUInteger)index];
+}
+- (id)positionOfTokenAtIndex:(NSInteger)index {
+    // No text layout exists,
+    // so no position is faked.
+    return nil;
+}
+- (void)replaceTextualPortionOfRange:(id)range
+                           withToken:(id)token
+                             atIndex:(NSInteger)index {
+    [self insertToken:token atIndex:index];
+}
+- (NSArray *)tokensInRange:(id)range { return _tokens; }
+- (id)textualRange { return nil; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchTextField: tokens=%lu searchSuggestions=%lu allowsCopyingTokens=%d allowsDeletingTokens=%d>",
+        (unsigned long)[_tokens count],
+        (unsigned long)[_searchSuggestions count],
+        (int)_allowsCopyingTokens,
+        (int)_allowsDeletingTokens];
+}
+@end
+
+@implementation UISearchToken
+- (id)init {
+    self = [super init];
+    if (self) {
+        _icon = nil;
+        _text = nil;
+        _representedObject = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithIcon:(id)icon text:(NSString *)text {
+    self = [self init];
+    if (self) {
+        _icon = icon;
+        _text = text;
+    }
+    return self;
+}
++ (id)tokenWithIcon:(id)icon text:(NSString *)text {
+    return [[self alloc] initWithIcon:icon text:text];
+}
+- (id)representedObject { return _representedObject; }
+- (void)setRepresentedObject:(id)representedObject {
+    _representedObject = representedObject;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISearchToken: text=%@ icon=%@ representedObject=%@>",
+        _text, _icon, _representedObject];
+}
+@end
+
+@implementation UIShadowProperties
+- (id)init {
+    self = [super init];
+    if (self) {
+        _color = nil;
+        _offset = CGSizeMake(0, 0);
+        _opacity = 0;
+        _radius = 0;
+        _path = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)color { return _color; }
+- (void)setColor:(id)color { _color = color; }
+- (CGSize)offset { return _offset; }
+- (void)setOffset:(CGSize)offset { _offset = offset; }
+- (double)opacity { return _opacity; }
+- (void)setOpacity:(double)opacity {
+    if (opacity < 0 || opacity > 1) return;
+    _opacity = opacity;
+}
+- (double)radius { return _radius; }
+- (void)setRadius:(double)radius {
+    if (radius < 0) return;
+    _radius = radius;
+}
+- (id)path { return _path; }
+- (void)setPath:(id)path { _path = path; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShadowProperties: color=%@ offset=%gx%g opacity=%g radius=%g path=%@>",
+        _color, _offset.width, _offset.height,
+        _opacity, _radius, _path];
+}
+@end
+
+@implementation UIShape
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = @"rect";
+        _cornerRadius = 0;
+        _cornerCurve = 0;
+        _maskedCorners = 15;
+        _fixedRect = CGRectMake(0, 0, 0, 0);
+        _inset = 0;
+        _insets = UIEdgeInsetsMake(0, 0, 0, 0);
+        _bezierPath = nil;
+        _provider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)capsuleShape {
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"capsule";
+    return shape;
+}
++ (id)circleShape {
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"circle";
+    return shape;
+}
++ (id)rectShape { return [[self alloc] init]; }
++ (id)rectShapeWithCornerRadius:(double)cornerRadius {
+    return [self rectShapeWithCornerRadius:cornerRadius
+                               cornerCurve:0 maskedCorners:15];
+}
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve {
+    return [self rectShapeWithCornerRadius:cornerRadius
+                               cornerCurve:cornerCurve maskedCorners:15];
+}
++ (id)rectShapeWithCornerRadius:(double)cornerRadius
+                    cornerCurve:(NSInteger)cornerCurve
+                  maskedCorners:(NSInteger)maskedCorners {
+    if (cornerRadius < 0 ||
+        (cornerCurve != 0 && cornerCurve != 1) ||
+        maskedCorners < 0 || maskedCorners > 15) {
+        return nil;
+    }
+    UIShape *shape = [[self alloc] init];
+    shape->_cornerRadius = cornerRadius;
+    shape->_cornerCurve = cornerCurve;
+    shape->_maskedCorners = maskedCorners;
+    return shape;
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect {
+    return [self fixedRectShapeWithRect:rect cornerRadius:0
+                            cornerCurve:0 maskedCorners:15];
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius {
+    return [self fixedRectShapeWithRect:rect
+                           cornerRadius:cornerRadius
+                            cornerCurve:0 maskedCorners:15];
+}
++ (id)fixedRectShapeWithRect:(CGRect)rect
+                cornerRadius:(double)cornerRadius
+                 cornerCurve:(NSInteger)cornerCurve
+               maskedCorners:(NSInteger)maskedCorners {
+    if (cornerRadius < 0 ||
+        (cornerCurve != 0 && cornerCurve != 1) ||
+        maskedCorners < 0 || maskedCorners > 15) {
+        return nil;
+    }
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"fixedRect";
+    shape->_fixedRect = rect;
+    shape->_cornerRadius = cornerRadius;
+    shape->_cornerCurve = cornerCurve;
+    shape->_maskedCorners = maskedCorners;
+    return shape;
+}
++ (id)shapeWithBezierPath:(id)bezierPath {
+    if (bezierPath == nil) return nil;
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"bezierPath";
+    shape->_bezierPath = bezierPath;
+    return shape;
+}
++ (id)shapeWithProvider:(id)provider {
+    if (provider == nil) return nil;
+    UIShape *shape = [[self alloc] init];
+    shape->_kind = @"provider";
+    shape->_provider = provider;
+    return shape;
+}
+- (id)copyShape {
+    UIShape *shape = [[UIShape alloc] init];
+    shape->_kind = _kind;
+    shape->_cornerRadius = _cornerRadius;
+    shape->_cornerCurve = _cornerCurve;
+    shape->_maskedCorners = _maskedCorners;
+    shape->_fixedRect = _fixedRect;
+    shape->_inset = _inset;
+    shape->_insets = _insets;
+    shape->_bezierPath = _bezierPath;
+    shape->_provider = _provider;
+    return shape;
+}
+- (id)shapeByApplyingInset:(double)inset {
+    UIShape *shape = [self copyShape];
+    shape->_inset += inset;
+    shape->_insets.top += inset;
+    shape->_insets.left += inset;
+    shape->_insets.bottom += inset;
+    shape->_insets.right += inset;
+    return shape;
+}
+- (id)shapeByApplyingInsets:(UIEdgeInsets)insets {
+    UIShape *shape = [self copyShape];
+    shape->_insets.top += insets.top;
+    shape->_insets.left += insets.left;
+    shape->_insets.bottom += insets.bottom;
+    shape->_insets.right += insets.right;
+    return shape;
+}
+- (id)resolvedShapeInContext:(id)context {
+    // No layout context exists, so
+    // the stored shape is copied,
+    // not a faked resolved path.
+    return [self copyShape];
+}
+- (NSString *)kind { return _kind; }
+- (double)cornerRadius { return _cornerRadius; }
+- (NSInteger)cornerCurve { return _cornerCurve; }
+- (NSInteger)maskedCorners { return _maskedCorners; }
+- (CGRect)fixedRect { return _fixedRect; }
+- (double)inset { return _inset; }
+- (id)bezierPath { return _bezierPath; }
+- (id)provider { return _provider; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShape: kind=%@ cornerRadius=%g cornerCurve=%ld maskedCorners=%ld rect=%g,%g,%gx%g inset=%g bezierPath=%@ provider=%@>",
+        _kind, _cornerRadius, (long)_cornerCurve,
+        (long)_maskedCorners, _fixedRect.origin.x,
+        _fixedRect.origin.y, _fixedRect.size.width,
+        _fixedRect.size.height, _inset,
+        _bezierPath, _provider];
+}
+@end
+
+@implementation UIShapeResolutionContext
+- (id)init {
+    self = [super init];
+    if (self) {
+        _contentShape = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithContentShape:(id)contentShape {
+    self = [self init];
+    if (self) {
+        _contentShape = contentShape;
+    }
+    return self;
+}
+- (id)contentShape { return _contentShape; }
+- (void)setContentShape:(id)contentShape {
+    _contentShape = contentShape;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIShapeResolutionContext: contentShape=%@>",
+        _contentShape];
+}
+@end
+
+@implementation UISliderTick
+- (id)init {
+    self = [super init];
+    if (self) {
+        _position = 0;
+        _title = nil;
+        _image = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image {
+    if (position < 0 || position > 1) return nil;
+    self = [self init];
+    if (self) {
+        _position = position;
+        _title = title;
+        _image = image;
+    }
+    return self;
+}
++ (id)tickWithPosition:(double)position
+                 title:(NSString *)title
+                 image:(id)image {
+    return [[self alloc] initWithPosition:position
+                                    title:title
+                                    image:image];
+}
+- (double)position { return _position; }
+- (void)setPosition:(double)position {
+    if (position < 0 || position > 1) return;
+    _position = position;
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title { _title = title; }
+- (id)image { return _image; }
+- (void)setImage:(id)image { _image = image; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISliderTick: position=%g title=%@ image=%@>",
+        _position, _title, _image];
+}
+@end
+
+@implementation UISliderTrackConfiguration
+- (id)init {
+    self = [super init];
+    if (self) {
+        _ticks = [NSArray array];
+        _allowsTickValuesOnly = YES;
+        _minimumEnabledValue = 0;
+        _maximumEnabledValue = 1;
+        _neutralValue = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTicks:(NSArray *)ticks {
+    if (ticks == nil) return nil;
+    self = [self init];
+    if (self) {
+        _ticks = ticks;
+    }
+    return self;
+}
++ (id)configurationWithTicks:(NSArray *)ticks {
+    return [[self alloc] initWithTicks:ticks];
+}
++ (id)configurationWithNumberOfTicks:(NSInteger)numberOfTicks {
+    if (numberOfTicks < 0) return nil;
+    NSMutableArray *ticks = [NSMutableArray array];
+    for (NSInteger i = 0; i < numberOfTicks; i++) {
+        double position = numberOfTicks <= 1
+            ? 0 : (double)i / (double)(numberOfTicks - 1);
+        [ticks addObject:[UISliderTick
+            tickWithPosition:position title:nil image:nil]];
+    }
+    return [[self alloc] initWithTicks:ticks];
+}
+- (NSArray *)ticks { return _ticks; }
+- (void)setTicks:(NSArray *)ticks {
+    if (ticks == nil) return;
+    _ticks = ticks;
+}
+- (BOOL)allowsTickValuesOnly { return _allowsTickValuesOnly; }
+- (void)setAllowsTickValuesOnly:(BOOL)value {
+    _allowsTickValuesOnly = value;
+}
+- (double)minimumEnabledValue { return _minimumEnabledValue; }
+- (void)setMinimumEnabledValue:(double)value {
+    if (value > _maximumEnabledValue) return;
+    _minimumEnabledValue = value;
+}
+- (double)maximumEnabledValue { return _maximumEnabledValue; }
+- (void)setMaximumEnabledValue:(double)value {
+    if (value < _minimumEnabledValue) return;
+    _maximumEnabledValue = value;
+}
+- (double)neutralValue { return _neutralValue; }
+- (void)setNeutralValue:(double)value { _neutralValue = value; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISliderTrackConfiguration: ticks=%lu allowsTickValuesOnly=%d minimumEnabledValue=%g maximumEnabledValue=%g neutralValue=%g>",
+        (unsigned long)[_ticks count], _allowsTickValuesOnly,
+        _minimumEnabledValue, _maximumEnabledValue, _neutralValue];
+}
+@end
+
+@implementation UISmartReplySuggestion
+- (id)init {
+    self = [super init];
+    if (self) {
+        _smartReply = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithSmartReply:(NSString *)smartReply {
+    self = [self init];
+    if (self) {
+        _smartReply = smartReply;
+    }
+    return self;
+}
++ (id)suggestionWithSmartReply:(NSString *)smartReply {
+    return [[self alloc] initWithSmartReply:smartReply];
+}
+- (NSString *)smartReply { return _smartReply; }
+- (void)setSmartReply:(NSString *)smartReply {
+    _smartReply = smartReply;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISmartReplySuggestion: smartReply=%@>",
+        _smartReply];
+}
+@end
+
+@implementation UISnapBehavior
+- (id)init {
+    self = [super init];
+    if (self) {
+        _item = nil;
+        _snapX = 0;
+        _snapY = 0;
+        _damping = 0.5;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithItem:(id)item snapTo:(CGPoint)point {
+    if (item == nil) return nil;
+    self = [self init];
+    if (self) {
+        _item = item;
+        _snapX = point.x;
+        _snapY = point.y;
+    }
+    return self;
+}
+- (id)initWithItem:(id)item snapToPoint:(CGPoint)point {
+    return [self initWithItem:item snapTo:point];
+}
+- (id)item { return _item; }
+- (CGPoint)snapPoint { return CGPointMake(_snapX, _snapY); }
+- (void)setSnapPoint:(CGPoint)point {
+    _snapX = point.x;
+    _snapY = point.y;
+}
+- (double)damping { return _damping; }
+- (void)setDamping:(double)damping {
+    if (damping < 0 || damping > 1) return;
+    _damping = damping;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISnapBehavior: item=%@ snapPoint=(%g, %g) damping=%g>",
+        _item, _snapX, _snapY, _damping];
+}
+@end
+
+@implementation UISplitArrangement
+- (id)init {
+    self = [super init];
+    if (self) {
+        _axes = 3;
+        _minimum = nil;
+        _preferred = nil;
+        _maximum = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSInteger)axes { return _axes; }
+- (id)axes:(NSInteger)axes {
+    if (axes < 1 || axes > 3) return nil;
+    UISplitArrangement *copy =
+        [[UISplitArrangement alloc] init];
+    copy->_axes = axes;
+    copy->_minimum = _minimum;
+    copy->_preferred = _preferred;
+    copy->_maximum = _maximum;
+    return copy;
+}
+- (void)setAxes:(NSInteger)axes {
+    if (axes < 1 || axes > 3) return;
+    _axes = axes;
+}
+- (id)minimum { return _minimum; }
+- (void)setMinimum:(id)minimum { _minimum = minimum; }
+- (id)preferred { return _preferred; }
+- (void)setPreferred:(id)preferred { _preferred = preferred; }
+- (id)maximum { return _maximum; }
+- (void)setMaximum:(id)maximum { _maximum = maximum; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangement: axes=%ld minimum=%@ preferred=%@ maximum=%@>",
+        (long)_axes, _minimum, _preferred, _maximum];
+}
+@end
+
+@implementation UISplitArrangementDimension
+- (id)init {
+    self = [super init];
+    if (self) { _kind = 0; _value = 0; }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)automaticDimension {
+    return [[UISplitArrangementDimension alloc] init];
+}
++ (id)intrinsicDimension {
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 3;
+    return dim;
+}
++ (id)absoluteDimension:(double)value {
+    if (!(value >= 0)) return nil;
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 1;
+    dim->_value = value;
+    return dim;
+}
++ (id)fractionalDimension:(double)value {
+    if (!(value >= 0 && value <= 1)) return nil;
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = 2;
+    dim->_value = value;
+    return dim;
+}
+- (NSInteger)kind { return _kind; }
+- (double)value { return _value; }
+- (id)copy {
+    UISplitArrangementDimension *dim =
+        [[UISplitArrangementDimension alloc] init];
+    dim->_kind = _kind;
+    dim->_value = _value;
+    return dim;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementDimension: kind=%ld value=%g>",
+        (long)_kind, _value];
+}
+@end
+
+@implementation UISplitArrangementDimensionRange
+- (id)init {
+    self = [super init];
+    if (self) {
+        _minimum = nil;
+        _preferred = nil;
+        _maximum = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)minimum { return _minimum; }
+- (void)setMinimum:(id)minimum {
+    if (minimum == nil) return;
+    _minimum = minimum;
+}
+- (id)preferred { return _preferred; }
+- (void)setPreferred:(id)preferred {
+    if (preferred == nil) return;
+    _preferred = preferred;
+}
+- (id)maximum { return _maximum; }
+- (void)setMaximum:(id)maximum {
+    if (maximum == nil) return;
+    _maximum = maximum;
+}
+- (id)copy {
+    UISplitArrangementDimensionRange *range =
+        [[UISplitArrangementDimensionRange alloc] init];
+    range->_minimum = _minimum;
+    range->_preferred = _preferred;
+    range->_maximum = _maximum;
+    return range;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementDimensionRange: minimum=%@ preferred=%@ maximum=%@>",
+        _minimum, _preferred, _maximum];
+}
+@end
+
+@implementation UISplitArrangementViewProperties
+- (id)init {
+    self = [super init];
+    if (self) {
+        _width = nil;
+        _height = nil;
+        _layoutPriority = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)width { return _width; }
+- (void)setWidth:(id)width {
+    if (width == nil) return;
+    _width = width;
+}
+- (id)height { return _height; }
+- (void)setHeight:(id)height {
+    if (height == nil) return;
+    _height = height;
+}
+- (double)layoutPriority { return _layoutPriority; }
+- (void)setLayoutPriority:(double)priority {
+    if (!(priority >= 0 && priority <= 1000)) return;
+    _layoutPriority = priority;
+}
+- (id)copy {
+    UISplitArrangementViewProperties *props =
+        [[UISplitArrangementViewProperties alloc] init];
+    props->_width = _width;
+    props->_height = _height;
+    props->_layoutPriority = _layoutPriority;
+    return props;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementViewProperties: width=%@ height=%@ layoutPriority=%g>",
+        _width, _height, _layoutPriority];
+}
+@end
+
+@implementation UISpringLoadedInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _behavior = nil;
+        _effect = nil;
+        _handler = nil;
+        _view = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithActivationHandler:(id)handler {
+    if (handler == nil) return nil;
+    self = [self init];
+    if (self) { _handler = handler; }
+    return self;
+}
+- (id)initWithInteractionBehavior:(id)behavior
+    interactionEffect:(id)effect
+    activationHandler:(id)handler {
+    if (behavior == nil || effect == nil || handler == nil) return nil;
+    self = [self init];
+    if (self) {
+        _behavior = behavior;
+        _effect = effect;
+        _handler = handler;
+    }
+    return self;
+}
+- (id)interactionBehavior { return _behavior; }
+- (id)interactionEffect { return _effect; }
+- (id)activationHandler { return _handler; }
+- (id)view { return _view; }
+- (void)willMoveToView:(id)view { _view = view; }
+- (void)didMoveToView {}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISpringLoadedInteraction: behavior=%@ effect=%@ handler=%@ view=%@>",
+        _behavior, _effect, _handler, _view];
+}
+@end
