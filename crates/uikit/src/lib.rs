@@ -3933,6 +3933,8 @@ impl UIKitRuntime {
             ("UIUserNotificationSettings", Some("NSObject")),
             ("UIVideoEditorController", Some("UINavigationController")),
             ("UIViewConfigurationState", Some("NSObject")),
+            ("UIViewLayoutRegion", Some("NSObject")),
+            ("UIViewReservedRegion", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19348,6 +19350,107 @@ mod tests {
             DispatchValue::Int(b));
     }
 
+
+
+    #[test]
+    fn view_layout_region_and_reserved_region_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let obj = |v: DispatchValue| match v {
+            DispatchValue::Object(c) => c,
+            other => panic!("object: {other:?}"),
+        };
+        let region = "UIViewLayoutRegion";
+        let reserved = "UIViewReservedRegion";
+
+        let a = rt.alloc_aux(region);
+        rt.setup_aux_state(a, region);
+        send(&mut rt, region, "init", a, &[]);
+        assert_eq!(send(&mut rt, region, "kind", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, region, "edge", a, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, region, "extent", a, &[]),
+            DispatchValue::Double(0.0));
+        let bar = obj(rt.dispatch_class(region,
+            "layoutRegionForBarOnEdge:extent:",
+            &[DispatchArg::Int(1), DispatchArg::Number(44.0)]).unwrap());
+        assert_ne!(bar, a);
+        assert_eq!(send(&mut rt, region, "kind", bar, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, region, "edge", bar, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, region, "extent", bar, &[]),
+            DispatchValue::Double(44.0));
+        let bar2 = obj(rt.dispatch_class(region,
+            "layoutRegionForBarOnDirectionalEdge:",
+            &[DispatchArg::Int(2)]).unwrap());
+        assert_eq!(send(&mut rt, region, "edge", bar2, &[]),
+            DispatchValue::Int(2));
+        for (sel, kind) in [
+            ("marginsLayoutRegionWithCornerAdaptation:", 2),
+            ("readableContentLayoutRegionWithCornerAdaptation:", 3),
+            ("safeAreaLayoutRegionWithCornerAdaptation:", 4),
+        ] {
+            let made = obj(rt.dispatch_class(region, sel,
+                &[DispatchArg::Int(1)]).unwrap());
+            assert_eq!(send(&mut rt, region, "kind", made, &[]),
+                DispatchValue::Int(kind), "{sel}");
+            assert_eq!(send(&mut rt, region, "cornerAdaptation", made, &[]),
+                DispatchValue::Int(1), "{sel}");
+        }
+        match send(&mut rt, region, "description", bar, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewLayoutRegion")
+                && d.contains("kind=1"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let acopy = obj(send(&mut rt, region, "copy", bar, &[]));
+        assert_ne!(acopy, bar);
+        assert_eq!(send(&mut rt, region, "extent", acopy, &[]),
+            DispatchValue::Double(44.0));
+        send(&mut rt, region, "initWithCoder:", acopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, region, "kind", acopy, &[]),
+            DispatchValue::Int(0));
+
+        let b = rt.alloc_aux(reserved);
+        rt.setup_aux_state(b, reserved);
+        send(&mut rt, reserved, "init", b, &[]);
+        assert_eq!(send(&mut rt, reserved, "identifier", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, reserved, "kind", b, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, reserved, "frame", b, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        assert_eq!(send(&mut rt, reserved, "margins", b, &[]),
+            DispatchValue::Insets(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(send(&mut rt, reserved, "active", b, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, reserved, "isActive", b, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, reserved, "description", b, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("UIViewReservedRegion"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let bcopy = obj(send(&mut rt, reserved, "copy", b, &[]));
+        assert_ne!(bcopy, b);
+        assert_eq!(send(&mut rt, reserved, "active", bcopy, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, reserved, "initWithCoder:", bcopy,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, reserved, "identifier", bcopy, &[]),
+            DispatchValue::Object(0));
+        assert!(rt.dispatch_value(region, "active", a, &[]).is_err());
+        assert!(rt.dispatch_value(reserved, "extent", b, &[]).is_err());
+        assert_eq!(send(&mut rt, reserved, "isEqual:", b,
+            &[DispatchArg::Object(b)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, reserved, "hash", b, &[]),
+            DispatchValue::Int(b));
+    }
 
     #[test]
     fn video_editor_controller_and_view_configuration_state_hold_real_values() {

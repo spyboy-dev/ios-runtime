@@ -25979,3 +25979,125 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _pinned, _selected];
 }
 @end
+
+@implementation UIViewLayoutRegion
+// Region kind, edge, extent
+// and corner adaptation held
+// real; no layout faked.
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge {
+    return [self layoutRegionForBarOnEdge:edge extent:0];
+}
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge
+    extent:(double)extent {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 1;
+    region->_edge = edge;
+    region->_extent = extent;
+    return region;
+}
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge {
+    return [self layoutRegionForBarOnEdge:edge extent:0];
+}
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge
+    extent:(double)extent {
+    return [self layoutRegionForBarOnEdge:edge extent:extent];
+}
++ (id)marginsLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 2;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
++ (id)readableContentLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 3;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
++ (id)safeAreaLayoutRegionWithCornerAdaptation:(NSInteger)adaptation {
+    UIViewLayoutRegion *region =
+        [[UIViewLayoutRegion alloc] init];
+    region->_kind = 4;
+    region->_cornerAdaptation = adaptation;
+    return region;
+}
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _edge = 0;
+        _extent = 0;
+        _cornerAdaptation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewLayoutRegion *fresh =
+        [[UIViewLayoutRegion alloc] init];
+    fresh->_kind = _kind;
+    fresh->_edge = _edge;
+    fresh->_extent = _extent;
+    fresh->_cornerAdaptation = _cornerAdaptation;
+    return fresh;
+}
+- (NSInteger)kind { return _kind; }
+- (NSInteger)edge { return _edge; }
+- (double)extent { return _extent; }
+- (NSInteger)cornerAdaptation { return _cornerAdaptation; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewLayoutRegion: kind=%ld edge=%ld "
+        @"extent=%f cornerAdaptation=%ld>",
+        (long)_kind, (long)_edge, _extent,
+        (long)_cornerAdaptation];
+}
+@end
+
+@implementation UIViewReservedRegion
+// Identifier, kind, frame,
+// margins and active held at
+// immutable defaults; no
+// reserved region faked.
+- (id)init {
+    self = [super init];
+    if (self) {
+        _identifier = nil;
+        _kind = nil;
+        _frame = CGRectMake(0, 0, 0, 0);
+        _margins = UIEdgeInsetsMake(0, 0, 0, 0);
+        _active = NO;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder {
+    (void)coder;
+    return [self init];
+}
+- (id)copy {
+    UIViewReservedRegion *fresh =
+        [[UIViewReservedRegion alloc] init];
+    fresh->_identifier = _identifier;
+    fresh->_kind = _kind;
+    fresh->_frame = _frame;
+    fresh->_margins = _margins;
+    fresh->_active = _active;
+    return fresh;
+}
+- (id)identifier { return _identifier; }
+- (id)kind { return _kind; }
+- (CGRect)frame { return _frame; }
+- (UIEdgeInsets)margins { return _margins; }
+- (BOOL)active { return _active; }
+- (BOOL)isActive { return _active; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIViewReservedRegion: active=%d>", _active];
+}
+@end

@@ -8314,6 +8314,52 @@ typedef struct {
 - (NSString *)description;
 @end
 
+@interface UIViewLayoutRegion : NSObject {
+@public
+    NSInteger _kind;
+    NSInteger _edge;
+    double _extent;
+    NSInteger _cornerAdaptation;
+}
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge;
++ (id)layoutRegionForBarOnEdge:(NSInteger)edge
+    extent:(double)extent;
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge;
++ (id)layoutRegionForBarOnDirectionalEdge:(NSInteger)edge
+    extent:(double)extent;
++ (id)marginsLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
++ (id)readableContentLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
++ (id)safeAreaLayoutRegionWithCornerAdaptation:(NSInteger)adaptation;
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (NSInteger)kind;
+- (NSInteger)edge;
+- (double)extent;
+- (NSInteger)cornerAdaptation;
+- (NSString *)description;
+@end
+
+@interface UIViewReservedRegion : NSObject {
+@public
+    id _identifier;
+    id _kind;
+    CGRect _frame;
+    UIEdgeInsets _margins;
+    BOOL _active;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)copy;
+- (id)identifier;
+- (id)kind;
+- (CGRect)frame;
+- (UIEdgeInsets)margins;
+- (BOOL)active;
+- (BOOL)isActive;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

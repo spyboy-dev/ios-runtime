@@ -18397,6 +18397,71 @@ fn view_configuration_state_dispatch(rt: &mut UIKitRuntime, handle: u64, selecto
     Some(Ok(result))
 }
 
+fn view_layout_region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 374.
+    // Region kind, edge, extent
+    // and corner adaptation held
+    // real; no layout faked.
+    let state = rt.wave2.view_layout_regions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "kind" => dv_int(state.kind),
+        "edge" => dv_int(state.edge),
+        "extent" => DispatchValue::Double(state.extent),
+        "cornerAdaptation" => dv_int(state.corner_adaptation),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewLayoutRegion: kind={} edge={} extent={} cornerAdaptation={}>",
+            state.kind, state.edge, state.extent, state.corner_adaptation)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn view_reserved_region_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 375.
+    // Identifier, kind, frame,
+    // margins and active held at
+    // immutable defaults; no
+    // reserved region faked.
+    let state = rt.wave2.view_reserved_regions.get(&handle).cloned().unwrap_or_default();
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.view_reserved_regions.insert(handle,
+                ViewReservedRegionState::default());
+            DispatchValue::Object(handle)
+        }
+        "copy" => {
+            let fresh_handle = rt.alloc_aux("UIViewReservedRegion");
+            rt.wave2.view_reserved_regions.insert(fresh_handle, state.clone());
+            DispatchValue::Object(fresh_handle)
+        }
+        "identifier" => DispatchValue::Object(state.identifier),
+        "kind" => DispatchValue::Object(state.kind),
+        "frame" => DispatchValue::Rect(state.frame),
+        "margins" => DispatchValue::Insets(
+            state.margins.0 as f32, state.margins.1 as f32,
+            state.margins.2 as f32, state.margins.3 as f32),
+        "active" | "isActive" => dv_int(i64::from(state.active)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIViewReservedRegion: active={}>", state.active)),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20947,6 +21012,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ViewConfigurationStateState::default);
     }
+    if rt.class_inherits(class_name, "UIViewLayoutRegion") {
+        rt.wave2
+            .view_layout_regions
+            .entry(handle)
+            .or_insert_with(ViewLayoutRegionState::default);
+    }
+    if rt.class_inherits(class_name, "UIViewReservedRegion") {
+        rt.wave2
+            .view_reserved_regions
+            .entry(handle)
+            .or_insert_with(ViewReservedRegionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -21300,6 +21377,46 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             // here, so nothing is
             // editable; not faked.
             dv_int(0)
+        }
+        ("UIViewLayoutRegion", "layoutRegionForBarOnEdge:")
+        | ("UIViewLayoutRegion", "layoutRegionForBarOnDirectionalEdge:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 1, edge: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "layoutRegionForBarOnEdge:extent:")
+        | ("UIViewLayoutRegion", "layoutRegionForBarOnDirectionalEdge:extent:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 1, edge: int_arg(args, 0),
+                    extent: float_arg(args, 1), ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "marginsLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 2,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "readableContentLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 3,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        ("UIViewLayoutRegion", "safeAreaLayoutRegionWithCornerAdaptation:") => {
+            let handle = rt.alloc_aux("UIViewLayoutRegion");
+            rt.wave2.view_layout_regions.insert(handle,
+                ViewLayoutRegionState { kind: 4,
+                    corner_adaptation: int_arg(args, 0),
+                    ..Default::default() });
+            DispatchValue::Object(handle)
         }
         ("UIUpdateInfo", "currentFor:") => {
             // No update is running, so
@@ -23335,6 +23452,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.view_layout_regions.contains_key(&object) {
+        if let Some(result) = view_layout_region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.view_reserved_regions.contains_key(&object) {
+        if let Some(result) = view_reserved_region_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23888,6 +24015,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.view_configuration_states.contains_key(&object) {
         return view_configuration_state_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_layout_regions.contains_key(&object) {
+        return view_layout_region_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.view_reserved_regions.contains_key(&object) {
+        return view_reserved_region_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -27959,6 +28092,39 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("isSelected", "B@:"),
             ("selected", "B@:"),
             ("setSelected:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewLayoutRegion" => vec![
+            ("layoutRegionForBarOnEdge:", "@@:q"),
+            ("layoutRegionForBarOnEdge:extent:", "@@:qd"),
+            ("layoutRegionForBarOnDirectionalEdge:", "@@:q"),
+            ("layoutRegionForBarOnDirectionalEdge:extent:", "@@:qd"),
+            ("marginsLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("readableContentLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("safeAreaLayoutRegionWithCornerAdaptation:", "@@:q"),
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("kind", "q@:"),
+            ("edge", "q@:"),
+            ("extent", "d@:"),
+            ("cornerAdaptation", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIViewReservedRegion" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("copy", "@@:"),
+            ("identifier", "@@:"),
+            ("kind", "@@:"),
+            ("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("margins", "{UIEdgeInsets=dddd}@:"),
+            ("active", "B@:"),
+            ("isActive", "B@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

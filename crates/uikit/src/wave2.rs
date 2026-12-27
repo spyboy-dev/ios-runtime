@@ -432,6 +432,8 @@ pub struct Wave2State {
     pub user_notification_settings: HashMap<u64, UserNotificationSettingsState>,
     pub video_editor_controllers: HashMap<u64, VideoEditorControllerState>,
     pub view_configuration_states: HashMap<u64, ViewConfigurationStateState>,
+    pub view_layout_regions: HashMap<u64, ViewLayoutRegionState>,
+    pub view_reserved_regions: HashMap<u64, ViewReservedRegionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -5123,6 +5125,34 @@ pub struct ViewConfigurationStateState {
     pub highlighted: bool,
     pub pinned: bool,
     pub selected: bool,
+}
+
+/// A UIViewLayoutRegion
+/// (gate widening 374).
+/// Region kind, edge, extent
+/// and corner adaptation held
+/// real; no layout faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewLayoutRegionState {
+    pub kind: i64,
+    pub edge: i64,
+    pub extent: f64,
+    pub corner_adaptation: i64,
+}
+
+/// A UIViewReservedRegion
+/// (gate widening 375).
+/// Identifier, kind, frame,
+/// margins and active held at
+/// immutable defaults; no
+/// reserved region faked.
+#[derive(Debug, Clone, Default)]
+pub struct ViewReservedRegionState {
+    pub identifier: u64,
+    pub kind: u64,
+    pub frame: CGRect,
+    pub margins: (f64, f64, f64, f64),
+    pub active: bool,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10973,6 +11003,10 @@ impl UIKitRuntime {
             Some("UIVideoEditorController")
         } else if w.view_configuration_states.contains_key(&handle) {
             Some("UIViewConfigurationState")
+        } else if w.view_layout_regions.contains_key(&handle) {
+            Some("UIViewLayoutRegion")
+        } else if w.view_reserved_regions.contains_key(&handle) {
+            Some("UIViewReservedRegion")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
