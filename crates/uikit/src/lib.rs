@@ -3901,6 +3901,8 @@ impl UIKitRuntime {
             ("UITargetedDragPreview", Some("UITargetedPreview")),
             ("UITextChecker", Some("NSObject")),
             ("UITextCursorDropPositionAnimator", Some("NSObject")),
+            ("UITextCursorView", Some("NSObject")),
+            ("UITextDragPreviewRenderer", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19221,6 +19223,107 @@ mod tests {
             &[DispatchArg::Object(111), DispatchArg::Object(222)]);
         send(&mut rt, an, "initWithCoder:", a, &[DispatchArg::Object(0)]);
         assert_eq!(send(&mut rt, an, "textInput", a, &[]), DispatchValue::Object(0));
+    }
+
+
+    #[test]
+    fn text_cursor_view_and_drag_preview_renderer_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let cv = "UITextCursorView";
+        let dr = "UITextDragPreviewRenderer";
+
+        let w = rt.alloc_aux(cv);
+        rt.setup_aux_state(w, cv);
+        send(&mut rt, cv, "init", w, &[]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setBlinking:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, cv, "resetBlinkAnimation", w, &[]);
+        send(&mut rt, cv, "resetBlinkAnimation", w, &[]);
+        match send(&mut rt, cv, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("blinking=true") && d.contains("resets=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(cv, "setBlinking:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(1));
+        assert!(rt.dispatch_value(cv, "setIsBlinking:", w,
+            &[DispatchArg::Bool(false)]).is_err());
+        assert_eq!(send(&mut rt, cv, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, cv, "isEqual:", w, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, cv, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, cv, "init", w, &[]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, cv, "setBlinking:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, cv, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, cv, "isBlinking", w, &[]), DispatchValue::Int(0));
+
+        let a = rt.alloc_aux(dr);
+        rt.setup_aux_state(a, dr);
+        send(&mut rt, dr, "init", a, &[]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dr, "image", a, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(0.0, 0.0, 0.0, 0.0)));
+        send(&mut rt, dr, "initWithLayoutManager:range:unifyRects:", a,
+            &[DispatchArg::Object(111), DispatchArg::Range(2, 5), DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(111));
+        send(&mut rt, dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)),
+              DispatchArg::Rect(CGRect::new(1.0, 32.0, 20.0, 10.0)),
+              DispatchArg::Point(CGPoint::new(4.0, 6.0))]);
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)));
+        assert_eq!(send(&mut rt, dr, "bodyRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 40.0)));
+        assert_eq!(send(&mut rt, dr, "lastLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 32.0, 20.0, 10.0)));
+        // No preview rendered: image stays nil.
+        assert_eq!(send(&mut rt, dr, "image", a, &[]), DispatchValue::Object(0));
+        match send(&mut rt, dr, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("layoutManager=111") && d.contains("range=2,5")
+                    && d.contains("unifyRects=true"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(0), DispatchArg::Range(0, 1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Range(0, 1)]).is_err());
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(9), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(dr, "initWithLayoutManager:range:unifyRects:", a,
+            &[DispatchArg::Object(9), DispatchArg::Range(0, 1),
+              DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, -1.0, 10.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Point(CGPoint::new(0.0, 0.0))]).is_err());
+        assert!(rt.dispatch_value(dr, "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", a,
+            &[DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Rect(CGRect::new(0.0, 0.0, 1.0, 1.0)),
+              DispatchArg::Point(CGPoint::new(f32::NAN, 0.0))]).is_err());
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, dr, "firstLineRect", a, &[]),
+            DispatchValue::Rect(CGRect::new(1.0, 2.0, 30.0, 10.0)));
+        assert_eq!(send(&mut rt, dr, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dr, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, dr, "init", a, &[]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
+        send(&mut rt, dr, "initWithLayoutManager:range:", a,
+            &[DispatchArg::Object(222), DispatchArg::Range(0, 3)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(222));
+        send(&mut rt, dr, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dr, "layoutManager", a, &[]), DispatchValue::Object(0));
     }
 
     #[test]

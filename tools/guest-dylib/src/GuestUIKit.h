@@ -7664,6 +7664,48 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITextCursorView : NSObject {
+@public
+    BOOL _blinking;
+    NSInteger _blinkResets;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (BOOL)isBlinking;
+- (void)setBlinking:(BOOL)blinking;
+- (void)resetBlinkAnimation;
+- (NSString *)description;
+@end
+
+@interface UITextDragPreviewRenderer : NSObject {
+@public
+    id _layoutManager;
+    NSRange _range;
+    BOOL _unifyRects;
+    CGRect _firstLineRect;
+    CGRect _bodyRect;
+    CGRect _lastLineRect;
+    CGPoint _textOrigin;
+    NSInteger _adjustCount;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range;
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range unifyRects:(BOOL)unifyRects;
+- (id)layoutManager;
+- (CGRect)firstLineRect;
+- (CGRect)bodyRect;
+- (CGRect)lastLineRect;
+- (id)image;
+- (void)adjustFirstLineRect:(CGRect *)firstLineRect
+    bodyRect:(CGRect *)bodyRect
+    lastLineRect:(CGRect *)lastLineRect
+    textOrigin:(CGPoint *)textOrigin;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

@@ -682,3 +682,5 @@ build_one targeteddragpreview GateTargetedDragPreviewApp com.example.gate.target
 build_one targetedpreview GateTargetedPreviewApp com.example.gate.targetedpreview
 build_one textchecker GateTextCheckerApp com.example.gate.textchecker
 build_one textcursordroppositionanimator GateTextCursorDropPositionAnimatorApp com.example.gate.textcursordroppositionanimator
+build_one textcursorview GateTextCursorViewApp com.example.gate.textcursorview
+build_one textdragpreviewrenderer GateTextDragPreviewRendererApp com.example.gate.textdragpreviewrenderer

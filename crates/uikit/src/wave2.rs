@@ -400,6 +400,8 @@ pub struct Wave2State {
     pub text_checkers: HashMap<u64, TextCheckerState>,
     pub text_checker_learned: Vec<String>,
     pub text_cursor_drop_animators: HashMap<u64, TextCursorDropAnimatorState>,
+    pub text_cursor_views: HashMap<u64, TextCursorViewState>,
+    pub text_drag_preview_renderers: HashMap<u64, TextDragPreviewRendererState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4631,6 +4633,41 @@ pub struct TextCursorDropAnimatorState {
     pub cursor_visible: bool,
     pub visible_set_count: u64,
     pub animate_count: u64,
+}
+
+/// A UITextCursorView (gate
+/// widening 342, registry
+/// protocol modelled as a
+/// class). Blinking flag and
+/// blink reset count held
+/// real; no caret animation
+/// is run or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TextCursorViewState {
+    pub blinking: bool,
+    pub blink_resets: u64,
+}
+
+/// A UITextDragPreviewRenderer
+/// (gate widening 343).
+/// Layout manager, range,
+/// unifyRects, line/body rects
+/// and text origin held real.
+/// No preview image is
+/// rendered or faked; image
+/// stays nil.
+#[derive(Debug, Clone, Default)]
+pub struct TextDragPreviewRendererState {
+    pub layout_manager: u64,
+    pub range_loc: u64,
+    pub range_len: u64,
+    pub unify_rects: bool,
+    pub first_line_rect: CGRect,
+    pub body_rect: CGRect,
+    pub last_line_rect: CGRect,
+    pub text_origin_x: f32,
+    pub text_origin_y: f32,
+    pub adjust_count: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10417,6 +10454,10 @@ impl UIKitRuntime {
             Some("UITextChecker")
         } else if w.text_cursor_drop_animators.contains_key(&handle) {
             Some("UITextCursorDropPositionAnimator")
+        } else if w.text_cursor_views.contains_key(&handle) {
+            Some("UITextCursorView")
+        } else if w.text_drag_preview_renderers.contains_key(&handle) {
+            Some("UITextDragPreviewRenderer")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

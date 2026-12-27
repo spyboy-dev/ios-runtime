@@ -24505,3 +24505,104 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         (int)_cursorVisible];
 }
 @end
+
+@implementation UITextCursorView
+- (id)init {
+    self = [super init];
+    if (self) {
+        _blinking = NO;
+        _blinkResets = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (BOOL)isBlinking { return _blinking; }
+- (void)setBlinking:(BOOL)blinking { _blinking = blinking; }
+// Reset count held real; no caret animation is run.
+- (void)resetBlinkAnimation { _blinkResets++; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextCursorView: blinking=%d resets=%ld>",
+        (int)_blinking, (long)_blinkResets];
+}
+@end
+
+@implementation UITextDragPreviewRenderer
+- (BOOL)gu_rendererRefused:(id)value {
+    return value != nil &&
+        ([value isKindOfClass:[NSString class]] ||
+         [value isKindOfClass:[NSNumber class]]);
+}
+- (void)gu_rendererReset {
+    _layoutManager = nil;
+    _range = NSMakeRange(0, 0);
+    _unifyRects = NO;
+    _firstLineRect = CGRectMake(0, 0, 0, 0);
+    _bodyRect = CGRectMake(0, 0, 0, 0);
+    _lastLineRect = CGRectMake(0, 0, 0, 0);
+    _textOrigin = CGPointMake(0, 0);
+    _adjustCount = 0;
+}
+- (id)init {
+    self = [super init];
+    if (self) [self gu_rendererReset];
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range {
+    return [self initWithLayoutManager:layoutManager
+        range:range unifyRects:NO];
+}
+- (id)initWithLayoutManager:(id)layoutManager
+    range:(NSRange)range unifyRects:(BOOL)unifyRects {
+    if (layoutManager == nil ||
+        [self gu_rendererRefused:layoutManager]) return nil;
+    self = [self init];
+    if (self) {
+        _layoutManager = layoutManager;
+        _range = range;
+        _unifyRects = unifyRects;
+    }
+    return self;
+}
+- (id)layoutManager { return _layoutManager; }
+- (CGRect)firstLineRect { return _firstLineRect; }
+- (CGRect)bodyRect { return _bodyRect; }
+- (CGRect)lastLineRect { return _lastLineRect; }
+// No preview rendered or faked; image stays nil.
+- (id)image { return nil; }
+- (BOOL)gu_rectOK:(CGRect)rect {
+    if (rect.origin.x != rect.origin.x) return NO;
+    if (rect.origin.y != rect.origin.y) return NO;
+    if (rect.size.width != rect.size.width) return NO;
+    if (rect.size.height != rect.size.height) return NO;
+    return rect.size.width >= 0 && rect.size.height >= 0;
+}
+// Rects/origin held real, written back unchanged;
+// no adjustment or rendering is faked.
+- (void)adjustFirstLineRect:(CGRect *)firstLineRect
+    bodyRect:(CGRect *)bodyRect
+    lastLineRect:(CGRect *)lastLineRect
+    textOrigin:(CGPoint *)textOrigin {
+    if (firstLineRect == NULL || bodyRect == NULL ||
+        lastLineRect == NULL || textOrigin == NULL) return;
+    if (![self gu_rectOK:*firstLineRect] ||
+        ![self gu_rectOK:*bodyRect] ||
+        ![self gu_rectOK:*lastLineRect]) return;
+    if (textOrigin->x != textOrigin->x ||
+        textOrigin->y != textOrigin->y) return;
+    _firstLineRect = *firstLineRect;
+    _bodyRect = *bodyRect;
+    _lastLineRect = *lastLineRect;
+    _textOrigin = *textOrigin;
+    _adjustCount++;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITextDragPreviewRenderer: layoutManager=%@ range=%lu,%lu unifyRects=%d adjusts=%ld>",
+        _layoutManager, (unsigned long)_range.location,
+        (unsigned long)_range.length, (int)_unifyRects,
+        (long)_adjustCount];
+}
+@end

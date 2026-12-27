@@ -16343,6 +16343,155 @@ fn text_cursor_drop_animator_dispatch(rt: &mut UIKitRuntime, handle: u64, select
 }
 
 
+fn text_cursor_view_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 342. Registry
+    // protocol modelled as a
+    // class. Blinking flag and
+    // reset count held real;
+    // wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly
+    // spelling is setBlinking:,
+    // no setIsBlinking: leak. No
+    // caret animation is run.
+    let state = rt.wave2.text_cursor_views.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextCursorView {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_cursor_views.insert(handle, TextCursorViewState::default());
+            DispatchValue::Object(handle)
+        }
+        "isBlinking" => dv_int(i64::from(state.blinking)),
+        "setBlinking:" => {
+            let blinking = match args.first() {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("blinking must be a bool"),
+            };
+            let mut fresh = state.clone();
+            fresh.blinking = blinking;
+            rt.wave2.text_cursor_views.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "resetBlinkAnimation" => {
+            let mut fresh = state.clone();
+            fresh.blink_resets = fresh.blink_resets.saturating_add(1);
+            rt.wave2.text_cursor_views.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextCursorView: blinking={} resets={}>",
+            state.blinking, state.blink_resets
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn text_drag_preview_renderer_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 343. Layout
+    // manager, range, unifyRects,
+    // line/body rects and text
+    // origin held real. Nil
+    // layout manager, wrong
+    // types, negative/non-finite
+    // rects raise
+    // NSInvalidArgumentException,
+    // old values stay. Readonly:
+    // no layoutManager/image/
+    // rect setters. No preview
+    // image rendered or faked;
+    // image stays nil.
+    let state = rt.wave2.text_drag_preview_renderers.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITextDragPreviewRenderer {what}"
+        ))))
+    };
+    let valid_rect = |f: &CGRect| {
+        f.origin.x.is_finite() && f.origin.y.is_finite()
+            && f.size.width.is_finite() && f.size.height.is_finite()
+            && f.size.width >= 0.0 && f.size.height >= 0.0
+    };
+    let init_common = |rt: &mut UIKitRuntime, unify: bool| -> Result<DispatchValue, Option<Result<DispatchValue, UIKitError>>> {
+        let layout_manager = match args.first() {
+            Some(DispatchArg::Object(v)) if *v != 0 => *v,
+            Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+            _ => return Err(invalid("layoutManager must be a non-nil object")),
+        };
+        let (range_loc, range_len) = match args.get(1) {
+            Some(DispatchArg::Range(loc, len)) => (*loc, *len),
+            _ => return Err(invalid("range is required")),
+        };
+        rt.wave2.text_drag_preview_renderers.insert(handle, TextDragPreviewRendererState {
+            layout_manager, range_loc, range_len, unify_rects: unify,
+            ..Default::default()
+        });
+        Ok(DispatchValue::Object(handle))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.text_drag_preview_renderers.insert(handle, TextDragPreviewRendererState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithLayoutManager:range:" => match init_common(rt, false) {
+            Ok(v) => v, Err(e) => return e,
+        },
+        "initWithLayoutManager:range:unifyRects:" => {
+            let unify = match args.get(2) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("unifyRects must be a bool"),
+            };
+            match init_common(rt, unify) { Ok(v) => v, Err(e) => return e }
+        }
+        "layoutManager" => DispatchValue::Object(state.layout_manager),
+        "firstLineRect" => DispatchValue::Rect(state.first_line_rect),
+        "bodyRect" => DispatchValue::Rect(state.body_rect),
+        "lastLineRect" => DispatchValue::Rect(state.last_line_rect),
+        "image" => DispatchValue::Object(0),
+        "adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:" => {
+            let mut rects = [CGRect::default(); 3];
+            for i in 0..3 {
+                rects[i] = match args.get(i) {
+                    Some(DispatchArg::Rect(f)) if valid_rect(f) => *f,
+                    _ => return invalid("rects must be finite with non-negative size"),
+                };
+            }
+            let origin = match args.get(3) {
+                Some(DispatchArg::Point(p)) if p.x.is_finite() && p.y.is_finite() => *p,
+                _ => return invalid("textOrigin must be a finite point"),
+            };
+            let mut fresh = state.clone();
+            fresh.first_line_rect = rects[0];
+            fresh.body_rect = rects[1];
+            fresh.last_line_rect = rects[2];
+            fresh.text_origin_x = origin.x;
+            fresh.text_origin_y = origin.y;
+            fresh.adjust_count = fresh.adjust_count.saturating_add(1);
+            rt.wave2.text_drag_preview_renderers.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITextDragPreviewRenderer: layoutManager={} range={},{} unifyRects={} adjusts={}>",
+            state.layout_manager, state.range_loc, state.range_len,
+            state.unify_rects, state.adjust_count
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18701,6 +18850,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TextCursorDropAnimatorState::default);
     }
+    if rt.class_inherits(class_name, "UITextCursorView") {
+        rt.wave2
+            .text_cursor_views
+            .entry(handle)
+            .or_insert_with(TextCursorViewState::default);
+    }
+    if rt.class_inherits(class_name, "UITextDragPreviewRenderer") {
+        rt.wave2
+            .text_drag_preview_renderers
+            .entry(handle)
+            .or_insert_with(TextDragPreviewRendererState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20876,6 +21037,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.text_cursor_views.contains_key(&object) {
+        if let Some(result) = text_cursor_view_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.text_drag_preview_renderers.contains_key(&object) {
+        if let Some(result) = text_drag_preview_renderer_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -21333,6 +21504,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.text_cursor_drop_animators.contains_key(&object) {
         return text_cursor_drop_animator_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_cursor_views.contains_key(&object) {
+        return text_cursor_view_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.text_drag_preview_renderers.contains_key(&object) {
+        return text_drag_preview_renderer_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -24927,6 +25104,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("placeCursorAt:animated:", "v@:{CGPoint=dd}B"),
             ("setCursorVisible:animated:", "v@:BB"),
             ("animateAlongsideChanges:completion:", "v@:@@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextCursorView" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("isBlinking", "B@:"),
+            ("setBlinking:", "v@:B"),
+            ("resetBlinkAnimation", "v@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITextDragPreviewRenderer" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithLayoutManager:range:", "@@:@{NSRange=QQ}"),
+            ("initWithLayoutManager:range:unifyRects:", "@@:@{NSRange=QQ}B"),
+            ("layoutManager", "@@:"),
+            ("firstLineRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("bodyRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("lastLineRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("image", "@@:"),
+            ("adjustFirstLineRect:bodyRect:lastLineRect:textOrigin:", "v@:{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGPoint=dd}"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
