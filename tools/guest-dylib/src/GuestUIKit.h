@@ -7429,6 +7429,44 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITableViewDiffableDataSourceReference : NSObject {
+@public
+    id _tableView;
+    id _cellProvider;
+    NSInteger _defaultRowAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider;
+- (id)tableView;
+- (id)cellProvider;
+- (NSInteger)defaultRowAnimation;
+- (void)setDefaultRowAnimation:(NSInteger)value;
+- (NSString *)description;
+@end
+
+@interface UITableViewDropPlaceholder : NSObject {
+@public
+    id _insertionIndexPath;
+    NSString *_reuseIdentifier;
+    id _cellUpdateHandler;
+    id _previewParametersProvider;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    cellUpdateHandler:(id)handler;
+- (id)insertionIndexPath;
+- (NSString *)reuseIdentifier;
+- (id)cellUpdateHandler;
+- (void)setCellUpdateHandler:(id)handler;
+- (id)previewParametersProvider;
+- (void)setPreviewParametersProvider:(id)provider;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

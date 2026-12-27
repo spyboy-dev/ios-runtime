@@ -23855,3 +23855,89 @@ viewControllerProvider:(id)provider {
         _tableView, (long)_defaultRowAnimation];
 }
 @end
+
+@implementation UITableViewDiffableDataSourceReference
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tableView = nil;
+        _cellProvider = nil;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider {
+    if (!tableView) return nil;
+    if (!cellProvider) return nil;
+    self = [super init];
+    if (self) {
+        _tableView = tableView;
+        _cellProvider = cellProvider;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)tableView { return _tableView; }
+- (id)cellProvider { return _cellProvider; }
+- (NSInteger)defaultRowAnimation {
+    return _defaultRowAnimation;
+}
+- (void)setDefaultRowAnimation:(NSInteger)value {
+    if ((value < 0 || value > 6) && value != 100) return;
+    _defaultRowAnimation = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDiffableDataSourceReference: tableView=%@ animation=%ld>",
+        _tableView, (long)_defaultRowAnimation];
+}
+@end
+
+@implementation UITableViewDropPlaceholder
+- (id)init {
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = nil;
+        _reuseIdentifier = nil;
+        _cellUpdateHandler = nil;
+        _previewParametersProvider = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithInsertionIndexPath:(id)indexPath
+    reuseIdentifier:(NSString *)reuseIdentifier
+    cellUpdateHandler:(id)handler {
+    if (!indexPath) return nil;
+    if (!reuseIdentifier || [reuseIdentifier length] == 0) return nil;
+    if (!handler) return nil;
+    self = [super init];
+    if (self) {
+        _insertionIndexPath = indexPath;
+        _reuseIdentifier = reuseIdentifier;
+        _cellUpdateHandler = handler;
+        _previewParametersProvider = nil;
+    }
+    return self;
+}
+- (id)insertionIndexPath { return _insertionIndexPath; }
+- (NSString *)reuseIdentifier { return _reuseIdentifier; }
+- (id)cellUpdateHandler { return _cellUpdateHandler; }
+- (void)setCellUpdateHandler:(id)handler {
+    _cellUpdateHandler = handler;
+}
+- (id)previewParametersProvider {
+    return _previewParametersProvider;
+}
+- (void)setPreviewParametersProvider:(id)provider {
+    _previewParametersProvider = provider;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDropPlaceholder: insertionIndexPath=%@ reuseIdentifier=%@ previewParametersProvider=%@>",
+        _insertionIndexPath, _reuseIdentifier,
+        _previewParametersProvider];
+}
+@end
