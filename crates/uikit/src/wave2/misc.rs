@@ -17754,6 +17754,176 @@ fn tooltip_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: 
     Some(Ok(result))
 }
 
+
+fn tooltip_interaction_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 364.
+    // Default tool tip,
+    // delegate and enabled held
+    // real; wrong types raise
+    // NSInvalidArgumentException,
+    // old values stay. No tool
+    // tip shown faked.
+    let state = rt.wave2.tooltip_interactions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UIToolTipInteraction {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        Some(DispatchArg::Bool(v)) => Some(i64::from(*v)),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let fresh_enabled = ToolTipInteractionState { enabled: true, ..Default::default() };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tooltip_interactions.insert(handle, fresh_enabled);
+            DispatchValue::Object(handle)
+        }
+        "initWithDefaultToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("defaultToolTip must be an object") };
+            rt.wave2.tooltip_interactions.insert(handle,
+                ToolTipInteractionState { default_tool_tip: v, delegate: 0, enabled: true });
+            DispatchValue::Object(handle)
+        }
+        "setDefaultToolTip:" => {
+            let Some(v) = obj_arg(0) else { return invalid("defaultToolTip must be an object") };
+            let mut fresh = state.clone(); fresh.default_tool_tip = v;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setDelegate:" => {
+            let Some(v) = obj_arg(0) else { return invalid("delegate must be an object") };
+            let mut fresh = state.clone(); fresh.delegate = v;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setEnabled:" => {
+            let Some(v) = int_arg(0) else { return invalid("enabled must be a boolean") };
+            let mut fresh = state.clone(); fresh.enabled = v != 0;
+            rt.wave2.tooltip_interactions.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "defaultToolTip" => DispatchValue::Object(state.default_tool_tip),
+        "delegate" => DispatchValue::Object(state.delegate),
+        "isEnabled" | "enabled" => dv_int(i64::from(state.enabled)),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UIToolTipInteraction: defaultToolTip={} delegate={} enabled={}>",
+            state.default_tool_tip, state.delegate,
+            i64::from(state.enabled))),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tracking_layout_guide_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 365.
+    // Tracked constraints per
+    // near edge, away edge and
+    // away view held real; wrong
+    // types raise
+    // NSInvalidArgumentException,
+    // old values stay. No layout
+    // tracking faked.
+    let state = rt.wave2.tracking_layout_guides.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITrackingLayoutGuide {what}"
+        ))))
+    };
+    let int_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let obj_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let objs_arg = |i: usize| match args.get(i) {
+        Some(DispatchArg::Objects(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(Vec::new()),
+        _ => None,
+    };
+    fn set_bucket<K: PartialEq>(bucket: &mut Vec<(K, Vec<u64>)>, key: K, values: Vec<u64>) {
+        if let Some(slot) = bucket.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = values;
+        } else {
+            bucket.push((key, values));
+        }
+    }
+    fn get_bucket<K: PartialEq>(bucket: &[(K, Vec<u64>)], key: &K) -> Vec<u64> {
+        bucket.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tracking_layout_guides.insert(handle, TrackingLayoutGuideState::default());
+            DispatchValue::Object(handle)
+        }
+        "setConstraints:activeWhenNearEdge:" => {
+            let (Some(values), Some(edge)) = (objs_arg(0), int_arg(1)) else {
+                return invalid("constraints must be an array and edge an integer")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.near_edge, edge, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setConstraints:activeWhenAwayFromEdge:" => {
+            let (Some(values), Some(edge)) = (objs_arg(0), int_arg(1)) else {
+                return invalid("constraints must be an array and edge an integer")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.away_edge, edge, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "setConstraints:activeWhenAwayFrom:" => {
+            let (Some(values), Some(view)) = (objs_arg(0), obj_arg(1)) else {
+                return invalid("constraints must be an array and view an object")
+            };
+            let mut fresh = state.clone();
+            set_bucket(&mut fresh.away_view, view, values);
+            rt.wave2.tracking_layout_guides.insert(handle, fresh);
+            DispatchValue::Void
+        }
+        "constraintsActiveWhenNearEdge:" => {
+            let Some(edge) = int_arg(0) else { return invalid("edge must be an integer") };
+            DispatchValue::Objects(get_bucket(&state.near_edge, &edge))
+        }
+        "constraintsActiveWhenAwayFromEdge:" => {
+            let Some(edge) = int_arg(0) else { return invalid("edge must be an integer") };
+            DispatchValue::Objects(get_bucket(&state.away_edge, &edge))
+        }
+        "constraintsActiveWhenAwayFrom:" => {
+            let Some(view) = obj_arg(0) else { return invalid("view must be an object") };
+            DispatchValue::Objects(get_bucket(&state.away_view, &view))
+        }
+        "removeAllTrackedConstraints" => {
+            rt.wave2.tracking_layout_guides.insert(handle, TrackingLayoutGuideState::default());
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => {
+            let tracked: usize = state.near_edge.iter().chain(state.away_edge.iter())
+                .map(|(_, v)| v.len()).sum::<usize>()
+                + state.away_view.iter().map(|(_, v)| v.len()).sum::<usize>();
+            DispatchValue::Text(format!(
+                "<UITrackingLayoutGuide: tracked={tracked}>"))
+        }
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -20244,6 +20414,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(ToolTipConfigurationState::default);
     }
+    if rt.class_inherits(class_name, "UIToolTipInteraction") {
+        rt.wave2
+            .tooltip_interactions
+            .entry(handle)
+            .or_insert_with(|| ToolTipInteractionState { enabled: true, ..Default::default() });
+    }
+    if rt.class_inherits(class_name, "UITrackingLayoutGuide") {
+        rt.wave2
+            .tracking_layout_guides
+            .entry(handle)
+            .or_insert_with(TrackingLayoutGuideState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -22529,6 +22711,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.tooltip_interactions.contains_key(&object) {
+        if let Some(result) = tooltip_interaction_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tracking_layout_guides.contains_key(&object) {
+        if let Some(result) = tracking_layout_guide_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -23052,6 +23244,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.tooltip_configurations.contains_key(&object) {
         return tooltip_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tooltip_interactions.contains_key(&object) {
+        return tooltip_interaction_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tracking_layout_guides.contains_key(&object) {
+        return tracking_layout_guide_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -26951,6 +27149,34 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("configurationWithToolTip:inRect:", "@@:@{CGRect={CGPoint=dd}{CGSize=dd}}"),
             ("toolTip", "@@:"),
             ("sourceRect", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UIToolTipInteraction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithDefaultToolTip:", "@@:@"),
+            ("defaultToolTip", "@@:"),
+            ("setDefaultToolTip:", "v@:@"),
+            ("delegate", "@@:"),
+            ("setDelegate:", "v@:@"),
+            ("isEnabled", "B@:"),
+            ("setEnabled:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITrackingLayoutGuide" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("constraintsActiveWhenAwayFrom:", "@@:@"),
+            ("constraintsActiveWhenAwayFromEdge:", "@@:q"),
+            ("constraintsActiveWhenNearEdge:", "@@:q"),
+            ("removeAllTrackedConstraints", "v@:"),
+            ("setConstraints:activeWhenAwayFrom:", "v@:@@"),
+            ("setConstraints:activeWhenAwayFromEdge:", "v@:@q"),
+            ("setConstraints:activeWhenNearEdge:", "v@:@q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

@@ -25401,3 +25401,103 @@ static BOOL gu_rangeOK(NSRange range, NSString *string) {
         _sourceRect.size.width, _sourceRect.size.height];
 }
 @end
+
+@implementation UIToolTipInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _defaultToolTip = nil;
+        _delegate = nil;
+        _enabled = YES;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithDefaultToolTip:(id)toolTip {
+    self = [self init];
+    if (self) _defaultToolTip = toolTip;
+    return self;
+}
+- (id)defaultToolTip { return _defaultToolTip; }
+- (void)setDefaultToolTip:(id)value { _defaultToolTip = value; }
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)value { _delegate = value; }
+- (BOOL)isEnabled { return _enabled; }
+- (void)setEnabled:(BOOL)value { _enabled = value; }
+// No tool tip shown/faked.
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UIToolTipInteraction: defaultToolTip=%@ delegate=%@ enabled=%d>",
+        _defaultToolTip, _delegate, (int)_enabled];
+}
+@end
+
+@implementation UITrackingLayoutGuide
+- (id)init {
+    self = [super init];
+    if (self) {
+        _nearEdge = [[NSMutableDictionary alloc] init];
+        _awayEdge = [[NSMutableDictionary alloc] init];
+        _awayView = [[NSMutableArray alloc] init];
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (NSArray *)constraintsActiveWhenAwayFrom:(id)view {
+    for (NSArray *pair in _awayView) {
+        if ([pair objectAtIndex:0] == view)
+            return [pair objectAtIndex:1];
+    }
+    return [NSArray array];
+}
+- (NSArray *)constraintsActiveWhenAwayFromEdge:(NSInteger)edge {
+    NSArray *found = [_awayEdge objectForKey:
+        [NSNumber numberWithInteger:edge]];
+    return found ? found : [NSArray array];
+}
+- (NSArray *)constraintsActiveWhenNearEdge:(NSInteger)edge {
+    NSArray *found = [_nearEdge objectForKey:
+        [NSNumber numberWithInteger:edge]];
+    return found ? found : [NSArray array];
+}
+- (void)removeAllTrackedConstraints {
+    [_nearEdge removeAllObjects];
+    [_awayEdge removeAllObjects];
+    [_awayView removeAllObjects];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFrom:(id)view {
+    for (NSUInteger i = 0; i < [_awayView count]; i++) {
+        if ([[_awayView objectAtIndex:i] objectAtIndex:0] == view) {
+            [_awayView replaceObjectAtIndex:i withObject:
+                [NSArray arrayWithObjects:view, constraints, nil]];
+            return;
+        }
+    }
+    [_awayView addObject:
+        [NSArray arrayWithObjects:view, constraints, nil]];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFromEdge:(NSInteger)edge {
+    [_awayEdge setObject:constraints forKey:
+        [NSNumber numberWithInteger:edge]];
+}
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenNearEdge:(NSInteger)edge {
+    [_nearEdge setObject:constraints forKey:
+        [NSNumber numberWithInteger:edge]];
+}
+// No layout tracking faked.
+- (NSString *)description {
+    NSUInteger tracked = 0;
+    for (NSArray *values in [_nearEdge allValues])
+        tracked += [values count];
+    for (NSArray *values in [_awayEdge allValues])
+        tracked += [values count];
+    for (NSArray *pair in _awayView)
+        tracked += [[pair objectAtIndex:1] count];
+    return [NSString stringWithFormat:
+        @"<UITrackingLayoutGuide: tracked=%lu>",
+        (unsigned long)tracked];
+}
+@end

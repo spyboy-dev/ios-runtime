@@ -422,6 +422,8 @@ pub struct Wave2State {
     pub text_selection_display_interactions: HashMap<u64, TextSelectionDisplayInteractionState>,
     pub titlebars: HashMap<u64, TitlebarState>,
     pub tooltip_configurations: HashMap<u64, ToolTipConfigurationState>,
+    pub tooltip_interactions: HashMap<u64, ToolTipInteractionState>,
+    pub tracking_layout_guides: HashMap<u64, TrackingLayoutGuideState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4947,6 +4949,32 @@ pub struct TitlebarState {
 pub struct ToolTipConfigurationState {
     pub tool_tip: u64,
     pub source_rect: [f32; 4],
+}
+
+
+/// A UIToolTipInteraction
+/// (gate widening 364).
+/// Default tool tip, delegate
+/// and enabled held real; no
+/// tool tip shown faked.
+#[derive(Debug, Clone, Default)]
+pub struct ToolTipInteractionState {
+    pub default_tool_tip: u64,
+    pub delegate: u64,
+    pub enabled: bool,
+}
+
+/// A UITrackingLayoutGuide
+/// (gate widening 365).
+/// Tracked constraints per
+/// near edge, away edge and
+/// away view held real; no
+/// layout tracking faked.
+#[derive(Debug, Clone, Default)]
+pub struct TrackingLayoutGuideState {
+    pub near_edge: Vec<(i64, Vec<u64>)>,
+    pub away_edge: Vec<(i64, Vec<u64>)>,
+    pub away_view: Vec<(u64, Vec<u64>)>,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10777,6 +10805,10 @@ impl UIKitRuntime {
             Some("UITitlebar")
         } else if w.tooltip_configurations.contains_key(&handle) {
             Some("UIToolTipConfiguration")
+        } else if w.tooltip_interactions.contains_key(&handle) {
+            Some("UIToolTipInteraction")
+        } else if w.tracking_layout_guides.contains_key(&handle) {
+            Some("UITrackingLayoutGuide")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

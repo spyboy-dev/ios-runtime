@@ -3923,6 +3923,8 @@ impl UIKitRuntime {
             ("UITextSelectionDisplayInteraction", Some("NSObject")),
             ("UITitlebar", Some("NSObject")),
             ("UIToolTipConfiguration", Some("NSObject")),
+            ("UIToolTipInteraction", Some("NSObject")),
+            ("UITrackingLayoutGuide", Some("UILayoutGuide")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -19253,6 +19255,82 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn tooltip_interaction_and_tracking_layout_guide_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ti = "UIToolTipInteraction";
+        let tg = "UITrackingLayoutGuide";
+
+        let w = rt.alloc_aux(ti);
+        rt.setup_aux_state(w, ti);
+        send(&mut rt, ti, "init", w, &[]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(1));
+        send(&mut rt, ti, "initWithDefaultToolTip:", w, &[DispatchArg::Object(111)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(111));
+        send(&mut rt, ti, "setDefaultToolTip:", w, &[DispatchArg::Object(222)]);
+        send(&mut rt, ti, "setDelegate:", w, &[DispatchArg::Object(333)]);
+        send(&mut rt, ti, "setEnabled:", w, &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(0));
+        match send(&mut rt, ti, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("defaultToolTip=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ti, "setDelegate:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, ti, "delegate", w, &[]), DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, ti, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ti, "hash", w, &[]), DispatchValue::Int(w));
+        send(&mut rt, ti, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ti, "defaultToolTip", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ti, "isEnabled", w, &[]), DispatchValue::Int(1));
+
+        let a = rt.alloc_aux(tg);
+        rt.setup_aux_state(a, tg);
+        send(&mut rt, tg, "init", a, &[]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        send(&mut rt, tg, "setConstraints:activeWhenNearEdge:", a,
+            &[DispatchArg::Objects(vec![11, 12]), DispatchArg::Int(1)]);
+        send(&mut rt, tg, "setConstraints:activeWhenAwayFromEdge:", a,
+            &[DispatchArg::Objects(vec![13]), DispatchArg::Int(2)]);
+        send(&mut rt, tg, "setConstraints:activeWhenAwayFrom:", a,
+            &[DispatchArg::Objects(vec![14, 15]), DispatchArg::Object(99)]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![11, 12]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFromEdge:", a,
+            &[DispatchArg::Int(2)]), DispatchValue::Objects(vec![13]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFrom:", a,
+            &[DispatchArg::Object(99)]), DispatchValue::Objects(vec![14, 15]));
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(4)]), DispatchValue::Objects(vec![]));
+        match send(&mut rt, tg, "description", a, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("tracked=5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(tg, "setConstraints:activeWhenNearEdge:", a,
+            &[DispatchArg::Text("x".into()), DispatchArg::Int(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![11, 12]));
+        send(&mut rt, tg, "removeAllTrackedConstraints", a, &[]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenNearEdge:", a,
+            &[DispatchArg::Int(1)]), DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, tg, "isEqual:", a, &[DispatchArg::Object(a)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tg, "hash", a, &[]), DispatchValue::Int(a));
+        send(&mut rt, tg, "initWithCoder:", a, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tg, "constraintsActiveWhenAwayFrom:", a,
+            &[DispatchArg::Object(99)]), DispatchValue::Objects(vec![]));
+    }
 
     #[test]
     fn titlebar_and_tooltip_configuration_hold_real_values() {

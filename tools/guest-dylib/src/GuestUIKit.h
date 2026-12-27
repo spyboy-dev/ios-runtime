@@ -8080,6 +8080,45 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UIToolTipInteraction : NSObject {
+@public
+    id _defaultToolTip;
+    id _delegate;
+    BOOL _enabled;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithDefaultToolTip:(id)toolTip;
+- (id)defaultToolTip;
+- (void)setDefaultToolTip:(id)value;
+- (id)delegate;
+- (void)setDelegate:(id)value;
+- (BOOL)isEnabled;
+- (void)setEnabled:(BOOL)value;
+- (NSString *)description;
+@end
+
+@interface UITrackingLayoutGuide : UILayoutGuide {
+@public
+    NSMutableDictionary *_nearEdge;
+    NSMutableDictionary *_awayEdge;
+    NSMutableArray *_awayView;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (NSArray *)constraintsActiveWhenAwayFrom:(id)view;
+- (NSArray *)constraintsActiveWhenAwayFromEdge:(NSInteger)edge;
+- (NSArray *)constraintsActiveWhenNearEdge:(NSInteger)edge;
+- (void)removeAllTrackedConstraints;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFrom:(id)view;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenAwayFromEdge:(NSInteger)edge;
+- (void)setConstraints:(NSArray *)constraints
+    activeWhenNearEdge:(NSInteger)edge;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
