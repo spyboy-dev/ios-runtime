@@ -37673,6 +37673,199 @@ fn call_libsys_fn_rest(
                 }
             }
         }
+        f::ENCRYPT => {
+            // encrypt(block, edflag):
+            // DES over a 64-byte 0/1 block
+            // under the setkey key.
+            // setkey is unwired, so no key
+            // state exists and no cipher
+            // can run: validate the block
+            // (NULL/unreadable EFAULT, a
+            // byte past 1 EINVAL) and
+            // edflag (0 encrypt, 1
+            // decrypt, else EINVAL), then
+            // fail ENOTSUP with the block
+            // byte-identical; no DES is
+            // faked under an invented key.
+            let errno = if x[0] == 0 {
+                Some(EFAULT)
+            } else {
+                match core.read_bytes(x[0], 64) {
+                    Err(_) => Some(EFAULT),
+                    Ok(block)
+                        if block
+                            .iter()
+                            .any(|b| *b > 1) =>
+                    {
+                        Some(EINVAL)
+                    }
+                    Ok(_)
+                        if !matches!(
+                            x[1] as i32, 0 | 1
+                        ) =>
+                    {
+                        Some(EINVAL)
+                    }
+                    Ok(_) => Some(ENOTSUP),
+                }
+            };
+            if let Some(errno) = errno {
+                let mut state = cell.borrow_mut();
+                state.libsys.set_errno(core, errno);
+            }
+            ret(gate, 0);
+        }
+        f::ENDRPCENT | f::ETAP_TRACE_THREAD => {
+            // endrpcent closes the rpc
+            // iteration and
+            // etap_trace_thread is a
+            // private trace hook. No rpc
+            // iteration was ever opened
+            // (getrpcent/setrpcent are
+            // unwired) and no tracing
+            // backend exists, so both are
+            // the disabled/no-open no-op:
+            // return with errno untouched,
+            // nothing recorded or closed
+            // is faked.
+            ret(gate, 0);
+        }
+        f::ERFCL | f::ERFL => {
+            // Long-double erf/erfc: arm64
+            // Darwin long double is
+            // double, so these run the
+            // same erf path as erf/erfc
+            // (kinds 21/22), NaN and
+            // infinities included.
+            let a = arg_f64(gate, 0);
+            let value = if index == f::ERFL {
+                erf_approx(a)
+            } else {
+                1.0 - erf_approx(a)
+            };
+            ret_f64(gate, value);
+        }
+        f::EXCEPTION_RAISE
+        | f::EXCEPTION_RAISE_STATE
+        | f::EXCEPTION_RAISE_STATE_IDENTITY => {
+            // exception_raise MIG trio:
+            // raise(port, thread, task,
+            // exception, code, codeCnt),
+            // raise_state(port, exception,
+            // code, codeCnt, flavor*,
+            // old_state, old_stateCnt,
+            // new_state, new_stateCnt*),
+            // raise_state_identity(port,
+            // thread, task, exception,
+            // code, codeCnt, flavor*,
+            // old_state, old_stateCnt,
+            // new_state, new_stateCnt*).
+            // Arguments past x7 arrive on
+            // the guest stack. No
+            // exception server transport
+            // exists, so validation is
+            // real (null/dead port, null
+            // thread/task, exception
+            // outside EXC_* 1..=13,
+            // codeCnt past the MIG
+            // array[2] bound or an
+            // unreadable code/flavor/
+            // state/count pointer all
+            // KERN_INVALID_ARGUMENT) and
+            // a valid request fails
+            // KERN_FAILURE with every
+            // output untouched; no
+            // exception message is faked
+            // as delivered or handled.
+            const KERN_INVALID_ARGUMENT: i64 = 4;
+            const KERN_FAILURE: i64 = 5;
+            let state_form =
+                index != f::EXCEPTION_RAISE;
+            let identity = index
+                == f::EXCEPTION_RAISE_STATE_IDENTITY;
+            // Normalize to (exception,
+            // code, codeCnt, state base
+            // register index).
+            let (exception, code, code_cnt) =
+                if state_form && !identity {
+                    (x[1], x[2], x[3])
+                } else {
+                    (x[3], x[4], x[5])
+                };
+            let mut valid = (x[0] as u32) != 0
+                && (x[0] as u32) != u32::MAX
+                && (1..=13)
+                    .contains(&(exception as i32))
+                && code_cnt <= 2
+                && (code_cnt == 0
+                    || (code != 0
+                        && core
+                            .read_bytes(
+                                code,
+                                code_cnt as usize
+                                    * 8,
+                            )
+                            .is_ok()));
+            if !state_form || identity {
+                valid = valid
+                    && (x[1] as u32) != 0
+                    && (x[2] as u32) != 0;
+            }
+            if state_form {
+                // flavor*, old_state,
+                // old_stateCnt, new_state
+                // start at x4 (state) or
+                // x6 (identity); the rest
+                // spill to the stack.
+                let base = if identity { 6 } else { 4 };
+                let arg = |i: usize| -> Option<u64> {
+                    if base + i < 8 {
+                        Some(x[base + i])
+                    } else {
+                        core.read_u64(
+                            gate.sp
+                                + 8 * (base + i - 8)
+                                    as u64,
+                        )
+                        .ok()
+                    }
+                };
+                let flavor = arg(0).unwrap_or(0);
+                let old_state = arg(1).unwrap_or(0);
+                let old_cnt = arg(2).unwrap_or(0);
+                let new_state = arg(3).unwrap_or(0);
+                let new_cnt = arg(4).unwrap_or(0);
+                valid = valid
+                    && arg(4).is_some()
+                    && flavor != 0
+                    && core
+                        .read_bytes(flavor, 4)
+                        .is_ok()
+                    && old_cnt <= 1296
+                    && (old_cnt == 0
+                        || (old_state != 0
+                            && core
+                                .read_bytes(
+                                    old_state,
+                                    old_cnt as usize
+                                        * 4,
+                                )
+                                .is_ok()))
+                    && new_state != 0
+                    && new_cnt != 0
+                    && core
+                        .read_bytes(new_cnt, 4)
+                        .is_ok();
+            }
+            ret_i64(
+                gate,
+                if valid {
+                    KERN_FAILURE
+                } else {
+                    KERN_INVALID_ARGUMENT
+                },
+            );
+        }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
             // Compare raw bytes up to the limit; the operands may
@@ -81869,5 +82062,282 @@ mod tests {
             stack_null_env,
         ), -1);
         assert_eq!(errno(&mut core), EFAULT);
+    }
+    #[test]
+    fn encrypt_endrpcent_erfl_etap_exception_raise_guest_round_trip() {
+        // encrypt validation then
+        // ENOTSUP untouched (no setkey
+        // key state); endrpcent/etap
+        // no-op; erfcl/erfl real
+        // long-double (=double) erf;
+        // exception_raise trio
+        // validation then KERN_FAILURE
+        // untouched (no transport).
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_encrypt", f::ENCRYPT),
+            ("_endrpcent", f::ENDRPCENT),
+            ("_erfcl", f::ERFCL),
+            ("_erfl", f::ERFL),
+            ("_etap_trace_thread",
+             f::ETAP_TRACE_THREAD),
+            ("_exception_raise",
+             f::EXCEPTION_RAISE),
+            ("_exception_raise_state",
+             f::EXCEPTION_RAISE_STATE),
+            ("_exception_raise_state_identity",
+             f::EXCEPTION_RAISE_STATE_IDENTITY),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9], sp: u64|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let callf = |core: &mut BridgeCore,
+                     index: u32, a: f64|
+         -> f64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64,
+                x: [0; 9], _pad: 0,
+                v: [a.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            f64::from_bits(gate.v[0] as u64)
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // encrypt: valid 0/1 block,
+        // either edflag, ENOTSUP and
+        // byte-identical after.
+        let block = core.data_alloc(64, 1);
+        let pattern: Vec<u8> = (0..64)
+            .map(|i| (i % 2) as u8)
+            .collect();
+        core.write_bytes(block, &pattern)
+            .unwrap();
+        for edflag in [0u64, 1] {
+            assert_eq!(call(
+                &mut core, f::ENCRYPT,
+                [block, edflag, 0, 0, 0, 0,
+                 0, 0, 0], 0), 0);
+            assert_eq!(errno(&mut core),
+                       ENOTSUP);
+            assert_eq!(
+                core.read_bytes(block, 64)
+                    .unwrap(), pattern);
+        }
+        // NULL/unreadable block EFAULT;
+        // a byte past 1 or edflag past
+        // 0/1 EINVAL, block untouched.
+        for (addr, edflag, want) in [
+            (0, 0, EFAULT),
+            (0xdead_0000, 0, EFAULT),
+            (block, 2, EINVAL),
+            (block, u64::MAX, EINVAL),
+        ] {
+            assert_eq!(call(
+                &mut core, f::ENCRYPT,
+                [addr, edflag, 0, 0, 0, 0,
+                 0, 0, 0], 0), 0);
+            assert_eq!(errno(&mut core), want);
+        }
+        core.write_bytes(block, &[2]).unwrap();
+        assert_eq!(call(
+            &mut core, f::ENCRYPT,
+            [block, 0, 0, 0, 0, 0, 0, 0, 0],
+            0), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        // endrpcent/etap: no-op, errno
+        // (EINVAL above) untouched.
+        for index in
+            [f::ENDRPCENT, f::ETAP_TRACE_THREAD]
+        {
+            assert_eq!(call(
+                &mut core, index,
+                [0xdead, 1, 2, 0, 0, 0, 0,
+                 0, 0], 0), 0);
+            assert_eq!(errno(&mut core),
+                       EINVAL);
+        }
+        // erfcl/erfl against known
+        // values (the shared erf
+        // approximation's tolerance).
+        for (index, a, want) in [
+            (f::ERFL, 0.0, 0.0),
+            (f::ERFL, 1.0, 0.8427007929),
+            (f::ERFL, -1.0, -0.8427007929),
+            (f::ERFCL, 0.0, 1.0),
+            (f::ERFCL, 1.0, 0.1572992071),
+            (f::ERFCL, -1.0, 1.8427007929),
+        ] {
+            let got = callf(&mut core, index, a);
+            assert!((got - want).abs() < 1e-6,
+                    "{index} {a} {got}");
+        }
+        assert_eq!(callf(&mut core, f::ERFL,
+                         f64::INFINITY), 1.0);
+        assert_eq!(callf(&mut core, f::ERFL,
+                         f64::NEG_INFINITY), -1.0);
+        assert_eq!(callf(&mut core, f::ERFCL,
+                         f64::INFINITY), 0.0);
+        assert_eq!(callf(&mut core, f::ERFCL,
+                         f64::NEG_INFINITY), 2.0);
+        assert!(callf(&mut core, f::ERFL,
+                      f64::NAN).is_nan());
+        assert!(callf(&mut core, f::ERFCL,
+                      f64::NAN).is_nan());
+        // exception_raise: valid is
+        // KERN_FAILURE (5), every
+        // validation miss is
+        // KERN_INVALID_ARGUMENT (4).
+        let code = core.data_alloc(16, 8);
+        core.write_u64(code, 0x1000);
+        core.write_u64(code + 8, 2);
+        let raise = |core: &mut BridgeCore,
+                     x: [u64; 9]|
+         -> i64 {
+            call(core, f::EXCEPTION_RAISE,
+                 x, 0)
+        };
+        assert_eq!(raise(
+            &mut core,
+            [0x1234, 2, 1, 1, code, 2,
+             0, 0, 0]), 5);
+        assert_eq!(raise(
+            &mut core,
+            [0x1234, 2, 1, 13, 0, 0,
+             0, 0, 0]), 5);
+        for x in [
+            [0, 2, 1, 1, code, 2, 0, 0, 0],
+            [0xffff_ffff, 2, 1, 1, code, 2,
+             0, 0, 0],
+            [0x1234, 0, 1, 1, code, 2,
+             0, 0, 0],
+            [0x1234, 2, 0, 1, code, 2,
+             0, 0, 0],
+            [0x1234, 2, 1, 0, code, 2,
+             0, 0, 0],
+            [0x1234, 2, 1, 14, code, 2,
+             0, 0, 0],
+            [0x1234, 2, 1, 1, 0, 1, 0, 0, 0],
+            [0x1234, 2, 1, 1, 0xdead_0000, 1,
+             0, 0, 0],
+            [0x1234, 2, 1, 1, code, 3,
+             0, 0, 0],
+        ] {
+            assert_eq!(raise(&mut core, x), 4,
+                       "{x:?}");
+        }
+        // State forms: flavor/old/new/
+        // count sentinels stay
+        // untouched on KERN_FAILURE;
+        // new_stateCnt* rides the
+        // stack (state) with flavor
+        // onward spilling (identity).
+        let flavor = core.data_alloc(4, 4);
+        core.write_bytes(
+            flavor, &6i32.to_le_bytes())
+            .unwrap();
+        let old_state = core.data_alloc(16, 4);
+        core.write_bytes(old_state, &[0x11; 16])
+            .unwrap();
+        let new_state = core.data_alloc(64, 4);
+        core.write_bytes(new_state, &[0x22; 64])
+            .unwrap();
+        let new_cnt = core.data_alloc(4, 4);
+        core.write_bytes(
+            new_cnt, &16u32.to_le_bytes())
+            .unwrap();
+        let stack = core.data_alloc(24, 8);
+        core.write_u64(stack, new_cnt);
+        assert_eq!(call(
+            &mut core,
+            f::EXCEPTION_RAISE_STATE,
+            [0x1234, 1, code, 2, flavor,
+             old_state, 4, new_state, 0],
+            stack), 5);
+        // Identity spills old_stateCnt,
+        // new_state, new_stateCnt*.
+        core.write_u64(stack, 4);
+        core.write_u64(stack + 8, new_state);
+        core.write_u64(stack + 16, new_cnt);
+        assert_eq!(call(
+            &mut core,
+            f::EXCEPTION_RAISE_STATE_IDENTITY,
+            [0x1234, 2, 1, 1, code, 2,
+             flavor, old_state, 0],
+            stack), 5);
+        assert_eq!(
+            core.read_bytes(flavor, 4).unwrap(),
+            6i32.to_le_bytes());
+        assert_eq!(
+            core.read_bytes(new_state, 64)
+                .unwrap(), vec![0x22; 64]);
+        assert_eq!(
+            core.read_bytes(new_cnt, 4).unwrap(),
+            16u32.to_le_bytes());
+        // State validation misses.
+        core.write_u64(stack, new_cnt);
+        for (index, x, sp) in [
+            (f::EXCEPTION_RAISE_STATE,
+             [0x1234, 1, code, 2, 0,
+              old_state, 4, new_state, 0],
+             stack),
+            (f::EXCEPTION_RAISE_STATE,
+             [0x1234, 1, code, 2, flavor,
+              0, 4, new_state, 0], stack),
+            (f::EXCEPTION_RAISE_STATE,
+             [0x1234, 1, code, 2, flavor,
+              old_state, 1297, new_state, 0],
+             stack),
+            (f::EXCEPTION_RAISE_STATE,
+             [0x1234, 1, code, 2, flavor,
+              old_state, 4, 0, 0], stack),
+            (f::EXCEPTION_RAISE_STATE,
+             [0x1234, 1, code, 2, flavor,
+              old_state, 4, new_state, 0],
+             0xdead_0000),
+            (f::EXCEPTION_RAISE_STATE_IDENTITY,
+             [0x1234, 0, 1, 1, code, 2,
+              flavor, old_state, 0], stack),
+        ] {
+            assert_eq!(call(
+                &mut core, index, x, sp), 4,
+                "{index}");
+        }
     }
 }
