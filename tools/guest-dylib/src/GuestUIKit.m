@@ -23339,3 +23339,88 @@ viewControllerProvider:(id)provider {
         _minimum, _preferred, _maximum];
 }
 @end
+
+@implementation UISplitArrangementViewProperties
+- (id)init {
+    self = [super init];
+    if (self) {
+        _width = nil;
+        _height = nil;
+        _layoutPriority = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)width { return _width; }
+- (void)setWidth:(id)width {
+    if (width == nil) return;
+    _width = width;
+}
+- (id)height { return _height; }
+- (void)setHeight:(id)height {
+    if (height == nil) return;
+    _height = height;
+}
+- (double)layoutPriority { return _layoutPriority; }
+- (void)setLayoutPriority:(double)priority {
+    if (!(priority >= 0 && priority <= 1000)) return;
+    _layoutPriority = priority;
+}
+- (id)copy {
+    UISplitArrangementViewProperties *props =
+        [[UISplitArrangementViewProperties alloc] init];
+    props->_width = _width;
+    props->_height = _height;
+    props->_layoutPriority = _layoutPriority;
+    return props;
+}
+- (id)copyWithZone:(id)zone { return [self copy]; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISplitArrangementViewProperties: width=%@ height=%@ layoutPriority=%g>",
+        _width, _height, _layoutPriority];
+}
+@end
+
+@implementation UISpringLoadedInteraction
+- (id)init {
+    self = [super init];
+    if (self) {
+        _behavior = nil;
+        _effect = nil;
+        _handler = nil;
+        _view = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithActivationHandler:(id)handler {
+    if (handler == nil) return nil;
+    self = [self init];
+    if (self) { _handler = handler; }
+    return self;
+}
+- (id)initWithInteractionBehavior:(id)behavior
+    interactionEffect:(id)effect
+    activationHandler:(id)handler {
+    if (behavior == nil || effect == nil || handler == nil) return nil;
+    self = [self init];
+    if (self) {
+        _behavior = behavior;
+        _effect = effect;
+        _handler = handler;
+    }
+    return self;
+}
+- (id)interactionBehavior { return _behavior; }
+- (id)interactionEffect { return _effect; }
+- (id)activationHandler { return _handler; }
+- (id)view { return _view; }
+- (void)willMoveToView:(id)view { _view = view; }
+- (void)didMoveToView {}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UISpringLoadedInteraction: behavior=%@ effect=%@ handler=%@ view=%@>",
+        _behavior, _effect, _handler, _view];
+}
+@end

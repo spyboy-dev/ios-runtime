@@ -7185,6 +7185,47 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UISplitArrangementViewProperties : NSObject {
+@public
+    id _width;
+    id _height;
+    double _layoutPriority;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)width;
+- (void)setWidth:(id)width;
+- (id)height;
+- (void)setHeight:(id)height;
+- (double)layoutPriority;
+- (void)setLayoutPriority:(double)priority;
+- (id)copy;
+- (id)copyWithZone:(id)zone;
+- (NSString *)description;
+@end
+
+@interface UISpringLoadedInteraction : NSObject {
+@public
+    id _behavior;
+    id _effect;
+    id _handler;
+    id _view;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithActivationHandler:(id)handler;
+- (id)initWithInteractionBehavior:(id)behavior
+    interactionEffect:(id)effect
+    activationHandler:(id)handler;
+- (id)interactionBehavior;
+- (id)interactionEffect;
+- (id)activationHandler;
+- (id)view;
+- (void)willMoveToView:(id)view;
+- (void)didMoveToView;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {
