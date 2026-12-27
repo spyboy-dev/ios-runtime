@@ -3860,6 +3860,8 @@ impl UIKitRuntime {
             ("UIScrollEdgeElementContainerInteraction", Some("NSObject")),
             ("UISearchContainerViewController", Some("UIViewController")),
             ("UISearchDisplayController", Some("NSObject")),
+            ("UISearchSuggestionItem", Some("NSObject")),
+            ("UISearchTab", Some("UITab")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18225,6 +18227,203 @@ mod tests {
             DispatchValue::Int(reg));
     }
 
+
+    #[test]
+    fn search_suggestion_item_and_search_tab_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let si = "UISearchSuggestionItem";
+        let st = "UISearchTab";
+
+        let s = rt.alloc_aux(si);
+        rt.setup_aux_state(s, si);
+        send(&mut rt, si, "init", s, &[]);
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", s, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, si, "localizedAttributedSuggestion", s, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, si, "localizedDescription", s, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, si, "iconImage", s, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, si, "representedObject", s, &[]),
+            DispatchValue::Object(0));
+        let icon = rt.alloc_aux("NSObject");
+        send(&mut rt, si, "initWithLocalizedSuggestion:localizedDescription:iconImage:", s,
+            &[DispatchArg::Text("Cats".into()),
+              DispatchArg::Text("Animals".into()),
+              DispatchArg::Object(icon)]);
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", s, &[]),
+            DispatchValue::Text("Cats".into()));
+        assert_eq!(send(&mut rt, si, "localizedDescription", s, &[]),
+            DispatchValue::Text("Animals".into()));
+        assert_eq!(send(&mut rt, si, "iconImage", s, &[]),
+            DispatchValue::Object(icon));
+        let represented = rt.alloc_aux("NSObject");
+        send(&mut rt, si, "setRepresentedObject:", s,
+            &[DispatchArg::Object(represented)]);
+        assert_eq!(send(&mut rt, si, "representedObject", s, &[]),
+            DispatchValue::Object(represented));
+        let runs = vec![AttrRun {
+            text: "Dogs".into(),
+            font: None,
+            color: None,
+        }];
+        send(&mut rt, si, "initWithLocalizedAttributedSuggestion:localizedDescription:", s,
+            &[DispatchArg::Attributed(runs.clone()),
+              DispatchArg::Text("Pets".into())]);
+        assert_eq!(send(&mut rt, si, "localizedAttributedSuggestion", s, &[]),
+            DispatchValue::Attributed(runs));
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", s, &[]),
+            DispatchValue::Text("Dogs".into()));
+        assert_eq!(send(&mut rt, si, "localizedDescription", s, &[]),
+            DispatchValue::Text("Pets".into()));
+        assert_eq!(send(&mut rt, si, "iconImage", s, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, si, "representedObject", s, &[]),
+            DispatchValue::Object(0));
+        // Class factory makes a fresh item.
+        let made = match rt.dispatch_class(si,
+            "suggestionWithLocalizedSuggestion:descriptionString:iconImage:",
+            &[DispatchArg::Text("Birds".into()),
+              DispatchArg::Text("Sky".into()),
+              DispatchArg::Object(icon)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != s);
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", made, &[]),
+            DispatchValue::Text("Birds".into()));
+        assert_eq!(send(&mut rt, si, "iconImage", made, &[]),
+            DispatchValue::Object(icon));
+        let err = rt.dispatch_value(si, "initWithLocalizedSuggestion:", s,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(si,
+            "initWithLocalizedAttributedSuggestion:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(si,
+            "initWithLocalizedSuggestion:localizedDescription:iconImage:", s,
+            &[DispatchArg::Text("x".into()),
+              DispatchArg::Text("y".into()),
+              DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(si, "setRepresentedObject:", s,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_class(si, "suggestionWithLocalizedSuggestion:",
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", s, &[]),
+            DispatchValue::Text("Dogs".into()));
+        assert_eq!(send(&mut rt, si, "localizedDescription", s, &[]),
+            DispatchValue::Text("Pets".into()));
+        send(&mut rt, si, "initWithLocalizedSuggestion:", s,
+            &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, si, "localizedSuggestion", s, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, si, "init", s, &[]);
+        assert_eq!(send(&mut rt, si, "localizedDescription", s, &[]),
+            DispatchValue::Text(String::new()));
+        send(&mut rt, si, "initWithCoder:", s, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, si, "iconImage", s, &[]),
+            DispatchValue::Object(0));
+
+        let w = rt.alloc_aux(st);
+        rt.setup_aux_state(w, st);
+        send(&mut rt, st, "init", w, &[]);
+        assert_eq!(send(&mut rt, st, "identifier", w, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, st, "title", w, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, st, "image", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(1));
+        let provider = rt.alloc_aux("NSObject");
+        send(&mut rt, st, "initWithViewControllerProvider:", w,
+            &[DispatchArg::Object(provider)]);
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, st, "setAutomaticallyActivatesSearch:", w,
+            &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, st, "initWithTitle:image:identifier:viewControllerProvider:", w,
+            &[DispatchArg::Text("Search".into()),
+              DispatchArg::Object(icon),
+              DispatchArg::Text("search-tab".into()),
+              DispatchArg::Object(provider)]);
+        assert_eq!(send(&mut rt, st, "identifier", w, &[]),
+            DispatchValue::Text("search-tab".into()));
+        assert_eq!(send(&mut rt, st, "title", w, &[]),
+            DispatchValue::Text("Search".into()));
+        assert_eq!(send(&mut rt, st, "image", w, &[]),
+            DispatchValue::Object(icon));
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, st, "setTitle:", w,
+            &[DispatchArg::Text("Find".into())]);
+        assert_eq!(send(&mut rt, st, "title", w, &[]),
+            DispatchValue::Text("Find".into()));
+        send(&mut rt, st, "setImage:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, st, "image", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, st, "setAutomaticallyActivatesSearch:", w,
+            &[DispatchArg::Int(0)]);
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(0));
+        let err = rt.dispatch_value(st, "initWithViewControllerProvider:", w,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(st,
+            "initWithTitle:image:identifier:viewControllerProvider:", w,
+            &[DispatchArg::Int(3), DispatchArg::Object(icon),
+              DispatchArg::Text("i".into()),
+              DispatchArg::Object(provider)]).is_err());
+        assert!(rt.dispatch_value(st, "setTitle:", w,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(st, "setImage:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(st, "setAutomaticallyActivatesSearch:", w,
+            &[DispatchArg::Int(2)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, st, "identifier", w, &[]),
+            DispatchValue::Text("search-tab".into()));
+        assert_eq!(send(&mut rt, st, "title", w, &[]),
+            DispatchValue::Text("Find".into()));
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(0));
+        send(&mut rt, st, "init", w, &[]);
+        assert_eq!(send(&mut rt, st, "identifier", w, &[]),
+            DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, st, "automaticallyActivatesSearch", w, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, st, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, st, "title", w, &[]),
+            DispatchValue::Text(String::new()));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(si, "identifier", s, &[]).is_err());
+        assert!(rt.dispatch_value(si, "automaticallyActivatesSearch", s, &[]).is_err());
+        assert!(rt.dispatch_value(si, "initWithViewControllerProvider:", s,
+            &[DispatchArg::Object(provider)]).is_err());
+        assert!(rt.dispatch_value(st, "localizedSuggestion", w, &[]).is_err());
+        assert!(rt.dispatch_value(st, "representedObject", w, &[]).is_err());
+        assert!(rt.dispatch_value(st, "initWithLocalizedSuggestion:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, si, "isEqual:", s,
+            &[DispatchArg::Object(s)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, si, "isEqual:", s,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, si, "hash", s, &[]),
+            DispatchValue::Int(s));
+        assert_eq!(send(&mut rt, st, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, st, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, st, "hash", w, &[]),
+            DispatchValue::Int(w));
+    }
 
     #[test]
     fn search_container_and_display_controller_hold_real_values() {

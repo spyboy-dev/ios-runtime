@@ -6874,6 +6874,86 @@ typedef struct CATransform3D {
 - (NSString *)description;
 @end
 
+@interface UISearchSuggestionItem : NSObject {
+@public
+    NSString *_localizedSuggestion;
+    NSAttributedString *_localizedAttributedSuggestion;
+    NSString *_localizedDescription;
+    id _iconImage;
+    id _representedObject;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description;
+- (id)initWithLocalizedSuggestion:(NSString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description;
+- (id)initWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+             localizedDescription:(NSString *)description
+                        iconImage:(id)iconImage;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description;
++ (id)suggestionWithLocalizedSuggestion:(NSString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description;
++ (id)suggestionWithLocalizedAttributedSuggestion:
+    (NSAttributedString *)suggestion
+                      descriptionString:(NSString *)description
+                              iconImage:(id)iconImage;
+- (NSString *)localizedSuggestion;
+- (NSAttributedString *)localizedAttributedSuggestion;
+- (NSString *)localizedDescription;
+- (id)iconImage;
+- (id)representedObject;
+- (void)setRepresentedObject:(id)representedObject;
+- (NSString *)description;
+@end
+
+// UISearchTab is a UITab subclass
+// on iOS; UITab itself is not
+// gated yet, so the guest class
+// stands on NSObject and holds
+// the inherited identifier,
+// title and image itself.
+@interface UISearchTab : NSObject {
+@public
+    NSString *_identifier;
+    NSString *_title;
+    id _image;
+    id _viewControllerProvider;
+    BOOL _automaticallyActivatesSearch;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithViewControllerProvider:(id)provider;
+- (id)initWithTitle:(NSString *)title
+              image:(id)image
+         identifier:(NSString *)identifier
+viewControllerProvider:(id)provider;
+- (NSString *)identifier;
+- (NSString *)title;
+- (void)setTitle:(NSString *)title;
+- (id)image;
+- (void)setImage:(id)image;
+- (BOOL)automaticallyActivatesSearch;
+- (void)setAutomaticallyActivatesSearch:(BOOL)activates;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

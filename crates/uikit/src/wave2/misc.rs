@@ -13309,6 +13309,281 @@ fn search_display_controller_dispatch(rt: &mut UIKitRuntime, handle: u64, select
     Some(Ok(result))
 }
 
+fn search_suggestion_item_state(selector: &str, args: &[DispatchArg]) -> Option<Result<SearchSuggestionItemState, String>> {
+    // Shared init/factory parsing
+    // for gate widening 304.
+    let text = |i: usize| match args.get(i) {
+        Some(DispatchArg::Text(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(String::new()),
+        _ => None,
+    };
+    let attributed = |i: usize| match args.get(i) {
+        Some(DispatchArg::Attributed(v)) => Some(Some(v.clone())),
+        Some(DispatchArg::Object(0)) => Some(None),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        _ => None,
+    };
+    let bad = |what: &str| Some(Err(format!(
+        "NSInvalidArgumentException: UISearchSuggestionItem {what}"
+    )));
+    let state = match selector {
+        "initWithLocalizedSuggestion:"
+        | "suggestionWithLocalizedSuggestion:" => {
+            let Some(suggestion) = text(0) else {
+                return bad("localizedSuggestion must be a string or nil");
+            };
+            SearchSuggestionItemState {
+                localized_suggestion: suggestion,
+                ..Default::default()
+            }
+        }
+        "initWithLocalizedSuggestion:localizedDescription:"
+        | "suggestionWithLocalizedSuggestion:descriptionString:" => {
+            let (Some(suggestion), Some(description)) = (text(0), text(1)) else {
+                return bad("localizedSuggestion and localizedDescription must be strings or nil");
+            };
+            SearchSuggestionItemState {
+                localized_suggestion: suggestion,
+                localized_description: description,
+                ..Default::default()
+            }
+        }
+        "initWithLocalizedSuggestion:localizedDescription:iconImage:"
+        | "suggestionWithLocalizedSuggestion:descriptionString:iconImage:" => {
+            let (Some(suggestion), Some(description), Some(icon)) =
+                (text(0), text(1), object(2)) else {
+                return bad("localizedSuggestion and localizedDescription must be strings or nil and iconImage an object or nil");
+            };
+            SearchSuggestionItemState {
+                localized_suggestion: suggestion,
+                localized_description: description,
+                icon_image: icon,
+                ..Default::default()
+            }
+        }
+        "initWithLocalizedAttributedSuggestion:"
+        | "suggestionWithLocalizedAttributedSuggestion:" => {
+            let Some(suggestion) = attributed(0) else {
+                return bad("localizedAttributedSuggestion must be an attributed string or nil");
+            };
+            SearchSuggestionItemState {
+                localized_attributed_suggestion: suggestion,
+                ..Default::default()
+            }
+        }
+        "initWithLocalizedAttributedSuggestion:localizedDescription:"
+        | "suggestionWithLocalizedAttributedSuggestion:descriptionString:" => {
+            let (Some(suggestion), Some(description)) =
+                (attributed(0), text(1)) else {
+                return bad("localizedAttributedSuggestion must be an attributed string or nil and localizedDescription a string or nil");
+            };
+            SearchSuggestionItemState {
+                localized_attributed_suggestion: suggestion,
+                localized_description: description,
+                ..Default::default()
+            }
+        }
+        "initWithLocalizedAttributedSuggestion:localizedDescription:iconImage:"
+        | "suggestionWithLocalizedAttributedSuggestion:descriptionString:iconImage:" => {
+            let (Some(suggestion), Some(description), Some(icon)) =
+                (attributed(0), text(1), object(2)) else {
+                return bad("localizedAttributedSuggestion must be an attributed string or nil, localizedDescription a string or nil and iconImage an object or nil");
+            };
+            SearchSuggestionItemState {
+                localized_attributed_suggestion: suggestion,
+                localized_description: description,
+                icon_image: icon,
+                ..Default::default()
+            }
+        }
+        _ => return None,
+    };
+    Some(Ok(state))
+}
+
+fn search_suggestion_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 304.
+    // Suggestion, attributed
+    // suggestion, description,
+    // icon and represented
+    // object held real; wrong
+    // types raise, old values
+    // stay. No suggestion UI
+    // is presented or faked.
+    let state = rt.wave2.search_suggestion_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchSuggestionItem {what}"
+        ))))
+    };
+    if selector.starts_with("initWithLocalized") {
+        return match search_suggestion_item_state(selector, args) {
+            Some(Ok(fresh)) => {
+                rt.wave2.search_suggestion_items.insert(handle, fresh);
+                Some(Ok(DispatchValue::Object(handle)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    if selector.starts_with("suggestionWithLocalized") {
+        return match search_suggestion_item_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISearchSuggestionItem");
+                rt.wave2.search_suggestion_items.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
+    }
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_suggestion_items.insert(handle, SearchSuggestionItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "localizedSuggestion" => {
+            if !state.localized_suggestion.is_empty() {
+                DispatchValue::Text(state.localized_suggestion.clone())
+            } else if let Some(runs) = &state.localized_attributed_suggestion {
+                DispatchValue::Text(runs.iter().map(|run| run.text.as_str()).collect())
+            } else {
+                DispatchValue::Text(String::new())
+            }
+        }
+        "localizedAttributedSuggestion" => match &state.localized_attributed_suggestion {
+            Some(runs) => DispatchValue::Attributed(runs.clone()),
+            None => DispatchValue::Object(0),
+        },
+        "localizedDescription" => DispatchValue::Text(state.localized_description.clone()),
+        "iconImage" => DispatchValue::Object(state.icon_image),
+        "representedObject" => DispatchValue::Object(state.represented_object),
+        "setRepresentedObject:" => {
+            let Some(v) = (match args.get(0) {
+                Some(DispatchArg::Object(v)) => Some(*v),
+                _ => None,
+            }) else {
+                return invalid("representedObject must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.represented_object = v;
+            rt.wave2.search_suggestion_items.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchSuggestionItem: localizedSuggestion={} localizedDescription={} iconImage={}>",
+            state.localized_suggestion, state.localized_description, state.icon_image
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn search_tab_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 305.
+    // Identifier, title, image,
+    // view-controller provider
+    // and automatically-activates-
+    // search (default true) held
+    // real; wrong types raise,
+    // old values stay. No tab
+    // bar or search UI presented.
+    let state = rt.wave2.search_tabs.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISearchTab {what}"
+        ))))
+    };
+    let text = |i: usize| match args.get(i) {
+        Some(DispatchArg::Text(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) => Some(String::new()),
+        _ => None,
+    };
+    let object = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.search_tabs.insert(handle, SearchTabState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithViewControllerProvider:" => {
+            let Some(provider) = object(0) else {
+                return invalid("viewControllerProvider must be a block or nil");
+            };
+            rt.wave2.search_tabs.insert(handle, SearchTabState {
+                view_controller_provider: provider,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:image:identifier:viewControllerProvider:" => {
+            let (Some(title), Some(image), Some(identifier), Some(provider)) =
+                (text(0), object(1), text(2), object(3)) else {
+                return invalid("title and identifier must be strings or nil and image and viewControllerProvider objects or nil");
+            };
+            rt.wave2.search_tabs.insert(handle, SearchTabState {
+                identifier,
+                title,
+                image,
+                view_controller_provider: provider,
+                ..Default::default()
+            });
+            DispatchValue::Object(handle)
+        }
+        "identifier" => DispatchValue::Text(state.identifier.clone()),
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let Some(v) = text(0) else {
+                return invalid("title must be a string or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.title = v;
+            rt.wave2.search_tabs.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "image" => DispatchValue::Object(state.image),
+        "setImage:" => {
+            let Some(v) = object(0) else {
+                return invalid("image must be an object or nil");
+            };
+            let mut fresh = state.clone();
+            fresh.image = v;
+            rt.wave2.search_tabs.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "automaticallyActivatesSearch" => {
+            dv_int(i64::from(state.automatically_activates_search))
+        }
+        "setAutomaticallyActivatesSearch:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(b)) => *b,
+                Some(DispatchArg::Int(v)) if *v == 0 || *v == 1 => *v != 0,
+                _ => return invalid("automaticallyActivatesSearch must be BOOL"),
+            };
+            let mut fresh = state.clone();
+            fresh.automatically_activates_search = value;
+            rt.wave2.search_tabs.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISearchTab: identifier={} title={} automaticallyActivatesSearch={}>",
+            state.identifier, state.title, state.automatically_activates_search
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -15450,6 +15725,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SearchDisplayControllerState::default);
     }
+    if rt.class_inherits(class_name, "UISearchSuggestionItem") {
+        rt.wave2
+            .search_suggestion_items
+            .entry(handle)
+            .or_insert_with(SearchSuggestionItemState::default);
+    }
+    if rt.class_inherits(class_name, "UISearchTab") {
+        rt.wave2
+            .search_tabs
+            .entry(handle)
+            .or_insert_with(SearchTabState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -15521,6 +15808,19 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             );
             return Some(Ok(DispatchValue::Object(handle)));
         }
+    }
+    if class_name == "UISearchSuggestionItem"
+        && selector.starts_with("suggestionWithLocalized")
+    {
+        return match search_suggestion_item_state(selector, args) {
+            Some(Ok(fresh)) => {
+                let item = rt.alloc_aux("UISearchSuggestionItem");
+                rt.wave2.search_suggestion_items.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
+            None => None,
+        };
     }
     let result = match (class_name, selector) {
         ("UIHoverStyle", "automaticStyle") => {
@@ -17280,6 +17580,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.search_suggestion_items.contains_key(&object) {
+        if let Some(result) = search_suggestion_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.search_tabs.contains_key(&object) {
+        if let Some(result) = search_tab_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -17626,6 +17936,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.search_display_controllers.contains_key(&object) {
         return search_display_controller_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_suggestion_items.contains_key(&object) {
+        return search_suggestion_item_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.search_tabs.contains_key(&object) {
+        return search_tab_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -20648,6 +20964,47 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setActive:animated:", "v@:BB"),
             ("displaysSearchBarInNavigationBar", "B@:"),
             ("setDisplaysSearchBarInNavigationBar:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchSuggestionItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithLocalizedSuggestion:", "@@:@"),
+            ("initWithLocalizedSuggestion:localizedDescription:", "@@:@@"),
+            ("initWithLocalizedSuggestion:localizedDescription:iconImage:", "@@:@@@"),
+            ("initWithLocalizedAttributedSuggestion:", "@@:@"),
+            ("initWithLocalizedAttributedSuggestion:localizedDescription:", "@@:@@"),
+            ("initWithLocalizedAttributedSuggestion:localizedDescription:iconImage:", "@@:@@@"),
+            ("suggestionWithLocalizedSuggestion:", "@@:@"),
+            ("suggestionWithLocalizedSuggestion:descriptionString:", "@@:@@"),
+            ("suggestionWithLocalizedSuggestion:descriptionString:iconImage:", "@@:@@@"),
+            ("suggestionWithLocalizedAttributedSuggestion:", "@@:@"),
+            ("suggestionWithLocalizedAttributedSuggestion:descriptionString:", "@@:@@"),
+            ("suggestionWithLocalizedAttributedSuggestion:descriptionString:iconImage:", "@@:@@@"),
+            ("localizedSuggestion", "@@:"),
+            ("localizedAttributedSuggestion", "@@:"),
+            ("localizedDescription", "@@:"),
+            ("iconImage", "@@:"),
+            ("representedObject", "@@:"),
+            ("setRepresentedObject:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISearchTab" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithViewControllerProvider:", "@@:@?"),
+            ("initWithTitle:image:identifier:viewControllerProvider:", "@@:@@@?"),
+            ("identifier", "@@:"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("image", "@@:"),
+            ("setImage:", "v@:@"),
+            ("automaticallyActivatesSearch", "B@:"),
+            ("setAutomaticallyActivatesSearch:", "v@:B"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
