@@ -393,6 +393,8 @@ pub struct Wave2State {
     pub table_view_drop_placeholders: HashMap<u64, TableViewDropPlaceholderState>,
     pub table_view_drop_proposals: HashMap<u64, TableViewDropProposalState>,
     pub table_view_focus_update_contexts: HashMap<u64, TableViewFocusUpdateContextState>,
+    pub table_view_placeholders: HashMap<u64, TableViewPlaceholderState>,
+    pub table_view_row_actions: HashMap<u64, TableViewRowActionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4527,6 +4529,40 @@ pub struct TableViewFocusUpdateContextState {
     pub previously_focused_view: u64,
     pub next_focused_view: u64,
     pub focus_heading: i64,
+}
+
+/// A UITableViewPlaceholder
+/// (gate widening 336).
+/// Insertion index path, reuse
+/// identifier, row height and
+/// cell update handler held
+/// real, handler never invoked;
+/// no placeholder cell is
+/// shown or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewPlaceholderState {
+    pub insertion_index_path: u64,
+    pub reuse_identifier: String,
+    pub row_height: f64,
+    pub cell_update_handler: u64,
+}
+
+/// A UITableViewRowAction
+/// (gate widening 337). Style
+/// (default 0, destructive 1,
+/// normal 2), title, handler,
+/// background color and
+/// background effect held real,
+/// handler never invoked; no
+/// row action is performed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewRowActionState {
+    pub style: i64,
+    pub title: String,
+    pub handler: u64,
+    pub background_color: u64,
+    pub background_effect: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10301,6 +10337,10 @@ impl UIKitRuntime {
             Some("UITableViewDropProposal")
         } else if w.table_view_focus_update_contexts.contains_key(&handle) {
             Some("UITableViewFocusUpdateContext")
+        } else if w.table_view_placeholders.contains_key(&handle) {
+            Some("UITableViewPlaceholder")
+        } else if w.table_view_row_actions.contains_key(&handle) {
+            Some("UITableViewRowAction")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

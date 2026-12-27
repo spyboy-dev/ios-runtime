@@ -3895,6 +3895,8 @@ impl UIKitRuntime {
             ("UITableViewDropPlaceholder", Some("NSObject")),
             ("UITableViewDropProposal", Some("NSObject")),
             ("UITableViewFocusUpdateContext", Some("NSObject")),
+            ("UITableViewPlaceholder", Some("NSObject")),
+            ("UITableViewRowAction", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18979,6 +18981,118 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn placeholder_and_row_action_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let ph = "UITableViewPlaceholder";
+        let ra = "UITableViewRowAction";
+
+        let w = rt.alloc_aux(ph);
+        rt.setup_aux_state(w, ph);
+        send(&mut rt, ph, "init", w, &[]);
+        assert_eq!(send(&mut rt, ph, "insertionIndexPath", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ph, "reuseIdentifier", w, &[]), DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, ph, "rowHeight", w, &[]), DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(111), DispatchArg::Text("Cell".into()), DispatchArg::Number(44.5)]);
+        assert_eq!(send(&mut rt, ph, "insertionIndexPath", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ph, "reuseIdentifier", w, &[]), DispatchValue::Text("Cell".into()));
+        assert_eq!(send(&mut rt, ph, "rowHeight", w, &[]), DispatchValue::Double(44.5));
+        send(&mut rt, ph, "setCellUpdateHandler:", w, &[DispatchArg::Object(222)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", w, &[]), DispatchValue::Object(222));
+        match send(&mut rt, ph, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("reuseIdentifier=Cell") && d.contains("rowHeight=44.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(0), DispatchArg::Text("X".into()), DispatchArg::Number(10.0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(9), DispatchArg::Text(String::new()), DispatchArg::Number(10.0)]).is_err());
+        assert!(rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(9), DispatchArg::Text("X".into()), DispatchArg::Number(-1.0)]).is_err());
+        assert!(rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Text("x".into()), DispatchArg::Text("X".into()), DispatchArg::Number(10.0)]).is_err());
+        assert!(rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(9), DispatchArg::Int(1), DispatchArg::Number(10.0)]).is_err());
+        assert!(rt.dispatch_value(ph, "initWithInsertionIndexPath:reuseIdentifier:rowHeight:", w,
+            &[DispatchArg::Object(9), DispatchArg::Text("X".into()), DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ph, "setCellUpdateHandler:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, ph, "insertionIndexPath", w, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, ph, "reuseIdentifier", w, &[]), DispatchValue::Text("Cell".into()));
+        assert_eq!(send(&mut rt, ph, "rowHeight", w, &[]), DispatchValue::Double(44.5));
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", w, &[]), DispatchValue::Object(222));
+        assert!(rt.dispatch_value(ph, "setInsertionIndexPath:", w, &[DispatchArg::Object(1)]).is_err());
+        assert!(rt.dispatch_value(ph, "setReuseIdentifier:", w, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ph, "setRowHeight:", w, &[DispatchArg::Number(1.0)]).is_err());
+        send(&mut rt, ph, "setCellUpdateHandler:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "cellUpdateHandler", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, ph, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ph, "insertionIndexPath", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ph, "rowHeight", w, &[]), DispatchValue::Double(0.0));
+
+        let c = rt.alloc_aux(ra);
+        rt.setup_aux_state(c, ra);
+        send(&mut rt, ra, "init", c, &[]);
+        assert_eq!(send(&mut rt, ra, "style", c, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ra, "title", c, &[]), DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, ra, "backgroundColor", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, ra, "backgroundEffect", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Int(1), DispatchArg::Text("Delete".into()), DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, ra, "style", c, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ra, "title", c, &[]), DispatchValue::Text("Delete".into()));
+        send(&mut rt, ra, "setTitle:", c, &[DispatchArg::Text("Remove".into())]);
+        send(&mut rt, ra, "setBackgroundColor:", c, &[DispatchArg::Object(444)]);
+        send(&mut rt, ra, "setBackgroundEffect:", c, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, ra, "title", c, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, ra, "backgroundColor", c, &[]), DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, ra, "backgroundEffect", c, &[]), DispatchValue::Object(555));
+        match send(&mut rt, ra, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("style=1") && d.contains("title=Remove") && d.contains("handler=333"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Int(3), DispatchArg::Text("X".into()), DispatchArg::Object(9)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Int(-1), DispatchArg::Text("X".into()), DispatchArg::Object(9)]).is_err());
+        assert!(rt.dispatch_value(ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Text("x".into()), DispatchArg::Text("X".into()), DispatchArg::Object(9)]).is_err());
+        assert!(rt.dispatch_value(ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Int(2), DispatchArg::Int(1), DispatchArg::Object(9)]).is_err());
+        assert!(rt.dispatch_value(ra, "initWithStyle:title:handler:", c,
+            &[DispatchArg::Int(2), DispatchArg::Text("X".into()), DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(ra, "setTitle:", c, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(ra, "setBackgroundColor:", c, &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(ra, "setBackgroundEffect:", c, &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, ra, "style", c, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ra, "title", c, &[]), DispatchValue::Text("Remove".into()));
+        assert_eq!(send(&mut rt, ra, "backgroundColor", c, &[]), DispatchValue::Object(444));
+        assert!(rt.dispatch_value(ra, "setStyle:", c, &[DispatchArg::Int(2)]).is_err());
+        send(&mut rt, ra, "setBackgroundColor:", c, &[DispatchArg::Object(0)]);
+        send(&mut rt, ra, "setBackgroundEffect:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, ra, "backgroundColor", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, ra, "init", c, &[]);
+        assert_eq!(send(&mut rt, ra, "style", c, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ra, "title", c, &[]), DispatchValue::Text(String::new()));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(ph, "style", w, &[]).is_err());
+        assert!(rt.dispatch_value(ph, "backgroundColor", w, &[]).is_err());
+        assert!(rt.dispatch_value(ra, "insertionIndexPath", c, &[]).is_err());
+        assert!(rt.dispatch_value(ra, "rowHeight", c, &[]).is_err());
+        assert_eq!(send(&mut rt, ph, "isEqual:", w, &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ph, "isEqual:", w, &[DispatchArg::Object(c)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ph, "hash", w, &[]), DispatchValue::Int(w));
+        assert_eq!(send(&mut rt, ra, "isEqual:", c, &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, ra, "isEqual:", c, &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, ra, "hash", c, &[]), DispatchValue::Int(c));
     }
 
     #[test]

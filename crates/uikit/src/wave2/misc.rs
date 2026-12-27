@@ -15814,6 +15814,156 @@ fn table_view_focus_update_context_dispatch(rt: &mut UIKitRuntime, handle: u64, 
     Some(Ok(result))
 }
 
+fn table_view_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 336.
+    // Insertion index path, reuse
+    // identifier, row height and
+    // cell update handler held
+    // real, handler never invoked;
+    // nil path, empty reuse id,
+    // negative/non-finite height
+    // and wrong types raise, old
+    // values stay. Handler
+    // settable back to nil. No
+    // placeholder cell shown.
+    let state = rt.wave2.table_view_placeholders.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewPlaceholder {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_placeholders.insert(handle, TableViewPlaceholderState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithInsertionIndexPath:reuseIdentifier:rowHeight:" => {
+            let insertion_index_path = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("insertionIndexPath must be a non-nil object"),
+            };
+            let reuse_identifier = match args.get(1) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("reuseIdentifier must be a non-empty string"),
+            };
+            let row_height = match args.get(2) {
+                Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 => *v,
+                Some(DispatchArg::Int(v)) if *v >= 0 => *v as f64,
+                _ => return invalid("rowHeight must be a finite number >= 0"),
+            };
+            rt.wave2.table_view_placeholders.insert(handle, TableViewPlaceholderState {
+                insertion_index_path, reuse_identifier, row_height, cell_update_handler: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "insertionIndexPath" => DispatchValue::Object(state.insertion_index_path),
+        "reuseIdentifier" => DispatchValue::Text(state.reuse_identifier.clone()),
+        "rowHeight" => DispatchValue::Double(state.row_height),
+        "cellUpdateHandler" => DispatchValue::Object(state.cell_update_handler),
+        "setCellUpdateHandler:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("cellUpdateHandler must be an object"),
+            };
+            rt.wave2.table_view_placeholders.entry(handle).or_default().cell_update_handler = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewPlaceholder: insertionIndexPath={} reuseIdentifier={} rowHeight={} cellUpdateHandler={}>",
+            state.insertion_index_path, state.reuse_identifier, state.row_height, state.cell_update_handler
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_row_action_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 337. Style
+    // (default/destructive/normal
+    // 0-2), title, handler,
+    // background color/effect
+    // held real, handler never
+    // invoked; out-of-range
+    // style, nil handler and
+    // wrong types raise, old
+    // values stay. Color/effect
+    // settable back to nil. No
+    // row action performed.
+    let state = rt.wave2.table_view_row_actions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewRowAction {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_row_actions.insert(handle, TableViewRowActionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithStyle:title:handler:" => {
+            let style = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                _ => return invalid("style must be 0-2"),
+            };
+            let title = match args.get(1) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                _ => return invalid("title must be a string"),
+            };
+            let handler = match args.get(2) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("handler must be a non-nil object"),
+            };
+            rt.wave2.table_view_row_actions.insert(handle, TableViewRowActionState {
+                style, title, handler, background_color: 0, background_effect: 0,
+            });
+            DispatchValue::Object(handle)
+        }
+        "style" => dv_int(state.style),
+        "title" => DispatchValue::Text(state.title.clone()),
+        "setTitle:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Text(v)) => v.clone(),
+                _ => return invalid("title must be a string"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().title = value;
+            DispatchValue::Void
+        }
+        "backgroundColor" => DispatchValue::Object(state.background_color),
+        "setBackgroundColor:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("backgroundColor must be an object"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().background_color = value;
+            DispatchValue::Void
+        }
+        "backgroundEffect" => DispatchValue::Object(state.background_effect),
+        "setBackgroundEffect:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                _ => return invalid("backgroundEffect must be an object"),
+            };
+            rt.wave2.table_view_row_actions.entry(handle).or_default().background_effect = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewRowAction: style={} title={} handler={} backgroundColor={} backgroundEffect={}>",
+            state.style, state.title, state.handler, state.background_color, state.background_effect
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -18136,6 +18286,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TableViewFocusUpdateContextState::default);
     }
+    if rt.class_inherits(class_name, "UITableViewPlaceholder") {
+        rt.wave2
+            .table_view_placeholders
+            .entry(handle)
+            .or_insert_with(TableViewPlaceholderState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewRowAction") {
+        rt.wave2
+            .table_view_row_actions
+            .entry(handle)
+            .or_insert_with(TableViewRowActionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20240,6 +20402,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.table_view_placeholders.contains_key(&object) {
+        if let Some(result) = table_view_placeholder_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_row_actions.contains_key(&object) {
+        if let Some(result) = table_view_row_action_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20682,6 +20854,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.table_view_focus_update_contexts.contains_key(&object) {
         return table_view_focus_update_context_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_placeholders.contains_key(&object) {
+        return table_view_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_row_actions.contains_key(&object) {
+        return table_view_row_action_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -24172,6 +24350,34 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setNextFocusedView:", "v@:@"),
             ("focusHeading", "Q@:"),
             ("setFocusHeading:", "v@:Q"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewPlaceholder" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithInsertionIndexPath:reuseIdentifier:rowHeight:", "@@:@@d"),
+            ("insertionIndexPath", "@@:"),
+            ("reuseIdentifier", "@@:"),
+            ("rowHeight", "d@:"),
+            ("cellUpdateHandler", "@@:"),
+            ("setCellUpdateHandler:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewRowAction" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithStyle:title:handler:", "@@:q@@"),
+            ("style", "q@:"),
+            ("title", "@@:"),
+            ("setTitle:", "v@:@"),
+            ("backgroundColor", "@@:"),
+            ("setBackgroundColor:", "v@:@"),
+            ("backgroundEffect", "@@:"),
+            ("setBackgroundEffect:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
