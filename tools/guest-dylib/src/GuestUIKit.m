@@ -23772,3 +23772,86 @@ viewControllerProvider:(id)provider {
         @"<UITabSidebarItem: request=%@>", _request];
 }
 @end
+
+@implementation UITabSidebarScrollTarget
+- (id)init {
+    self = [super init];
+    if (self) {
+        _kind = 0;
+        _tab = nil;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
++ (id)targetForHeader {
+    return [[UITabSidebarScrollTarget alloc] targetForHeader];
+}
++ (id)targetForFooter {
+    return [[UITabSidebarScrollTarget alloc] targetForFooter];
+}
++ (id)targetForTab:(id)tab {
+    return [[UITabSidebarScrollTarget alloc] targetForTab:tab];
+}
+- (id)targetForHeader {
+    _kind = 1;
+    _tab = nil;
+    return self;
+}
+- (id)targetForFooter {
+    _kind = 2;
+    _tab = nil;
+    return self;
+}
+- (id)targetForTab:(id)tab {
+    if (!tab) return nil;
+    _kind = 3;
+    _tab = tab;
+    return self;
+}
+- (NSInteger)kind { return _kind; }
+- (id)tab { return _tab; }
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITabSidebarScrollTarget: kind=%ld tab=%@>",
+        (long)_kind, _tab];
+}
+@end
+
+@implementation UITableViewDiffableDataSource
+- (id)init {
+    self = [super init];
+    if (self) {
+        _tableView = nil;
+        _cellProvider = nil;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)initWithCoder:(id)coder { return [self init]; }
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider {
+    if (!tableView) return nil;
+    if (!cellProvider) return nil;
+    self = [super init];
+    if (self) {
+        _tableView = tableView;
+        _cellProvider = cellProvider;
+        _defaultRowAnimation = 0;
+    }
+    return self;
+}
+- (id)tableView { return _tableView; }
+- (id)cellProvider { return _cellProvider; }
+- (NSInteger)defaultRowAnimation {
+    return _defaultRowAnimation;
+}
+- (void)setDefaultRowAnimation:(NSInteger)value {
+    if ((value < 0 || value > 6) && value != 100) return;
+    _defaultRowAnimation = value;
+}
+- (NSString *)description {
+    return [NSString stringWithFormat:
+        @"<UITableViewDiffableDataSource: tableView=%@ animation=%ld>",
+        _tableView, (long)_defaultRowAnimation];
+}
+@end

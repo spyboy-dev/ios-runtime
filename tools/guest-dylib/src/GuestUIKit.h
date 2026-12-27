@@ -7394,6 +7394,41 @@ viewControllerProvider:(id)provider;
 - (NSString *)description;
 @end
 
+@interface UITabSidebarScrollTarget : NSObject {
+@public
+    NSInteger _kind;
+    id _tab;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
++ (id)targetForHeader;
++ (id)targetForFooter;
++ (id)targetForTab:(id)tab;
+- (id)targetForHeader;
+- (id)targetForFooter;
+- (id)targetForTab:(id)tab;
+- (NSInteger)kind;
+- (id)tab;
+- (NSString *)description;
+@end
+
+@interface UITableViewDiffableDataSource : NSObject {
+@public
+    id _tableView;
+    id _cellProvider;
+    NSInteger _defaultRowAnimation;
+}
+- (id)init;
+- (id)initWithCoder:(id)coder;
+- (id)initWithTableView:(id)tableView
+           cellProvider:(id)cellProvider;
+- (id)tableView;
+- (id)cellProvider;
+- (NSInteger)defaultRowAnimation;
+- (void)setDefaultRowAnimation:(NSInteger)value;
+- (NSString *)description;
+@end
+
 #endif
 
 @interface UIFocusMovementHint : NSObject {

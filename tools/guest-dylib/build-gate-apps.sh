@@ -670,3 +670,5 @@ build_one symboleffectcompletioncontext GateSymbolEffectCompletionContextApp com
 build_one tabaccessory GateTabAccessoryApp com.example.gate.tabaccessory
 build_one tabgroup GateTabGroupApp com.example.gate.tabgroup
 build_one tabsidebaritem GateTabSidebarItemApp com.example.gate.tabsidebaritem
+build_one tabsidebarscrolltarget GateTabSidebarScrollTargetApp com.example.gate.tabsidebarscrolltarget
+build_one tableviewdiffabledatasource GateTableViewDiffableDataSourceApp com.example.gate.tableviewdiffabledatasource
