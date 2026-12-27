@@ -5216,7 +5216,24 @@ pub mod libsys_fn {
     pub const DNS_FREE_QUESTION: u32 = 2055;
     pub const DNS_FREE_REPLY: u32 = 2056;
     pub const DNS_FREE_RESOURCE_RECORD: u32 = 2057;
-    pub const LAST: u32 = 2057;
+    // dns print family past
+    // dns_free_resource_record so no
+    // existing index moves: all four
+    // were registry symbols only, no
+    // alias or handler anywhere in the
+    // bridge. Handler slice: format
+    // the bridge-tracked handle/
+    // question/reply/resource-record
+    // objects from the parse family
+    // to the guest FILE; no resolver
+    // or network claimed, the
+    // lookup/query/search family
+    // stays for a later slice.
+    pub const DNS_PRINT_HANDLE: u32 = 2058;
+    pub const DNS_PRINT_QUESTION: u32 = 2059;
+    pub const DNS_PRINT_REPLY: u32 = 2060;
+    pub const DNS_PRINT_RESOURCE_RECORD: u32 = 2061;
+    pub const LAST: u32 = 2061;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6530,6 +6547,13 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dns_free_reply" => f::DNS_FREE_REPLY,
         "_dns_free_resource_record" =>
             f::DNS_FREE_RESOURCE_RECORD,
+        "_dns_print_handle" =>
+            f::DNS_PRINT_HANDLE,
+        "_dns_print_question" =>
+            f::DNS_PRINT_QUESTION,
+        "_dns_print_reply" => f::DNS_PRINT_REPLY,
+        "_dns_print_resource_record" =>
+            f::DNS_PRINT_RESOURCE_RECORD,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -77723,7 +77747,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_FREE_RESOURCE_RECORD);
+        assert_eq!(f::LAST, f::DNS_PRINT_RESOURCE_RECORD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -78085,7 +78109,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_FREE_RESOURCE_RECORD);
+        assert_eq!(f::LAST, f::DNS_PRINT_RESOURCE_RECORD);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -78472,7 +78496,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_FREE_RESOURCE_RECORD);
+        assert_eq!(f::LAST, f::DNS_PRINT_RESOURCE_RECORD);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -78829,7 +78853,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_FREE_RESOURCE_RECORD);
+        assert_eq!(f::LAST, f::DNS_PRINT_RESOURCE_RECORD);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -78976,7 +79000,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::DNS_FREE_RESOURCE_RECORD);
+        assert_eq!(f::LAST, f::DNS_PRINT_RESOURCE_RECORD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79184,7 +79208,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::DNS_FREE_RESOURCE_RECORD);
+                   f::DNS_PRINT_RESOURCE_RECORD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79482,7 +79506,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::DNS_FREE_RESOURCE_RECORD);
+                   f::DNS_PRINT_RESOURCE_RECORD);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
