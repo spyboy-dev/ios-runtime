@@ -7240,6 +7240,91 @@ enum Fd {
     /// Guest kqueue (darwin-kernel events). Shared so dup
     /// keeps one registration set.
     Kqueue(Rc<std::cell::RefCell<darwin_kernel::events::Kqueue>>),
+    /// fmemopen memory stream. Shared so dup
+    /// keeps one position and buffer.
+    Mem(Rc<std::cell::RefCell<MemFile>>),
+}
+
+/// One fmemopen stream: a fixed-size guest
+/// buffer mirrored host-side. `data` is the
+/// whole buffer, `len` the logical end reads
+/// stop at, `pos` the stream position. The
+/// guest buffer itself is written back on
+/// fflush/fseek/fclose, as POSIX leaves its
+/// contents unspecified until then; the last
+/// byte is reserved for the terminator those
+/// syncs write, so writes stop at size - 1.
+struct MemFile {
+    buf_addr: u64,
+    owned: bool,
+    data: Vec<u8>,
+    len: usize,
+    pos: usize,
+    readable: bool,
+    writable: bool,
+    append: bool,
+}
+
+impl MemFile {
+    fn read(&mut self, out: &mut [u8]) -> Result<usize, i32> {
+        if !self.readable {
+            return Err(EBADF);
+        }
+        if self.pos >= self.len {
+            return Ok(0);
+        }
+        let n = (self.len - self.pos).min(out.len());
+        out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, i32> {
+        if !self.writable {
+            return Err(EBADF);
+        }
+        if self.append {
+            self.pos = self.len;
+        }
+        // Reserve the final byte for the
+        // terminator a sync writes.
+        let cap = self.data.len().saturating_sub(1);
+        if self.pos >= cap {
+            return if bytes.is_empty() {
+                Ok(0)
+            } else {
+                Err(ENOSPC)
+            };
+        }
+        let n = (cap - self.pos).min(bytes.len());
+        if self.pos > self.len {
+            for slot in &mut self.data[self.len..self.pos] {
+                *slot = 0;
+            }
+        }
+        self.data[self.pos..self.pos + n]
+            .copy_from_slice(&bytes[..n]);
+        self.pos += n;
+        if self.pos > self.len {
+            self.len = self.pos;
+        }
+        Ok(n)
+    }
+
+    /// Write the buffer back to guest memory:
+    /// the logical contents, then a NUL at the
+    /// current position when it fits, as
+    /// fflush/fclose terminate the string.
+    /// Read-only streams never touch it.
+    fn sync(&self, core: &mut BridgeCore) {
+        if !self.writable || self.buf_addr == 0 {
+            return;
+        }
+        put_bytes(core, self.buf_addr, &self.data[..self.len]);
+        if self.pos < self.data.len() {
+            put_bytes(core, self.buf_addr + self.pos as u64, &[0]);
+        }
+    }
 }
 
 /// One pipe's queue plus how many descriptors hold each
@@ -10265,6 +10350,7 @@ impl LibSysState {
                 Ok(bytes.len())
             }
             Some(Fd::File(file)) => file.write(bytes).map_err(|e| errno_of(&e)),
+            Some(Fd::Mem(mem)) => mem.borrow_mut().write(bytes),
             Some(Fd::PipeWrite(id)) => {
                 let id = *id;
                 match self.pipes.get_mut(&id) {
@@ -10303,6 +10389,7 @@ impl LibSysState {
         match self.fds.get_mut(&fd) {
             Some(Fd::Stdin) => Ok(0),
             Some(Fd::File(file)) => file.read(out).map_err(|e| errno_of(&e)),
+            Some(Fd::Mem(mem)) => mem.borrow_mut().read(out),
             Some(Fd::PipeRead(id)) => {
                 let id = *id;
                 let nonblock =
@@ -10358,6 +10445,7 @@ impl LibSysState {
             Some(Fd::PipeWrite(id)) => Some(Fd::PipeWrite(*id)),
             Some(Fd::Socket(sock)) => Some(Fd::Socket(Rc::clone(sock))),
             Some(Fd::Kqueue(kq)) => Some(Fd::Kqueue(Rc::clone(kq))),
+            Some(Fd::Mem(mem)) => Some(Fd::Mem(Rc::clone(mem))),
             None => None,
         }?;
         self.retain_fd_kind(&cloned);
@@ -23573,6 +23661,11 @@ fn setattrlist_guest(
                     return Err(EINVAL)
                 }
                 Some(Fd::Socket(_)) | Some(Fd::Kqueue(_)) => {
+                    return Err(EINVAL)
+                }
+                // An fmemopen stream has no
+                // filesystem attributes.
+                Some(Fd::Mem(_)) => {
                     return Err(EINVAL)
                 }
             }
@@ -37313,6 +37406,30 @@ fn call_libsys_fn_rest(
         }
         f::FFLUSH => {
             let mut state = cell.borrow_mut();
+            // An fmemopen stream syncs its
+            // guest buffer on fflush (NULL
+            // flushes every stream); other
+            // FILEs are unbuffered here.
+            let mems: Vec<Rc<std::cell::RefCell<MemFile>>> =
+                match file_fd(&state, x[0]) {
+                    Some(fd) => match state.libsys.fds.get(&fd) {
+                        Some(Fd::Mem(mem)) => vec![Rc::clone(mem)],
+                        _ => Vec::new(),
+                    },
+                    None if x[0] == 0 => state
+                        .libsys
+                        .fds
+                        .values()
+                        .filter_map(|kind| match kind {
+                            Fd::Mem(mem) => Some(Rc::clone(mem)),
+                            _ => None,
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+            for mem in mems {
+                mem.borrow().sync(core);
+            }
             let HleState { libsys, log_lines, .. } = &mut *state;
             libsys.flush_partials(log_lines);
             ret(gate, 0);
@@ -37352,6 +37469,24 @@ fn call_libsys_fn_rest(
                     {
                         state.libsys.heap_free_block(buf);
                     }
+                    // An fmemopen stream syncs
+                    // its guest buffer on
+                    // fclose and frees it when
+                    // fmemopen allocated it
+                    // (NULL buf).
+                    let mem = match state.libsys.fds.get(&fd) {
+                        Some(Fd::Mem(mem)) => Some(Rc::clone(mem)),
+                        _ => None,
+                    };
+                    if let Some(mem) = mem {
+                        let mem = mem.borrow();
+                        mem.sync(core);
+                        if mem.owned {
+                            state
+                                .libsys
+                                .heap_free_block(mem.buf_addr);
+                        }
+                    }
                     state.libsys.fds.remove(&fd);
                     ret(gate, 0);
                 }
@@ -37378,6 +37513,29 @@ fn call_libsys_fn_rest(
                         Err(_) => ret_i64(gate, -1),
                     }
                 }
+                Some(Fd::Mem(mem)) => {
+                    let mem = Rc::clone(mem);
+                    let mut mem = mem.borrow_mut();
+                    // Seeking flushes an
+                    // fmemopen stream first,
+                    // then moves; SEEK_END is
+                    // the logical end, a
+                    // negative result EINVAL.
+                    mem.sync(core);
+                    let base = match x[2] as i32 {
+                        0 => 0,
+                        1 => mem.pos as i64,
+                        _ => mem.len as i64,
+                    };
+                    let next = base + x[1] as i64;
+                    if next < 0 {
+                        state.libsys.set_errno(core, EINVAL);
+                        ret_i64(gate, -1);
+                    } else {
+                        mem.pos = next as usize;
+                        ret(gate, 0);
+                    }
+                }
                 _ => ret(gate, 0),
             }
         }
@@ -37398,6 +37556,9 @@ fn call_libsys_fn_rest(
                     Ok(p) => ret_i64(gate, p as i64 - pushback),
                     Err(_) => ret_i64(gate, -1),
                 },
+                Some(Fd::Mem(mem)) => {
+                    ret_i64(gate, mem.borrow().pos as i64 - pushback)
+                }
                 _ => ret_i64(gate, 0),
             }
         }
@@ -38301,6 +38462,12 @@ fn call_libsys_fn_rest(
                         }
                     }
                 }
+                Some(Fd::Mem(mem)) => {
+                    let pos = mem.borrow().pos as i64;
+                    core.write_u64(
+                        x[1], (pos - pushback) as u64);
+                    ret_i64(gate, 0);
+                }
                 _ => {
                     core.write_u64(x[1], 0);
                     ret_i64(gate, 0);
@@ -38465,6 +38632,127 @@ fn call_libsys_fn_rest(
             put_bytes(core, buffer, &bytes);
             core.write_u64(x[1], wide.len() as u64);
             ret(gate, buffer);
+        }
+        f::FHOPEN | f::FILTER | f::FLAGS | f::FMOUNT => {
+            // fhopen(fhp, flags) opens by
+            // NFS file handle; no handle
+            // namespace exists here and
+            // getfh is unmapped, so no
+            // handle can be minted.
+            // filter/flags are registry
+            // symbols with no documented
+            // signature in the SDK
+            // headers or docs the
+            // registry was built from,
+            // like ext; nothing about
+            // them is invented. fmount
+            // (type, fd, flags, data)
+            // mounts on a directory fd;
+            // the guest cannot mount.
+            // All fail ENOTSUP rather
+            // than fake a success.
+            let mut state = cell.borrow_mut();
+            state.libsys.set_errno(core, ENOTSUP);
+            ret_i64(gate, -1);
+        }
+        f::FINITE => {
+            // finite(x): the legacy BSD
+            // classifier, nonzero iff x
+            // is neither infinite nor
+            // NaN (isfinite's answer).
+            let value = arg_f64(gate, 0);
+            ret_i64(gate, i64::from(value.is_finite()));
+        }
+        f::FMEMOPEN => {
+            // fmemopen(buf, size, mode):
+            // a FILE over the guest
+            // memory buffer, mirrored
+            // host-side (see MemFile)
+            // and synced back on
+            // fflush/fseek/fclose. Mode
+            // parses as fdopen's does;
+            // size 0 is EINVAL, an
+            // unreadable buf EFAULT. A
+            // NULL buf allocates size
+            // guest heap bytes, freed by
+            // fclose. r reads the whole
+            // buffer, w truncates it
+            // (buf[0] zeroed at open),
+            // a starts at its first NUL.
+            let mode = read_cstr_lossy(core, x[2]);
+            let mut chars = mode.chars();
+            let first = chars.next();
+            let rest_ok = chars
+                .all(|c| matches!(c, '+' | 'b' | 'e' | 'x'));
+            let mut state = cell.borrow_mut();
+            if !matches!(first, Some('r' | 'w' | 'a'))
+                || !rest_ok
+                || mode.matches('+').count() > 1
+                || x[1] == 0
+            {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            }
+            if x[1] > (1 << 28) {
+                state.libsys.set_errno(core, ENOMEM);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let size = x[1] as usize;
+            let plus = mode.contains('+');
+            let (buf_addr, owned, mut data) = if x[0] == 0 {
+                let addr =
+                    state.libsys.heap_alloc(core, x[1], 16);
+                if addr == 0 {
+                    state.libsys.set_errno(core, ENOMEM);
+                    ret(gate, 0);
+                    return Ok(());
+                }
+                put_bytes(core, addr, &vec![0u8; size]);
+                (addr, true, vec![0u8; size])
+            } else {
+                match core.read_bytes(x[0], size) {
+                    Ok(bytes) => (x[0], false, bytes),
+                    Err(_) => {
+                        state.libsys.set_errno(core, EFAULT);
+                        ret(gate, 0);
+                        return Ok(());
+                    }
+                }
+            };
+            let (len, pos) = match first {
+                Some('r') => (size, 0),
+                Some('a') => {
+                    let end = data
+                        .iter()
+                        .position(|b| *b == 0)
+                        .unwrap_or(size);
+                    (end, end)
+                }
+                _ => {
+                    data[0] = 0;
+                    put_bytes(core, buf_addr, &[0]);
+                    (0, 0)
+                }
+            };
+            let mem = MemFile {
+                buf_addr,
+                owned,
+                data,
+                len,
+                pos,
+                readable: first == Some('r') || plus,
+                writable: first != Some('r') || plus,
+                append: first == Some('a'),
+            };
+            let fd = state
+                .libsys
+                .alloc_fd(Fd::Mem(Rc::new(
+                    std::cell::RefCell::new(mem),
+                )));
+            let file = state.libsys.file_for_fd(core, fd);
+            ret(gate, file);
         }
         // --- strings ---
         f::STRCMP | f::STRNCMP => {
@@ -83485,5 +83773,288 @@ mod tests {
             [bad as u64, 0, 0, 0, 0, 0,
              0, 0, 0]), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn fhopen_filter_finite_flags_fmemopen_fmount_guest_round_trip() {
+        // fhopen/filter/flags/fmount
+        // ENOTSUP, finite classifies,
+        // fmemopen is a real FILE over
+        // the guest buffer. flock/
+        // fmtcheck/fmtmsg/filesec stay
+        // at their existing indices.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_fhopen", f::FHOPEN),
+            ("_filter", f::FILTER),
+            ("_finite", f::FINITE),
+            ("_flags", f::FLAGS),
+            ("_fmemopen", f::FMEMOPEN),
+            ("_fmount", f::FMOUNT),
+        ] {
+            assert_eq!(
+                libsys_fn_for_symbol(symbol),
+                Some(index), "{symbol}");
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(libsys_fn_for_symbol("_flock"),
+                   Some(f::FLOCK));
+        assert_eq!(libsys_fn_for_symbol("_fmtcheck"),
+                   Some(f::FMTCHECK));
+        assert_eq!(libsys_fn_for_symbol("_fmtmsg"),
+                   Some(f::FMTMSG));
+        assert_eq!(f::LAST, f::FMOUNT);
+        let mut core =
+            BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let call = |core: &mut BridgeCore,
+                    index: u32,
+                    x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x,
+                _pad: 0, v: [0; 8], sp: 0,
+                lr: 0,
+            };
+            call_libsys_fn(&cell, core,
+                           index, &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            cell.borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        // No handle namespace, no
+        // documented filter/flags
+        // signature, no mounting.
+        for index in [f::FHOPEN, f::FILTER,
+                      f::FLAGS, f::FMOUNT] {
+            assert_eq!(call(&mut core, index,
+                            [0; 9]), -1);
+            assert_eq!(errno(&mut core), ENOTSUP);
+        }
+        // finite: the double rides d0.
+        for (value, want) in [
+            (1.5f64, 1), (0.0, 1), (-0.0, 1),
+            (f64::INFINITY, 0),
+            (f64::NEG_INFINITY, 0),
+            (f64::NAN, 0),
+        ] {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: f::FINITE as u64,
+                x: [0; 9], _pad: 0,
+                v: [value.to_bits() as u128,
+                    0, 0, 0, 0, 0, 0, 0],
+                sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, &mut core,
+                           f::FINITE, &mut gate)
+                .unwrap();
+            assert_eq!(gate.x[0] as i64, want,
+                       "{value}");
+        }
+        // fmemopen "r": the whole
+        // buffer reads, NUL included,
+        // writes are EBADF, fclose
+        // leaves the buffer alone.
+        let buf = core.data_alloc(64, 8);
+        put_bytes(&mut core, buf, b"hello\0world");
+        let mode_r = write_cstr(&mut core, "r");
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [buf, 11, mode_r, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(stream, 0);
+        assert!(call(&mut core, f::FILENO,
+                     [stream as u64, 0, 0, 0, 0,
+                      0, 0, 0, 0]) > 2);
+        let out = core.data_alloc(64, 8);
+        assert_eq!(call(
+            &mut core, f::FREAD,
+            [out, 1, 5, stream as u64, 0, 0,
+             0, 0, 0]), 5);
+        assert_eq!(guest_bytes(&core, out, 5),
+                   b"hello");
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FREAD,
+            [out, 1, 8, stream as u64, 0, 0,
+             0, 0, 0]), 5);
+        assert_eq!(guest_bytes(&core, out, 5),
+                   b"world");
+        assert_eq!(call(
+            &mut core, f::FGETC,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), -1);
+        assert_eq!(call(
+            &mut core, f::FPUTC,
+            [b'x' as u64, stream as u64, 0, 0,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 11),
+                   b"hello\0world");
+        // fmemopen "w+": buf[0] zeroed
+        // at open, fflush syncs with a
+        // terminator, seek/read back,
+        // writes stop at size - 1.
+        put_bytes(&mut core, buf, &[b'X'; 16]);
+        let mode_wp = write_cstr(&mut core, "w+");
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [buf, 16, mode_wp, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(stream, 0);
+        assert_eq!(guest_bytes(&core, buf, 1),
+                   [0]);
+        let text = write_cstr(&mut core, "abc");
+        assert_eq!(call(
+            &mut core, f::FWRITE,
+            [text, 1, 3, stream as u64, 0, 0,
+             0, 0, 0]), 3);
+        assert_eq!(call(
+            &mut core, f::FFLUSH,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 4),
+                   b"abc\0");
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FREAD,
+            [out, 1, 8, stream as u64, 0, 0,
+             0, 0, 0]), 3);
+        assert_eq!(guest_bytes(&core, out, 3),
+                   b"abc");
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, 0, 2, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FTELL,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 3);
+        let pos = core.data_alloc(8, 8);
+        assert_eq!(call(
+            &mut core, f::FGETPOS,
+            [stream as u64, pos, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(core.read_u64(pos).unwrap(), 3);
+        // Seek to size - 2 and write
+        // past the end: one byte
+        // lands, the terminator keeps
+        // the last byte, a further
+        // putc is EOF. A negative
+        // seek is EINVAL.
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, 14, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        let xyz = write_cstr(&mut core, "xyz");
+        assert_eq!(call(
+            &mut core, f::FWRITE,
+            [xyz, 1, 3, stream as u64, 0, 0,
+             0, 0, 0]), 1);
+        assert_eq!(call(
+            &mut core, f::FPUTC,
+            [b'q' as u64, stream as u64, 0, 0,
+             0, 0, 0, 0, 0]), -1);
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, (-99i64) as u64, 0,
+             0, 0, 0, 0, 0, 0]), -1);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf + 14, 2),
+                   b"x\0");
+        // fmemopen "a": starts at the
+        // first NUL, appends there.
+        put_bytes(&mut core, buf, b"ab\0.....");
+        let mode_a = write_cstr(&mut core, "a");
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [buf, 8, mode_a, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(stream, 0);
+        assert_eq!(call(
+            &mut core, f::FTELL,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 2);
+        let cd = write_cstr(&mut core, "cd");
+        assert_eq!(call(
+            &mut core, f::FWRITE,
+            [cd, 1, 2, stream as u64, 0, 0,
+             0, 0, 0]), 2);
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(guest_bytes(&core, buf, 5),
+                   b"abcd\0");
+        // NULL buf allocates; the
+        // stream still round-trips
+        // and fclose frees it.
+        let stream = call(
+            &mut core, f::FMEMOPEN,
+            [0, 32, mode_wp, 0, 0, 0, 0,
+             0, 0]);
+        assert_ne!(stream, 0);
+        let hi = write_cstr(&mut core, "hi");
+        assert_eq!(call(
+            &mut core, f::FWRITE,
+            [hi, 1, 2, stream as u64, 0, 0,
+             0, 0, 0]), 2);
+        assert_eq!(call(
+            &mut core, f::FSEEK,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        assert_eq!(call(
+            &mut core, f::FREAD,
+            [out, 1, 8, stream as u64, 0, 0,
+             0, 0, 0]), 2);
+        assert_eq!(guest_bytes(&core, out, 2),
+                   b"hi");
+        assert_eq!(call(
+            &mut core, f::FCLOSE,
+            [stream as u64, 0, 0, 0, 0, 0,
+             0, 0, 0]), 0);
+        // Validation: size 0 and a bad
+        // mode are EINVAL, an
+        // unreadable buf EFAULT.
+        assert_eq!(call(
+            &mut core, f::FMEMOPEN,
+            [buf, 0, mode_r, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        let mode_q = write_cstr(&mut core, "q");
+        assert_eq!(call(
+            &mut core, f::FMEMOPEN,
+            [buf, 8, mode_q, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), EINVAL);
+        assert_eq!(call(
+            &mut core, f::FMEMOPEN,
+            [0xdead, 8, mode_r, 0, 0, 0, 0,
+             0, 0]), 0);
+        assert_eq!(errno(&mut core), EFAULT);
     }
 }
