@@ -88,8 +88,8 @@ static BOOL doubleEq(double a, double b) {
     check(_subject != nil);
     check([_subject kind] == 0);
     check([_subject tab] == nil);
-    check([[UITabSidebarScrollTarget targetForHeader] kind] == 1);
-    check([[UITabSidebarScrollTarget targetForFooter] kind] == 2);
+    check([(UITabSidebarScrollTarget *)[UITabSidebarScrollTarget targetForHeader] kind] == 1);
+    check([(UITabSidebarScrollTarget *)[UITabSidebarScrollTarget targetForFooter] kind] == 2);
     check([_subject description] != nil);
     [_stateLabel setText:gateLabel(@"TabSidebarScrollTarget Ready")];
 }
@@ -103,7 +103,7 @@ static BOOL doubleEq(double a, double b) {
     [_subject targetForTab:tab];
     check([_subject kind] == 3);
     check([_subject tab] == tab);
-    check([[UITabSidebarScrollTarget targetForTab:tab] tab] == tab);
+    check([(UITabSidebarScrollTarget *)[UITabSidebarScrollTarget targetForTab:tab] tab] == tab);
     check([[_subject description] length] > 0);
     [_swatch setBackgroundColor:[UIColor greenColor]];
     [_stateLabel setText:gateLabel(@"Run Done")];
