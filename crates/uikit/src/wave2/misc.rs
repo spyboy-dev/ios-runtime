@@ -15292,6 +15292,114 @@ fn tab_accessory_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, ar
     Some(Ok(result))
 }
 
+fn tab_group_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 328.
+    // Title, image, identifier,
+    // children and provider held
+    // real; nil/empty title or
+    // identifier, nil children and
+    // wrong types raise, old
+    // values stay. No tab group
+    // or sidebar is presented.
+    let state = rt.wave2.tab_groups.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabGroup {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_groups.insert(handle, TabGroupState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTitle:image:identifier:children:viewControllerProvider:" => {
+            let title = match args.get(0) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("title must be a non-empty string"),
+            };
+            let image = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("image must be an object or nil"),
+            };
+            let identifier = match args.get(2) {
+                Some(DispatchArg::Text(v)) if !v.is_empty() => v.clone(),
+                _ => return invalid("identifier must be a non-empty string"),
+            };
+            let children = match args.get(3) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("children must be a non-nil object"),
+            };
+            let view_controller_provider = match args.get(4) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("viewControllerProvider must be an object or nil"),
+            };
+            rt.wave2.tab_groups.insert(handle, TabGroupState {
+                title, image, identifier, children, view_controller_provider,
+            });
+            DispatchValue::Object(handle)
+        }
+        "title" => DispatchValue::Text(state.title.clone()),
+        "image" => DispatchValue::Object(state.image),
+        "identifier" => DispatchValue::Text(state.identifier.clone()),
+        "children" => DispatchValue::Object(state.children),
+        "selectedChild" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabGroup: title={} identifier={} children={}>",
+            state.title, state.identifier, state.children
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn tab_sidebar_item_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 329.
+    // Request held real; nil
+    // request and wrong types
+    // raise, old value stays.
+    // tab/action/accessories nil
+    // with no sidebar presented.
+    let state = rt.wave2.tab_sidebar_items.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITabSidebarItem {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.tab_sidebar_items.insert(handle, TabSidebarItemState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithRequest:" => {
+            let request = match args.get(0) {
+                Some(DispatchArg::Object(v)) if *v != 0 => *v,
+                Some(DispatchArg::Guest(v)) if *v != 0 => *v,
+                _ => return invalid("request must be a non-nil object"),
+            };
+            rt.wave2.tab_sidebar_items.insert(handle, TabSidebarItemState { request });
+            DispatchValue::Object(handle)
+        }
+        "request" => DispatchValue::Object(state.request),
+        "tab" => DispatchValue::Object(0),
+        "action" => DispatchValue::Object(0),
+        "accessories" => DispatchValue::Object(0),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITabSidebarItem: request={}>", state.request
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17566,6 +17674,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TabAccessoryState::default);
     }
+    if rt.class_inherits(class_name, "UITabGroup") {
+        rt.wave2
+            .tab_groups
+            .entry(handle)
+            .or_insert_with(TabGroupState::default);
+    }
+    if rt.class_inherits(class_name, "UITabSidebarItem") {
+        rt.wave2
+            .tab_sidebar_items
+            .entry(handle)
+            .or_insert_with(TabSidebarItemState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19630,6 +19750,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.tab_groups.contains_key(&object) {
+        if let Some(result) = tab_group_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.tab_sidebar_items.contains_key(&object) {
+        if let Some(result) = tab_sidebar_item_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20048,6 +20178,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.tab_accessories.contains_key(&object) {
         return tab_accessory_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_groups.contains_key(&object) {
+        return tab_group_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.tab_sidebar_items.contains_key(&object) {
+        return tab_sidebar_item_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23428,6 +23564,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("accessoryWithContentView:", "@@:@"),
             ("contentView", "@@:"),
             ("unspecified", "q@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabGroup" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTitle:image:identifier:children:viewControllerProvider:", "@@:@@@@@"),
+            ("title", "@@:"),
+            ("image", "@@:"),
+            ("identifier", "@@:"),
+            ("children", "@@:"),
+            ("selectedChild", "@@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITabSidebarItem" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithRequest:", "@@:@"),
+            ("request", "@@:"),
+            ("tab", "@@:"),
+            ("action", "@@:"),
+            ("accessories", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

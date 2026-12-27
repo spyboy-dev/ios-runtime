@@ -3887,6 +3887,8 @@ impl UIKitRuntime {
             ("UISymbolContentTransition", Some("NSObject")),
             ("UISymbolEffectCompletionContext", Some("NSObject")),
             ("UITabAccessory", Some("NSObject")),
+            ("UITabGroup", Some("UITab")),
+            ("UITabSidebarItem", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18971,6 +18973,104 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn tab_group_and_sidebar_item_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let grp = "UITabGroup";
+        let item = "UITabSidebarItem";
+        let init_grp = "initWithTitle:image:identifier:children:viewControllerProvider:";
+
+        let c = rt.alloc_aux(grp);
+        rt.setup_aux_state(c, grp);
+        send(&mut rt, grp, "init", c, &[]);
+        assert_eq!(send(&mut rt, grp, "title", c, &[]), DispatchValue::Text(String::new()));
+        assert_eq!(send(&mut rt, grp, "children", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, grp, "selectedChild", c, &[]), DispatchValue::Object(0));
+        send(&mut rt, grp, init_grp, c,
+            &[DispatchArg::Text("Group".into()), DispatchArg::Object(111),
+              DispatchArg::Text("grp1".into()), DispatchArg::Object(222),
+              DispatchArg::Object(333)]);
+        assert_eq!(send(&mut rt, grp, "title", c, &[]), DispatchValue::Text("Group".into()));
+        assert_eq!(send(&mut rt, grp, "image", c, &[]), DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, grp, "identifier", c, &[]), DispatchValue::Text("grp1".into()));
+        assert_eq!(send(&mut rt, grp, "children", c, &[]), DispatchValue::Object(222));
+        match send(&mut rt, grp, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("identifier=grp1") && d.contains("children=222"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(grp, init_grp, c,
+            &[DispatchArg::Text(String::new()), DispatchArg::Object(0),
+              DispatchArg::Text("x".into()), DispatchArg::Object(222),
+              DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(grp, init_grp, c,
+            &[DispatchArg::Text("G".into()), DispatchArg::Int(3),
+              DispatchArg::Text("x".into()), DispatchArg::Object(222),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(grp, init_grp, c,
+            &[DispatchArg::Text("G".into()), DispatchArg::Object(0),
+              DispatchArg::Text(String::new()), DispatchArg::Object(222),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(grp, init_grp, c,
+            &[DispatchArg::Text("G".into()), DispatchArg::Object(0),
+              DispatchArg::Text("x".into()), DispatchArg::Object(0),
+              DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(grp, init_grp, c,
+            &[DispatchArg::Object(9), DispatchArg::Object(0),
+              DispatchArg::Text("x".into()), DispatchArg::Object(222),
+              DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, grp, "title", c, &[]), DispatchValue::Text("Group".into()));
+        assert_eq!(send(&mut rt, grp, "children", c, &[]), DispatchValue::Object(222));
+        assert!(rt.dispatch_value(grp, "setChildren:", c, &[DispatchArg::Object(444)]).is_err());
+        assert!(rt.dispatch_value(grp, "setIdentifier:", c,
+            &[DispatchArg::Text("y".into())]).is_err());
+        send(&mut rt, grp, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, grp, "children", c, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, grp, "title", c, &[]), DispatchValue::Text(String::new()));
+
+        let w = rt.alloc_aux(item);
+        rt.setup_aux_state(w, item);
+        send(&mut rt, item, "init", w, &[]);
+        assert_eq!(send(&mut rt, item, "request", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, item, "tab", w, &[]), DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, item, "accessories", w, &[]), DispatchValue::Object(0));
+        send(&mut rt, item, "initWithRequest:", w, &[DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, item, "request", w, &[]), DispatchValue::Object(555));
+        match send(&mut rt, item, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("request=555"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(item, "initWithRequest:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(item, "initWithRequest:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, item, "request", w, &[]), DispatchValue::Object(555));
+        assert!(rt.dispatch_value(item, "setRequest:", w, &[DispatchArg::Object(666)]).is_err());
+        assert!(rt.dispatch_value(item, "setTab:", w, &[DispatchArg::Object(666)]).is_err());
+        send(&mut rt, item, "init", w, &[]);
+        assert_eq!(send(&mut rt, item, "request", w, &[]), DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(grp, "request", c, &[]).is_err());
+        assert!(rt.dispatch_value(grp, "accessories", c, &[]).is_err());
+        assert!(rt.dispatch_value(item, "children", w, &[]).is_err());
+        assert!(rt.dispatch_value(item, "identifier", w, &[]).is_err());
+        assert_eq!(send(&mut rt, grp, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, grp, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, grp, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, item, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, item, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, item, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]

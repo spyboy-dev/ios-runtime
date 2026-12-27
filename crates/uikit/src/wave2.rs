@@ -385,6 +385,8 @@ pub struct Wave2State {
     pub symbol_content_transitions: HashMap<u64, SymbolContentTransitionState>,
     pub symbol_effect_completion_contexts: HashMap<u64, SymbolEffectCompletionContextState>,
     pub tab_accessories: HashMap<u64, TabAccessoryState>,
+    pub tab_groups: HashMap<u64, TabGroupState>,
+    pub tab_sidebar_items: HashMap<u64, TabSidebarItemState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4394,6 +4396,32 @@ pub struct SymbolEffectCompletionContextState {
 #[derive(Debug, Clone, Default)]
 pub struct TabAccessoryState {
     pub content_view: u64,
+}
+
+/// A UITabGroup
+/// (gate widening 328).
+/// Title, image, identifier,
+/// children and provider held
+/// real; no tab group or sidebar
+/// is presented or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TabGroupState {
+    pub title: String,
+    pub image: u64,
+    pub identifier: String,
+    pub children: u64,
+    pub view_controller_provider: u64,
+}
+
+/// A UITabSidebarItem
+/// (gate widening 329).
+/// Request held real; tab,
+/// action and accessories stay
+/// nil with no sidebar. No
+/// sidebar item is presented.
+#[derive(Debug, Clone, Default)]
+pub struct TabSidebarItemState {
+    pub request: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10152,6 +10180,10 @@ impl UIKitRuntime {
             Some("UISymbolEffectCompletionContext")
         } else if w.tab_accessories.contains_key(&handle) {
             Some("UITabAccessory")
+        } else if w.tab_groups.contains_key(&handle) {
+            Some("UITabGroup")
+        } else if w.tab_sidebar_items.contains_key(&handle) {
+            Some("UITabSidebarItem")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
