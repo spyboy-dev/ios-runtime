@@ -3893,6 +3893,8 @@ impl UIKitRuntime {
             ("UITableViewDiffableDataSource", Some("NSObject")),
             ("UITableViewDiffableDataSourceReference", Some("NSObject")),
             ("UITableViewDropPlaceholder", Some("NSObject")),
+            ("UITableViewDropProposal", Some("NSObject")),
+            ("UITableViewFocusUpdateContext", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18977,6 +18979,122 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn drop_proposal_and_focus_context_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let dp = "UITableViewDropProposal";
+        let fc = "UITableViewFocusUpdateContext";
+
+        let w = rt.alloc_aux(dp);
+        rt.setup_aux_state(w, dp);
+        send(&mut rt, dp, "init", w, &[]);
+        assert_eq!(send(&mut rt, dp, "operation", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "intent", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "initWithDropOperation:intent:", w,
+            &[DispatchArg::Int(3), DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, dp, "operation", w, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, dp, "intent", w, &[]), DispatchValue::Int(2));
+        send(&mut rt, dp, "setPrecise:", w, &[DispatchArg::Bool(true)]);
+        send(&mut rt, dp, "setPrefersFullSizePreview:", w, &[DispatchArg::Bool(true)]);
+        assert_eq!(send(&mut rt, dp, "precise", w, &[]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "prefersFullSizePreview", w, &[]), DispatchValue::Int(1));
+        match send(&mut rt, dp, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("operation=3") && d.contains("intent=2"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(dp, "initWithDropOperation:intent:", w,
+            &[DispatchArg::Int(4), DispatchArg::Int(1)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(dp, "initWithOperation:intent:", w,
+            &[DispatchArg::Int(2), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithOperation:", w,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(dp, "initWithOperation:intent:", w,
+            &[DispatchArg::Text("x".into()), DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setPrecise:", w,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, dp, "operation", w, &[]), DispatchValue::Int(3));
+        assert_eq!(send(&mut rt, dp, "intent", w, &[]), DispatchValue::Int(2));
+        assert!(rt.dispatch_value(dp, "setOperation:", w, &[DispatchArg::Int(1)]).is_err());
+        assert!(rt.dispatch_value(dp, "setIntent:", w, &[DispatchArg::Int(1)]).is_err());
+        send(&mut rt, dp, "initWithOperation:", w, &[DispatchArg::Int(2)]);
+        assert_eq!(send(&mut rt, dp, "operation", w, &[]), DispatchValue::Int(2));
+        assert_eq!(send(&mut rt, dp, "intent", w, &[]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "isPrecise", w, &[]), DispatchValue::Int(0));
+        send(&mut rt, dp, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, dp, "operation", w, &[]), DispatchValue::Int(0));
+
+        let c = rt.alloc_aux(fc);
+        rt.setup_aux_state(c, fc);
+        send(&mut rt, fc, "init", c, &[]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "focusHeading", c, &[]), DispatchValue::Int(0));
+        send(&mut rt, fc, "setPreviouslyFocusedIndexPath:", c, &[DispatchArg::Object(111)]);
+        send(&mut rt, fc, "setNextFocusedIndexPath:", c, &[DispatchArg::Object(222)]);
+        send(&mut rt, fc, "setPreviouslyFocusedView:", c, &[DispatchArg::Object(333)]);
+        send(&mut rt, fc, "setNextFocusedView:", c, &[DispatchArg::Object(444)]);
+        send(&mut rt, fc, "setFocusHeading:", c, &[DispatchArg::Int(5)]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", c, &[]),
+            DispatchValue::Object(111));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", c, &[]),
+            DispatchValue::Object(222));
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedView", c, &[]),
+            DispatchValue::Object(333));
+        assert_eq!(send(&mut rt, fc, "nextFocusedView", c, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, fc, "focusHeading", c, &[]), DispatchValue::Int(5));
+        match send(&mut rt, fc, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("nextFocusedIndexPath=222")
+                    && d.contains("focusHeading=5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(fc, "setFocusHeading:", c,
+            &[DispatchArg::Int(7)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(fc, "setFocusHeading:", c,
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_value(fc, "setFocusHeading:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setNextFocusedIndexPath:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(fc, "setNextFocusedView:", c,
+            &[DispatchArg::Int(1)]).is_err());
+        assert_eq!(send(&mut rt, fc, "focusHeading", c, &[]), DispatchValue::Int(5));
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", c, &[]),
+            DispatchValue::Object(222));
+        send(&mut rt, fc, "setNextFocusedIndexPath:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, fc, "nextFocusedIndexPath", c, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, fc, "init", c, &[]);
+        assert_eq!(send(&mut rt, fc, "previouslyFocusedIndexPath", c, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, fc, "focusHeading", c, &[]), DispatchValue::Int(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(dp, "nextFocusedIndexPath", w, &[]).is_err());
+        assert!(rt.dispatch_value(dp, "focusHeading", w, &[]).is_err());
+        assert!(rt.dispatch_value(fc, "operation", c, &[]).is_err());
+        assert!(rt.dispatch_value(fc, "intent", c, &[]).is_err());
+        assert_eq!(send(&mut rt, dp, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, dp, "isEqual:", w,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, dp, "hash", w, &[]), DispatchValue::Int(w));
+        assert_eq!(send(&mut rt, fc, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, fc, "isEqual:", c,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, fc, "hash", c, &[]), DispatchValue::Int(c));
     }
 
     #[test]

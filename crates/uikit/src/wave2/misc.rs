@@ -15653,6 +15653,167 @@ fn table_view_drop_placeholder_dispatch(rt: &mut UIKitRuntime, handle: u64, sele
     Some(Ok(result))
 }
 
+fn table_view_drop_proposal_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 334. Real
+    // operation/intent held as
+    // given; operation must be
+    // cancel/forbidden/copy/move
+    // (0-3) and intent
+    // unspecified/insertAt/
+    // insertInto (0-2), wrong
+    // types raise
+    // NSInvalidArgumentException
+    // and old values stay.
+    // Inherited precise and
+    // prefersFullSizePreview
+    // settable. No drop performed.
+    let state = rt.wave2.table_view_drop_proposals.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewDropProposal {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_drop_proposals.insert(handle, TableViewDropProposalState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithOperation:" | "initWithDropOperation:" | "initWithOperation:intent:" | "initWithDropOperation:intent:" => {
+            let operation = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=3).contains(v) => *v,
+                _ => return invalid("operation must be 0-3"),
+            };
+            let intent = if selector.contains("intent:") {
+                match args.get(1) {
+                    Some(DispatchArg::Int(v)) if (0..=2).contains(v) => *v,
+                    _ => return invalid("intent must be 0-2"),
+                }
+            } else { 0 };
+            rt.wave2.table_view_drop_proposals.insert(handle, TableViewDropProposalState {
+                operation,
+                intent,
+                precise: false,
+                prefers_full_size_preview: false,
+            });
+            DispatchValue::Object(handle)
+        }
+        "operation" => dv_int(state.operation),
+        "intent" => dv_int(state.intent),
+        "isPrecise" | "precise" => dv_int(i64::from(state.precise)),
+        "setPrecise:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return invalid("precise must be a boolean"),
+            };
+            rt.wave2.table_view_drop_proposals.entry(handle).or_default().precise = value;
+            DispatchValue::Void
+        }
+        "prefersFullSizePreview" => dv_int(i64::from(state.prefers_full_size_preview)),
+        "setPrefersFullSizePreview:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(v)) => *v != 0,
+                _ => return invalid("prefersFullSizePreview must be a boolean"),
+            };
+            rt.wave2.table_view_drop_proposals.entry(handle).or_default().prefers_full_size_preview = value;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewDropProposal: operation={} intent={} precise={} prefersFullSizePreview={}>",
+            state.operation, state.intent, i64::from(state.precise), i64::from(state.prefers_full_size_preview)
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn table_view_focus_update_context_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 335. Real
+    // previously/next focused
+    // index paths and views held
+    // as given, nil allowed,
+    // wrong types raise. Focus
+    // heading must be
+    // none/up/down/left/right/
+    // next/previous (0-6), else
+    // NSInvalidArgumentException
+    // and old value stays. No
+    // focus update performed.
+    let state = rt.wave2.table_view_focus_update_contexts.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UITableViewFocusUpdateContext {what}"
+        ))))
+    };
+    let object_value = |args: &[DispatchArg]| match args.get(0) {
+        Some(DispatchArg::Object(v)) => Some(*v),
+        Some(DispatchArg::Guest(v)) => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.table_view_focus_update_contexts.insert(handle, TableViewFocusUpdateContextState::default());
+            DispatchValue::Object(handle)
+        }
+        "previouslyFocusedIndexPath" => DispatchValue::Object(state.previously_focused_index_path),
+        "setPreviouslyFocusedIndexPath:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("previouslyFocusedIndexPath must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().previously_focused_index_path = value;
+            DispatchValue::Void
+        }
+        "nextFocusedIndexPath" => DispatchValue::Object(state.next_focused_index_path),
+        "setNextFocusedIndexPath:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("nextFocusedIndexPath must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().next_focused_index_path = value;
+            DispatchValue::Void
+        }
+        "previouslyFocusedView" => DispatchValue::Object(state.previously_focused_view),
+        "setPreviouslyFocusedView:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("previouslyFocusedView must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().previously_focused_view = value;
+            DispatchValue::Void
+        }
+        "nextFocusedView" => DispatchValue::Object(state.next_focused_view),
+        "setNextFocusedView:" => {
+            let value = match object_value(args) {
+                Some(v) => v,
+                None => return invalid("nextFocusedView must be an object"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().next_focused_view = value;
+            DispatchValue::Void
+        }
+        "focusHeading" => dv_int(state.focus_heading),
+        "setFocusHeading:" => {
+            let heading = match args.get(0) {
+                Some(DispatchArg::Int(v)) if (0..=6).contains(v) => *v,
+                _ => return invalid("focusHeading must be 0-6"),
+            };
+            rt.wave2.table_view_focus_update_contexts.entry(handle).or_default().focus_heading = heading;
+            DispatchValue::Void
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UITableViewFocusUpdateContext: previouslyFocusedIndexPath={} nextFocusedIndexPath={} focusHeading={}>",
+            state.previously_focused_index_path, state.next_focused_index_path, state.focus_heading
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17963,6 +18124,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(TableViewDropPlaceholderState::default);
     }
+    if rt.class_inherits(class_name, "UITableViewDropProposal") {
+        rt.wave2
+            .table_view_drop_proposals
+            .entry(handle)
+            .or_insert_with(TableViewDropProposalState::default);
+    }
+    if rt.class_inherits(class_name, "UITableViewFocusUpdateContext") {
+        rt.wave2
+            .table_view_focus_update_contexts
+            .entry(handle)
+            .or_insert_with(TableViewFocusUpdateContextState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -20057,6 +20230,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.table_view_drop_proposals.contains_key(&object) {
+        if let Some(result) = table_view_drop_proposal_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.table_view_focus_update_contexts.contains_key(&object) {
+        if let Some(result) = table_view_focus_update_context_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -20493,6 +20676,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.table_view_drop_placeholders.contains_key(&object) {
         return table_view_drop_placeholder_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_drop_proposals.contains_key(&object) {
+        return table_view_drop_proposal_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.table_view_focus_update_contexts.contains_key(&object) {
+        return table_view_focus_update_context_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23948,6 +24137,41 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setCellUpdateHandler:", "v@:@"),
             ("previewParametersProvider", "@@:"),
             ("setPreviewParametersProvider:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewDropProposal" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithOperation:", "@@:q"),
+            ("initWithDropOperation:", "@@:q"),
+            ("initWithOperation:intent:", "@@:qq"),
+            ("initWithDropOperation:intent:", "@@:qq"),
+            ("operation", "q@:"),
+            ("intent", "q@:"),
+            ("isPrecise", "B@:"),
+            ("precise", "B@:"),
+            ("setPrecise:", "v@:B"),
+            ("prefersFullSizePreview", "B@:"),
+            ("setPrefersFullSizePreview:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UITableViewFocusUpdateContext" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("previouslyFocusedIndexPath", "@@:"),
+            ("setPreviouslyFocusedIndexPath:", "v@:@"),
+            ("nextFocusedIndexPath", "@@:"),
+            ("setNextFocusedIndexPath:", "v@:@"),
+            ("previouslyFocusedView", "@@:"),
+            ("setPreviouslyFocusedView:", "v@:@"),
+            ("nextFocusedView", "@@:"),
+            ("setNextFocusedView:", "v@:@"),
+            ("focusHeading", "Q@:"),
+            ("setFocusHeading:", "v@:Q"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

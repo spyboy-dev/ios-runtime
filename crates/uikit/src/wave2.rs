@@ -391,6 +391,8 @@ pub struct Wave2State {
     pub table_view_diffable_data_sources: HashMap<u64, TableViewDiffableDataSourceState>,
     pub table_view_diffable_data_source_references: HashMap<u64, TableViewDiffableDataSourceReferenceState>,
     pub table_view_drop_placeholders: HashMap<u64, TableViewDropPlaceholderState>,
+    pub table_view_drop_proposals: HashMap<u64, TableViewDropProposalState>,
+    pub table_view_focus_update_contexts: HashMap<u64, TableViewFocusUpdateContextState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4483,6 +4485,48 @@ pub struct TableViewDropPlaceholderState {
     pub reuse_identifier: String,
     pub cell_update_handler: u64,
     pub preview_parameters_provider: u64,
+}
+
+/// A UITableViewDropProposal
+/// (gate widening 334), a
+/// UIDropProposal subclass
+/// flattened to NSObject like
+/// guest. Operation (cancel 0,
+/// forbidden 1, copy 2, move 3),
+/// intent (unspecified 0,
+/// insertAtDestinationIndexPath 1,
+/// insertIntoDestinationIndexPath
+/// 2), precise and
+/// prefersFullSizePreview held
+/// real; no drop is performed
+/// or faked.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewDropProposalState {
+    pub operation: i64,
+    pub intent: i64,
+    pub precise: bool,
+    pub prefers_full_size_preview: bool,
+}
+
+/// A UITableViewFocusUpdateContext
+/// (gate widening 335), a
+/// UIFocusUpdateContext subclass
+/// flattened to NSObject like
+/// guest. Real previously/next
+/// focused index path and view
+/// handles and focus heading
+/// (none 0, up 1, down 2, left 3,
+/// right 4, next 5, previous 6)
+/// held as given, nil paths/views
+/// allowed; no focus update is
+/// performed or faked here.
+#[derive(Debug, Clone, Default)]
+pub struct TableViewFocusUpdateContextState {
+    pub previously_focused_index_path: u64,
+    pub next_focused_index_path: u64,
+    pub previously_focused_view: u64,
+    pub next_focused_view: u64,
+    pub focus_heading: i64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10253,6 +10297,10 @@ impl UIKitRuntime {
             Some("UITableViewDiffableDataSourceReference")
         } else if w.table_view_drop_placeholders.contains_key(&handle) {
             Some("UITableViewDropPlaceholder")
+        } else if w.table_view_drop_proposals.contains_key(&handle) {
+            Some("UITableViewDropProposal")
+        } else if w.table_view_focus_update_contexts.contains_key(&handle) {
+            Some("UITableViewFocusUpdateContext")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {
