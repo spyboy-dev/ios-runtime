@@ -5323,7 +5323,34 @@ pub mod libsys_fn {
     pub const EXCEPTION_RAISE: u32 = 2080;
     pub const EXCEPTION_RAISE_STATE: u32 = 2081;
     pub const EXCEPTION_RAISE_STATE_IDENTITY: u32 = 2082;
-    pub const LAST: u32 = 2082;
+    // Next unwired singles in registry
+    // order past exception_raise, past
+    // it so no existing index moves:
+    // all eight were registry symbols
+    // only, no alias or handler
+    // anywhere in the bridge.
+    // exp2l/expl/expm1l/fabsl/fdiml
+    // are the long-double math forms
+    // (arm64 long double is double,
+    // the exp2/exp/expm1/fabs/fdim
+    // path); ext has no documented
+    // signature in the SDK headers or
+    // docs the registry was built
+    // from, so nothing about it is
+    // invented; fdopen/fdopendir wrap
+    // an already-open guest fd as a
+    // FILE/DIR over the same fd table
+    // fopen/opendir use. Nothing
+    // faked.
+    pub const EXP2L: u32 = 2083;
+    pub const EXPL: u32 = 2084;
+    pub const EXPM1L: u32 = 2085;
+    pub const EXT: u32 = 2086;
+    pub const FABSL: u32 = 2087;
+    pub const FDIML: u32 = 2088;
+    pub const FDOPEN: u32 = 2089;
+    pub const FDOPENDIR: u32 = 2090;
+    pub const LAST: u32 = 2090;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6670,6 +6697,14 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
             f::EXCEPTION_RAISE_STATE,
         "_exception_raise_state_identity" =>
             f::EXCEPTION_RAISE_STATE_IDENTITY,
+        "_exp2l" => f::EXP2L,
+        "_expl" => f::EXPL,
+        "_expm1l" => f::EXPM1L,
+        "_ext" => f::EXT,
+        "_fabsl" => f::FABSL,
+        "_fdiml" => f::FDIML,
+        "_fdopen" => f::FDOPEN,
+        "_fdopendir" => f::FDOPENDIR,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
@@ -79017,7 +79052,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -79379,7 +79414,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         const EXT: u64 = 0x100;
         const DEF: u64 = 1;
         let mut core = BridgeCore::new().unwrap();
@@ -79766,7 +79801,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         const RDONLY: u64 = 0;
         const RDWR: u64 = 2;
         const CREAT: u64 = 0x200;
@@ -80123,7 +80158,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         const CHR: u64 = 0o020000;
         const BLK: u64 = 0o060000;
         const REG: u64 = 0o100000;
@@ -80270,7 +80305,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80478,7 +80513,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+                   f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -80776,7 +80811,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+                   f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81188,7 +81223,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+                   f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81481,7 +81516,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         let mut core = BridgeCore::new().unwrap();
         let cell = Rc::new(
             crate::hle_dispatch::StateCell::new(
@@ -81725,7 +81760,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+                   f::FDOPENDIR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -81874,7 +81909,7 @@ mod tests {
             assert!((f::FIRST..=f::LAST)
                 .contains(&index));
         }
-        assert_eq!(f::LAST, f::EXCEPTION_RAISE_STATE_IDENTITY);
+        assert_eq!(f::LAST, f::FDOPENDIR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
@@ -82095,7 +82130,7 @@ mod tests {
                 .contains(&index));
         }
         assert_eq!(f::LAST,
-                   f::EXCEPTION_RAISE_STATE_IDENTITY);
+                   f::FDOPENDIR);
         let mut core =
             BridgeCore::new().unwrap();
         let cell = Rc::new(
