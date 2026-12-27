@@ -369,6 +369,8 @@ pub struct Wave2State {
     pub shapes: HashMap<u64, ShapeState>,
     pub shape_resolution_contexts: HashMap<u64, ShapeResolutionContextState>,
     pub slider_ticks: HashMap<u64, SliderTickState>,
+    pub slider_track_configurations: HashMap<u64, SliderTrackConfigurationState>,
+    pub smart_reply_suggestions: HashMap<u64, SmartReplySuggestionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4151,6 +4153,40 @@ pub struct SliderTickState {
     pub position: f64,
     pub title: String,
     pub image: u64,
+}
+
+/// A UISliderTrackConfiguration
+/// (gate widening 312).
+/// Ticks and values held real;
+/// no track is rendered or faked.
+#[derive(Debug, Clone)]
+pub struct SliderTrackConfigurationState {
+    pub ticks: Vec<u64>,
+    pub allows_tick_values_only: bool,
+    pub minimum_enabled_value: f64,
+    pub maximum_enabled_value: f64,
+    pub neutral_value: f64,
+}
+
+impl Default for SliderTrackConfigurationState {
+    fn default() -> Self {
+        Self {
+            ticks: Vec::new(),
+            allows_tick_values_only: true,
+            minimum_enabled_value: 0.0,
+            maximum_enabled_value: 1.0,
+            neutral_value: 0.0,
+        }
+    }
+}
+
+/// A UISmartReplySuggestion
+/// (gate widening 313).
+/// Reply text held real; no
+/// reply is generated or faked.
+#[derive(Debug, Clone, Default)]
+pub struct SmartReplySuggestionState {
+    pub smart_reply: String,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -9877,6 +9913,10 @@ impl UIKitRuntime {
             Some("UIShapeResolutionContext")
         } else if w.slider_ticks.contains_key(&handle) {
             Some("UISliderTick")
+        } else if w.slider_track_configurations.contains_key(&handle) {
+            Some("UISliderTrackConfiguration")
+        } else if w.smart_reply_suggestions.contains_key(&handle) {
+            Some("UISmartReplySuggestion")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

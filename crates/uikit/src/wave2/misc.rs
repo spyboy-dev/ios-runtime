@@ -14279,6 +14279,170 @@ fn slider_tick_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args
     Some(Ok(result))
 }
 
+fn slider_track_ticks(args: &[DispatchArg]) -> Option<Vec<u64>> {
+    match args.get(0) {
+        Some(DispatchArg::Objects(v)) if v.iter().all(|t| *t != 0) => Some(v.clone()),
+        _ => None,
+    }
+}
+
+fn slider_track_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 312.
+    // Ticks and values held real;
+    // wrong types and inverted
+    // bounds raise, old values
+    // stay. No track is shown.
+    let state = rt.wave2.slider_track_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISliderTrackConfiguration {what}"
+        ))))
+    };
+    let number = |i: usize| match args.get(i) {
+        Some(DispatchArg::Number(v)) if v.is_finite() => Some(*v),
+        Some(DispatchArg::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.slider_track_configurations.insert(handle, SliderTrackConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithTicks:" => {
+            let Some(ticks) = slider_track_ticks(args) else {
+                return invalid("ticks must be an array of ticks");
+            };
+            let mut fresh = SliderTrackConfigurationState::default();
+            fresh.ticks = ticks;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(handle)
+        }
+        "ticks" => DispatchValue::Objects(state.ticks.clone()),
+        "setTicks:" => {
+            let Some(ticks) = slider_track_ticks(args) else {
+                return invalid("ticks must be an array of ticks");
+            };
+            let mut fresh = state.clone(); fresh.ticks = ticks;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "allowsTickValuesOnly" => dv_int(i64::from(state.allows_tick_values_only)),
+        "setAllowsTickValuesOnly:" => {
+            let v = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("allowsTickValuesOnly must be a bool"),
+            };
+            let mut fresh = state.clone(); fresh.allows_tick_values_only = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "minimumEnabledValue" => DispatchValue::Double(state.minimum_enabled_value),
+        "setMinimumEnabledValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("minimumEnabledValue must be a number");
+            };
+            if v > state.maximum_enabled_value {
+                return invalid("minimumEnabledValue must not exceed maximumEnabledValue");
+            }
+            let mut fresh = state.clone(); fresh.minimum_enabled_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "maximumEnabledValue" => DispatchValue::Double(state.maximum_enabled_value),
+        "setMaximumEnabledValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("maximumEnabledValue must be a number");
+            };
+            if v < state.minimum_enabled_value {
+                return invalid("maximumEnabledValue must not be below minimumEnabledValue");
+            }
+            let mut fresh = state.clone(); fresh.maximum_enabled_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "neutralValue" => DispatchValue::Double(state.neutral_value),
+        "setNeutralValue:" => {
+            let Some(v) = number(0) else {
+                return invalid("neutralValue must be a number");
+            };
+            let mut fresh = state.clone(); fresh.neutral_value = v;
+            rt.wave2.slider_track_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISliderTrackConfiguration: ticks={} allowsTickValuesOnly={} minimumEnabledValue={} maximumEnabledValue={} neutralValue={}>",
+            state.ticks.len(), state.allows_tick_values_only,
+            state.minimum_enabled_value, state.maximum_enabled_value,
+            state.neutral_value
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn smart_reply_text(args: &[DispatchArg]) -> Option<String> {
+    match args.get(0) {
+        Some(DispatchArg::Text(v)) => Some(v.clone()),
+        Some(DispatchArg::Object(0)) | Some(DispatchArg::Guest(0)) => Some(String::new()),
+        _ => None,
+    }
+}
+
+fn smart_reply_suggestion_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 313.
+    // Reply text held real;
+    // wrong types raise, old
+    // value stays. No reply
+    // is generated or faked.
+    let state = rt.wave2.smart_reply_suggestions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISmartReplySuggestion {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.smart_reply_suggestions.insert(handle, SmartReplySuggestionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithSmartReply:" => {
+            let Some(v) = smart_reply_text(args) else {
+                return invalid("smartReply must be a string or nil");
+            };
+            rt.wave2.smart_reply_suggestions.insert(handle,
+                SmartReplySuggestionState { smart_reply: v });
+            DispatchValue::Object(handle)
+        }
+        "smartReply" => {
+            if state.smart_reply.is_empty() {
+                DispatchValue::Object(0)
+            } else {
+                DispatchValue::Text(state.smart_reply.clone())
+            }
+        }
+        "setSmartReply:" => {
+            let Some(v) = smart_reply_text(args) else {
+                return invalid("smartReply must be a string or nil");
+            };
+            let mut fresh = state.clone(); fresh.smart_reply = v;
+            rt.wave2.smart_reply_suggestions.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISmartReplySuggestion: smartReply={}>",
+            state.smart_reply
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -16457,6 +16621,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(SliderTickState::default);
     }
+    if rt.class_inherits(class_name, "UISliderTrackConfiguration") {
+        rt.wave2
+            .slider_track_configurations
+            .entry(handle)
+            .or_insert_with(SliderTrackConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UISmartReplySuggestion") {
+        rt.wave2
+            .smart_reply_suggestions
+            .entry(handle)
+            .or_insert_with(SmartReplySuggestionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -16574,6 +16750,61 @@ pub fn dispatch_class(rt: &mut UIKitRuntime, class_name: &str, selector: &str, a
             }
             Some(Err(message)) => Some(Err(UIKitError::InvalidState(message))),
             None => None,
+        };
+    }
+    if class_name == "UISliderTrackConfiguration" && selector == "configurationWithTicks:" {
+        return match slider_track_ticks(args) {
+            Some(ticks) => {
+                let item = rt.alloc_aux("UISliderTrackConfiguration");
+                let mut fresh = SliderTrackConfigurationState::default();
+                fresh.ticks = ticks;
+                rt.wave2.slider_track_configurations.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISliderTrackConfiguration ticks must be an array of ticks".into(),
+            ))),
+        };
+    }
+    if class_name == "UISliderTrackConfiguration" && selector == "configurationWithNumberOfTicks:" {
+        let count = match args.get(0) {
+            Some(DispatchArg::Int(v)) if *v >= 0 => Some(*v),
+            Some(DispatchArg::Number(v)) if v.is_finite() && *v >= 0.0 && v.fract() == 0.0 => Some(*v as i64),
+            _ => None,
+        };
+        return match count {
+            Some(count) => {
+                let mut ticks = Vec::new();
+                for i in 0..count {
+                    let position = if count <= 1 { 0.0 } else { i as f64 / (count - 1) as f64 };
+                    let tick = rt.alloc_aux("UISliderTick");
+                    rt.wave2.slider_ticks.insert(tick, SliderTickState {
+                        position, title: String::new(), image: 0,
+                    });
+                    ticks.push(tick);
+                }
+                let item = rt.alloc_aux("UISliderTrackConfiguration");
+                let mut fresh = SliderTrackConfigurationState::default();
+                fresh.ticks = ticks;
+                rt.wave2.slider_track_configurations.insert(item, fresh);
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISliderTrackConfiguration numberOfTicks must be a non-negative integer".into(),
+            ))),
+        };
+    }
+    if class_name == "UISmartReplySuggestion" && selector == "suggestionWithSmartReply:" {
+        return match smart_reply_text(args) {
+            Some(v) => {
+                let item = rt.alloc_aux("UISmartReplySuggestion");
+                rt.wave2.smart_reply_suggestions.insert(item,
+                    SmartReplySuggestionState { smart_reply: v });
+                Some(Ok(DispatchValue::Object(item)))
+            }
+            None => Some(Err(UIKitError::InvalidState(
+                "NSInvalidArgumentException: UISmartReplySuggestion smartReply must be a string or nil".into(),
+            ))),
         };
     }
     let result = match (class_name, selector) {
@@ -18374,6 +18605,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.slider_track_configurations.contains_key(&object) {
+        if let Some(result) = slider_track_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.smart_reply_suggestions.contains_key(&object) {
+        if let Some(result) = smart_reply_suggestion_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -18744,6 +18985,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.slider_ticks.contains_key(&object) {
         return slider_tick_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.slider_track_configurations.contains_key(&object) {
+        return slider_track_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.smart_reply_suggestions.contains_key(&object) {
+        return smart_reply_suggestion_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -21904,6 +22151,37 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("setTitle:", "v@:@"),
             ("image", "@@:"),
             ("setImage:", "v@:@"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+                "UISliderTrackConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithTicks:", "@@:@"),
+            ("configurationWithTicks:", "@@:@"),
+            ("configurationWithNumberOfTicks:", "@@:q"),
+            ("ticks", "@@:"),
+            ("setTicks:", "v@:@"),
+            ("allowsTickValuesOnly", "B@:"),
+            ("setAllowsTickValuesOnly:", "v@:B"),
+            ("minimumEnabledValue", "f@:"),
+            ("setMinimumEnabledValue:", "v@:f"),
+            ("maximumEnabledValue", "f@:"),
+            ("setMaximumEnabledValue:", "v@:f"),
+            ("neutralValue", "f@:"),
+            ("setNeutralValue:", "v@:f"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISmartReplySuggestion" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithSmartReply:", "@@:@"),
+            ("suggestionWithSmartReply:", "@@:@"),
+            ("smartReply", "@@:"),
+            ("setSmartReply:", "v@:@"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),

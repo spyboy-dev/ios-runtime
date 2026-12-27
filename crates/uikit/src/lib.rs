@@ -3871,6 +3871,8 @@ impl UIKitRuntime {
             ("UIShape", Some("NSObject")),
             ("UIShapeResolutionContext", Some("NSObject")),
             ("UISliderTick", Some("NSObject")),
+            ("UISliderTrackConfiguration", Some("NSObject")),
+            ("UISmartReplySuggestion", Some("UIInputSuggestion")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18531,6 +18533,170 @@ mod tests {
         assert_eq!(send(&mut rt, tk, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, tk, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn slider_track_configuration_and_smart_reply_suggestion_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let tc = "UISliderTrackConfiguration";
+        let sr = "UISmartReplySuggestion";
+
+        let c = rt.alloc_aux(tc);
+        rt.setup_aux_state(c, tc);
+        send(&mut rt, tc, "init", c, &[]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(Vec::new()));
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "minimumEnabledValue", c, &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, tc, "maximumEnabledValue", c, &[]),
+            DispatchValue::Double(1.0));
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.0));
+        let tick1 = rt.alloc_aux("UISliderTick");
+        let tick2 = rt.alloc_aux("UISliderTick");
+        let made = match rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Objects(vec![tick1, tick2])]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != c);
+        assert_eq!(send(&mut rt, tc, "ticks", made, &[]),
+            DispatchValue::Objects(vec![tick1, tick2]));
+        let numbered = match rt.dispatch_class(tc,
+            "configurationWithNumberOfTicks:",
+            &[DispatchArg::Int(3)]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        let gen = match send(&mut rt, tc, "ticks", numbered, &[]) {
+            DispatchValue::Objects(v) => v,
+            other => panic!("ticks {other:?}"),
+        };
+        assert_eq!(gen.len(), 3);
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[0], &[]),
+            DispatchValue::Double(0.0));
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[1], &[]),
+            DispatchValue::Double(0.5));
+        assert_eq!(send(&mut rt, "UISliderTick", "position", gen[2], &[]),
+            DispatchValue::Double(1.0));
+        send(&mut rt, tc, "setAllowsTickValuesOnly:", c,
+            &[DispatchArg::Bool(false)]);
+        send(&mut rt, tc, "setMinimumEnabledValue:", c,
+            &[DispatchArg::Number(0.25)]);
+        send(&mut rt, tc, "setMaximumEnabledValue:", c,
+            &[DispatchArg::Number(0.75)]);
+        send(&mut rt, tc, "setNeutralValue:", c,
+            &[DispatchArg::Number(0.5)]);
+        send(&mut rt, tc, "setTicks:", c,
+            &[DispatchArg::Objects(vec![tick1])]);
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.5));
+        match send(&mut rt, tc, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("neutralValue=0.5"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(tc, "configurationWithTicks:",
+            &[DispatchArg::Objects(vec![0])]).is_err());
+        assert!(rt.dispatch_class(tc, "configurationWithNumberOfTicks:",
+            &[DispatchArg::Int(-1)]).is_err());
+        assert!(rt.dispatch_class(tc, "configurationWithNumberOfTicks:",
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setTicks:", c,
+            &[DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(tc, "setAllowsTickValuesOnly:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(tc, "setMinimumEnabledValue:", c,
+            &[DispatchArg::Number(2.0)]).is_err());
+        assert!(rt.dispatch_value(tc, "setMaximumEnabledValue:", c,
+            &[DispatchArg::Number(0.0)]).is_err());
+        assert!(rt.dispatch_value(tc, "setNeutralValue:", c,
+            &[DispatchArg::Bool(true)]).is_err());
+        // Old values stay after refused sets.
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(vec![tick1]));
+        assert_eq!(send(&mut rt, tc, "minimumEnabledValue", c, &[]),
+            DispatchValue::Double(0.25));
+        assert_eq!(send(&mut rt, tc, "maximumEnabledValue", c, &[]),
+            DispatchValue::Double(0.75));
+        send(&mut rt, tc, "initWithTicks:", c,
+            &[DispatchArg::Objects(vec![tick2])]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(vec![tick2]));
+        assert_eq!(send(&mut rt, tc, "allowsTickValuesOnly", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, tc, "init", c, &[]);
+        assert_eq!(send(&mut rt, tc, "ticks", c, &[]),
+            DispatchValue::Objects(Vec::new()));
+        send(&mut rt, tc, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, tc, "neutralValue", c, &[]),
+            DispatchValue::Double(0.0));
+
+        let w = rt.alloc_aux(sr);
+        rt.setup_aux_state(w, sr);
+        send(&mut rt, sr, "init", w, &[]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Object(0));
+        let made = match rt.dispatch_class(sr, "suggestionWithSmartReply:",
+            &[DispatchArg::Text("Sounds good".into())]).unwrap() {
+            DispatchValue::Object(v) => v,
+            other => panic!("factory {other:?}"),
+        };
+        assert!(made != 0 && made != w);
+        assert_eq!(send(&mut rt, sr, "smartReply", made, &[]),
+            DispatchValue::Text("Sounds good".into()));
+        send(&mut rt, sr, "setSmartReply:", w,
+            &[DispatchArg::Text("On my way".into())]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("On my way".into()));
+        match send(&mut rt, sr, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(d.contains("smartReply=On my way"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(sr, "setSmartReply:", w,
+            &[DispatchArg::Int(3)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_class(sr, "suggestionWithSmartReply:",
+            &[DispatchArg::Bool(true)]).is_err());
+        assert!(rt.dispatch_value(sr, "initWithSmartReply:", w,
+            &[DispatchArg::Number(1.0)]).is_err());
+        // Old value stays after refused sets.
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("On my way".into()));
+        send(&mut rt, sr, "initWithSmartReply:", w,
+            &[DispatchArg::Text("Thanks".into())]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Text("Thanks".into()));
+        send(&mut rt, sr, "init", w, &[]);
+        assert_eq!(send(&mut rt, sr, "smartReply", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, sr, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(tc, "smartReply", c, &[]).is_err());
+        assert!(rt.dispatch_value(tc, "setSmartReply:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert!(rt.dispatch_value(sr, "ticks", w, &[]).is_err());
+        assert!(rt.dispatch_value(sr, "configurationWithTicks:", w,
+            &[DispatchArg::Objects(vec![tick1])]).is_err());
+        assert_eq!(send(&mut rt, tc, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, tc, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, tc, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, sr, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, sr, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, sr, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]
