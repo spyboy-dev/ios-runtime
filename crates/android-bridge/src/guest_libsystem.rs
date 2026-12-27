@@ -5153,7 +5153,29 @@ pub mod libsys_fn {
     // no host /dev scan claimed.
     pub const DEVNAME: u32 = 2039;
     pub const DEVNAME_R: u32 = 2040;
-    pub const LAST: u32 = 2040;
+    // dns class/type name tables past
+    // devname_r so no existing index
+    // moves: all four were registry
+    // symbols only, no alias or handler
+    // anywhere in the bridge (dispatch_*
+    // between devname and dns in the
+    // registry is the separate dispatch
+    // subsystem, not this table).
+    // Handler slice: dns_class_string/
+    // dns_type_string answer the static
+    // RFC name for a class/type number,
+    // dns_class_number/dns_type_number
+    // parse a name back, unknown number
+    // or name honestly NULL/0; pure
+    // tables, no resolver or network
+    // claimed. The dns_open/lookup/query
+    // handle family stays for a later
+    // slice.
+    pub const DNS_CLASS_NUMBER: u32 = 2041;
+    pub const DNS_CLASS_STRING: u32 = 2042;
+    pub const DNS_TYPE_NUMBER: u32 = 2043;
+    pub const DNS_TYPE_STRING: u32 = 2044;
+    pub const LAST: u32 = 2044;
 }
 
 /// Map a libSystem symbol to its bridge index. Math
@@ -6441,6 +6463,10 @@ pub fn libsys_fn_for_symbol(name: &str) -> Option<u32> {
         "_dbm_store" => f::DBM_STORE,
         "_devname" => f::DEVNAME,
         "_devname_r" => f::DEVNAME_R,
+        "_dns_class_number" => f::DNS_CLASS_NUMBER,
+        "_dns_class_string" => f::DNS_CLASS_STRING,
+        "_dns_type_number" => f::DNS_TYPE_NUMBER,
+        "_dns_type_string" => f::DNS_TYPE_STRING,
         "_tolower" => f::TOLOWER,
         "_toupper" => f::TOUPPER,
         "_mach_msg_send" => f::MACH_MSG_SEND,
