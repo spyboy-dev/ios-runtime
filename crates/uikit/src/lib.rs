@@ -3883,6 +3883,8 @@ impl UIKitRuntime {
             ("UIStatusBarManager", Some("NSObject")),
             ("UIStoryboardPopoverSegue", Some("UIStoryboardSegue")),
             ("UIStoryboardUnwindSegueSource", Some("NSObject")),
+            ("UISwipeActionsConfiguration", Some("NSObject")),
+            ("UISymbolContentTransition", Some("NSObject")),
         ];
         for (index, (name, superclass)) in classes.iter().enumerate() {
             let id = ClassId((index + 1) as u32);
@@ -18967,6 +18969,131 @@ mod tests {
         assert_eq!(send(&mut rt, range, "isEqual:", w,
             &[DispatchArg::Object(0)]), DispatchValue::Int(0));
         assert_eq!(send(&mut rt, range, "hash", w, &[]), DispatchValue::Int(w));
+    }
+
+    #[test]
+    fn swipe_actions_and_symbol_transition_hold_real_values() {
+        let mut rt = UIKitRuntime::new();
+        let send = |rt: &mut UIKitRuntime, class: &str, sel: &str, obj: u64, args: &[DispatchArg]| {
+            rt.dispatch_value(class, sel, obj, args).unwrap()
+        };
+        let swipe = "UISwipeActionsConfiguration";
+        let symbol = "UISymbolContentTransition";
+
+        let c = rt.alloc_aux(swipe);
+        rt.setup_aux_state(c, swipe);
+        send(&mut rt, swipe, "init", c, &[]);
+        assert_eq!(send(&mut rt, swipe, "actions", c, &[]),
+            DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, swipe, "performsFirstActionWithFullSwipe", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, swipe, "initWithActions:", c,
+            &[DispatchArg::Objects(vec![111, 222])]);
+        assert_eq!(send(&mut rt, swipe, "actions", c, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        send(&mut rt, swipe, "setPerformsFirstActionWithFullSwipe:", c,
+            &[DispatchArg::Bool(false)]);
+        assert_eq!(send(&mut rt, swipe, "performsFirstActionWithFullSwipe", c, &[]),
+            DispatchValue::Int(0));
+        match send(&mut rt, swipe, "description", c, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("actions=2") && d.contains("fullSwipe=false"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(swipe, "initWithActions:", c,
+            &[DispatchArg::Text("x".into())]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(swipe, "initWithActions:", c,
+            &[DispatchArg::Objects(vec![111, 0])]).is_err());
+        assert!(rt.dispatch_value(swipe, "configurationWithActions:", c,
+            &[DispatchArg::Object(0)]).is_err());
+        assert!(rt.dispatch_value(swipe, "setPerformsFirstActionWithFullSwipe:", c,
+            &[DispatchArg::Int(2)]).is_err());
+        assert!(rt.dispatch_value(swipe, "setPerformsFirstActionWithFullSwipe:", c,
+            &[DispatchArg::Text("x".into())]).is_err());
+        assert_eq!(send(&mut rt, swipe, "actions", c, &[]),
+            DispatchValue::Objects(vec![111, 222]));
+        assert_eq!(send(&mut rt, swipe, "performsFirstActionWithFullSwipe", c, &[]),
+            DispatchValue::Int(0));
+        // Read-only: no actions setter leaks in.
+        assert!(rt.dispatch_value(swipe, "setActions:", c,
+            &[DispatchArg::Objects(vec![333])]).is_err());
+        send(&mut rt, swipe, "configurationWithActions:", c,
+            &[DispatchArg::Objects(vec![333])]);
+        assert_eq!(send(&mut rt, swipe, "actions", c, &[]),
+            DispatchValue::Objects(vec![333]));
+        assert_eq!(send(&mut rt, swipe, "performsFirstActionWithFullSwipe", c, &[]),
+            DispatchValue::Int(1));
+        send(&mut rt, swipe, "initWithCoder:", c, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, swipe, "actions", c, &[]),
+            DispatchValue::Objects(vec![]));
+        assert_eq!(send(&mut rt, swipe, "performsFirstActionWithFullSwipe", c, &[]),
+            DispatchValue::Int(1));
+
+        let w = rt.alloc_aux(symbol);
+        rt.setup_aux_state(w, symbol);
+        send(&mut rt, symbol, "init", w, &[]);
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(0));
+        assert_eq!(send(&mut rt, symbol, "options", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, symbol, "initWithContentTransition:options:", w,
+            &[DispatchArg::Object(444), DispatchArg::Object(555)]);
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, symbol, "options", w, &[]),
+            DispatchValue::Object(555));
+        match send(&mut rt, symbol, "description", w, &[]) {
+            DispatchValue::Text(d) => assert!(
+                d.contains("content=444") && d.contains("options=555"), "{d}"),
+            other => panic!("description {other:?}"),
+        }
+        let err = rt.dispatch_value(symbol, "initWithContentTransition:", w,
+            &[DispatchArg::Object(0)]).unwrap_err();
+        assert!(format!("{err:?}").contains("NSInvalidArgumentException"), "{err:?}");
+        assert!(rt.dispatch_value(symbol, "initWithContentTransition:options:", w,
+            &[DispatchArg::Text("x".into()), DispatchArg::Object(555)]).is_err());
+        assert!(rt.dispatch_value(symbol, "initWithContentTransition:options:", w,
+            &[DispatchArg::Object(444), DispatchArg::Int(3)]).is_err());
+        assert!(rt.dispatch_value(symbol, "transitionWithContentTransition:", w,
+            &[DispatchArg::Object(0)]).is_err());
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(444));
+        assert_eq!(send(&mut rt, symbol, "options", w, &[]),
+            DispatchValue::Object(555));
+        // Read-only: no setters leak in.
+        assert!(rt.dispatch_value(symbol, "setContentTransition:", w,
+            &[DispatchArg::Object(666)]).is_err());
+        assert!(rt.dispatch_value(symbol, "setOptions:", w,
+            &[DispatchArg::Object(666)]).is_err());
+        send(&mut rt, symbol, "transitionWithContentTransition:", w,
+            &[DispatchArg::Object(666)]);
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(666));
+        assert_eq!(send(&mut rt, symbol, "options", w, &[]),
+            DispatchValue::Object(0));
+        send(&mut rt, symbol, "transitionWithContentTransition:options:", w,
+            &[DispatchArg::Object(777), DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(777));
+        send(&mut rt, symbol, "initWithCoder:", w, &[DispatchArg::Object(0)]);
+        assert_eq!(send(&mut rt, symbol, "contentTransition", w, &[]),
+            DispatchValue::Object(0));
+        // No selector leak between the pair.
+        assert!(rt.dispatch_value(swipe, "contentTransition", c, &[]).is_err());
+        assert!(rt.dispatch_value(swipe, "options", c, &[]).is_err());
+        assert!(rt.dispatch_value(symbol, "actions", w, &[]).is_err());
+        assert!(rt.dispatch_value(symbol, "performsFirstActionWithFullSwipe", w, &[]).is_err());
+        assert_eq!(send(&mut rt, swipe, "isEqual:", c,
+            &[DispatchArg::Object(c)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, swipe, "isEqual:", c,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, swipe, "hash", c, &[]), DispatchValue::Int(c));
+        assert_eq!(send(&mut rt, symbol, "isEqual:", w,
+            &[DispatchArg::Object(w)]), DispatchValue::Int(1));
+        assert_eq!(send(&mut rt, symbol, "isEqual:", w,
+            &[DispatchArg::Object(0)]), DispatchValue::Int(0));
+        assert_eq!(send(&mut rt, symbol, "hash", w, &[]), DispatchValue::Int(w));
     }
 
     #[test]

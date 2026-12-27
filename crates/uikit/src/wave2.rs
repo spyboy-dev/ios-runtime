@@ -381,6 +381,8 @@ pub struct Wave2State {
     pub status_bar_managers: HashMap<u64, StatusBarManagerState>,
     pub storyboard_popover_segue: HashMap<u64, StoryboardPopoverSegueState>,
     pub storyboard_unwind_segue_sources: HashMap<u64, StoryboardUnwindSegueSourceState>,
+    pub swipe_actions_configurations: HashMap<u64, SwipeActionsConfigurationState>,
+    pub symbol_content_transitions: HashMap<u64, SymbolContentTransitionState>,
     pub renderers: HashMap<u64, RendererState>,
     pub accessibility_elements: HashMap<u64, AccessibilityElementState>,
     pub accessibility_actions: HashMap<u64, AccessibilityActionState>,
@@ -4340,6 +4342,34 @@ pub struct StoryboardUnwindSegueSourceState {
     pub source: u64,
     pub sender: u64,
     pub unwind_action: Option<String>,
+}
+
+/// A UISwipeActionsConfiguration
+/// (gate widening 324).
+/// Actions and the full-swipe
+/// flag held real; no swipe is
+/// performed or faked.
+#[derive(Debug, Clone)]
+pub struct SwipeActionsConfigurationState {
+    pub actions: Vec<u64>,
+    pub performs_first_action_with_full_swipe: bool,
+}
+
+impl Default for SwipeActionsConfigurationState {
+    fn default() -> Self {
+        Self { actions: Vec::new(), performs_first_action_with_full_swipe: true }
+    }
+}
+
+/// A UISymbolContentTransition
+/// (gate widening 325).
+/// Content transition and
+/// options held real; no symbol
+/// transition is performed.
+#[derive(Debug, Clone, Default)]
+pub struct SymbolContentTransitionState {
+    pub content_transition: u64,
+    pub options: u64,
 }
 
 /// A UIGraphics renderer (image or PDF).
@@ -10090,6 +10120,10 @@ impl UIKitRuntime {
             Some("UIStoryboardPopoverSegue")
         } else if w.storyboard_unwind_segue_sources.contains_key(&handle) {
             Some("UIStoryboardUnwindSegueSource")
+        } else if w.swipe_actions_configurations.contains_key(&handle) {
+            Some("UISwipeActionsConfiguration")
+        } else if w.symbol_content_transitions.contains_key(&handle) {
+            Some("UISymbolContentTransition")
         } else if w.collection_view_drop_placeholders.contains_key(&handle) {
             Some("UICollectionViewDropPlaceholder")
         } else if w.collection_view_update_items.contains_key(&handle) {

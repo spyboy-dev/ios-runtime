@@ -15087,6 +15087,117 @@ fn storyboard_unwind_segue_source_dispatch(rt: &mut UIKitRuntime, handle: u64, s
     Some(Ok(result))
 }
 
+fn swipe_actions_configuration_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 324.
+    // Actions and full-swipe flag
+    // held real, default true;
+    // wrong types and nil actions
+    // raise, old values stay. No
+    // swipe is performed or faked.
+    let state = rt.wave2.swipe_actions_configurations.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISwipeActionsConfiguration {what}"
+        ))))
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.swipe_actions_configurations.insert(handle, SwipeActionsConfigurationState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithActions:" | "configurationWithActions:" => {
+            let actions = match args.get(0) {
+                Some(DispatchArg::Objects(v)) if v.iter().all(|a| *a != 0) => v.clone(),
+                _ => return invalid("actions must be an array of non-nil objects"),
+            };
+            rt.wave2.swipe_actions_configurations.insert(handle,
+                SwipeActionsConfigurationState { actions, ..Default::default() });
+            DispatchValue::Object(handle)
+        }
+        "actions" => DispatchValue::Objects(state.actions.clone()),
+        "performsFirstActionWithFullSwipe" =>
+            dv_int(i64::from(state.performs_first_action_with_full_swipe)),
+        "setPerformsFirstActionWithFullSwipe:" => {
+            let value = match args.get(0) {
+                Some(DispatchArg::Bool(v)) => *v,
+                Some(DispatchArg::Int(0)) => false,
+                Some(DispatchArg::Int(1)) => true,
+                _ => return invalid("performsFirstActionWithFullSwipe must be a bool"),
+            };
+            let mut fresh = state.clone();
+            fresh.performs_first_action_with_full_swipe = value;
+            rt.wave2.swipe_actions_configurations.insert(handle, fresh);
+            DispatchValue::Object(0)
+        }
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISwipeActionsConfiguration: actions={} fullSwipe={}>",
+            state.actions.len(), state.performs_first_action_with_full_swipe
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
+fn symbol_content_transition_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
+    // Gate widening 325.
+    // Content transition and
+    // options held real; nil
+    // content and wrong types
+    // raise, old values stay. No
+    // symbol transition is run.
+    let state = rt.wave2.symbol_content_transitions.get(&handle).cloned().unwrap_or_default();
+    let invalid = |what: &str| {
+        Some(Err(UIKitError::InvalidState(format!(
+            "NSInvalidArgumentException: UISymbolContentTransition {what}"
+        ))))
+    };
+    let content = |i: usize| match args.get(i) {
+        Some(DispatchArg::Object(v)) if *v != 0 => Some(*v),
+        Some(DispatchArg::Guest(v)) if *v != 0 => Some(*v),
+        _ => None,
+    };
+    let result = match selector {
+        "init" | "initWithCoder:" => {
+            rt.wave2.symbol_content_transitions.insert(handle, SymbolContentTransitionState::default());
+            DispatchValue::Object(handle)
+        }
+        "initWithContentTransition:" | "transitionWithContentTransition:" => {
+            let Some(content_transition) = content(0) else {
+                return invalid("content transition must be a non-nil object");
+            };
+            rt.wave2.symbol_content_transitions.insert(handle,
+                SymbolContentTransitionState { content_transition, options: 0 });
+            DispatchValue::Object(handle)
+        }
+        "initWithContentTransition:options:" | "transitionWithContentTransition:options:" => {
+            let Some(content_transition) = content(0) else {
+                return invalid("content transition must be a non-nil object");
+            };
+            let options = match args.get(1) {
+                Some(DispatchArg::Object(v)) => *v,
+                Some(DispatchArg::Guest(v)) => *v,
+                Some(DispatchArg::None) => 0,
+                _ => return invalid("options must be an object or nil"),
+            };
+            rt.wave2.symbol_content_transitions.insert(handle,
+                SymbolContentTransitionState { content_transition, options });
+            DispatchValue::Object(handle)
+        }
+        "contentTransition" => DispatchValue::Object(state.content_transition),
+        "options" => DispatchValue::Object(state.options),
+        "isEqual:" => dv_int(i64::from(object_arg(args, 0) == handle)),
+        "hash" => DispatchValue::Int(handle),
+        "description" => DispatchValue::Text(format!(
+            "<UISymbolContentTransition: content={} options={}>",
+            state.content_transition, state.options
+        )),
+        _ => return None,
+    };
+    Some(Ok(result))
+}
+
 fn shortcut_dispatch(rt: &mut UIKitRuntime, handle: u64, selector: &str, args: &[DispatchArg]) -> Option<Result<DispatchValue, UIKitError>> {
     let result = match selector {
         "initWithType:localizedTitle:localizedSubtitle:icon:userInfo:" => {
@@ -17337,6 +17448,18 @@ pub fn setup_aux_state(rt: &mut UIKitRuntime, handle: u64, class_name: &str) {
             .entry(handle)
             .or_insert_with(StoryboardUnwindSegueSourceState::default);
     }
+    if rt.class_inherits(class_name, "UISwipeActionsConfiguration") {
+        rt.wave2
+            .swipe_actions_configurations
+            .entry(handle)
+            .or_insert_with(SwipeActionsConfigurationState::default);
+    }
+    if rt.class_inherits(class_name, "UISymbolContentTransition") {
+        rt.wave2
+            .symbol_content_transitions
+            .entry(handle)
+            .or_insert_with(SymbolContentTransitionState::default);
+    }
     if rt.class_inherits(class_name, "UIApplicationShortcutItem") {
         rt.wave2
             .shortcut_items
@@ -19381,6 +19504,16 @@ pub fn widened_dispatch(rt: &mut UIKitRuntime, selector: &str, object: u64, args
             return Some(result);
         }
     }
+    if rt.wave2.swipe_actions_configurations.contains_key(&object) {
+        if let Some(result) = swipe_actions_configuration_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
+    if rt.wave2.symbol_content_transitions.contains_key(&object) {
+        if let Some(result) = symbol_content_transition_dispatch(rt, object, selector, args) {
+            return Some(result);
+        }
+    }
     None
 }
 
@@ -19787,6 +19920,12 @@ pub fn dispatch_value(rt: &mut UIKitRuntime, class_name: &str, selector: &str, o
     }
     if rt.wave2.storyboard_unwind_segue_sources.contains_key(&object) {
         return storyboard_unwind_segue_source_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.swipe_actions_configurations.contains_key(&object) {
+        return swipe_actions_configuration_dispatch(rt, object, selector, args);
+    }
+    if rt.wave2.symbol_content_transitions.contains_key(&object) {
+        return symbol_content_transition_dispatch(rt, object, selector, args);
     }
     if rt.wave2.collection_view_drop_placeholders.contains_key(&object) {
         return collection_view_drop_placeholder_dispatch(rt, object, selector, args);
@@ -23119,6 +23258,31 @@ pub fn declared_methods(class_name: &str) -> Vec<(&'static str, &'static str)> {
             ("sourceViewController", "@@:"),
             ("sender", "@@:"),
             ("unwindAction", ":@:"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISwipeActionsConfiguration" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithActions:", "@@:@"),
+            ("configurationWithActions:", "@@:@"),
+            ("actions", "@@:"),
+            ("performsFirstActionWithFullSwipe", "B@:"),
+            ("setPerformsFirstActionWithFullSwipe:", "v@:B"),
+            ("isEqual:", "B@:@"),
+            ("hash", "Q@:"),
+            ("description", "@@:"),
+        ],
+        "UISymbolContentTransition" => vec![
+            ("init", "@@:"),
+            ("initWithCoder:", "@@:@"),
+            ("initWithContentTransition:", "@@:@"),
+            ("initWithContentTransition:options:", "@@:@@"),
+            ("transitionWithContentTransition:", "@@:@"),
+            ("transitionWithContentTransition:options:", "@@:@@"),
+            ("contentTransition", "@@:"),
+            ("options", "@@:"),
             ("isEqual:", "B@:@"),
             ("hash", "Q@:"),
             ("description", "@@:"),
