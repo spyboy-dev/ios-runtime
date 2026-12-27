@@ -187,7 +187,7 @@ jobs:
           shared-key: qemu
       - name: Install qemu
         run: |
-          curl -fsSL -o /tmp/qemu-aarch64.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/qemu-aarch64.tar.gz https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static.tar.gz
           tar -xzf /tmp/qemu-aarch64.tar.gz -C /tmp
           sudo install -m 755 /tmp/qemu-aarch64-static /usr/local/bin/qemu-aarch64-static
           qemu-aarch64-static --version
