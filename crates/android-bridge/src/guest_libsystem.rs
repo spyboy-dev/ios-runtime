@@ -21369,12 +21369,14 @@ fn dns_write_question(
     addr
 }
 
-/// Materialise a dns_resource_record_t:
+/// Materialise a dns_resource_record_t
+/// as dns_util.h lays it out:
 /// {char *name; uint16_t dnstype;
 /// uint16_t dnsclass; uint32_t ttl;
-/// uint16_t data_length; void *data}
-/// (32 bytes), data pointing at the
-/// type-specific dns_util.h struct.
+/// union data} (24 bytes, data at
+/// +16, no data_length field), data
+/// pointing at the type-specific
+/// dns_util.h struct.
 fn dns_write_rr(
     core: &mut BridgeCore, rr: &DnsParsedRr,
 ) -> u64 {
@@ -21473,7 +21475,7 @@ fn dns_write_rr(
             let addr = core.data_alloc(16, 8);
             let _ = core.write_bytes(
                 addr,
-                &(strings.len() as u16)
+                &(strings.len() as u32)
                     .to_le_bytes(),
             );
             let _ = core.write_bytes(
@@ -21501,7 +21503,7 @@ fn dns_write_rr(
         }
     };
     let name = dns_write_name(core, &rr.name);
-    let addr = core.data_alloc(32, 8);
+    let addr = core.data_alloc(24, 8);
     let _ = core.write_bytes(addr, &name.to_le_bytes());
     let _ = core.write_bytes(
         addr + 8,
@@ -21517,10 +21519,6 @@ fn dns_write_rr(
     );
     let _ = core.write_bytes(
         addr + 16,
-        &rr.data_length.to_le_bytes(),
-    );
-    let _ = core.write_bytes(
-        addr + 24,
         &data.to_le_bytes(),
     );
     addr
@@ -21580,6 +21578,492 @@ fn dns_parse_search_list(text: &str) -> Vec<String> {
         }
     }
     list
+}
+
+/// dns print family (dns_util.h):
+/// dns_print_handle(d, f),
+/// dns_print_question(q, f) and
+/// dns_print_resource_record(r, f)
+/// take the object and a guest FILE;
+/// dns_print_reply(r, f, mask) adds
+/// the uint16_t DNS_PRINT_* mask
+/// (XID 0x0001, QR 0x0002, OPCODE
+/// 0x0004, AA 0x0008, TC 0x0010, RD
+/// 0x0020, RA 0x0040, PR 0x0080,
+/// RCODE 0x0100, QUESTION 0x0200,
+/// ANSWER 0x0400, AUTHORITY 0x0800,
+/// ADDITIONAL 0x1000, SERVER
+/// 0x2000). Objects are read from
+/// guest memory at the dns_util.h
+/// layouts the parse family writes,
+/// so guest-built structs print too;
+/// the handle is opaque, so its
+/// bridge-held state is what prints.
+/// Text is built whole before any
+/// byte reaches the FILE: a NULL or
+/// unreadable object prints nothing
+/// and sets EINVAL, an unknown FILE
+/// prints nothing and sets EBADF.
+/// No resolver or network is claimed:
+/// a parsed reply has no server, and
+/// the handle print shows only the
+/// state the handle family holds.
+fn dns_guest_u16(
+    core: &BridgeCore, addr: u64,
+) -> Option<u16> {
+    let b = core.read_bytes(addr, 2).ok()?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn dns_guest_u32(
+    core: &BridgeCore, addr: u64,
+) -> Option<u32> {
+    let b = core.read_bytes(addr, 4).ok()?;
+    Some(u32::from_le_bytes([
+        b[0], b[1], b[2], b[3],
+    ]))
+}
+
+fn dns_guest_ptr(
+    core: &BridgeCore, addr: u64,
+) -> Option<u64> {
+    core.read_u64(addr).ok()
+}
+
+fn dns_guest_cstr(
+    core: &BridgeCore, addr: u64,
+) -> Option<String> {
+    if addr == 0 {
+        return None;
+    }
+    let text = core.read_cstr(addr).ok()?;
+    (text.len() <= 4096).then_some(text)
+}
+
+fn dns_class_label(dnsclass: u16) -> String {
+    dns_name_for(DNS_CLASSES, dnsclass)
+        .map(str::to_string)
+        .unwrap_or_else(|| dnsclass.to_string())
+}
+
+fn dns_type_label(dnstype: u16) -> String {
+    dns_name_for(DNS_TYPES, dnstype)
+        .map(str::to_string)
+        .unwrap_or_else(|| dnstype.to_string())
+}
+
+/// dns_question_t {char *name;
+/// uint16_t dnstype; uint16_t
+/// dnsclass} as one line, no newline.
+fn dns_format_question(
+    core: &BridgeCore, addr: u64,
+) -> Option<String> {
+    if addr == 0 {
+        return None;
+    }
+    let name =
+        dns_guest_cstr(core, dns_guest_ptr(core, addr)?)?;
+    let dnstype = dns_guest_u16(core, addr + 8)?;
+    let dnsclass = dns_guest_u16(core, addr + 10)?;
+    Some(format!(
+        "{name} {} {}",
+        dns_class_label(dnsclass),
+        dns_type_label(dnstype),
+    ))
+}
+
+/// Type-specific rdata text from the
+/// dns_util.h record struct at
+/// `data`, for every struct the
+/// header defines; unsupported types
+/// read dns_raw_resource_record_t
+/// {uint16_t length; char *data} and
+/// print its bytes as hex.
+fn dns_format_rdata(
+    core: &BridgeCore, dnstype: u16, data: u64,
+) -> Option<String> {
+    if data == 0 {
+        return None;
+    }
+    let name_at = |off: u64| {
+        dns_guest_cstr(
+            core,
+            dns_guest_ptr(core, data + off)?,
+        )
+    };
+    let text = match dnstype {
+        // dns_address_record_t /
+        // dns_in6_address_record_t.
+        1 => {
+            let b = core.read_bytes(data, 4).ok()?;
+            format_inet4(&b)
+        }
+        28 => {
+            let b = core.read_bytes(data, 16).ok()?;
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&b);
+            std::net::Ipv6Addr::from(octets)
+                .to_string()
+        }
+        // dns_domain_name_record_t:
+        // NS/MD/MF/CNAME/MB/MG/MR/PTR.
+        2 | 3 | 4 | 5 | 7 | 8 | 9 | 12 => {
+            name_at(0)?
+        }
+        // dns_SOA_record_t {mname;
+        // rname; serial; refresh; retry;
+        // expire; minimum}.
+        6 => {
+            let mut out =
+                format!("{} {}", name_at(0)?, name_at(8)?);
+            for i in 0..5 {
+                out.push_str(&format!(
+                    " {}",
+                    dns_guest_u32(
+                        core,
+                        data + 16 + i * 4,
+                    )?,
+                ));
+            }
+            out
+        }
+        // dns_WKS_record_t {in_addr;
+        // uint8_t protocol; uint32_t
+        // maplength; uint8_t *map}:
+        // address at +0, protocol at
+        // +4, maplength at +8, map +16.
+        11 => {
+            let b = core.read_bytes(data, 5).ok()?;
+            let maplength =
+                dns_guest_u32(core, data + 8)?;
+            if maplength > 65535 {
+                return None;
+            }
+            let map = dns_guest_ptr(core, data + 16)?;
+            let bytes = if maplength == 0 {
+                Vec::new()
+            } else {
+                core.read_bytes(
+                    map,
+                    maplength as usize,
+                )
+                .ok()?
+            };
+            let hex: String = bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!(
+                "{} {} {hex}",
+                format_inet4(&b),
+                b[4],
+            )
+        }
+        // dns_HINFO_record_t {cpu; os},
+        // dns_MINFO_record_t {rmailbx;
+        // emailbx}, dns_RP_record_t
+        // {mailbox; txtdname}.
+        13 | 14 | 17 => {
+            format!("{} {}", name_at(0)?, name_at(8)?)
+        }
+        // dns_MX_record_t {uint16_t
+        // preference; char *name} and
+        // dns_RT_record_t {uint16_t
+        // preference; char
+        // *intermediate}.
+        15 | 21 => format!(
+            "{} {}",
+            dns_guest_u16(core, data)?,
+            name_at(8)?,
+        ),
+        // dns_TXT_record_t {uint32_t
+        // string_count; char **strings}.
+        16 => {
+            let count =
+                dns_guest_u32(core, data)?;
+            if count > 1024 {
+                return None;
+            }
+            let strings =
+                dns_guest_ptr(core, data + 8)?;
+            if count > 0 && strings == 0 {
+                return None;
+            }
+            let mut parts = Vec::new();
+            for i in 0..count {
+                let at = strings + u64::from(i) * 8;
+                parts.push(format!(
+                    "\"{}\"",
+                    dns_guest_cstr(
+                        core,
+                        dns_guest_ptr(core, at)?,
+                    )?,
+                ));
+            }
+            parts.join(" ")
+        }
+        // dns_AFSDB_record_t {uint32_t
+        // subtype; char *hostname}.
+        18 => format!(
+            "{} {}",
+            dns_guest_u32(core, data)?,
+            name_at(8)?,
+        ),
+        // dns_X25_record_t
+        // {char *psdn_address}.
+        19 => name_at(0)?,
+        // dns_ISDN_record_t
+        // {char *isdn_address;
+        // char *subaddress}; the
+        // subaddress may be NULL.
+        20 => {
+            let address = name_at(0)?;
+            match dns_guest_ptr(core, data + 8)? {
+                0 => address,
+                sub => format!(
+                    "{address} {}",
+                    dns_guest_cstr(core, sub)?,
+                ),
+            }
+        }
+        // dns_LOC_record_t {uint8_t
+        // version; size;
+        // horizontal_precision;
+        // vertical_precision; uint32_t
+        // latitude; longitude;
+        // altitude}.
+        29 => {
+            let b = core.read_bytes(data, 4).ok()?;
+            format!(
+                "{} {} {} {} {} {} {}",
+                b[0],
+                b[1],
+                b[2],
+                b[3],
+                dns_guest_u32(core, data + 8)?,
+                dns_guest_u32(core, data + 12)?,
+                dns_guest_u32(core, data + 16)?,
+            )
+        }
+        // dns_SRV_record_t {uint16_t
+        // priority; weight; port;
+        // char *target}.
+        33 => format!(
+            "{} {} {} {}",
+            dns_guest_u16(core, data)?,
+            dns_guest_u16(core, data + 2)?,
+            dns_guest_u16(core, data + 4)?,
+            name_at(8)?,
+        ),
+        // dns_raw_resource_record_t.
+        _ => {
+            let length =
+                dns_guest_u16(core, data)?;
+            let bytes_at =
+                dns_guest_ptr(core, data + 8)?;
+            let bytes = if length == 0 {
+                Vec::new()
+            } else {
+                if bytes_at == 0 {
+                    return None;
+                }
+                core.read_bytes(
+                    bytes_at,
+                    length as usize,
+                )
+                .ok()?
+            };
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        }
+    };
+    Some(text)
+}
+
+/// dns_resource_record_t {char *name;
+/// uint16_t dnstype; uint16_t
+/// dnsclass; uint32_t ttl; union
+/// data} as one line, no newline.
+fn dns_format_rr(
+    core: &BridgeCore, addr: u64,
+) -> Option<String> {
+    if addr == 0 {
+        return None;
+    }
+    let name =
+        dns_guest_cstr(core, dns_guest_ptr(core, addr)?)?;
+    let dnstype = dns_guest_u16(core, addr + 8)?;
+    let dnsclass = dns_guest_u16(core, addr + 10)?;
+    let ttl = dns_guest_u32(core, addr + 12)?;
+    let data = dns_guest_ptr(core, addr + 16)?;
+    Some(format!(
+        "{name} {ttl} {} {} {}",
+        dns_class_label(dnsclass),
+        dns_type_label(dnstype),
+        dns_format_rdata(core, dnstype, data)?,
+    ))
+}
+
+/// The reply's server sockaddr
+/// (Darwin layout: uint8_t length,
+/// uint8_t family, network-order
+/// port, then the address; AF_INET
+/// 2 at +4, AF_INET6 30 at +8).
+/// NULL is "none": a parsed buffer
+/// claims no server.
+fn dns_format_server(
+    core: &BridgeCore, addr: u64,
+) -> Option<String> {
+    if addr == 0 {
+        return Some("none".to_string());
+    }
+    let head = core.read_bytes(addr, 4).ok()?;
+    let port = u16::from_be_bytes([head[2], head[3]]);
+    match head[1] {
+        2 => {
+            let b =
+                core.read_bytes(addr + 4, 4).ok()?;
+            Some(format!(
+                "{}:{port}",
+                format_inet4(&b),
+            ))
+        }
+        30 => {
+            let b =
+                core.read_bytes(addr + 8, 16).ok()?;
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&b);
+            Some(format!(
+                "[{}]:{port}",
+                std::net::Ipv6Addr::from(octets),
+            ))
+        }
+        family => Some(format!("family {family}")),
+    }
+}
+
+/// dns_reply_t {uint32_t status;
+/// struct sockaddr *server;
+/// dns_header_t *header; question/
+/// answer/authority/additional
+/// arrays} under the DNS_PRINT_*
+/// mask. A nonzero status prints
+/// first (the mask has no status
+/// bit); mask 0 on an OK reply
+/// prints nothing. Section counts
+/// come from the header, so a NULL
+/// header with any header or
+/// section bit set is unreadable.
+fn dns_format_reply(
+    core: &BridgeCore, addr: u64, mask: u16,
+) -> Option<String> {
+    if addr == 0 {
+        return None;
+    }
+    let status = dns_guest_u32(core, addr)?;
+    let mut out = String::new();
+    if status != 0 {
+        out.push_str(&format!("status: {status}\n"));
+    }
+    // Header and section bits need
+    // the header; SERVER does not.
+    let needs_header = mask & 0x1fff != 0;
+    let header = dns_guest_ptr(core, addr + 16)?;
+    let mut counts = [0u16; 4];
+    if needs_header {
+        if header == 0 {
+            return None;
+        }
+        let xid = dns_guest_u16(core, header)?;
+        let flags =
+            dns_guest_u16(core, header + 2)?;
+        for i in 0..4 {
+            counts[i] = dns_guest_u16(
+                core,
+                header + 4 + (i * 2) as u64,
+            )?;
+        }
+        let fields: [(u16, &str, u16); 9] = [
+            (0x0001, "xid", xid),
+            (0x0002, "qr", flags >> 15),
+            (0x0004, "opcode", (flags >> 11) & 0xf),
+            (0x0008, "aa", (flags >> 10) & 1),
+            (0x0010, "tc", (flags >> 9) & 1),
+            (0x0020, "rd", (flags >> 8) & 1),
+            (0x0040, "ra", (flags >> 7) & 1),
+            // PR prints the flag bit
+            // below RA (0x0040).
+            (0x0080, "pr", (flags >> 6) & 1),
+            (0x0100, "rcode", flags & 0xf),
+        ];
+        for (bit, label, value) in fields {
+            if mask & bit != 0 {
+                out.push_str(&format!(
+                    "{label}: {value}\n"
+                ));
+            }
+        }
+    }
+    if mask & 0x2000 != 0 {
+        let server =
+            dns_guest_ptr(core, addr + 8)?;
+        out.push_str(&format!(
+            "server: {}\n",
+            dns_format_server(core, server)?,
+        ));
+    }
+    let sections: [(u16, &str); 4] = [
+        (0x0200, "question"),
+        (0x0400, "answer"),
+        (0x0800, "authority"),
+        (0x1000, "additional"),
+    ];
+    for (i, (bit, label)) in
+        sections.iter().enumerate()
+    {
+        if mask & bit == 0 {
+            continue;
+        }
+        out.push_str(&format!("{label}:\n"));
+        let array =
+            dns_guest_ptr(core, addr + 24 + (i * 8) as u64)?;
+        if counts[i] > 0 && array == 0 {
+            return None;
+        }
+        for entry in 0..counts[i] {
+            let at =
+                array + u64::from(entry) * 8;
+            let object = dns_guest_ptr(core, at)?;
+            let line = if i == 0 {
+                dns_format_question(core, object)?
+            } else {
+                dns_format_rr(core, object)?
+            };
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
+    Some(out)
+}
+
+/// The bridge-held handle state:
+/// debug flag, lookup buffer size
+/// and search list. No nameserver
+/// or resolver state exists to
+/// print, and none is invented.
+fn dns_format_handle(handle: &DnsHandle) -> String {
+    let search = if handle.search_list.is_empty() {
+        "(none)".to_string()
+    } else {
+        handle.search_list.join(" ")
+    };
+    format!(
+        "dns handle\n  debug: {}\n  \
+         buffer size: {}\n  \
+         search list: {search}\n",
+        handle.debug, handle.buffer_size,
+    )
 }
 
 /// getlogin_r(buf, size): returns the errno
@@ -32533,28 +33017,34 @@ pub fn call_libsys_fn(
                                 array(core, &sections[1]);
                             let ar_array =
                                 array(core, &sections[2]);
-                            // dns_reply_t:
-                            // header, then per
-                            // section a uint16
-                            // count and a pointer
-                            // array (NULL when
-                            // empty); trailing
-                            // server pointer stays
-                            // NULL, no server is
-                            // claimed for a parsed
-                            // buffer.
+                            // dns_reply_t as
+                            // dns_util.h lays it
+                            // out: {uint32_t
+                            // status; struct
+                            // sockaddr *server;
+                            // dns_header_t
+                            // *header; question/
+                            // answer/authority/
+                            // additional pointer
+                            // arrays} (56 bytes;
+                            // counts live in the
+                            // header only).
+                            // Status is
+                            // DNS_STATUS_OK (0)
+                            // and server stays
+                            // NULL: no server is
+                            // claimed for a
+                            // parsed buffer.
                             let addr =
-                                core.data_alloc(80, 8);
+                                core.data_alloc(56, 8);
                             let _ = core.write_bytes(
                                 addr,
+                                &0u32.to_le_bytes(),
+                            );
+                            let _ = core.write_bytes(
+                                addr + 16,
                                 &header.to_le_bytes(),
                             );
-                            let counts = [
-                                reply.questions.len(),
-                                reply.answers.len(),
-                                reply.authority.len(),
-                                reply.additional.len(),
-                            ];
                             let arrays = [
                                 q_array, a_array,
                                 ns_array, ar_array,
@@ -32562,17 +33052,8 @@ pub fn call_libsys_fn(
                             for i in 0..4 {
                                 let _ = core
                                     .write_bytes(
-                                        addr + 8
-                                            + (i * 16)
-                                                as u64,
-                                        &(counts[i]
-                                            as u16)
-                                            .to_le_bytes(),
-                                    );
-                                let _ = core
-                                    .write_bytes(
-                                        addr + 16
-                                            + (i * 16)
+                                        addr + 24
+                                            + (i * 8)
                                                 as u64,
                                         &arrays[i]
                                             .to_le_bytes(),
@@ -32603,6 +33084,63 @@ pub fn call_libsys_fn(
                     }
                 }
             }
+        }
+        f::DNS_PRINT_HANDLE
+        | f::DNS_PRINT_QUESTION
+        | f::DNS_PRINT_REPLY
+        | f::DNS_PRINT_RESOURCE_RECORD => {
+            // dns print family: void,
+            // (object, FILE) and for the
+            // reply (reply, FILE, mask);
+            // see dns_format_reply. The
+            // whole text is built before
+            // writing, so a bad object
+            // or FILE writes nothing:
+            // unknown FILE is EBADF,
+            // NULL/unreadable object or
+            // unknown handle EINVAL. A
+            // short write sets EIO.
+            let mut state = cell.borrow_mut();
+            state.libsys.ensure_files(core);
+            if !state.libsys.files.contains_key(&x[1]) {
+                state.libsys.set_errno(core, EBADF);
+                ret(gate, 0);
+                return Ok(());
+            }
+            let text = match index {
+                f::DNS_PRINT_HANDLE => state
+                    .libsys
+                    .dns_handles
+                    .get(&x[0])
+                    .map(dns_format_handle),
+                f::DNS_PRINT_QUESTION => {
+                    dns_format_question(core, x[0])
+                        .map(|line| format!("{line}\n"))
+                }
+                f::DNS_PRINT_RESOURCE_RECORD => {
+                    dns_format_rr(core, x[0])
+                        .map(|line| format!("{line}\n"))
+                }
+                _ => dns_format_reply(
+                    core,
+                    x[0],
+                    x[2] as u16,
+                ),
+            };
+            let Some(text) = text else {
+                state.libsys.set_errno(core, EINVAL);
+                ret(gate, 0);
+                return Ok(());
+            };
+            let written = write_file_bytes(
+                &mut state,
+                x[1],
+                text.as_bytes(),
+            );
+            if written < text.len() as i64 {
+                state.libsys.set_errno(core, EIO);
+            }
+            ret(gate, 0);
         }
         f::USER_FROM_UID | f::GROUP_FROM_GID => {
             // user_from_uid/group_from_gid(id, noname):
@@ -79601,20 +80139,21 @@ mod tests {
              0, 0, 0, 0],
         ) as u64;
         assert!(reply > 0);
-        let header = rd64(&core, reply);
+        // dns_reply_t layout per
+        // dns_util.h: status +0, server
+        // +8, header +16, section
+        // arrays +24/+32/+40/+48.
+        assert_eq!(rd32(&core, reply), 0);
+        assert_eq!(rd64(&core, reply + 8), 0);
+        let header = rd64(&core, reply + 16);
         assert_eq!(rd16(&core, header), 0x1234);
         assert_eq!(rd16(&core, header + 2), 0x8180);
         assert_eq!(rd16(&core, header + 4), 1);
         assert_eq!(rd16(&core, header + 6), 2);
         assert_eq!(rd16(&core, header + 8), 1);
         assert_eq!(rd16(&core, header + 10), 1);
-        assert_eq!(rd16(&core, reply + 8), 1);
-        assert_eq!(rd16(&core, reply + 24), 2);
-        assert_eq!(rd16(&core, reply + 40), 1);
-        assert_eq!(rd16(&core, reply + 56), 1);
-        assert_eq!(rd64(&core, reply + 72), 0);
         let question =
-            rd64(&core, rd64(&core, reply + 16));
+            rd64(&core, rd64(&core, reply + 24));
         assert_eq!(
             core.read_cstr(rd64(&core, question))
                 .unwrap(),
@@ -79630,16 +80169,15 @@ mod tests {
         );
         assert_eq!(rd16(&core, a_rr + 8), 1);
         assert_eq!(rd32(&core, a_rr + 12), 300);
-        assert_eq!(rd16(&core, a_rr + 16), 4);
         assert_eq!(
-            core.read_bytes(rd64(&core, a_rr + 24), 4)
+            core.read_bytes(rd64(&core, a_rr + 16), 4)
                 .unwrap(),
             vec![192, 0, 2, 1],
         );
         let txt_rr = rd64(&core, answers + 8);
         assert_eq!(rd16(&core, txt_rr + 8), 16);
-        let txt = rd64(&core, txt_rr + 24);
-        assert_eq!(rd16(&core, txt), 2);
+        let txt = rd64(&core, txt_rr + 16);
+        assert_eq!(rd32(&core, txt), 2);
         let strings = rd64(&core, txt + 8);
         assert_eq!(
             core.read_cstr(rd64(&core, strings))
@@ -79652,17 +80190,17 @@ mod tests {
             "world",
         );
         let ns_rr =
-            rd64(&core, rd64(&core, reply + 48));
+            rd64(&core, rd64(&core, reply + 40));
         assert_eq!(rd16(&core, ns_rr + 8), 2);
         assert_eq!(
             core.read_cstr(
-                rd64(&core, rd64(&core, ns_rr + 24)),
+                rd64(&core, rd64(&core, ns_rr + 16)),
             )
             .unwrap(),
             "ns1.com",
         );
         let aaaa_rr =
-            rd64(&core, rd64(&core, reply + 64));
+            rd64(&core, rd64(&core, reply + 48));
         assert_eq!(
             core.read_cstr(rd64(&core, aaaa_rr))
                 .unwrap(),
@@ -79670,7 +80208,7 @@ mod tests {
         );
         assert_eq!(rd16(&core, aaaa_rr + 8), 28);
         let aaaa = core
-            .read_bytes(rd64(&core, aaaa_rr + 24), 16)
+            .read_bytes(rd64(&core, aaaa_rr + 16), 16)
             .unwrap();
         assert_eq!(&aaaa[..4], &[0x20, 0x01, 0x0d, 0xb8]);
         assert_eq!(aaaa[15], 1);
@@ -79775,7 +80313,7 @@ mod tests {
             assert!(rr > 0, "{dnstype}");
             assert_eq!(rd16(&core, rr + 8), dnstype);
             assert_eq!(rd32(&core, rr + 12), 42);
-            let data = rd64(&core, rr + 24);
+            let data = rd64(&core, rr + 16);
             match dnstype {
                 15 => {
                     assert_eq!(rd16(&core, data), 10);
@@ -79890,5 +80428,304 @@ mod tests {
             .dns_questions
             .is_empty());
         assert!(cell.borrow().libsys.dns_rrs.is_empty());
+    }
+
+    #[test]
+    fn dns_print_family_guest_round_trip() {
+        // Print the bridge-tracked
+        // handle and the parse family's
+        // guest objects to a real guest
+        // FILE, plus guest-built
+        // structs; bad object/FILE
+        // writes nothing. No resolver
+        // or network claimed.
+        use libsys_fn as f;
+        for (symbol, index) in [
+            ("_dns_print_handle",
+             f::DNS_PRINT_HANDLE),
+            ("_dns_print_question",
+             f::DNS_PRINT_QUESTION),
+            ("_dns_print_reply",
+             f::DNS_PRINT_REPLY),
+            ("_dns_print_resource_record",
+             f::DNS_PRINT_RESOURCE_RECORD),
+        ] {
+            assert_eq!(libsys_fn_for_symbol(symbol),
+                       Some(index));
+            assert!((f::FIRST..=f::LAST)
+                .contains(&index));
+        }
+        assert_eq!(f::LAST,
+                   f::DNS_PRINT_RESOURCE_RECORD);
+        let mut core = BridgeCore::new().unwrap();
+        let cell = Rc::new(
+            crate::hle_dispatch::StateCell::new(
+                HleState::new(),
+            ),
+        );
+        let mut call = |core: &mut BridgeCore,
+                        index: u32, x: [u64; 9]|
+         -> i64 {
+            let mut gate = DirectGate {
+                kind: objc_runtime::direct::kind::C_FN,
+                index: index as u64, x, _pad: 0,
+                v: [0; 8], sp: 0, lr: 0,
+            };
+            call_libsys_fn(&cell, core, index,
+                           &mut gate)
+                .unwrap();
+            gate.x[0] as i64
+        };
+        let errno_cell = cell.clone();
+        let errno = |core: &mut BridgeCore|
+         -> i32 {
+            errno_cell
+                .borrow_mut()
+                .libsys
+                .errno_value(core)
+        };
+        let dir = std::env::temp_dir().join(
+            format!(
+                "ios-runtime-dns-print-{}",
+                std::process::id()
+            ),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("etc"))
+            .unwrap();
+        std::fs::write(
+            dir.join("etc/resolv.conf"),
+            "search corp.example example.com\n",
+        )
+        .unwrap();
+        cell.borrow_mut().libsys.sandbox_dir =
+            Some(dir.clone());
+        let out_path = write_cstr(&mut core, "/out.txt");
+        let w_mode = write_cstr(&mut core, "w");
+        let stream = call(
+            &mut core, f::FOPEN,
+            [out_path, w_mode, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(stream > 0);
+        // Handle print shows the state
+        // the handle family holds.
+        let handle = call(
+            &mut core, f::DNS_OPEN,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ) as u64;
+        assert!(handle > 0);
+        call(&mut core, f::DNS_SET_DEBUG,
+             [handle, 1, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::DNS_SET_BUFFER_SIZE,
+             [handle, 8192, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::DNS_PRINT_HANDLE,
+             [handle, stream, 0, 0, 0, 0, 0, 0, 0]);
+        // Same packet shape as the parse
+        // test: xid 0x1234, flags
+        // 0x8180, example.com A question,
+        // A + TXT answers, NS authority,
+        // AAAA additional.
+        let mut pkt: Vec<u8> = vec![
+            0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2,
+            0, 1, 0, 1,
+        ];
+        pkt.extend_from_slice(
+            b"\x07example\x03com\x00",
+        );
+        pkt.extend_from_slice(&[0, 1, 0, 1]);
+        pkt.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1]);
+        pkt.extend_from_slice(&300u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 4, 192, 0, 2, 1]);
+        pkt.extend_from_slice(
+            &[0xc0, 0x0c, 0, 16, 0, 1],
+        );
+        pkt.extend_from_slice(&60u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 12, 5]);
+        pkt.extend_from_slice(b"hello");
+        pkt.push(5);
+        pkt.extend_from_slice(b"world");
+        pkt.extend_from_slice(&[0xc0, 0x0c, 0, 2, 0, 1]);
+        pkt.extend_from_slice(&3600u32.to_be_bytes());
+        pkt.extend_from_slice(
+            &[0, 6, 3, b'n', b's', b'1', 0xc0, 0x14],
+        );
+        pkt.extend_from_slice(&[3, b'n', b's', b'1', 0xc0, 0x0c]);
+        pkt.extend_from_slice(&[0, 28, 0, 1]);
+        pkt.extend_from_slice(&3600u32.to_be_bytes());
+        pkt.extend_from_slice(&[0, 16, 0x20, 0x01, 0x0d, 0xb8]);
+        pkt.extend_from_slice(&[0; 11]);
+        pkt.push(1);
+        let pkt_addr = core.data_alloc(pkt.len(), 1);
+        core.write_bytes(pkt_addr, &pkt).unwrap();
+        let reply = call(
+            &mut core, f::DNS_PARSE_PACKET,
+            [pkt_addr, pkt.len() as u64, 0, 0, 0,
+             0, 0, 0, 0],
+        ) as u64;
+        assert!(reply > 0);
+        let question =
+            core.read_u64(
+                core.read_u64(reply + 24).unwrap(),
+            )
+            .unwrap();
+        let a_rr = core
+            .read_u64(
+                core.read_u64(reply + 32).unwrap(),
+            )
+            .unwrap();
+        call(&mut core, f::DNS_PRINT_QUESTION,
+             [question, stream, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core,
+             f::DNS_PRINT_RESOURCE_RECORD,
+             [a_rr, stream, 0, 0, 0, 0, 0, 0, 0]);
+        // Full mask, then question-only
+        // mask, then mask 0 (nothing).
+        call(&mut core, f::DNS_PRINT_REPLY,
+             [reply, stream, 0x3fff, 0, 0, 0, 0,
+              0, 0]);
+        call(&mut core, f::DNS_PRINT_REPLY,
+             [reply, stream, 0x0200, 0, 0, 0, 0,
+              0, 0]);
+        call(&mut core, f::DNS_PRINT_REPLY,
+             [reply, stream, 0, 0, 0, 0, 0, 0, 0]);
+        // A guest-built server sockaddr
+        // in the reply prints under the
+        // SERVER bit alone.
+        let server = core.data_alloc(16, 8);
+        core.write_bytes(
+            server,
+            &[16, 2, 0, 53, 192, 0, 2, 53],
+        )
+        .unwrap();
+        core.write_u64(reply + 8, server);
+        call(&mut core, f::DNS_PRINT_REPLY,
+             [reply, stream, 0x2000, 0, 0, 0, 0,
+              0, 0]);
+        core.write_u64(reply + 8, 0);
+        // Guest-built question struct
+        // (not bridge-tracked) prints
+        // from guest memory.
+        let q_name =
+            write_cstr(&mut core, "host.example");
+        let guest_q = core.data_alloc(16, 8);
+        core.write_u64(guest_q, q_name);
+        core.write_bytes(
+            guest_q + 8,
+            &28u16.to_le_bytes(),
+        )
+        .unwrap();
+        core.write_bytes(
+            guest_q + 10,
+            &3u16.to_le_bytes(),
+        )
+        .unwrap();
+        call(&mut core, f::DNS_PRINT_QUESTION,
+             [guest_q, stream, 0, 0, 0, 0, 0, 0, 0]);
+        // MX and unknown-type raw records
+        // through the parse family.
+        let rr_bytes = |dnstype: u16,
+                        rdata: &[u8]|
+         -> Vec<u8> {
+            let mut v: Vec<u8> =
+                b"\x07example\x03com\x00".to_vec();
+            v.extend_from_slice(
+                &dnstype.to_be_bytes(),
+            );
+            v.extend_from_slice(&[0, 1]);
+            v.extend_from_slice(&42u32.to_be_bytes());
+            v.extend_from_slice(
+                &(rdata.len() as u16).to_be_bytes(),
+            );
+            v.extend_from_slice(rdata);
+            v
+        };
+        let mut mx: Vec<u8> =
+            10u16.to_be_bytes().to_vec();
+        mx.extend_from_slice(
+            b"\x04mail\x07example\x03com\x00",
+        );
+        for (dnstype, rdata) in
+            [(15u16, mx), (65280, vec![9, 8, 7])]
+        {
+            let bytes = rr_bytes(dnstype, &rdata);
+            let addr = core.data_alloc(bytes.len(), 1);
+            core.write_bytes(addr, &bytes).unwrap();
+            let rr = call(
+                &mut core,
+                f::DNS_PARSE_RESOURCE_RECORD,
+                [addr, bytes.len() as u64, 0, 0, 0,
+                 0, 0, 0, 0],
+            ) as u64;
+            assert!(rr > 0, "{dnstype}");
+            call(&mut core,
+                 f::DNS_PRINT_RESOURCE_RECORD,
+                 [rr, stream, 0, 0, 0, 0, 0, 0, 0]);
+            call(&mut core,
+                 f::DNS_FREE_RESOURCE_RECORD,
+                 [rr, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        // Bad object or FILE writes
+        // nothing and sets errno.
+        for (index, object, file, want) in [
+            (f::DNS_PRINT_QUESTION, 0, stream,
+             EINVAL),
+            (f::DNS_PRINT_QUESTION, 0xdead_0000,
+             stream, EINVAL),
+            (f::DNS_PRINT_RESOURCE_RECORD, 0,
+             stream, EINVAL),
+            (f::DNS_PRINT_REPLY, 0, stream,
+             EINVAL),
+            (f::DNS_PRINT_HANDLE, 0xdead_0000,
+             stream, EINVAL),
+            (f::DNS_PRINT_QUESTION, question, 0,
+             EBADF),
+            (f::DNS_PRINT_QUESTION, question,
+             0xdead_0000, EBADF),
+        ] {
+            call(&mut core, index,
+                 [object, file, 0x3fff, 0, 0, 0, 0,
+                  0, 0]);
+            assert_eq!(errno(&mut core), want,
+                       "{index}");
+        }
+        call(&mut core, f::FCLOSE,
+             [stream, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::DNS_FREE_REPLY,
+             [reply, 0, 0, 0, 0, 0, 0, 0, 0]);
+        call(&mut core, f::DNS_FREE,
+             [handle, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let printed =
+            std::fs::read_to_string(dir.join("out.txt"))
+                .unwrap();
+        assert_eq!(
+            printed,
+            "dns handle\n  debug: 1\n  \
+             buffer size: 8192\n  \
+             search list: corp.example \
+             example.com\n\
+             example.com IN A\n\
+             example.com 300 IN A 192.0.2.1\n\
+             xid: 4660\nqr: 1\nopcode: 0\n\
+             aa: 0\ntc: 0\nrd: 1\nra: 1\n\
+             pr: 0\nrcode: 0\n\
+             server: none\n\
+             question:\n  example.com IN A\n\
+             answer:\n  \
+             example.com 300 IN A 192.0.2.1\n  \
+             example.com 60 IN TXT \
+             \"hello\" \"world\"\n\
+             authority:\n  \
+             example.com 3600 IN NS ns1.com\n\
+             additional:\n  \
+             ns1.example.com 3600 IN AAAA \
+             2001:db8::1\n\
+             question:\n  example.com IN A\n\
+             server: 192.0.2.53:53\n\
+             host.example CH AAAA\n\
+             example.com 42 IN MX 10 \
+             mail.example.com\n\
+             example.com 42 IN 65280 090807\n",
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
